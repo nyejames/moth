@@ -1,4 +1,4 @@
-Box = |child [I32]|
+Box = (child [I32])
 
 mutate_copy {items [I32]  -> I32:
     box ~= Box(child = copy items)
@@ -13,4 +13,5 @@ replace {items [I32]  -> I32:
 }
 
 source ~[I32] = [1]
-~[:[mutate_copy(source)],[replace(source)],[source.length()]]
+$runtime
+[:[mutate_copy(source)],[replace(source)],[source.length()]]

@@ -1,2 +1,3 @@
 @api normal_label
-~[: [normal_label()]]
+$runtime
+[: [normal_label()]]

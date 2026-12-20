@@ -185,9 +185,15 @@ impl<E: Copy> CompletedOperation<E> {
                 projections: projections
                     .into_iter()
                     .map(|p| match p {
-                        PlaceProjection::Field { field, result_type } => {
-                            PlaceProjection::Field { field, result_type }
-                        }
+                        PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        } => PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        },
                         PlaceProjection::Index { index, result_type } => PlaceProjection::Index {
                             index: map(index),
                             result_type,
@@ -198,9 +204,14 @@ impl<E: Copy> CompletedOperation<E> {
                 value_mode,
                 span,
             },
-            Self::FieldAccess { base, field } => O::FieldAccess {
+            Self::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => O::FieldAccess {
                 base: map(base),
                 field,
+                common_index,
             },
             Self::NumericUnary { operand, facts } => O::NumericUnary {
                 operand: map(operand),
@@ -376,7 +387,15 @@ impl CompletedOperation<OwnedExpr> {
                     span,
                 )?)
             }
-            Self::FieldAccess { base, field } => O::FieldAccess { base, field },
+            Self::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => O::FieldAccess {
+                base,
+                field,
+                common_index,
+            },
             Self::NumericUnary { operand, facts } => O::NumericUnary {
                 operand,
                 facts: builder.append_numeric_operation(facts, span)?,

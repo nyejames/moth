@@ -3,4 +3,5 @@ identity type T {value T  -> T:
 }
 
 value = identity[I32](42)
-~[: [value] ]
+$runtime
+[: [value] ]

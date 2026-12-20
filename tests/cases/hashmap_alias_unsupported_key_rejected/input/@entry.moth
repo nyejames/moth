@@ -1,6 +1,6 @@
-User = |
+User = (
     id I32,
-|
+)
 
 UserKey as User
 

@@ -9,9 +9,9 @@ abort type T is STOPPABLE {value T  -> !:
 }
 
 $export
-Box type T is STOPPABLE = |
+Box type T is STOPPABLE = (
     value T,
-|
+)
 
 stop type T is STOPPABLE {this Box of T  -> !:
     this.value.stop()

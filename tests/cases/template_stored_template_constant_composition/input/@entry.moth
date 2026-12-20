@@ -6,4 +6,5 @@ structural_prefix #= [:<img src="[@assets/mark.svg]" data-site="[@/]" alt="mark"
 plain_rows #String = [:[plain_prefix][from][$html:</strong>]]
 structural_rows #String = [:[structural_prefix][from]]
 
-~[:[plain_rows:[:text]][structural_rows:[:structural]]]
+$runtime
+[:[plain_rows:[:text]][structural_rows:[:structural]]]

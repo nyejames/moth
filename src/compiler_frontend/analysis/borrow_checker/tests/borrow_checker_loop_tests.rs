@@ -39,6 +39,65 @@ fn borrow_check_source(source: &str) {
 }
 
 #[test]
+fn repeated_spliced_rows_can_be_read_by_nested_loops() {
+    for source in [
+        r#"
+wrap #[[I32]] = [:[from 1][from 1][from 2 = [[6]]]]
+get {flag Bool, row [I32] -> [[I32]]:
+    return [wrap:[if flag:[row]]]
+}
+render {-> String:
+    return [:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]
+}
+"#,
+        r#"
+get {flag Bool, row [I32] -> [[I32]]:
+    captured [[I32]] = [:[if flag:[row]]]
+    return [..captured, ..captured, [6]]
+}
+render {-> String:
+    return [:[loop get(true, [1]) |r|:[loop r |x|:[x]]]]
+}
+"#,
+        r#"
+run {-> [[U64]]:
+    value ~U64 = 4294967296
+    output [[U64]] = [[[value]:[from]]:[loop 0 to 2:[:[3]]]]
+    return output
+}
+render {-> String:
+    return [:[loop run() |row|:[loop row |v|:[v]]]]
+}
+"#,
+    ] {
+        borrow_check_source(source);
+    }
+}
+
+#[test]
+fn loop_over_spliced_rows_still_rejects_mutating_the_iterable() {
+    let source = r#"
+rows ~[[I32]] = [[1], [2]]
+captured ~[[I32]] = [..rows, ..rows]
+loop captured |row| {
+    ~captured.push([3])
+    size = row.length()
+}
+"#;
+    let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
+    let registry = default_external_package_registry(&mut string_table);
+    let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
+    let error = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
+        .expect_err("the projected row must not permit mutating its active iterable");
+    let view = assert_borrow_error_view::<SharedMutableConflictView>(error);
+    assert_eq!(
+        view.conflicting_place.map(|place| place.diagnostic_place()),
+        Some(crate::compiler_frontend::compiler_messages::DiagnosticPlace::Unknown),
+        "the compiler-generated iterable carrier must not appear as a source name"
+    );
+}
+
+#[test]
 fn collection_loop_mutation_of_iterable_reports_shared_mutable_conflict() {
     let source = r#"
 items ~[I32] = [1, 2, 3]
@@ -292,9 +351,9 @@ return [: [output]</section>]
 #[test]
 fn projected_collection_loop_item_call_borrows_source_while_carrier_is_live() {
     let source = r#"
-Listing = |
+Listing = (
 cards [String],
-|
+)
 
 render_card {card String  -> String:
 return [: [card]]
@@ -623,9 +682,9 @@ fn projected_assignment_branch_fixture() -> (
     PathInternerFork,
 ) {
     let source = r#"
-Point = |
+Point = (
     value I32,
-|
+)
 point ~= Point(1)
 alias = point
 outer ~= true

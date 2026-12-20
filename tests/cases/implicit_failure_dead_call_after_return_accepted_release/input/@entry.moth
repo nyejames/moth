@@ -16,4 +16,5 @@ probe {  -> I32:
     return dead
 }
 
-~[: clamp=[clamp(12)] probe=[probe()] ]
+$runtime
+[: clamp=[clamp(12)] probe=[probe()] ]

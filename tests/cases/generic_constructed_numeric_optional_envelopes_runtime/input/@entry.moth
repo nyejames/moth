@@ -1,23 +1,23 @@
 -- Generic struct and choice constructors keep raw optional payloads pending
 -- until exact U64 receivers select their type. Each path uses a distinct value.
 
-Slot type T = |value T?|
-Branch type T ::
-    Some |value T?|,
+Slot type T = (value T?)
+Branch type T = (:
+    Some = (value T?),
     Empty,
-;
-Packet type T = |value T|
+)
+Packet type T = (value T)
 WidePacket as Packet of U64
-CollectionSlot type T = |values [T?]|
-MapSlot type T = |values [String = T?]|
-ChoiceSlots type T ::
-    Some |values [T?]|,
+CollectionSlot type T = (values [T?])
+MapSlot type T = (values [String = T?])
+ChoiceSlots type T = (:
+    Some = (values [T?]),
     Empty,
-;
-NestedSlot type T = |values [[T?]]|
-NestedMapSlot type T = |values [String = [T?]]|
-Sibling type T = |value T?, marker U64|
-Tagged type T = |value T?, marker T|
+)
+NestedSlot type T = (values [[T?]])
+NestedMapSlot type T = (values [String = [T?]])
+Sibling type T = (value T?, marker U64)
+Tagged type T = (value T?, marker T)
 
 read_u64 {value U64  -> String:
     return cast value
@@ -33,7 +33,7 @@ read_optional_u64 {value U64?  -> String:
 }
 read_branch_u64 {branch Branch of U64  -> String:
     return if branch {
-        case Some(value as payload): then read_optional_u64(payload)
+        case Some |value as payload|: then read_optional_u64(payload)
         case Empty: then "missing"
     }
 }
@@ -57,7 +57,7 @@ read_map_u64 {values [String = U64?]  -> String:
 }
 read_choice_u64 {choice ChoiceSlots of U64  -> String:
     return if choice {
-        case Some(values as payload): then read_collection_u64(payload)
+        case Some |values as payload|: then read_collection_u64(payload)
         case Empty: then "missing"
     }
 }
@@ -109,4 +109,5 @@ tagged_origin = Tagged(4294967343, ready_marker)
 tagged_text = read_optional_u64(tagged_origin.value)
 tagged_marker_text = read_u64(tagged_origin.marker)
 
-~[:generic_constructed_numeric_optional_envelopes struct=[slot_text] choice=[branch_text] packet=[packet_text] immediate=[immediate_text] field=[field_text] ready=[ready_text] collection=[collection_text] map=[map_text] choice_collection=[choice_collection_text] nested=[nested_text] nested_map=[nested_map_text] seeded_collection=[seeded_collection_text] seeded_choice=[seeded_choice_text] sibling=[sibling_text] marker=[marker_text] tagged=[tagged_text] tagged_marker=[tagged_marker_text]]
+$runtime
+[:generic_constructed_numeric_optional_envelopes struct=[slot_text] choice=[branch_text] packet=[packet_text] immediate=[immediate_text] field=[field_text] ready=[ready_text] collection=[collection_text] map=[map_text] choice_collection=[choice_collection_text] nested=[nested_text] nested_map=[nested_map_text] seeded_collection=[seeded_collection_text] seeded_choice=[seeded_choice_text] sibling=[sibling_text] marker=[marker_text] tagged=[tagged_text] tagged_marker=[tagged_marker_text]]

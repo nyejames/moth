@@ -21,6 +21,10 @@ qualified {body String  -> String:
     return [card:[helpers.module_insert][body]]
 }
 
+defaulted {value String = [card:[helpers.module_insert]default] -> String:
+    return value
+}
+
 $safe_math
 inactive {  -> String:
     $fast_math
@@ -30,8 +34,10 @@ inactive {  -> String:
     return "selected"
 }
 
-~[:[folded][local("local")][projected("projected")][qualified("qualified")][inactive()]]
-~[card:[helpers.module_insert -- namespaced insert
+$runtime
+[:[folded][local("local")][projected("projected")][qualified("qualified")][inactive()]]
+$runtime
+[card:[helpers.module_insert -- namespaced insert
 ]fragment]
 
 row #String = [:[loop from cell [String] |item|:{[item]}][if from cell:{!}]]
@@ -52,9 +58,12 @@ render {a String, b String -> String:
     return [text_row:[in cell:{<[a]>}][in cell:{<[b]>}]]
 }
 
-~[:[inline]|[stored]|[projected_pair]|[imported_pair_row]|[render("a", "b")]|[grouped]]
-~[:[row:[parts.plain]]|[row:[parts.empty]]]
-~[:[text:[in cell, $md:["{x}"]]]|[text:[formatted]]|[text:[formatted_parts.cell]]]
+$runtime
+[:[inline]|[stored]|[projected_pair]|[imported_pair_row]|[render("a", "b")]|[grouped]]
+$runtime
+[:[row:[parts.plain]]|[row:[parts.empty]]]
+$runtime
+[:[text:[in cell, $md:["{x}"]]]|[text:[formatted]]|[text:[formatted_parts.cell]]]
 
 cell #String = [:[loop from cell [String] |item|:{[item]}]]
 conditional #String = [in cell:[:[if true:["a"]["b"]]]]
@@ -66,7 +75,8 @@ controls #= (conditional = conditional, twice = twice, zero = zero, guarded = gu
 relay #String = [cell:[controls.guarded]]
 relay_empty #String = [cell:[controls.empty]]
 relay_import #String = [cell:[helpers.guarded]]
-~[:[cell:[in cell:[:[if true:["a"]["b"]]]]]|[cell:[controls.conditional]]|[cell:[in cell:[:[loop 0 to 2:["a"]["b"]]]]]|[cell:[controls.twice]]|[cell:[helpers.loop_pair]]|[cell:[controls.zero]]|[relay:[in live:]]|[relay_empty:[in live:]]|[relay_import:[in live:]]|[relay:]end]
+$runtime
+[:[cell:[in cell:[:[if true:["a"]["b"]]]]]|[cell:[controls.conditional]]|[cell:[in cell:[:[loop 0 to 2:["a"]["b"]]]]]|[cell:[controls.twice]]|[cell:[helpers.loop_pair]]|[cell:[controls.zero]]|[relay:[in live:]]|[relay_empty:[in live:]]|[relay_import:[in live:]]|[relay:]end]
 
 -- The explicit wrapper body declares lead for the next application, not for row.
 letter_frame #String = [:[from cell]]
@@ -75,4 +85,5 @@ letters #= (part = letter_part)
 letter_at_run {letter String -> String:
     return [[letter_frame:[letter_part]]:[in lead:[letter]]]
 }
-~[:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]]
+$runtime
+[:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]|[defaulted()]]

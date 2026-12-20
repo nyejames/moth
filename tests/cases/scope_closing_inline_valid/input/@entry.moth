@@ -1,5 +1,5 @@
 -- A closing brace can follow the last statement or another closing brace on its line.
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 MARKER = {
 }
@@ -16,4 +16,5 @@ pick {status Status  -> String:
         case Ready: return "ready"
         else: return "busy" }}
 
-~[:scope_closing inline=[wrap(4)] branch=[label(true)]/[label(false)] match=[pick(Status::Ready)]/[pick(Status::Busy)]]
+$runtime
+[:scope_closing inline=[wrap(4)] branch=[label(true)]/[label(false)] match=[pick(Status::Ready)]/[pick(Status::Busy)]]

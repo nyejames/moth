@@ -1,4 +1,4 @@
-Point = |x I32|
+Point = (x I32)
 
 first_failure #{  -> I32:
     assert(false, "first parameter")
@@ -15,4 +15,5 @@ combine #{this Point, first I32, second I32  -> I32:
 }
 
 result #I32 = Point(1).combine(second = second_failure(), first = first_failure())
-~[:result=[result]]
+$runtime
+[:result=[result]]

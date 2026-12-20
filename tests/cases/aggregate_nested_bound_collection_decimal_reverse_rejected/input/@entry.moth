@@ -6,4 +6,5 @@ render_nested_bound_decimal_reverse {  -> String:
     return [:unreachable]
 }
 
-~[:[render_nested_bound_decimal_reverse()]]
+$runtime
+[:[render_nested_bound_decimal_reverse()]]

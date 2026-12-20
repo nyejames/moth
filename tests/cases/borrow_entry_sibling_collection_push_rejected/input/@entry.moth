@@ -1,5 +1,5 @@
-Leaf = |items [I32]|
-Pair = |left Leaf, right Leaf|
+Leaf = (items [I32])
+Pair = (left Leaf, right Leaf)
 outer {pr ~Pair  -> I32:
     r = pr.right.items
     ~pr.left.items.push(7)

@@ -1,4 +1,4 @@
-@core/math PI, sin, cos, sqrt
+@core/math pi, sin, cos, sqrt
 @data/constants base_count, scale_factor
 
 scaled_count {  -> I32:
@@ -14,5 +14,5 @@ hypotenuse {a F64, b F64  -> F64:
 }
 
 pi_value {  -> F64:
-    return PI
+    return pi
 }

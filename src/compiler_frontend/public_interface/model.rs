@@ -56,8 +56,7 @@ pub(crate) struct PublicParameterTypeSlot {
     /// established function-signature and struct-default owners before finalization;
     /// finalization normalizes template payloads and synchronizes emitted declarations
     /// into the retained root table and receiver catalog. The receiver parameter itself
-    /// normally has no default and remains `None`. Choice payload fields remain
-    /// default-free.
+    /// normally has no default and remains `None`.
     pub(crate) folded_default: Option<PublicFoldedValue>,
 }
 
@@ -91,7 +90,7 @@ pub(crate) enum PublicCallableReturnContract {
 /// declaration record.
 ///
 /// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicFunctionSemantics`], [`PublicStructSemantics`] and [`PublicChoiceSemantics`]. It
+/// [`PublicFunctionSemantics`] and [`PublicCustomSemantics`]. It
 /// pairs the stable [`ExportedGenericParameterIdentity`] (declaration owner + position +
 /// authored name, unchanged) with an ordered `Vec<CanonicalTraitIdentity>` resolved from the
 /// `TypeEnvironment`'s declaration-site `TraitId` bounds. The identity never carries bounds;
@@ -105,10 +104,7 @@ pub(crate) struct PublicGenericParameterSurface {
     pub(crate) bounds: Vec<CanonicalTraitIdentity>,
 }
 
-/// One field in a public struct semantic record or a choice-variant payload.
-///
-/// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicStructSemantics`] and [`PublicChoiceVariantSurface`].
+/// One common field or variant payload field in a public Custom Type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicFieldTypeSlot {
     pub(crate) name: String,
@@ -119,15 +115,11 @@ pub(crate) struct PublicFieldTypeSlot {
     /// [`PublicFoldedValue`]. Constant references are resolved and inlined by the
     /// established function-signature and struct-default owners before finalization;
     /// finalization normalizes template payloads and synchronizes emitted declarations
-    /// into the retained root table and receiver catalog. Choice payload fields remain
-    /// default-free.
+    /// into the retained root table and receiver catalog.
     pub(crate) folded_default: Option<PublicFoldedValue>,
 }
 
-/// One choice variant in a public choice semantic record.
-///
-/// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicChoiceSemantics`].
+/// One variant in a public Custom Type semantic record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicChoiceVariantSurface {
     pub(crate) name: String,
@@ -200,17 +192,15 @@ pub(crate) struct PublicTraitRequirementSurface {
 
 /// The closed semantic category for one public declaration record.
 ///
-/// WHAT: a distinct variant per directly-defined public declaration category. Struct and choice
-/// are separate variants so nominal meaning is never implicit in empty field/variant vectors.
-/// Each variant carries only the semantic facts available for that declaration; folded constant
+/// WHAT: a distinct variant per directly-defined public declaration category. Each variant
+/// carries only the semantic facts available for that declaration; folded constant
 /// values are owned by the constant variant. The free-function variant carries an explicit
 /// callable category that distinguishes directly-defined concrete-local functions from
 /// generic-template declarations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PublicDeclarationSemantics {
     Function(PublicFunctionSemantics),
-    Struct(PublicStructSemantics),
-    Choice(PublicChoiceSemantics),
+    Custom(PublicCustomSemantics),
     TransparentAlias(PublicAliasSemantics),
     Constant(PublicConstantSemantics),
     Trait(PublicTraitSemantics),
@@ -309,20 +299,11 @@ impl PublicReceiverMethodSemantics {
     }
 }
 
-/// The semantic facts for one exported nominal struct: generic parameters/bounds, fields and
-/// receiver methods attached to this struct's surface.
+/// The semantic facts for one exported nominal Custom Type.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PublicStructSemantics {
+pub(crate) struct PublicCustomSemantics {
     pub(crate) generic_parameters: Vec<PublicGenericParameterSurface>,
     pub(crate) fields: Vec<PublicFieldTypeSlot>,
-    pub(crate) receiver_methods: Vec<PublicReceiverMethodSemantics>,
-}
-
-/// The semantic facts for one exported nominal choice: generic parameters/bounds, variants and
-/// receiver methods attached to this choice's surface.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PublicChoiceSemantics {
-    pub(crate) generic_parameters: Vec<PublicGenericParameterSurface>,
     pub(crate) variants: Vec<PublicChoiceVariantSurface>,
     pub(crate) receiver_methods: Vec<PublicReceiverMethodSemantics>,
 }
@@ -335,14 +316,22 @@ pub(crate) struct PublicAliasSemantics {
 
 /// The semantic facts for one exported constant: the canonical type identity and the owned
 /// fully folded value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicConstantSemantics {
     pub(crate) type_identity: CanonicalTypeIdentity,
     pub(crate) folded_value: PublicFoldedValue,
-    /// Diagnostic sites of each template in `folded_value`, in import order. They never change
-    /// what a consumer receives, so a fingerprint of the contract excludes them.
+    /// Diagnostic sites of each template in `folded_value`, in import order. They do not change
+    /// the semantic contract, so equality and fingerprints exclude them.
     pub(crate) template_sites: Vec<PublicTemplateSites>,
 }
+
+impl PartialEq for PublicConstantSemantics {
+    fn eq(&self, other: &Self) -> bool {
+        self.type_identity == other.type_identity && self.folded_value == other.folded_value
+    }
+}
+
+impl Eq for PublicConstantSemantics {}
 
 /// The semantic facts for one exported trait: its ordered requirements with receiver access,
 /// parameter modes/types and return channels/types, plus the ordered, duplicate-free

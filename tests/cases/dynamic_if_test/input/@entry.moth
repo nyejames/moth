@@ -17,4 +17,5 @@ else:
     ~another_result = 24
 }
 
-~[:dynamic_if result=[result] another=[another_result]]
+$runtime
+[:dynamic_if result=[result] another=[another_result]]

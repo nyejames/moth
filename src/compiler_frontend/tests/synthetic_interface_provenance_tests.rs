@@ -321,7 +321,6 @@ fn aggregate_value_constructors_union_child_provenance() {
             builtin_type_ids::fixed_scalar(FixedScalar::I32),
             span,
             ValueMode::ImmutableOwned,
-            false,
         )
         .expect("fixture struct fits builder");
     assert_eq!(

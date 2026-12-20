@@ -101,7 +101,7 @@ fn retirement_moves_only_rows_incident_on_the_old_base() {
         views: Vec::new(),
         alternatives: vec![ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::from_iter([old]),
                 coverage: Coverage::Complete,
             }],
@@ -133,9 +133,7 @@ fn retirement_moves_only_rows_incident_on_the_old_base() {
     );
     assert_eq!(state.detached_holders(2).collect::<Vec<_>>(), [survivor]);
     assert_eq!(
-        state.layer.observation(2).unwrap().alternatives[0].deps[0]
-            .entries
-            .as_slice(),
+        state.layer.observation(2).unwrap().alternatives[0].deps[0].entries(),
         &[rebased],
     );
     assert!(

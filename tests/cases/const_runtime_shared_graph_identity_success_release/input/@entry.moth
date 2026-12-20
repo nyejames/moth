@@ -1,5 +1,5 @@
-Duo = |first [I32], second [I32]|
-Bundle = |left Duo, right Duo|
+Duo = (first [I32], second [I32])
+Bundle = (left Duo, right Duo)
 
 make #{  -> Duo:
     items [I32] = [1]
@@ -61,4 +61,5 @@ replace_field {  -> I32:
     return graph.first.length() * 10 + observed.length()
 }
 
-~[:[shared()]/[equal_distinct()]/[two_sites()]/[same_site()]/[nested_slots()]/[replace_field()]]
+$runtime
+[:[shared()]/[equal_distinct()]/[two_sites()]/[same_site()]/[nested_slots()]/[replace_field()]]

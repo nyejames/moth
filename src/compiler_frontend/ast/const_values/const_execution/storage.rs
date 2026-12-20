@@ -81,6 +81,15 @@ pub(super) struct InvalidAccess {
     pub(super) invalidated: Option<AccessSite>,
 }
 
+/// A match protects its selected identity and discriminant, not sibling contents.
+#[derive(Clone, Copy)]
+pub(super) struct SelectionWitness {
+    target: AccessTarget,
+    location: Option<Location>,
+    allocation: Option<AllocationId>,
+    stamp: Stamp,
+}
+
 pub(super) enum StorageError {
     InvalidAccess(InvalidAccess),
     Execution(ConstantFoldError),
@@ -278,10 +287,21 @@ impl Edge {
 
 #[derive(PartialEq, Eq)]
 struct Projection {
-    edge: EdgeLocation,
-    revision: u32,
+    target: ProjectionTarget,
     ancestors: Option<ProjectionId>,
     retained: Option<ProjectionId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectionTarget {
+    Edge {
+        location: EdgeLocation,
+        revision: u32,
+    },
+    Cell {
+        cell: CellId,
+        epoch: u32,
+    },
 }
 
 #[derive(Default)]
@@ -509,6 +529,32 @@ impl LiveStorage {
         }))
     }
 
+    /// A selected projection remains dependent on the binding that supplied its root.
+    pub(super) fn anchor_selected_place(
+        &mut self,
+        mut place: LivePlace,
+        root: LivePlace,
+        budget: &mut ExecutionBudget,
+    ) -> Result<LivePlace, ConstantFoldError> {
+        let root = self.resolve(root, budget)?;
+        if matches!(place.location, Location::Edge(_))
+            && let Location::Cell(cell) = root.location
+        {
+            let id = ProjectionId(nonzero_index(self.projections.len())?);
+            budget.with_arena_values(1, |budget| budget.reserve_arena(&mut self.projections, 1))?;
+            self.projections.push(Projection {
+                target: ProjectionTarget::Cell {
+                    cell,
+                    epoch: self.epoch,
+                },
+                ancestors: place.ancestors,
+                retained: None,
+            });
+            place.ancestors = Some(id);
+        }
+        Ok(place)
+    }
+
     /// The slot's permission controls replacement. Mutating its child additionally
     /// requires the capability retained from the value stored in that slot.
     pub(super) fn read(
@@ -541,8 +587,10 @@ impl LiveStorage {
                 let mut value = edge.value;
                 self.validate_value(value, budget)?;
                 let projection = Projection {
-                    edge: location,
-                    revision: edge.revision,
+                    target: ProjectionTarget::Edge {
+                        location,
+                        revision: edge.revision,
+                    },
                     ancestors: place.ancestors,
                     retained: value.projection,
                 };
@@ -625,6 +673,91 @@ impl LiveStorage {
             return Err(self.invalid_access(
                 InvalidConstAccessReason::InvalidatedReference,
                 access.stamp.site,
+                write,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Retain selection identity after validating the original access. Descendant
+    /// writes do not invalidate this narrow witness.
+    pub(super) fn select(
+        &mut self,
+        mut value: LiveValue,
+        place: Option<LivePlace>,
+        site: AccessSite,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(LiveValue, SelectionWitness), StorageError> {
+        self.validate_value(value, budget)?;
+        let location = match place {
+            Some(place) => Some(self.check_place(place, budget)?.location),
+            None => None,
+        };
+        let stamp = Stamp {
+            epoch: self.epoch,
+            site: self.site_id(site, budget)?,
+        };
+        let mut target = value.access_target();
+        target.allocation = None;
+        let witness = SelectionWitness {
+            target,
+            location,
+            allocation: value.allocation,
+            stamp,
+        };
+        if let Some(Location::Cell(cell)) = location {
+            // Captures remain rooted in the selected binding after activation.
+            let id = ProjectionId(nonzero_index(self.projections.len())?);
+            budget.with_arena_values(1, |budget| budget.reserve_arena(&mut self.projections, 1))?;
+            self.projections.push(Projection {
+                target: ProjectionTarget::Cell {
+                    cell,
+                    epoch: stamp.epoch,
+                },
+                ancestors: value.projection,
+                retained: None,
+            });
+            value.projection = Some(id);
+        }
+        value.shared = None;
+        Ok((value, witness))
+    }
+
+    pub(super) fn validate_selection(
+        &self,
+        selection: SelectionWitness,
+        budget: &mut ExecutionBudget,
+    ) -> Result<(), StorageError> {
+        let after = selection.stamp.epoch;
+        if after == self.epoch {
+            return Ok(());
+        }
+        budget.step()?;
+        let direct = match selection.location {
+            Some(Location::Cell(cell)) => Some(self.cell(cell).write),
+            Some(Location::Edge(edge)) => Some(
+                self.edge(edge)
+                    .map_or(self.allocation(edge.owner).structural_write, |edge| {
+                        edge.write
+                    }),
+            ),
+            Some(Location::Scalar(_)) | None => None,
+        };
+        let structural = selection
+            .allocation
+            .map(|allocation| self.allocation(allocation).structural_write);
+        let write = match direct
+            .into_iter()
+            .chain(structural)
+            .find(|write| write.epoch > after)
+        {
+            Some(write) => Some(write),
+            None => self.access_write(selection.target, after, budget)?,
+        };
+        if let Some(write) = write {
+            return Err(self.invalid_access(
+                InvalidConstAccessReason::InvalidatedReference,
+                selection.stamp.site,
                 write,
             ));
         }
@@ -978,16 +1111,24 @@ impl LiveStorage {
                 visited.insert(id, ());
             }
             let row = &self.projections[id.0.get() as usize - 1];
-            let write = if let Some(edge) = self.edge(row.edge) {
-                match walk.since {
-                    Some(after) => (edge.write.epoch > after).then_some(edge.write),
-                    None => (edge.revision != row.revision).then_some(edge.write),
+            let write = match row.target {
+                ProjectionTarget::Cell { cell, epoch } => {
+                    let write = self.cell(cell).write;
+                    (write.epoch > epoch).then_some(write)
                 }
-            } else {
-                let write = self.allocation(row.edge.owner).structural_write;
-                walk.since
-                    .is_none_or(|after| write.epoch > after)
-                    .then_some(write)
+                ProjectionTarget::Edge { location, revision } => {
+                    if let Some(edge) = self.edge(location) {
+                        match walk.since {
+                            Some(after) => (edge.write.epoch > after).then_some(edge.write),
+                            None => (edge.revision != revision).then_some(edge.write),
+                        }
+                    } else {
+                        let write = self.allocation(location.owner).structural_write;
+                        walk.since
+                            .is_none_or(|after| write.epoch > after)
+                            .then_some(write)
+                    }
+                }
             };
             if write.is_some() {
                 return Ok(write);

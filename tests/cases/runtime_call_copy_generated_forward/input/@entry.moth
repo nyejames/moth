@@ -1,4 +1,5 @@
 @helper Shell, forward
+@copier duplicate, Ledger
 
 probe {flag Bool  -> String:
     child = [1]
@@ -12,4 +13,15 @@ probe {flag Bool  -> String:
     return [:left=[owned.left.length()] right=[observed.length()] original=[child.length()]]
 }
 
-~[:[probe(true)] / [probe(false)]]
+first = probe(true)
+second = probe(false)
+ledger = Ledger::Active(["a" = 7])
+detached ~= duplicate(ledger)
+observed_score = detached.scores.get("a") catch then 0
+before = copy observed_score
+~detached.scores.set("b", 9) catch {
+}
+original_has_b = ledger.scores.contains("b")
+copy_has_b = detached.scores.contains("b")
+$runtime
+[:[first] / [second] / map=[before],[original_has_b],[copy_has_b]]

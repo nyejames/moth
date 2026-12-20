@@ -16,4 +16,5 @@ caller {value I32  -> I32:
     return left(value)
 }
 
-~[:done]
+$runtime
+[:done]

@@ -4,4 +4,5 @@ render {flag Bool -> String:
     return [:[ns.record.card, if flag:word]]
 }
 
-~[:[render(true)]]
+$runtime
+[:[render(true)]]

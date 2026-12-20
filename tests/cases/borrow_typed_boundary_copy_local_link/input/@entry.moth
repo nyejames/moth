@@ -6,4 +6,5 @@ f {b ~[I32] :
 p ~= [0]
 f(~p)
 ~p.push(3)
-~[:[p.length()]]
+$runtime
+[:[p.length()]]

@@ -1,6 +1,6 @@
-Label = |
+Label = (
     text String,
-|
+)
 
 Tag as Label
 
@@ -8,9 +8,9 @@ DESCRIBE = {
     describe {This, tag Tag -> String}
 }
 
-Badge = |
+Badge = (
     id I32,
-|
+)
 
 describe {this Badge, tag Label  -> String:
     return tag.text

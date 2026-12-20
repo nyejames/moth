@@ -1,4 +1,4 @@
-Box = |items [I32]|
+Box = (items [I32])
 
 pair #{  -> Box, [I32]:
     child [I32] = [1]
@@ -22,4 +22,5 @@ probe {flag Bool  -> I32:
     return forwarded.items.length()
 }
 
-~[:[probe(true)]]
+$runtime
+[:[probe(true)]]

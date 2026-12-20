@@ -156,6 +156,7 @@ pub enum CapacityResource {
     Hir(HirCapacityResource),
     Ast(AstCapacityResource),
     PathNodes,
+    CustomTypeNesting,
     Store(DiagnosticCapacityResource),
 }
 impl From<HirCapacityResource> for CapacityResource {
@@ -258,7 +259,6 @@ pub enum NamingConvention {
     CamelCase,
     LowercaseWithUnderscores,
     UppercaseWithUnderscores,
-    LowercaseOrUppercaseWithUnderscores,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -338,6 +338,8 @@ pub enum UnsupportedBackendFeatureReason {
     MatchTerminators,
     ProjectedAssignmentTargets,
     PayloadFreeVariantValues,
+    CustomTypeCopy,
+    CustomTypeEquality,
 }
 
 impl UnsupportedBackendFeatureReason {
@@ -373,6 +375,8 @@ impl UnsupportedBackendFeatureReason {
             Self::MatchTerminators => "match control flow",
             Self::ProjectedAssignmentTargets => "projected assignment targets",
             Self::PayloadFreeVariantValues => "payload-free variant values",
+            Self::CustomTypeCopy => "copying Custom Type values",
+            Self::CustomTypeEquality => "comparing Custom Type values for equality",
         }
     }
 }
@@ -671,8 +675,7 @@ pub enum GenericApplicationErrorReason {
 pub enum PublicGenericOwnerKind {
     Function,
     ReceiverMethod,
-    Struct,
-    Choice,
+    Custom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1168,7 +1171,7 @@ pub enum InvalidTemplateStructureReason {
     TemplateMatchStyleControlFlowUnsupported,
     TemplateIfConditionNotConst,
     TemplateIfBranchNotConst,
-    TemplateOptionCaptureConstDeferred,
+    TemplatePatternSubjectNotConst,
     TemplateLoopRangeBoundsNotConst,
     TemplateLoopSourceNotConst,
     TemplateLoopStepNotConst,
@@ -1274,8 +1277,7 @@ pub enum OrderedConstructionRestriction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidSignatureMemberReason {
-    ChoicePayloadMutable,
-    ChoicePayloadDefaultValue,
+    MutableField,
     CompileTimeParameterDeferred,
     ThisNotAllowed,
     TraitReceiverMustBeThis,
@@ -1309,30 +1311,22 @@ pub enum InvalidFunctionSignatureReason {
 pub enum InvalidChoiceVariantReason {
     EmptyRecordBody,
     RecursiveDeclaration,
-    ConstructorStyleNotSupported,
-    PayloadShorthandNotSupported,
-    UnexpectedSeparator,
     MissingVariants,
     UnknownVariant,
     UnitVariantWithParentheses,
     UnitVariantAsConstructor,
-    PayloadVariantMissingArguments,
+    FieldOnlyQualifier,
+    MissingVariant,
+    AliasConstructor,
+    UnreceivedVariant,
+    VariantMissingParentheses,
 }
 
-/// Why an authored scope opener or closer violates the physical-line layout contract.
-///
-/// WHAT: names the one structural mistake the diagnostic reports, at its authored token.
-/// WHY: `;` layout failures share one family but need different advice: a nested opener must move
-///      to its own line, a multiline closer must stand alone, trailing code must move down, and a
-///      stacked closer must be removed.
+/// Why an authored scope closer violates the physical-line layout contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidScopeLayoutReason {
-    /// A multiline scope's closer shares its line with authored code other than its opener.
-    MultilineCloserAfterCode,
     /// Authored code follows a scope closer on the same physical line.
     ContentAfterCloser,
-    /// More than one scope closer occupies one physical line.
-    AdditionalCloserOnLine,
 }
 
 /// The authored source construct that was left open at its enclosing boundary.
@@ -1350,12 +1344,8 @@ pub enum SourceScopeConstruct {
     CatchHandler,
     MatchBlock,
     PlainScope,
-    /// A choice declaration opened by `::`.
-    ChoiceDeclaration,
     /// A trait declaration opened by the brace following `=`.
     TraitDeclaration,
-    /// A declared region opened by the line-initial `name:`.
-    DeclaredRegion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1369,7 +1359,6 @@ pub enum ReservedNameOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidThisUsageReason {
     NotInReceiverMethod,
-    Reassignment,
     LoopBinding,
     DeclarationBinding,
     DuplicateThis { function_name: StringId },
@@ -1449,12 +1438,10 @@ pub enum InvalidDeclarationReason {
     RecursiveGenericType,
     RecursiveRuntimeStruct { cycle: Vec<StringId> },
     ExternalTypeAlias { type_name: StringId },
-    InvalidGenericParameterName { parameter_name: StringId },
     DuplicateGenericParameter { parameter_name: StringId },
     GenericParameterNameCollision { parameter_name: StringId },
     ReservedGenericParameterName { parameter_name: StringId },
     GenericTraitsUnsupported,
-    InvalidTraitName,
     TraitConformanceMissingTrait,
     TraitConformanceSemicolon,
     TraitIncompatibilityMissingTrait,
@@ -1627,7 +1614,6 @@ pub enum ReceiverCallKind {
 pub enum InvalidReceiverCallReason {
     CalledAsFreeFunction,
     MustUseParentheses,
-    ConstRecordNoRuntimeCalls,
     /// An existing mutable receiver used without the required `~` marker.
     MutableReceiverMissingMarker,
     /// An existing immutable receiver used for a mutable-requiring call without `~`.
@@ -1652,6 +1638,8 @@ pub enum InvalidCopyTargetReason {
     FunctionCall,
     NonPlace,
     MutableMarkerNotAllowed,
+    NonCopyableType,
+    GenericCopyNotGuaranteed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1659,7 +1647,7 @@ pub enum InvalidFieldAccessReason {
     ExpectedNameAfterDot,
     FieldNotMethod,
     ChoicePayloadMutation,
-    ChoicePayloadDeferred,
+    ChoicePayloadProjection,
     UnknownExternalMember,
     UnknownMember,
 }
@@ -1671,15 +1659,16 @@ pub enum InvalidMatchPatternReason {
     NegativeLiteralNotNumeric,
     LiteralTypeUnsupported,
     ScrutineeTypeUnsupportedForRelational,
-    UnitVariantHasPayload,
-    PayloadVariantNeedsBindings,
     CaptureBindingMustBeFieldName,
     ExpectedLocalBindingAfterAs,
     AliasMustBeLocalBinding,
     DuplicateCaptureBinding,
-    TooManyCaptureBindings,
-    CaptureBindingNameMismatch,
-    TooFewCaptureBindings,
+    DuplicateSelectedField,
+    CaptureAssignment,
+    CustomCaptureContinuation,
+    UnknownSelectedField,
+    MutableCaptureRequiresPlace,
+    ParenthesisedCapture,
     QualifierDoesNotMatchScrutinee,
     ExpectedVariantNameAfterQualifier,
     MustUseVariantNamesNotLiterals,
@@ -1696,10 +1685,9 @@ pub enum InvalidMatchPatternReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NonExhaustiveMatchReason {
-    MissingElseArm,
-    MissingVariants,
-    GuardedArmsRequireElse,
-    MissingOptionalPatterns,
+    ElseArm,
+    Variants,
+    OptionalPatterns,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1971,8 +1959,6 @@ pub enum CompileTimeEvaluationErrorReason {
     ConstCallRequiresConstantArguments,
     ConstFunctionRuntimeOperation,
     ConstFunctionExecutionUnsupported,
-    ConstCallInConstBodyLocal,
-    ConstCallInConstBodyDirective,
     ConstWorkLimitExceeded,
     ConstMemoryLimitExceeded,
     ConstHardSafetyLimitExceeded,
@@ -2216,12 +2202,9 @@ pub enum DeferredFeatureReason {
     NamedFeature { feature: StringId },
     CaptureTaggedPattern,
     NegatedMatchPattern,
-    NamedPayloadPatternAssignment,
     NestedPayloadPattern,
-    ChoiceVariantDefaultValue,
     GenericReceiverMethod,
     DeclaredRegion,
-    RuntimeAnonymousRecord,
     CallbackSlot,
     Channels,
 }
@@ -2297,9 +2280,6 @@ pub enum InvalidExpressionReason {
     MothFileHasNoValue,
     /// A value-position path is missing the explicit file extension the language requires.
     ExtensionlessFileValue,
-    /// A runtime expression used the empty anonymous-record shape, which is not in the initial
-    /// runtime surface.
-    EmptyRuntimeAnonymousRecord,
     /// A record literal field was not written as `name = value`.
     AnonymousRecordFieldNotNamed,
     /// Prefix `not` was written directly after a complete operand.
@@ -2377,7 +2357,6 @@ pub enum InvalidStatementPositionReason {
     UnexpectedPipe,
     UnexpectedArrow,
     UnexpectedWildcard,
-    AnonymousDeclaredRegion,
     GenericParameterOutsideDeclarationHeader,
     UnexpectedOf,
     UnexpectedScopeCloseInExpression,

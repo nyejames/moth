@@ -16,4 +16,5 @@ judge {subject I32, answer Bool -> I32:
 rejected = judge(1, false)
 accepted = judge(1, true)
 skipped = judge(2, true)
-~[:value [rejected]/[accepted]/[skipped]]
+$runtime
+[:value [rejected]/[accepted]/[skipped]]

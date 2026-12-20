@@ -10,4 +10,5 @@ probe {flag Bool  -> I32:
     return 0
 }
 
-~[: [probe(false)]]
+$runtime
+[: [probe(false)]]

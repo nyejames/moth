@@ -180,6 +180,33 @@ fn assert_released(state: &mut NumericConstructionState) {
 }
 
 #[test]
+fn failed_child_drops_its_suspended_parents_numeric_domain() {
+    use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
+    use crate::compiler_frontend::ast::statements::numeric_body_completion::{
+        NumericFrame, NumericProgress,
+    };
+
+    let paths = PathInternerFork::empty();
+    let parent = body_context(PathId::ROOT, &paths);
+    let handle = parent.numeric_construction_handle();
+    parent
+        .register_numeric_continuation(empty_return(parent.scope))
+        .unwrap();
+    let wait = DirectiveWait {
+        scope: Some(parent.suspend()),
+        callees: Vec::new(),
+        frames: vec![DirectiveFrame::Numeric(Box::new(NumericFrame::Root(
+            NumericProgress::new(&parent),
+            None,
+        )))],
+    };
+    assert_eq!(handle.borrow().continuation_count(), 1);
+    // On child failure the scheduler discards its wait map rather than resuming.
+    drop(wait);
+    assert_released(&mut handle.borrow_mut());
+}
+
+#[test]
 fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();

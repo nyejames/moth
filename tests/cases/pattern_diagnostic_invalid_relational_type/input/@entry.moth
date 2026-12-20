@@ -1,10 +1,10 @@
 -- Relational pattern on struct with a scalar literal should produce a clear
 -- relational-type diagnostic rather than a literal-type mismatch.
 
-Person = |
+Person = (
     name String,
     age I32,
-|
+)
 
 value ~= Person("Alice", 30)
 result ~= ""
@@ -14,4 +14,5 @@ if value {
     else: ~result = "fallback"
 }
 
-~[:should_not_reach=[result]]
+$runtime
+[:should_not_reach=[result]]

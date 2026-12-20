@@ -296,6 +296,12 @@ pub(crate) fn compact_label_message_text(
             "next declaration in the dependency cycle".to_owned()
         }
         DurableLabelMessage::PreviousDeclaration => "previous declaration here".to_owned(),
+        DurableLabelMessage::ExpectedTypeOrigin => {
+            "expected anonymous type originates here".to_owned()
+        }
+        DurableLabelMessage::FoundTypeOrigin => "found anonymous type originates here".to_owned(),
+        DurableLabelMessage::EarlierSelectedField => "field first selected here".to_owned(),
+        DurableLabelMessage::EarlierCaptureBinding => "binding first used here".to_owned(),
         DurableLabelMessage::ConflictingAccess => "earlier conflicting access here".to_owned(),
         DurableLabelMessage::MapKeyUse => "the map uses the retained key here".to_owned(),
         DurableLabelMessage::EarlierMapKey => "the same key appears here first".to_owned(),
@@ -335,9 +341,8 @@ pub(crate) fn compact_label_message_text(
         DurableLabelMessage::UnclosedDelimiterStartsHere => {
             "unclosed delimiter starts here".to_owned()
         }
-        DurableLabelMessage::InnerBlockCloser => "this `;` closed the inner block".to_owned(),
-        DurableLabelMessage::ScopeOpenerStartsHere => "the scope opened here".to_owned(),
-        DurableLabelMessage::ScopeCloserBeforeThis => "this `;` closed the scope".to_owned(),
+        DurableLabelMessage::InnerBlockCloser => "this `}` closed the inner block".to_owned(),
+        DurableLabelMessage::ScopeCloserBeforeThis => "the scope closed here".to_owned(),
         DurableLabelMessage::MissingExportDeclaration => {
             "declaration has no `export` here".to_owned()
         }

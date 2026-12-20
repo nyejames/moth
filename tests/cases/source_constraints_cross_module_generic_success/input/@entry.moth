@@ -7,4 +7,5 @@ render_text {  -> String:
 
 $infallible
 number = render(42)
-~[:[render_text()] [number]]
+$runtime
+[:[render_text()] [number]]

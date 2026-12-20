@@ -1,6 +1,6 @@
-Ticket = |
+Ticket = (
     text String,
-|
+)
 
 to_string {this Ticket  -> String:
     return this.text

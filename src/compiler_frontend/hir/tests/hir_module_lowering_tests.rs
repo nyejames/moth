@@ -245,7 +245,7 @@ fn registers_declarations_and_allocates_the_entry_function() {
 #[test]
 fn authored_start_function_stays_a_normal_function_beside_the_entry() {
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        "start {  -> I32:\n    return 41\n}\n\nvalue = start()\n~[:Value: [value]]\n",
+        "start {  -> I32:\n    return 41\n}\n\nvalue = start()\n$runtime\n[:Value: [value]]\n",
     );
     let (module, _) = lower_ast(
         ast,

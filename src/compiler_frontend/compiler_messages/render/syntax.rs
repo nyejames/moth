@@ -256,7 +256,7 @@ pub(crate) fn invalid_type_annotation_message(
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }
         InvalidTypeAnnotationReason::UnexpectedColon => {
-            "Unexpected ':' after declaration name. Declarations use `name Type = value`; immediate `name:` headers in executable bodies are reserved for declared regions.".to_string()
+            "Unexpected ':' after declaration name. Declarations use `name Type = value`.".to_string()
         }
         InvalidTypeAnnotationReason::InvalidTokenAfterName { token } => {
             format!(
@@ -346,7 +346,7 @@ pub(crate) fn common_syntax_mistake_message(
         CommonSyntaxMistakeReason::StructKeyword { keyword } => {
             let keyword = string_table.resolve(*keyword);
             format!(
-                "Structs are declared with `Name = | fields |` in Moth, not with `{keyword}`."
+                "Custom Types are declared with `Name = (fields)` in Moth, not with `{keyword}`."
             )
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
@@ -451,7 +451,7 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Replace `match value {` with `if value { ... }` and use `case pattern:` arms".to_owned()
         }
         CommonSyntaxMistakeReason::StructKeyword { .. } => {
-            "Write `Name = | field Type, |` instead of `struct Name { ... }`".to_owned()
+            "Write `Name = (field Type)` instead of `struct Name { ... }`".to_owned()
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
             "Replace `(` with `|` and `)` with `|`".to_owned()
@@ -568,21 +568,11 @@ pub(crate) fn expected_symbol_statement_message() -> String {
 
 /// The user-facing explanation for one invalid scope layout reason.
 ///
-/// WHAT: says which layout rule the authored token broke and what to move or remove.
-/// WHY: a `;` that was meant as a statement terminator is the most common cause, so the message
-///      names that misunderstanding first instead of blaming a later token.
+/// Says which layout rule the authored token broke and how to correct it.
 pub(crate) fn invalid_scope_layout_message(reason: InvalidScopeLayoutReason) -> String {
     match reason {
-        InvalidScopeLayoutReason::MultilineCloserAfterCode => {
-            "`;` closes a scope, not a statement. Place this closer on its own line, after the scope's body.".to_string()
-        }
-        // An `else` after a premature `;` is the common beginner case, so the inside-the-scope
-        // repair comes first.
         InvalidScopeLayoutReason::ContentAfterCloser => {
             "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.".to_string()
-        }
-        InvalidScopeLayoutReason::AdditionalCloserOnLine => {
-            "Only one scope closer may end a line. Remove this `;` if it is extra, or move it to its own line if it closes an outer scope.".to_string()
         }
     }
 }
@@ -619,14 +609,8 @@ pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> 
         SourceScopeConstruct::MatchBlock => {
             "This match block is never closed. Add `}` after its body."
         }
-        SourceScopeConstruct::ChoiceDeclaration => {
-            "This choice declaration is never closed. Add `;` on its own line after its variants."
-        }
         SourceScopeConstruct::TraitDeclaration => {
             "This trait declaration is never closed. Add `}` after its requirements."
-        }
-        SourceScopeConstruct::DeclaredRegion => {
-            "This declared region is never closed. Add `;` on its own line after its body."
         }
     }
     .to_string()
@@ -850,9 +834,6 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
         InvalidStatementPositionReason::UnexpectedWildcard => {
             "Unexpected wildcard '_' in function body. Wildcards are not standalone statements.".to_string()
         }
-        InvalidStatementPositionReason::AnonymousDeclaredRegion => {
-            "Declared regions require a value-like name before ':'. Exact `_:` is not an anonymous region.".to_string()
-        }
         InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader => {
             "`type` is valid only in a top-level generic declaration header after the declaration name.".to_string()
         }
@@ -901,9 +882,6 @@ pub(crate) fn invalid_this_usage_message(
     match reason {
         InvalidThisUsageReason::NotInReceiverMethod => {
             "'this' can only be used inside the body of a receiver method.".to_string()
-        }
-        InvalidThisUsageReason::Reassignment => {
-            "'this' is a reserved receiver parameter and cannot be reassigned.".to_string()
         }
         InvalidThisUsageReason::LoopBinding => {
             "'this' cannot be used as a loop variable name.".to_string()

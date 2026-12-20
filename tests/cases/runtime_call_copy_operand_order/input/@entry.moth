@@ -1,4 +1,4 @@
-Holder = |items [I32]|
+Holder = (items [I32])
 
 replace {holder ~Holder  -> I32:
     ~holder = Holder([4, 5, 6])
@@ -63,4 +63,5 @@ probe {  -> String:
     return [:before=[before] named_copy=[named_copy] optional=[optional] after=[after] fallible=[fallible] same_call=[same_call] named=[named] trace=[trace]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

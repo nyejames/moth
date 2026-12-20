@@ -7,6 +7,8 @@ divide_i32 {left I32, right I32  -> I32:
 
 minimum I32 = -2147483648
 minus_one I32 = -1
-~[:queued]
+$runtime
+[:queued]
 value = divide_i32(minimum, minus_one)
-~[:value=[value]]
+$runtime
+[:value=[value]]

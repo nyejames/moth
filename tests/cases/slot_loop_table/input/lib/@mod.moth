@@ -5,7 +5,7 @@ row #String = [$html:<tr>[loop from [String] |item|:[item]]</tr>]
 $export
 cell #String = [$html:<td style="[from style]">[from]</td>]
 $export
-Person = |name String|
+Person = (name String)
 $export
 people #String = [loop
     from [Person] |person, index|:[index];]

@@ -5,4 +5,5 @@ probe {  -> I32:
     }
     return value
 }
-~[:[probe()]]
+$runtime
+[:[probe()]]

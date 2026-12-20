@@ -1,1 +1,2 @@
-~[:[@subdir/docs/a.txt][@subdir/docs/b.txt][@subdir/docs/c.txt]]
+$runtime
+[:[@subdir/docs/a.txt][@subdir/docs/b.txt][@subdir/docs/c.txt]]

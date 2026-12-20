@@ -35,4 +35,5 @@ fallback_left, fallback_right = choose(8, true) catch |err| {
     then 5, 6
 }
 
-~[:ordinary=[control_message]/[control_code] generic=[failure_message]/[failure_code] values=[control],[control_failure],[left],[right],[fallback_left],[fallback_right]]
+$runtime
+[:ordinary=[control_message]/[control_code] generic=[failure_message]/[failure_code] values=[control],[control_failure],[left],[right],[fallback_left],[fallback_right]]

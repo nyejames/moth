@@ -35,7 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     InvalidGenericInstantiationReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
@@ -229,6 +229,7 @@ pub(crate) struct GenericNominalShapeInput<'a, 'b> {
     pub(crate) declared_fields: &'a [ConstructorField],
     pub(crate) arguments: &'a [DeferredCallArgument],
     pub(crate) seeded_bindings: &'a GenericTypeBindings,
+    pub(crate) allow_open_inherited: bool,
     pub(crate) context: &'a ScopeContext,
     pub(crate) type_interner: &'a mut AstTypeInterner<'b>,
     pub(crate) expression_builder: &'a AstExpressionBuilder,
@@ -253,6 +254,7 @@ pub(crate) fn link_generic_nominal_result_shape(
         declared_fields,
         arguments,
         seeded_bindings,
+        allow_open_inherited,
         context,
         type_interner,
         expression_builder,
@@ -346,7 +348,7 @@ pub(crate) fn link_generic_nominal_result_shape(
 
     // Missing parameters are the ordinary inference error, matching the immediate constructor lane.
     let missing = linker.unbound_parameter_names();
-    if !missing.is_empty() {
+    if !missing.is_empty() && !allow_open_inherited {
         return Err(invalid_generic_instantiation(
             Some(diagnostic_name.diagnostic_callee_name(string_table)),
             InvalidGenericInstantiationReason::CannotInferArguments {
@@ -357,6 +359,23 @@ pub(crate) fn link_generic_nominal_result_shape(
         .into());
     }
 
+    if allow_open_inherited {
+        // An unsolved inherited parameter is a declaration placeholder, not inference evidence.
+        // Its parent supplies the concrete receiver before the child recipe completes.
+        for &(parameter, _) in &linker.parameters {
+            if !linker.is_bound(parameter) {
+                let type_id = linker
+                    .environment
+                    .type_id_for_generic_parameter(parameter)
+                    .ok_or_else(|| infrastructure("inherited parameter has no canonical type"))?;
+                let shape = linker.state.intern_shape(KnownShape::Concrete {
+                    type_id,
+                    span: call_span,
+                })?;
+                linker.shape_bindings.insert(parameter, shape);
+            }
+        }
+    }
     linker.complete_type_parameter_shapes()?;
     let shape = linker.envelope(declared_self)?;
     Ok(shape)
@@ -397,11 +416,30 @@ impl NumericSignatureLinker<'_> {
         if !self.environment.contains_generic_parameter(declared) {
             return;
         }
-        let _ = self.environment.try_collect_type_parameter_bindings_typeid(
+        if !self.environment.contains_generic_parameter(actual) {
+            let _ = self.environment.try_collect_type_parameter_bindings_typeid(
+                declared,
+                actual,
+                &mut self.type_bindings,
+            );
+            return;
+        }
+        let mut evidence = GenericTypeBindings::new();
+        if self.environment.try_collect_type_parameter_bindings_typeid(
             declared,
             actual,
-            &mut self.type_bindings,
-        );
+            &mut evidence,
+        ) != Ok(true)
+        {
+            return;
+        }
+        for &(parameter, _) in &self.parameters {
+            if let Some(type_id) = evidence.get(parameter)
+                && self.environment.bare_generic_parameter(type_id) != Some(parameter)
+            {
+                let _ = self.type_bindings.insert_consistent(parameter, type_id);
+            }
+        }
     }
 
     /// Whether this origin's value fills one declared optional layer inside `bind_shape`.
@@ -552,6 +590,11 @@ impl NumericSignatureLinker<'_> {
     ///
     /// A refused join leaves the pair separate; completion coercion reports it against each side.
     fn bind_shape_parameter(&mut self, parameter: GenericParameterId, shape: KnownShapeId) {
+        if let KnownShape::Concrete { type_id, .. } = self.state.shape(shape)
+            && self.environment.bare_generic_parameter(type_id) == Some(parameter)
+        {
+            return;
+        }
         match self.shape_bindings.get(&parameter).copied() {
             None => {
                 self.shape_bindings.insert(parameter, shape);
@@ -930,17 +973,17 @@ fn envelope_shape(
     state.intern_declared_substitution(declared, &edges)
 }
 
-/// Project one declared struct field through a declared-substitution origin's bindings.
+/// Project one declared common field through a declared-substitution origin's bindings.
 ///
-/// WHAT: finds the named field on the declared struct, or on the base struct of a generic
+/// WHAT: finds the named common field on the declared Custom Type, or on the base of a generic
 ///       instance. A generic instance first substitutes its arguments for the base parameters.
 ///       The field's type then envelopes through `range`, keeping its generic, non-numeric, and
 ///       capacity facts and its authored span.
 /// WHY: a retained `origin.field` must not collapse to an ordinary field read before its numeric
 ///      origin settles.
-/// MUST NOT: report visibility or member errors. A missing field, or an owner that is not a
-///      struct, returns `None` so the ordinary field finisher still owns those diagnostics.
-/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_choice_payload_shape`.
+/// MUST NOT: report visibility or member errors. A missing field or non-Custom Type owner
+///      returns `None` so the ordinary field finisher still owns those diagnostics.
+/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_capture_shape`.
 pub(crate) fn declared_field_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
@@ -962,9 +1005,6 @@ pub(crate) fn declared_field_shape(
             }
             _ => return Ok(None),
         };
-        if !definition.is_field_only() {
-            return Ok(None);
-        }
         let Some(field) = definition
             .fields
             .iter()
@@ -1012,27 +1052,23 @@ pub(crate) fn declared_field_shape(
     .map(Some)
 }
 
-/// A declared generic choice behind one retained subject shape, with the bindings that map its
+/// A declared generic Custom Type behind one retained subject shape, with the bindings that map its
 /// parameters.
 ///
 /// WHY: a pending `match` must learn variant identity at parse time, before the subject's concrete
 ///      instance is selected, so the declared owner and its binding range travel together.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DeclaredChoiceSubject {
+pub(crate) struct DeclaredCustomSubject {
     pub(crate) declared_type_id: TypeId,
     pub(crate) bindings: KnownShapeBindingRange,
 }
 
-/// Select the declared generic choice a retained subject shape names, when it names one.
-///
-/// WHAT: a declared-substitution shape whose owner has choice variants answers its owner and
-///       binding range. Every other shape, including a struct owner, answers `None`.
-/// WHY: only a choice owner changes the pattern path; structs keep the ordinary non-choice path.
-pub(crate) fn declared_choice_subject(
+/// Retain the declaring owner for both field-only and variant-bearing generic patterns.
+pub(crate) fn declared_custom_subject(
     state: &NumericConstructionState,
     environment: &TypeEnvironment,
     shape: KnownShapeId,
-) -> Option<DeclaredChoiceSubject> {
+) -> Option<DeclaredCustomSubject> {
     let KnownShape::DeclaredSubstitution {
         declared_type_id,
         bindings,
@@ -1042,8 +1078,8 @@ pub(crate) fn declared_choice_subject(
     };
     environment
         .custom_type_for(declared_type_id)
-        .is_some_and(CustomTypeDefinition::has_variants)
-        .then_some(DeclaredChoiceSubject {
+        .is_some()
+        .then_some(DeclaredCustomSubject {
             declared_type_id,
             bindings,
         })
@@ -1068,43 +1104,15 @@ pub(crate) fn optional_subject_inner(
     }
 }
 
-/// Project one declared choice payload field through a declared-substitution subject's bindings.
-///
-/// WHAT: finds the variant with `variant_tag` on the declared choice, reads record field
-///       `field_index`, and envelopes its declared type through the subject's bindings.
-/// WHY: a `Some(value as payload)` capture of a retained generic subject reads the same parameter
-///      class as the origin's constructor argument, so a later read can witness that class.
-/// MUST NOT: accept a unit variant or a missing field; the pattern parser has already checked both.
-pub(crate) fn declared_choice_payload_shape(
+/// The pattern parser selected this field on the declared owner. Reuse its exact type
+/// so a later use of the capture can constrain the original constructor arguments.
+pub(crate) fn declared_capture_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
-    subject: DeclaredChoiceSubject,
-    variant_tag: usize,
-    field_index: usize,
-    span: Option<SourceSpan>,
+    subject: DeclaredCustomSubject,
+    field_type: TypeId,
+    field_span: Option<SourceSpan>,
 ) -> Result<KnownShapeId, ExpressionParseError> {
-    // The variant read ends before envelope interning takes `&mut` access to the environment.
-    let (field_type, field_span) = {
-        let variant = environment
-            .variants_for(subject.declared_type_id)
-            .into_iter()
-            .flatten()
-            .find(|variant| variant.tag == variant_tag)
-            .ok_or_else(|| {
-                infrastructure(
-                    "retained choice payload names a variant tag the declared choice lacks",
-                )
-            })?;
-        if variant.payload.is_empty() {
-            return Err(infrastructure(
-                "retained choice payload capture targets a unit variant",
-            ));
-        }
-        let field = variant.payload.get(field_index).ok_or_else(|| {
-            infrastructure("retained choice payload capture names a missing field")
-        })?;
-        (field.type_id, field.span.or(span))
-    };
     envelope_shape(
         state,
         environment,

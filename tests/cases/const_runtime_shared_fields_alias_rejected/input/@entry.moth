@@ -1,5 +1,5 @@
-Duo = |first [I32], second [I32]|
-Box = |duo Duo|
+Duo = (first [I32], second [I32])
+Box = (duo Duo)
 
 make #{  -> Box:
     items [I32] = [1]
@@ -13,4 +13,5 @@ probe {  -> I32:
     return observed.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

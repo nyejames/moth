@@ -26,6 +26,9 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::style_directives::{
+    SourceModifierOperand, StyleDirectiveRegistry, source_modifier_contract,
+};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::{
     c_family_operator, spread_typo_token_span, tokens_are_adjacent,
@@ -152,10 +155,12 @@ pub(crate) fn scanned_symbol_is_qualified_selection(
 pub(crate) fn collect_scanned_symbol_references(
     tokens: TokenFactView<'_>,
     source_id: SourceId,
+    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     collect_symbol_references(
         (0..tokens.len()).filter_map(|index| tokens.shape_and_span(index)),
         source_id,
+        string_table,
     )
 }
 
@@ -163,10 +168,15 @@ pub(crate) fn collect_scanned_symbol_references(
 pub(crate) fn collect_cursor_symbol_references(
     mut cursor: TokenCursor<'_>,
     source_id: SourceId,
+    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     collect_symbol_references(
-        std::iter::from_fn(|| cursor.advance().map(|token| (token.shape(), token.span()))),
+        // A full cursor parks on its EOF sentinel instead of advancing past it.
+        std::iter::from_fn(|| cursor.advance())
+            .take_while(|token| token.tag() != TokenTag::EOF)
+            .map(|token| (token.shape(), token.span())),
         source_id,
+        string_table,
     )
 }
 
@@ -188,6 +198,7 @@ enum SlotLoopSourceScan {
 fn collect_symbol_references(
     tokens: impl Iterator<Item = (TokenShape, LocalSpan)>,
     source_id: SourceId,
+    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     let mut references = Vec::new();
 
@@ -198,10 +209,24 @@ fn collect_symbol_references(
     let mut slot_loop_source = SlotLoopSourceScan::Outside;
     let mut pending_capacity = None;
     let mut last_meaningful = None;
+    let mut directive_registry = None;
+    let mut label_operand = false;
     while let Some((shape, span)) = next {
         next = tokens.next();
         let token = ScannedToken::from_shape(shape, span);
         let preceding = previous.replace(token);
+        // Only the immediate token belongs to a required label; a newline or another
+        // directive ends that operand, and expression operands remain value references.
+        let skip_as_label = std::mem::take(&mut label_operand);
+        if token.tag == TokenTag::STYLE_DIRECTIVE
+            && let Some(name) = shape.string_id()
+        {
+            let registry = directive_registry.get_or_insert_with(StyleDirectiveRegistry::built_ins);
+            label_operand = registry
+                .find(string_table.resolve(name))
+                .and_then(source_modifier_contract)
+                .is_some_and(|(_, operand)| operand == SourceModifierOperand::RequiredLabel);
+        }
         let skip_as_slot_target = static_slot_target;
         let mut holds_capacity = false;
         if token.tag != TokenTag::NEWLINE {
@@ -264,7 +289,7 @@ fn collect_symbol_references(
             continue;
         }
 
-        if skip_as_slot_target {
+        if skip_as_slot_target || skip_as_label {
             continue;
         }
 
@@ -1187,15 +1212,6 @@ impl<'a> RetainedDelimiters<'a> {
         self.open.is_empty()
     }
 
-    pub(crate) fn previous_significant_tag(&self) -> Option<TokenTag> {
-        self.previous
-    }
-
-    pub(crate) fn current_brace_scope(&self) -> Option<TokenIndex> {
-        let opening = self.open.last()?.token;
-        (opening.tag() == TokenTag::OPEN_CURLY).then(|| opening.index())
-    }
-
     /// A complete bracket is one operand regardless of its nested code or raw body.
     pub(crate) fn record_bracket_operand(&mut self) {
         self.previous = Some(TokenTag::TEMPLATE_CLOSE);
@@ -1754,12 +1770,12 @@ fn delimiter_at_opener<'a>(
     }
 }
 
-/// Capture one initializer without consuming its declaration boundary. References
-/// are collected from the retained range so completed bracket operands can be skipped.
+/// Capture one initializer without consuming its declaration boundary. Only module
+/// headers need dependency hints; body-local ranges can carry donor-local strings.
 pub(crate) fn collect_declaration_initializer_range(
     cursor: &mut TokenCursor<'_>,
     string_table: &mut StringTable,
-) -> Result<(TokenRange, Vec<InitializerReference>), TokenScanFailure> {
+) -> Result<TokenRange, TokenScanFailure> {
     let source = cursor.source_tokens();
     let start = cursor.position();
     let mut delimiters = RetainedDelimiters::default();
@@ -1853,13 +1869,7 @@ pub(crate) fn collect_declaration_initializer_range(
         *cursor = rest;
         delimiters.step(token, rest);
     };
-    let range = TokenRange::try_new_for(source, start, end).map_err(initializer_range_failure)?;
-    let facts =
-        TokenFactView::from_source_range(source, range).map_err(initializer_range_failure)?;
-    Ok((
-        range,
-        collect_scanned_symbol_references(facts, source.source()),
-    ))
+    TokenRange::try_new_for(source, start, end).map_err(initializer_range_failure)
 }
 
 fn initializer_range_failure(error: TokenRangeError) -> TokenScanFailure {

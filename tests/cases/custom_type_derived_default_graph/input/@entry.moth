@@ -1,0 +1,21 @@
+Cell = (count I32 = 1)
+Holder = (settings = (left Cell = cell, right Cell = cell))
+Direct = (left Cell = cell, right Cell = cell)
+Pair = (left Cell, right Cell)
+SharedHolder = (first Pair = pair, second Pair = pair)
+early_holder #= Holder()
+early_direct #= Direct()
+early_shared #= SharedHolder()
+cell #= Cell()
+pair #= Pair(cell, cell)
+first ~= Holder()
+second = Holder()
+deferred_holder ~= early_holder
+deferred_direct ~= early_direct
+deferred_shared ~= early_shared
+~first.settings.left.count = 7
+~deferred_holder.settings.left.count = 8
+~deferred_direct.left.count = 9
+~deferred_shared.first.left.count = 10
+$runtime
+[:[first.settings.left.count] [first.settings.right.count] [second.settings.left.count] [cell.count] [deferred_holder.settings.left.count] [deferred_holder.settings.right.count] [deferred_direct.left.count] [deferred_direct.right.count] [deferred_shared.first.left.count] [deferred_shared.first.right.count] [deferred_shared.second.left.count]]

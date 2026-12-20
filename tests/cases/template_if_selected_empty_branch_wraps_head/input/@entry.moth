@@ -6,4 +6,5 @@ render_empty {selected Bool  -> String:
     return [empty_shell, if selected:]
 }
 
-~[:[render_empty(true)]]
+$runtime
+[:[render_empty(true)]]

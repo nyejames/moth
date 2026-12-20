@@ -11,7 +11,9 @@ styles #= [$css:
 ]
 
 [:
-~[raw]
+$runtime
+[raw]
 <style>[styles]</style>
-~[escaped]
+$runtime
+[escaped]
 ]

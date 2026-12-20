@@ -1,3 +1,4 @@
 bad2 [String = I32:5] = [=]
 bad [4 String = I32] = [=]
-~[:test]
+$runtime
+[:test]

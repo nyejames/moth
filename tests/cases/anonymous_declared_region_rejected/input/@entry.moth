@@ -1,3 +1,2 @@
-_:
-    value = 1
-;
+$region _
+{ value = 1 }

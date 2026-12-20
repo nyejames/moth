@@ -1,0 +1,20 @@
+select_value #{value I32 = make_default() -> I32:
+    return value
+}
+
+make_default #{ -> I32:
+    return select_value(1)
+}
+
+observed #I32 = select_value()
+choose #{first I32 = 2, second I32 = from_first(), third I32 = 4 -> I32:
+    return first + second + third
+}
+
+from_first #{ -> I32:
+    return choose(third = 3, second = 5)
+}
+
+combined #I32 = choose()
+$runtime
+[:[observed]|[combined]]

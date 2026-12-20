@@ -1,11 +1,11 @@
 # Unified Bracket Construction for Moth
 
-The [syntax plan](roadmap/plans/moth-new-syntax-implementation-plan.md)
-owns the coordinated source and MON migration. This document follows
+The [corpus ledger](roadmap/evidence/syntax-corpus.md) records the source
+and MON migration. This document follows
 construction from the source rules through typing, constant evaluation,
 storage and lowering.
 
-Sections 10-12 define the accepted structural template cutover after typed publication. Until Phase 8B, the compiler uses the existing [template directives](docs/template-directives/template-directives.mtf). The later [comment migration](constraint-and-structured-comments-design.md) has its own schedule.
+Sections 10-12 define structural composition with [template directives](docs/template-directives/template-directives.mtf). The later [comment migration](constraint-and-structured-comments-design.md) has its own schedule.
 
 ## Purpose
 
@@ -602,7 +602,7 @@ Isolate each evaluation and commit only complete reachable results. Retain defer
 
 ### 22. Public interfaces, generics and dependency ordering
 
-Phase 8 shares `ConstTemplatePattern` in [folded_template.rs](../src/compiler_frontend/folded_template.rs) across local and public leaf types. [folded_value.rs](../src/compiler_frontend/folded_value.rs) projects the public form separately from ordinary folded values.
+Local and public templates share `ConstTemplatePattern` in [folded_template.rs](../src/compiler_frontend/folded_template.rs). [folded_value.rs](../src/compiler_frontend/folded_value.rs) projects the public form separately from ordinary folded values.
 
 A completed collection exports an ordinary folded value with canonical types and stable provenance. A public open template publishes the stable output type, slot schema, defaults and the minimal structural data necessary to reproduce the existing composition contract. It never exports a donor-local TIR ID, AST expression ID, local type ID, runtime slot plan or a live semantic store. Reconstruction, if required, creates consumer-local data through the existing compiler-owned import boundary.
 
@@ -650,7 +650,7 @@ Audit backend debug printing, generated code snapshots, HIR display and error me
 
 ### 25. Proposed refactor gates
 
-Use these checks within the syntax plan's phases. Section 33 lists the regression coverage for each gate.
+Section 33 lists the regression coverage for each gate.
 
 **Gate A - grammar and evidence.** Prove one receiving-context owner resolves ordinary items, explicit spread, structural application and direct keyed entries. Demonstrate numeric literal materialisation, empty/nested rows, map disambiguation and declaration-time shape stability. Show a simple collection takes a cheap path without allocating a TIR tree or requiring slot composition.
 

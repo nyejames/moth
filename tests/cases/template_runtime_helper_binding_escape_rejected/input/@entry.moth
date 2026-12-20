@@ -5,4 +5,5 @@ runtime_name {  -> String:
 value = [
     in style: [: [runtime_name()]]
 ]
-~[:static body]
+$runtime
+[:static body]

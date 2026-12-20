@@ -14,4 +14,5 @@ runtime_copy {  -> I32:
 
 a = copy_case()
 b = runtime_copy()
-~[: a=[a] b=[b]]
+$runtime
+[: a=[a] b=[b]]

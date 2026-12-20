@@ -1,8 +1,8 @@
 $export
-Parcel = |size I32|
+Parcel = (size I32)
 
 $export
-Status :: Ready, Waiting;
+Status = (: Ready, Waiting)
 
 bump #{value I32  -> I32:
     return value + 1

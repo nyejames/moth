@@ -84,6 +84,12 @@ pub(crate) fn prepare_draft(
     mut draft: DiagnosticDraft,
     environment: Option<&TypeEnvironment>,
 ) -> PreparedDiagnostic {
+    if let Some(environment) = environment {
+        draft = super::families::types_borrows_targets::attach_anonymous_type_origins(
+            draft,
+            environment,
+        );
+    }
     let mut builder = TypeDisplaySnapshotBuilder::new(environment);
     let types = match draft.capture_types(&mut |type_id| builder.display_top_level(type_id)) {
         Ok(()) => builder.finish(),

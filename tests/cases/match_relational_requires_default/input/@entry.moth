@@ -8,4 +8,5 @@ if value {
     case >= 0: ~result = "non-negative"
 }
 
-~[:should_not_reach=[result]]
+$runtime
+[:should_not_reach=[result]]

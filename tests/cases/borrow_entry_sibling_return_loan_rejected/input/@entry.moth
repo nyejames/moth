@@ -1,5 +1,5 @@
-Leaf = |items [I32]|
-Pair = |left Leaf, right Leaf|
+Leaf = (items [I32])
+Pair = (left Leaf, right Leaf)
 g {p ~Pair, v [I32]  -> [I32]:
     ~p.left.items = v
     return p.right.items

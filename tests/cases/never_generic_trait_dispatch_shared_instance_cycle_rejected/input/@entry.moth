@@ -10,9 +10,9 @@ abort type T is STOPPABLE {value T  -> !:
     settle(value)
 }
 
-Thing = |
+Thing = (
     code I32,
-|
+)
 
 -- Generated requests run in identity order, so abort of Thing generates settle of Thing first.
 crash {  -> !:

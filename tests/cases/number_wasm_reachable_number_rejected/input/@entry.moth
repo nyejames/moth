@@ -10,4 +10,5 @@ maybe Dec2? = none
 echoed = echo_optional(maybe)
 none_result = echoed is none
 
-~[: wasm reachable optional Dec none=[none_result]]
+$runtime
+[: wasm reachable optional Dec none=[none_result]]

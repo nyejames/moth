@@ -62,7 +62,7 @@ fn prelude_type_generic_parameter_prepared_without_registry_then_collides_at_bin
     // A generic parameter reusing a prelude type name parses during provider-independent
     // preparation; the collision is provider-dependent and is validated during binding.
     let (output, mut span_builder) = prepare_single_file_with_fork(
-        "Box type PreludeType = |\n    value PreludeType,\n|\n",
+        "Box type PreludeType = (\n    value PreludeType,\n)\n",
         &file_path,
         &file_path,
         &mut string_table,
@@ -72,7 +72,7 @@ fn prelude_type_generic_parameter_prepared_without_registry_then_collides_at_bin
         output
             .headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Struct { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())),
         "provider-independent preparation should retain the generic declaration shell"
     );
 

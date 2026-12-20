@@ -1,4 +1,4 @@
-Point = |x I32|
+Point = (x I32)
 
 plus #{this Point, amount I32  -> I32:
     return this.x + amount

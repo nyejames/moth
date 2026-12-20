@@ -1,7 +1,7 @@
 @provider imported_pair, imported_control, imported_literal
 
-Box = |direct [I32], nested [[I32]]|
-Single = |data [I32]|
+Box = (direct [I32], nested [[I32]])
+Single = (data [I32])
 card #= [:P[from]Q]
 
 observe #{pairs [[I32]] -> I32:
@@ -133,4 +133,5 @@ record_parity #= record_projection_parity()
 nominal_parity #= nominal_constructor_parity()
 ordinary_parity #= ordinary_local_control()
 
-~[:[spread_result]/[template_result]/[record_result]/[head_result]/[nominal_result]|[imported_result]/[imported_plain]/[imported_literal_result]|[mutation_result]|[dependent_record_result]/[control_result]|[literal_parity]/[fresh_parity]/[record_parity]/[nominal_parity]/[ordinary_parity]]
+$runtime
+[:[spread_result]/[template_result]/[record_result]/[head_result]/[nominal_result]|[imported_result]/[imported_plain]/[imported_literal_result]|[mutation_result]|[dependent_record_result]/[control_result]|[literal_parity]/[fresh_parity]/[record_parity]/[nominal_parity]/[ordinary_parity]]

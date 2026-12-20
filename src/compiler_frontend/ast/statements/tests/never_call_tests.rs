@@ -146,7 +146,7 @@ fn never_call_rejects_unhandled_fallible_argument() {
 
 #[test]
 fn receiver_method_never_call_rejects_unhandled_fallible_argument() {
-    let source = "Box = | value I32 |\n\
+    let source = "Box = ( value I32 )\n\
          can_error {  -> I32, Error!:\n    return 1\n}\n\n\
          stop {this Box, code I32  -> !:\n    assert(false, \"stop\")\n}\n\n\
          run { :\n    box = Box(value = 1)\n    box.stop(can_error())\n}\n";
@@ -155,7 +155,7 @@ fn receiver_method_never_call_rejects_unhandled_fallible_argument() {
 
 #[test]
 fn never_call_rejects_unhandled_fallible_receiver() {
-    let source = "Box = | value I32 |\n\
+    let source = "Box = ( value I32 )\n\
          can_error {  -> Box, Error!:\n    return Box(value = 1)\n}\n\n\
          stop {this Box  -> !:\n    assert(false, \"stop\")\n}\n\n\
          run { :\n    can_error().stop()\n}\n";
@@ -206,7 +206,7 @@ fn retained_never_call_cannot_be_a_multi_bind_value() {
 
 #[test]
 fn retained_receiver_never_call_cannot_be_a_multi_bind_value() {
-    let source = "Box = | value I32 |\n\
+    let source = "Box = ( value I32 )\n\
          stop {this Box, code I32  -> !:\n    assert(false, \"stop\")\n}\n\n\
          run { :\n    box = Box(value = 1)\n    count = 1\n    a, b = box.stop(count)\n}\n";
     assert_value_use(
@@ -297,7 +297,7 @@ fn free_never_call_is_accepted_as_a_standalone_statement() {
 
 #[test]
 fn receiver_method_never_call_is_accepted_as_a_standalone_statement() {
-    let source = "Box = | value I32 |\n\
+    let source = "Box = ( value I32 )\n\
                   abort {this Box  -> !:\n    assert(false, \"abort\")\n}\n\n\
                   stop {box ~Box  -> !:\n    box.abort()\n}\n";
     let (ast, paths, strings) = parse_single_file_ast(source);
@@ -316,7 +316,7 @@ fn receiver_method_never_call_is_accepted_as_a_standalone_statement() {
 
 #[test]
 fn retained_never_method_call_keeps_mutable_receiver_access() {
-    let source = "Box = | value I32 |\n\
+    let source = "Box = ( value I32 )\n\
                   abort {this ~Box, code I32  -> !:\n    assert(false, \"abort\")\n}\n\n\
                   stop {box ~Box  -> !:\n    count = 1\n    ~box.abort(count)\n}\n";
     let (ast, paths, strings) = parse_single_file_ast(source);
@@ -430,7 +430,7 @@ fn retained_never_call_with_numeric_argument_completes_to_a_statement() {
     ));
 }
 
-const RETAINED_METHOD: &str = "Box = | value I32 |\n\
+const RETAINED_METHOD: &str = "Box = ( value I32 )\n\
     make {value I32  -> Box:\n    return Box(value = value)\n}\n\
     stop {this Box  -> !:\n    assert(false, \"stop\")\n}\n";
 
@@ -476,7 +476,7 @@ fn call_argument_rejects_a_never_call() {
 #[test]
 fn receiver_method_argument_rejects_a_never_call() {
     let source = format!(
-        "Box = | value I32 |\n\
+        "Box = ( value I32 )\n\
          consume {{this Box, value I32  -> I32:\n    return value\n}}\n\
          \n{FATAL}compute {{  -> I32:\n    box = Box(value = 1)\n    return box.consume(fatal())\n}}\n"
     );
@@ -487,7 +487,7 @@ fn receiver_method_argument_rejects_a_never_call() {
 fn constructor_field_rejects_a_never_call() {
     assert_value_use(
         &format!(
-            "Box = | value I32 |\n\n{FATAL}make {{-> Box:\n    return Box(value = fatal())\n}}\n"
+            "Box = ( value I32 )\n\n{FATAL}make {{-> Box:\n    return Box(value = fatal())\n}}\n"
         ),
         "a constructor field",
     );

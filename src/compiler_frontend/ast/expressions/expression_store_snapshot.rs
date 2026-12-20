@@ -69,9 +69,15 @@ impl<'a> ExpressionView<'a> {
                         .expect("validated place range")]
                     .iter()
                     .map(|projection| match *projection {
-                        PlaceProjection::Field { field, result_type } => {
-                            PlaceProjection::Field { field, result_type }
-                        }
+                        PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        } => PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        },
                         PlaceProjection::Index { index, result_type } => PlaceProjection::Index {
                             index: builder.own(index),
                             result_type,
@@ -83,7 +89,15 @@ impl<'a> ExpressionView<'a> {
                     span: p.span,
                 }
             }
-            ExpressionOp::FieldAccess { base, field } => O::FieldAccess { base, field },
+            ExpressionOp::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => O::FieldAccess {
+                base,
+                field,
+                common_index,
+            },
             ExpressionOp::NumericUnary { operand, facts } => O::NumericUnary {
                 operand,
                 facts: owner.numeric[facts.index()],

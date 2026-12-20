@@ -51,6 +51,22 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[test]
+fn choice_call_diagnostic_names_preserve_contextual_and_aliased_spelling() {
+    let mut strings = StringTable::new();
+    let variant = strings.intern("Ready");
+    let alias = strings.intern("Local");
+    for (choice_name, expected) in [(None, "::Ready"), (Some(alias), "Local::Ready")] {
+        let name = CallDiagnosticName::ChoiceVariant {
+            choice_name,
+            variant_name: variant,
+        };
+        assert_eq!(name.rendered_callee_name(&strings), expected);
+        let interned = name.diagnostic_callee_name(&mut strings);
+        assert_eq!(strings.resolve(interned), expected);
+    }
+}
+
 fn ast_const_payload_is_fixed_scalar(
     const_values: &crate::compiler_frontend::ast::const_values::store::ConstValueStore,
     id: crate::compiler_frontend::ast::const_values::store::ConstValueId,
@@ -505,7 +521,7 @@ fn ordinary_staged_arguments_execute_in_authored_order_before_parameter_delivery
     let header =
         "divide #{n I32 -> I32: return 6 // n}\noverflow #{n I32 -> I32: return 2147483647 + n}\n";
     let free = "take {a I32, b I32 -> I32: return a - b}\n";
-    let method = "Item = |x I32|\ntake {this Item, a I32, b I32 -> I32: return this.x + a - b}\n";
+    let method = "Item = (x I32)\ntake {this Item, a I32, b I32 -> I32: return this.x + a - b}\n";
     for (owner, call, reason, marker) in [
         (
             free,
@@ -1045,7 +1061,7 @@ fn projected_immutable_argument_keeps_root_and_generic_repair() {
         ),
     ] {
         let source = format!(
-            "Box = |\n    value I32,\n|\n\nmutate {{value ~I32 :\n    ~value = 5\n}}\n\nbox = Box(1)\nmutate({argument})\n"
+            "Box = (\n    value I32,\n)\n\nmutate {{value ~I32 :\n    ~value = 5\n}}\n\nbox = Box(1)\nmutate({argument})\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(&failure, "MOTH-RULE-0054", Some(reason));
@@ -1061,7 +1077,7 @@ fn projected_immutable_argument_keeps_root_and_generic_repair() {
 
 #[test]
 fn projected_mutable_receiver_missing_marker_uses_generic_repair() {
-    let source = "Counter = |\n    value I32,\n|\n\nHolder = |\n    counter Counter,\n|\n\nreset {this ~Counter :\n    ~this.value = 0\n}\n\nholder ~= Holder(Counter(1))\nholder.counter.reset()\n";
+    let source = "Counter = (\n    value I32,\n)\n\nHolder = (\n    counter Counter,\n)\n\nreset {this ~Counter :\n    ~this.value = 0\n}\n\nholder ~= Holder(Counter(1))\nholder.counter.reset()\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -1103,10 +1119,10 @@ inspect(~x)
 #[test]
 fn extra_positional_argument_on_struct_constructor_uses_shared_binder() {
     let source = r#"
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 value = Point(1, 2, 3)
 "#;
@@ -1132,7 +1148,7 @@ value = Point(1, 2, 3)
 #[test]
 fn extra_positional_argument_on_choice_constructor_uses_shared_binder() {
     let source = r#"
-Status :: Ready, Failed | message String |;
+Status = (:Ready, Failed = ( message String ))
 
 value = Status::Failed("a", "b")
 "#;

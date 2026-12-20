@@ -1,8 +1,8 @@
 @provider STOPPABLE, abort
 
-Thing = |
+Thing = (
     code I32,
-|
+)
 
 -- The imported template reaches the requirement through a nested generic call.
 stop {this Thing  -> !:

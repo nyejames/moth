@@ -1169,8 +1169,7 @@ fn add_package_receiver_method_roots(
         return Ok(());
     };
     let methods = match &declaration.semantics {
-        PublicDeclarationSemantics::Struct(structure) => &structure.receiver_methods,
-        PublicDeclarationSemantics::Choice(choice) => &choice.receiver_methods,
+        PublicDeclarationSemantics::Custom(custom) => &custom.receiver_methods,
         _ => return Ok(()),
     };
     for method in methods {

@@ -245,6 +245,11 @@ pub(crate) struct RetainedRoute {
 pub(crate) enum ReceiverDependency {
     Known(Vec<ObjectRef>),
     Unresolved(ReachBound),
+    /// The storage selected through an entry value path, not its referent.
+    Selection(PortId),
+    /// A selected cell within an allocation retained by the post-state.
+    SelectionRetained(ObjectRef, CallField),
+    SelectionUnknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -432,6 +437,9 @@ impl Post {
                             }
                         }
                         ReceiverDependency::Unresolved(bound) => self.ports(&bound.roots),
+                        ReceiverDependency::Selection(port) => self.port(*port),
+                        ReceiverDependency::SelectionRetained(object, _) => self.object(object),
+                        ReceiverDependency::SelectionUnknown => {}
                     }
                 }
             }

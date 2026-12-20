@@ -1,3 +1,4 @@
 direct = @child value
 
-~[: [@child value] [direct] ]
+$runtime
+[: [@child value] [direct] ]

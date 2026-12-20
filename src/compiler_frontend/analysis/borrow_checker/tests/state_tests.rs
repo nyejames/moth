@@ -28,11 +28,11 @@ fn scalar_preimages_cover_every_route_to_one_definite_cell() {
     let holder = state.local_alloc_ids(0).0[0];
     let cell = CellId::Projected(holder, FieldKey::Field(0));
     let address = AddressSet::from_cells([cell], Coverage::Complete);
-    let dependency = |entry| ReceiverDependency {
+    let dependency = |entry| ReceiverDependency::Lookup {
         entries: [state.entry_allocation_id(entry)].into_iter().collect(),
         coverage: Coverage::Complete,
     };
-    let first = dependency(0);
+    let first = ReceiverDependency::Selection(CellId::Slot(WrapperId::current(0)));
     let second = dependency(1);
     let stored = dependency(2);
     state.publish_store(&TypedStore::replace_cells(
@@ -72,7 +72,8 @@ fn scalar_preimages_cover_every_route_to_one_definite_cell() {
             .iter()
             .find(|value| value.deps.contains(&route))
             .expect("scalar loading preserves each retained route");
-        assert_eq!(observed.deps, [route, stored.clone()]);
+        assert_eq!(observed.deps.len(), 2);
+        assert!(observed.deps.contains(&stored));
         assert_eq!(
             state
                 .scalar_cell_preimages(cell, &place.address, observed)
@@ -988,7 +989,7 @@ fn opaque_routes_keep_construction_scoped_and_publish_overlapping_writes() {
             values: vec![stored],
             alternatives: vec![ValueAlt {
                 kind: ValueKind::Allocation(stored),
-                deps: vec![ReceiverDependency {
+                deps: vec![ReceiverDependency::Lookup {
                     entries: [id].into_iter().collect(),
                     coverage: Coverage::Complete,
                 }],
@@ -1069,13 +1070,9 @@ fn opaque_routes_keep_construction_scoped_and_publish_overlapping_writes() {
     }
     let mut dependencies = Vec::new();
     state.extend_possible_dependencies(&payload(right, true), &mut dependencies);
-    assert!(dependencies.iter().any(|dep| dep.entries.as_slice() == [b]));
-    assert!(
-        dependencies
-            .iter()
-            .any(|dep| dep.entries.as_slice() == [written])
-    );
-    assert!(!dependencies.iter().any(|dep| dep.entries.as_slice() == [a]));
+    assert!(dependencies.iter().any(|dep| dep.entries() == [b]));
+    assert!(dependencies.iter().any(|dep| dep.entries() == [written]));
+    assert!(!dependencies.iter().any(|dep| dep.entries() == [a]));
 }
 
 #[test]

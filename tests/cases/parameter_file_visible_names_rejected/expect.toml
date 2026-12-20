@@ -16,7 +16,7 @@ column = 20
 occurrence = 1
 path = "input/import_alias/@mod.moth"
 line = 1
-column = 21
+column = 13
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0002"

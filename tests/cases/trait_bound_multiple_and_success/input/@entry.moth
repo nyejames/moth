@@ -6,9 +6,9 @@ HAS_NAME = {
     name {This -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -25,4 +25,5 @@ identity type T is DISPLAY_TEXT and HAS_NAME {value T  -> T:
 }
 
 label = identity(Label("both"))
-~[:trait_bound_multiple_and_success [label.display()] [label.name()]]
+$runtime
+[:trait_bound_multiple_and_success [label.display()] [label.name()]]

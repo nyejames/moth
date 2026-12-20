@@ -60,7 +60,7 @@ fn family_rows_keep_stable_descriptor_codes_and_default_severities() {
         ("MOTH-SYNTAX-0041", DiagnosticSeverity::Error),
         ("MOTH-SYNTAX-0042", DiagnosticSeverity::Error),
         ("MOTH-RULE-0001", DiagnosticSeverity::Error),
-        ("MOTH-RULE-0021", DiagnosticSeverity::Warning),
+        ("MOTH-RULE-0021", DiagnosticSeverity::Error),
         ("MOTH-TYPE-0001", DiagnosticSeverity::Error),
         ("MOTH-IMPORT-0005", DiagnosticSeverity::Error),
         ("MOTH-BORROW-0001", DiagnosticSeverity::Error),

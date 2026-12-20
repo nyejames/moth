@@ -18,6 +18,7 @@ use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan, SpanJoinError,
 };
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
@@ -143,7 +144,8 @@ pub(super) fn create_top_level_const_template(
             ))
         })?
         .source_span();
-    let control_references = collect_template_control_references(template_facts, file_id);
+    let control_references =
+        collect_template_control_references(template_facts, file_id, context.string_table);
 
     let full_name = context
         .path_fork
@@ -264,6 +266,7 @@ pub(super) fn create_top_level_const_template(
 fn collect_template_control_references(
     tokens: TokenFactView<'_>,
     source_id: SourceId,
+    string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     let mut references = Vec::new();
     let mut captures = Vec::new();
@@ -295,7 +298,7 @@ fn collect_template_control_references(
                     // Never submit a binder itself as a declaration reference.
                     if let Some(range) = tokens.subrange(start, current) {
                         references.extend(
-                            collect_scanned_symbol_references(range, source_id)
+                            collect_scanned_symbol_references(range, source_id, string_table)
                                 .into_iter()
                                 .filter(|reference| {
                                     !captures.iter().any(|&(_, name)| name == reference.name)

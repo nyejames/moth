@@ -1,7 +1,8 @@
-Cfg = |
+Cfg = (
     a I32 = 1,
     b I32 = 2,
-|
+)
 
 c = Cfg()
-~[:struct_constructor_all_defaults a=[c.a] b=[c.b]]
+$runtime
+[:struct_constructor_all_defaults a=[c.a] b=[c.b]]

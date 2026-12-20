@@ -2,11 +2,11 @@
 -- payload and option patterns, guards over captures, nested matches, matches inside loops and
 -- early returns from an arm.
 
-Shape ::
-    Circle | radius I32 |,
-    Rect | width I32, height I32 |,
+Shape = (:
+    Circle = ( radius I32 ),
+    Rect = ( width I32, height I32 ),
     Empty,
-;
+)
 
 word_value #{spelling String  -> I32:
     if spelling {
@@ -42,15 +42,15 @@ runtime_scalar_pattern {letter Char?  -> I32:
 
 area #{shape Shape  -> I32:
     if shape {
-        case Circle(radius): return radius * radius * 3
-        case Rect(width, height as tall): return width * tall
+        case Circle |radius|: return radius * radius * 3
+        case Rect |width, height as tall|: return width * tall
         case Empty: return 0
     }
 }
 
 square_side #{shape Shape  -> I32:
     if shape {
-        case Rect(width, height) if width is height: return width
+        case Rect |width, height| if width is height: return width
         else: return -1
     }
 }
@@ -157,4 +157,5 @@ scalar_runtime = runtime_scalar_order('😀')
 scalar_pattern = runtime_scalar_pattern('😀')
 scalar_pattern_none = runtime_scalar_pattern(none)
 
-~[: words=[word],[missing_word] ranks=[ranks] shapes=[circle],[rect],[empty],[square],[not_square] options=[absent],[zero],[big],[negative],[positive] loop=[loop_total] early=[early] steps=[steps] bands=[cheap],[dear] handler=[recovered] scalar=[scalar_folded],[scalar_runtime],[scalar_pattern],[scalar_pattern_none] ]
+$runtime
+[: words=[word],[missing_word] ranks=[ranks] shapes=[circle],[rect],[empty],[square],[not_square] options=[absent],[zero],[big],[negative],[positive] loop=[loop_total] early=[early] steps=[steps] bands=[cheap],[dear] handler=[recovered] scalar=[scalar_folded],[scalar_runtime],[scalar_pattern],[scalar_pattern_none] ]

@@ -1,7 +1,7 @@
-Status ::
+Status = (:
     Ready,
     Waiting,
-;
+)
 
 label_for {status Status  -> String:
     return if status {

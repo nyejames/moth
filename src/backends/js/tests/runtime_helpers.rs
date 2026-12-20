@@ -656,16 +656,19 @@ fn map_length_is_plain_infallible_helper() {
     );
 }
 
-/// Verifies that `__moth_clone_value` has a map branch using `__moth_map_is_valid`. [map] [clone]
 #[test]
-fn clone_value_has_map_branch() {
+fn clone_preserves_map_order_and_shared_children_without_aliasing_the_source() {
     let source = lower_minimal_map_module("main");
-    let clone = helper_source(&source, "__moth_clone_value");
-
-    assert!(
-        clone.contains("__moth_map_is_valid(value)"),
-        "__moth_clone_value must check for map validity"
+    let script = format!(
+        r#"{source}
+        const child = [1];
+        const original = __moth_map_new([["Priya", child], ["Rob", child]]);
+        const copy = __moth_clone_value(original);
+        copy.map.get("Priya").push(2);
+        console.log([...copy.map.keys()].join(","), copy.map.get("Rob").length, child.length);
+    "#
     );
+    assert_eq!(run_javascript(&script).trim(), "Priya,Rob 2 1");
 }
 
 // Emitted error-code behavior tests

@@ -2,4 +2,5 @@
 
 content #= [:length=[text.length(@assets/value.txt)]]
 
-~[content]
+$runtime
+[content]

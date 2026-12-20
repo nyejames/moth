@@ -19,7 +19,8 @@ profile ~= UserProfile("Admin User", "Administrator", Priority::High)
 card_a = Card(format_label("Home"), render_home(user))
 card_b = Card(format_label("About"), render_about(profile))
 
-~[:
+$runtime
+[:
     [render_header(page_title)]
     <main>
         [render_card(card_a)]

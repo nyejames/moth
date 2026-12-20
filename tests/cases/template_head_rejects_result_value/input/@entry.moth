@@ -4,4 +4,5 @@ can_error {  -> I32, Error!:
     return! Error("not a number")
 }
 
-~[: [can_error()]]
+$runtime
+[: [can_error()]]

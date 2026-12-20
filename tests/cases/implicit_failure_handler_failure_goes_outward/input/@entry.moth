@@ -17,4 +17,5 @@ result = retry(~entries, 2) catch |outer_err| {
     then 0 - 1
 }
 
-~[: handler failure result=[result] entries=[entries] outer=[outer_code]]
+$runtime
+[: handler failure result=[result] entries=[entries] outer=[outer_code]]

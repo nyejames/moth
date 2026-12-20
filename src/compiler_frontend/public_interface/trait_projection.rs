@@ -251,6 +251,8 @@ impl<'a> DirectTraitProjection<'a> {
         let nominal_resolver = super::type_projection::TransientNominalOriginResolver::new(
             self.type_environment,
             self.public_source_nominal_type_origins,
+            self.string_table,
+            self.path_fork,
         );
         let generic_resolver = TraitRequirementGenericParameterResolver;
         let projection_context = CanonicalTypeProjectionContext::new(

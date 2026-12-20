@@ -2,14 +2,14 @@
 -- Regression: before the frontend type boundary cleanup, unresolved parsed type
 -- references in choice variant shells could silently fall back to builtin `none`.
 
-Payload = |
+Payload = (
     text String,
-|
+)
 
-Status ::
+Status = (:
     Empty,
-    Loaded | payload Payload |,
-;
+    Loaded = ( payload Payload ),
+)
 
 status #= Status::Loaded(Payload("ok"))
 

@@ -17,14 +17,15 @@ fn authored_call_reads_conflict_at_the_later_copy() {
 
     let source = |arguments| {
         format!(
-            r"Pair = |left I32, right I32|
+            r"Pair = (left I32, right I32)
 observe {{target ~I32, number I32  -> I32:
     return target + number
 }}
 slot ~= 2
 pair ~= Pair(2, 4)
 value = observe({arguments})
-~[:[value]]
+$runtime
+[:[value]]
 "
         )
     };
@@ -71,7 +72,7 @@ value = observe({arguments})
 fn authored_call_holds_apply_before_an_abandoning_operand_returns() {
     let source = |access, first, later| {
         format!(
-            r#"Pair = |left I32, right I32|
+            r#"Pair = (left I32, right I32)
 observe {{target {access}I32, number I32  -> I32:
     return target + number
 }}
@@ -82,7 +83,8 @@ replace_then_fail {{target ~I32  -> I32, Error!:
 slot ~= 2
 pair ~= Pair(2, 4)
 value = observe({first}, replace_then_fail(~{later})) catch then 0
-~[:[value]]
+$runtime
+[:[value]]
 "#
         )
     };
@@ -116,7 +118,7 @@ fn mixed_dispatch_holds_projected_and_shared_operands_only_on_the_continuing_pat
         ("", "pair.left", CallOperandStageKind::SharedPin),
     ] {
         let source = format!(
-            r#"Pair = |left I32, right I32|
+            r#"Pair = (left I32, right I32)
 observe {{target {formal}I32, amount I32  -> I32:
     return target + amount
 }}
@@ -249,7 +251,8 @@ marker {  -> I32:
 }
 slot ~= 2
 value = observe(~slot, ~slot, marker())
-~[:[value]]
+$runtime
+[:[value]]
 ";
     let draft = check_source(source)
         .expect_err("the same invocation cannot hold two exclusive operands for one slot")
@@ -282,7 +285,8 @@ replace {target ~I32  -> I32:
 }
 slot ~= 2
 value = inspect(slot is 2, replace(~slot))
-~[:[value]]
+$runtime
+[:[value]]
 ";
     check_source(source).expect("the definition carries a Bool, not a shared loan of slot");
 }
@@ -322,7 +326,8 @@ probe {{  -> I32, Error!:
     scores ~[String = I32] = ["k" = 7]
     return receive(~scores, {argument}){propagate}
 }}
-~[:[probe()!]]
+$runtime
+[:[probe()!]]
 "#
         )
     };
@@ -345,7 +350,8 @@ probe {  -> I32, Error!:
     ~scores.set("k", scores.get("k")! + 1)!
     return scores.get("k")!
 }
-~[:[probe()!]]
+$runtime
+[:[probe()!]]
 "#;
     check_source(source).expect("a whole map receiver may be read before activation");
     check_rejection(
@@ -368,7 +374,8 @@ fail_read {number I32  -> I32, Error!:
 slot ~= 2
 value = observe(~slot, fail_read(slot)) catch then 0
 ~slot = 3
-~[:[slot],[value]]
+$runtime
+[:[slot],[value]]
 "#,
     )
     .expect("the nested shared operand may use slot and the abandoning handler may reuse it");
@@ -393,7 +400,8 @@ probe {slot ~I32 :
 }
 slot ~= 2
 probe(~slot)
-~[:[slot]]
+$runtime
+[:[slot]]
 ";
     check_source(source).expect("the result is received after the call releases its own operand");
     let fixture = PreparedHirFixture::new(source);
@@ -487,7 +495,7 @@ fn authored_error_retains_actual_until_the_handler_finishes_reading_it() {
     let source = |argument| {
         format!(
             "\
-Failure = |items [I32]|\n\
+Failure = (items [I32])\n\
 fail {{items [I32]  -> I32, Failure!:\n\
     return! Failure({argument})\n\
 }}\n\

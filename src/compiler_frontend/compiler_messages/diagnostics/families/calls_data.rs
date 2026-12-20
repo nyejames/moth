@@ -68,6 +68,8 @@ unit_code! {
         FunctionCall = 2,
         NonPlace = 3,
         MutableMarkerNotAllowed = 4,
+        NonCopyableType = 5,
+        GenericCopyNotGuaranteed = 6,
     }
 }
 
@@ -110,7 +112,6 @@ unit_code! {
     impl InvalidReceiverCallReason {
         CalledAsFreeFunction = 1,
         MustUseParentheses = 2,
-        ConstRecordNoRuntimeCalls = 3,
         MutableReceiverMissingMarker = 4,
         ImmutableReceiverMutableMethod = 5,
         NonPlaceReceiverMutableMethod = 6,
@@ -136,7 +137,7 @@ unit_code! {
         ExpectedNameAfterDot = 1,
         FieldNotMethod = 2,
         ChoicePayloadMutation = 3,
-        ChoicePayloadDeferred = 4,
+        ChoicePayloadProjection = 4,
         UnknownExternalMember = 5,
         UnknownMember = 6,
     }

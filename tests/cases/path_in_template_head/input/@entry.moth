@@ -1,2 +1,3 @@
 -- Path inside template head
-~[:[@subdir/#test_file.txt][@subdir/end_of_path.txt]]
+$runtime
+[:[@subdir/#test_file.txt][@subdir/end_of_path.txt]]

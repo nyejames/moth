@@ -1,3 +1,4 @@
 @sub show
 
-~[:facade_reexport_private_function_param_rejected]
+$runtime
+[:facade_reexport_private_function_param_rejected]

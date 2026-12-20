@@ -1,3 +1,4 @@
 @provider Wrapper
 
-~[: [Wrapper(1, "caption-text").caption()]]
+$runtime
+[: [Wrapper(1, "caption-text").caption()]]

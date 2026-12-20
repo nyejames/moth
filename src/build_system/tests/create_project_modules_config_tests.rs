@@ -798,11 +798,11 @@ fn rejects_config_named_support_type_declarations() {
     let cases = [
         (
             "struct",
-            "SupportType = |\n   value String,\n|\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "SupportType = (\n   value String,\n)\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
         ),
         (
             "choice",
-            "Mode ::\n    Ready,\n;\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "Mode = (:\n    Ready,\n)\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
         ),
         (
             "alias",
@@ -1273,7 +1273,7 @@ fn accepts_config_const_record_field_projection() {
 
     fs::write(
         &config_path,
-        "Defaults #= (\n    version = \"1.2.3\",\n)\n\nproject #= (\n    name = \"docs\",\n    version = Defaults.version,\n)\n",
+        "defaults #= (\n    version = \"1.2.3\",\n)\n\nproject #= (\n    name = \"docs\",\n    version = defaults.version,\n)\n",
     )
     .expect("should write config");
 

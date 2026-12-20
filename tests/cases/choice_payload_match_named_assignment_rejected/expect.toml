@@ -1,4 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-DEFERRED-0001"]
+diagnostic_codes = ["MOTH-RULE-0049"]
+message_contains = ["Use `as` to rename a selected field"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0049"
+reason = "invalid_match_pattern.capture_assignment"
+path = "input/@entry.moth"
+line = 11
+column = 23

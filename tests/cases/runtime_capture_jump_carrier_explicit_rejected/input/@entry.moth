@@ -1,4 +1,4 @@
-Bucket = |scores [String = I32]|
+Bucket = (scores [String = I32])
 
 change {scores ~[String = I32]  -> I32:
     ~scores.clear()
@@ -19,4 +19,5 @@ probe {flag Bool  -> I32, Error!:
 }
 
 value = probe(true) catch then 5
-~[:[value]]
+$runtime
+[:[value]]

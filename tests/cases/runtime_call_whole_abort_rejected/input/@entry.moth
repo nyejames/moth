@@ -10,4 +10,5 @@ replace_then_fail {target ~I32  -> I32, Error!:
 
 slot ~= 2
 value = observe(~slot, replace_then_fail(~slot)) catch then 0
-~[:[value],[slot]]
+$runtime
+[:[value],[slot]]

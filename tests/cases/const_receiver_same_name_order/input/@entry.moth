@@ -1,6 +1,6 @@
 @beta Beta
 
-Alpha = |v I32|
+Alpha = (v I32)
 
 get_beta #{  -> Beta:
     return Beta(11)
@@ -21,4 +21,5 @@ read #{this Alpha  -> I32:
     return c
 }
 
-~[:[d]]
+$runtime
+[:[d]]

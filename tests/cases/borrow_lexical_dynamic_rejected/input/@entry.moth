@@ -9,4 +9,5 @@ run {flag Bool  -> I32:
     seen = outer.get(1) catch then [0]
     return child.length() * 10 + seen.length()
 }
-~[:[run(true)] / [run(false)]]
+$runtime
+[:[run(true)] / [run(false)]]

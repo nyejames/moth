@@ -1,3 +1,4 @@
 text ~= "Hi"
 item = ~text.remove(0) catch then '?'
-~[:[item]/[text]]
+$runtime
+[:[item]/[text]]

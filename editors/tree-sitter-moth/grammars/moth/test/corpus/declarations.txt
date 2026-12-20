@@ -443,3 +443,43 @@ healthy = true
       argument: (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type)))))
     value: (construction))
   (binding name: (identifier) value: (boolean)))
+
+==================
+A binding optional marker cannot start the next line
+:error
+==================
+value I32
+? = none
+---
+
+==================
+A comment ends the binding type before an optional marker
+:error
+==================
+value I32 -- comment
+? = none
+---
+
+==================
+A nested binding element cannot take an optional marker across lines
+:error
+==================
+rows [I32
+?] = []
+---
+
+==================
+A comment ends a nested binding map value before an optional marker
+:error
+==================
+rows [String = [I32 -- comment
+?]] = [=]
+---
+
+==================
+A nested alias element cannot take an optional marker across lines
+:error
+==================
+Rows as [I32
+?]
+---

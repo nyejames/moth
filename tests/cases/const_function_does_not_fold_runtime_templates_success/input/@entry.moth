@@ -35,8 +35,9 @@ show {n I32 -> String:
 
 skipped = echo([:(["A"])[([frame:[if off():X]])]])
 selected = echo([:(["A"])([([frame:[if not off():[""]]])])])
-Item = |x I32|
+Item = (x I32)
 digit #{n I32 -> I32: return n}
 combine {this Item, a I32, b I32 -> I32: return this.x * 100 + a * 10 + b}
 number = Item(digit(1)).combine(b = digit(3), a = digit(2))
-~[: [if false:[fail()]][render(values)]|[show(1)]|[skipped]/[selected]|[number] ]
+$runtime
+[: [if false:[fail()]][render(values)]|[show(1)]|[skipped]/[selected]|[number] ]

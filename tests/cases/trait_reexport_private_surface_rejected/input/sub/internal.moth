@@ -1,6 +1,6 @@
-PrivateData = |
+PrivateData = (
     value String,
-|
+)
 
 DISPLAYABLE = {
     display {This -> PrivateData}

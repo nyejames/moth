@@ -7,13 +7,11 @@ use std::collections::BTreeSet;
 
 use crate::compiler_frontend::compiler_messages::InvalidStringEscapeReason;
 use crate::compiler_frontend::instrumentation::lock_counter_test;
-use crate::mon::{
-    Field, Limits, MonErrorCode, PathSegment, Schema, SchemaType, Span, Value, Variant,
-};
+use crate::mon::{Field, Limits, MonErrorCode, PathSegment, Schema, SchemaType, Span, Value};
 
 use super::support::{
-    MonExpectation, ParityFixture, SourceExpectation, assert_fixture, fixture, in_declarations,
-    in_literal, mon_span, source_invalid_string_escape, source_unexpected_token,
+    MonExpectation, ParityFixture, SourceExpectation, assert_fixture, fixture, in_literal,
+    mon_span, source_invalid_string_escape,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,11 +48,6 @@ const PARITY_DIFFERENCES: &[ParityDifference] = &[
         capability: "MON preserves raw quoted text and has its own bounded escape contract.",
     },
     ParityDifference {
-        name: "source-contextual-choice",
-        kind: DifferenceKind::SourceGap,
-        capability: "Moth source does not implement contextual `::Variant` construction.",
-    },
-    ParityDifference {
         name: "source-unicode-escape",
         kind: DifferenceKind::SourceGap,
         capability: "Moth source does not implement MON's `\\u{...}` Unicode escape.",
@@ -80,12 +73,6 @@ struct GapCase {
 }
 
 impl GapCase {
-    /// Replace the default literal envelope with a fully framed source receiver.
-    fn with_source_override(mut self, source: impl Into<String>) -> Self {
-        self.fixture = self.fixture.with_source_override(source);
-        self
-    }
-
     /// Expect differing source/MON outcomes owned by this case's parity difference.
     fn with_outcome_difference(mut self) -> Self {
         self.fixture = self.fixture.with_outcome_difference(self.difference.name);
@@ -145,11 +132,12 @@ fn gap_cases() -> Vec<GapCase> {
         "schema-versus-source-identity",
         "anonymous-record-under-struct-schema",
         "point = (x = 1)",
-        "Point = | x I32 |\n",
+        "Point = ( x I32 )\n",
         Schema::record(vec![Field::required(
             "point",
-            SchemaType::Struct {
-                name: "Point".into(),
+            SchemaType::Custom {
+                name: Some("Point".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("x", SchemaType::I32)],
             },
         )]),
@@ -195,39 +183,6 @@ fn gap_cases() -> Vec<GapCase> {
             Value::String("before\r\nafter".into()),
         )])),
     );
-
-    let contextual_choice = "state = ::Ready";
-    let source_contextual_choice_source = concat!(
-        "Theme ::\n",
-        "    Ready,\n",
-        ";\n",
-        "Holder = | state Theme |\n",
-        "data = Holder(state = ::Ready)\n",
-    );
-    let source_contextual_choice = gap_fixture(
-        "source-contextual-choice",
-        "unqualified-choice-variant",
-        contextual_choice,
-        "",
-        Schema::record(vec![Field::required(
-            "state",
-            SchemaType::Choice {
-                name: "Theme".into(),
-                variants: vec![Variant::unit("Ready")],
-            },
-        )]),
-        source_unexpected_token(in_declarations(source_contextual_choice_source, "::", 2)),
-        MonExpectation::Accept(Value::Record(vec![(
-            "state".into(),
-            Value::Choice {
-                qualifier: None,
-                variant: "Ready".into(),
-                fields: Vec::new(),
-            },
-        )])),
-    )
-    .with_source_override(source_contextual_choice_source)
-    .with_outcome_difference();
 
     let unicode_escape = "text = \"\\u{1}\"";
     let source_unicode_escape = gap_fixture(
@@ -278,7 +233,6 @@ fn gap_cases() -> Vec<GapCase> {
         schema_supplied_identity,
         source_syntax,
         quoted_text,
-        source_contextual_choice,
         source_unicode_escape,
         text_limits,
     ]

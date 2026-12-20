@@ -13,4 +13,5 @@ asserted_ordinal {limit I32  -> I32:
     return 0
 }
 
-~[:done]
+$runtime
+[:done]

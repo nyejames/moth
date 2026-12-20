@@ -1,6 +1,6 @@
-Listing = |
+Listing = (
     cards [String],
-|
+)
 
 render_card {card String  -> String:
     return [: [card]]
@@ -17,4 +17,5 @@ render_listing {listing Listing  -> String:
 listing = Listing(["one", "two"])
 rendered = render_listing(listing)
 
-~[:loop_borrow_projected_field_template_output [rendered]]
+$runtime
+[:loop_borrow_projected_field_template_output [rendered]]

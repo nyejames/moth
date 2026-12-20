@@ -1717,7 +1717,7 @@ fn assert_max_size_exact_package_outputs(name: String) {
     .expect("app config");
     fs::write(
         root.join("@entry.moth"),
-        "@graphics stylesheet, draw\n[:<link rel=\"stylesheet\" href=\"[stylesheet]\">]\nvalue = draw()\n~[: [value]]\n",
+        "@graphics stylesheet, draw\n[:<link rel=\"stylesheet\" href=\"[stylesheet]\">]\nvalue = draw()\n$runtime\n[: [value]]\n",
     )
     .expect("app entry");
     fs::write(
@@ -1839,7 +1839,7 @@ fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
     .expect("app config");
     fs::write(
         root.join("@entry.moth"),
-        format!("@renderer draw\nvalue = {call}\n~[: [value]]\n"),
+        format!("@renderer draw\nvalue = {call}\n$runtime\n[: [value]]\n"),
     )
     .expect("app entry");
     fs::write(

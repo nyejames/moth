@@ -14,6 +14,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntax, PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::style_directives::{PreparedEntryRun, SourceDirectiveAnnotation};
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
 };
@@ -31,6 +32,7 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub(crate) struct AstCursor<'a> {
     cursor: TokenCursor<'a>,
+    entry_runs: Option<&'a mut std::vec::IntoIter<PreparedEntryRun>>,
     /// Canonical source ownership retained for bounded parser handoffs.
     canonical_owner: Option<Arc<SourceTokens>>,
     /// Optional frozen donor identity for retained foreign bodies.
@@ -52,10 +54,43 @@ impl<'a> AstCursor<'a> {
         Self {
             cursor,
             canonical_owner,
+            entry_runs: None,
             payload_strings: None,
             synthetic_eof: None,
             head_roles: RefCell::default(),
         }
+    }
+
+    /// Only the root cursor consumes prepared runs. Nested statement bodies capture
+    /// their own annotations, even when they share the entry's source token owner.
+    pub(crate) fn set_entry_runs(&mut self, runs: &'a mut std::vec::IntoIter<PreparedEntryRun>) {
+        self.entry_runs = Some(runs);
+    }
+
+    pub(crate) fn take_entry_annotations(
+        &mut self,
+    ) -> Result<Option<Vec<SourceDirectiveAnnotation>>, InfrastructureFailure> {
+        let Some(runs) = self.entry_runs.as_mut() else {
+            return Ok(None);
+        };
+        let Some(next) = runs.as_slice().first() else {
+            return Ok(None);
+        };
+        if self.cursor.position() != next.range.start() {
+            return Ok(None);
+        }
+        let target = self
+            .cursor
+            .parser_position_at_range_end(next.range)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "prepared directive run crossed an entry sequence gap",
+                )
+            })?;
+        let run = runs.next().expect("the current run was just borrowed");
+        self.set_position(target)?;
+        Ok(Some(run.annotations))
     }
 
     /// Construct an owner-retaining canonical cursor directly from one canonical source owner.

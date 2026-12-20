@@ -1,7 +1,7 @@
 $export
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 $export
 make_box type T {value T  -> Box of T:

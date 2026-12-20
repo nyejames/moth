@@ -4,4 +4,5 @@ unused_probe {  -> String:
     return render_generated_body(0, true)
 }
 
-~[: generated operation remains dormant]
+$runtime
+[: generated operation remains dormant]

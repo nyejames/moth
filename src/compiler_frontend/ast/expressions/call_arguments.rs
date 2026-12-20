@@ -16,7 +16,7 @@
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -145,6 +145,8 @@ pub(crate) enum CallArgumentSyntax {
         member_name: Option<StringId>,
         takes_no_arguments: bool,
     },
+    /// A received anonymous literal has named entries and declaration-order slots.
+    AnonymousCustom,
     /// Anonymous const-record fields have no callee or declaration-order slots.
     AnonymousConstRecord,
 }
@@ -557,9 +559,10 @@ fn parse_call_arguments_inner(
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedCallArguments<OwnedExpr>, ExpressionParseError> {
     ast_log!("Creating function call arguments");
-    let named_record = matches!(argument_syntax, CallArgumentSyntax::AnonymousConstRecord);
-    // Anonymous fields have no declaration-order signature slots.
-    let routed_expectations = if named_record { None } else { expectations };
+    let untyped_record = matches!(argument_syntax, CallArgumentSyntax::AnonymousConstRecord);
+    let named_record =
+        untyped_record || matches!(argument_syntax, CallArgumentSyntax::AnonymousCustom);
+    let routed_expectations = if untyped_record { None } else { expectations };
 
     if let CallArgumentSyntax::UnsupportedBuiltinMember {
         member_name: Some(member_name),
@@ -888,14 +891,26 @@ fn parse_call_arguments_inner(
         input.construction_receiver =
             parameter_expectation.and_then(|expectation| match expectation.expected_type {
                 ExpectedParameterType::Known(type_id) => Some(type_id),
+                // A hidden child already has its declaration identity even while the
+                // enclosing constructor is still inferring its type arguments.
+                ExpectedParameterType::GenericParameter(type_id)
+                    if input
+                        .type_interner
+                        .environment()
+                        .is_anonymous_custom_type(type_id) =>
+                {
+                    Some(type_id)
+                }
                 _ => None,
             });
         if construction_shape.is_some() || retains_known_aggregate || generic_slot {
             input = input.with_retained_pending_numeric_fragment();
         }
 
-        if named_record {
+        if untyped_record {
             input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
+        }
+        if named_record {
             input.stop_at_named_entry = true;
         }
 
@@ -1061,8 +1076,9 @@ fn parse_call_arguments_inner(
                 };
                 match forward {
                     Some((class, fragment)) => {
-                        let typed_errors =
+                        let mut typed_errors =
                             fragment_typed_error_summary(expression_builder, &deferral.items)?;
+                        typed_errors.record_suffix(deferral.suffix);
                         let expression = deferred_numeric_expression(
                             deferral.items,
                             deferral.expected,
@@ -1223,13 +1239,13 @@ pub(super) fn retains_const_field(
     const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<bool, ExpressionParseError> {
-    Ok(context.retains_required_calls()
-        && has_required_call(
-            value,
-            expression_builder,
-            &context.template_ir_store.borrow(),
-        )?
-        && super::function_calls::const_argument_kind(
+    if !has_deferred_required_call(value, expression_builder, context)? {
+        return Ok(false);
+    }
+    // Routed dependencies are not yet values. The scheduler validates them before execution.
+    Ok(context.schedules_required_calls()
+        || context.is_const_body()
+        || super::function_calls::const_argument_kind(
             expression_builder.view(value)?,
             context,
             expression_builder,
@@ -1252,9 +1268,9 @@ fn validate_argument_value(
     syntax: CallArgumentSyntax,
 ) -> Result<(), ExpressionParseError> {
     let receiver = match syntax {
-        CallArgumentSyntax::Constructor { .. } | CallArgumentSyntax::AnonymousConstRecord => {
-            ValueReceiverContext::ConstructorArgument
-        }
+        CallArgumentSyntax::Constructor { .. }
+        | CallArgumentSyntax::AnonymousCustom
+        | CallArgumentSyntax::AnonymousConstRecord => ValueReceiverContext::ConstructorArgument,
         CallArgumentSyntax::Assertion { .. } => ValueReceiverContext::AssertionArgument,
         _ => ValueReceiverContext::FunctionArgument,
     };
@@ -1330,7 +1346,7 @@ struct ParameterSlotRouter {
     named_target_spans: Option<FxHashMap<StringId, Option<SourceSpan>>>,
     positional_cursor: usize,
     saw_named_argument: bool,
-    occupied_parameter_slots: Option<Vec<bool>>,
+    supplied_at: Vec<Option<SourceSpan>>,
 }
 
 impl ParameterSlotRouter {
@@ -1357,7 +1373,7 @@ impl ParameterSlotRouter {
             named_target_spans,
             positional_cursor: 0,
             saw_named_argument: false,
-            occupied_parameter_slots: expectations.map(|items| vec![false; items.len()]),
+            supplied_at: vec![None; expectations.map_or(0, <[_]>::len)],
         }
     }
 
@@ -1434,7 +1450,19 @@ impl ParameterSlotRouter {
                 .into());
             };
 
-            self.mark_slot_occupied(slot, expectations[slot].name, *target_span, string_table)?;
+            if let Some(first) = self.supplied_at[slot] {
+                let diagnostic = calls_data::invalid_call_shape(
+                    InvalidCallShapeReason::DuplicateArgument {
+                        parameter_name: expectations[slot].name,
+                        parameter_index: slot,
+                    },
+                    self.callee_name(string_table),
+                    *target_span,
+                )
+                .with_label(Some(first), None);
+                return Err(diagnostic.into());
+            }
+            self.supplied_at[slot] = *target_span;
             return Ok(Some(ParameterSlot::new(slot)));
         }
 
@@ -1447,16 +1475,8 @@ impl ParameterSlotRouter {
             .into());
         }
 
-        let Some(slot_count) = self.declared_slot_count() else {
-            let slot = self.positional_cursor;
-            self.positional_cursor += 1;
-            return Ok(Some(ParameterSlot::new(slot)));
-        };
-
-        while self.positional_cursor < slot_count && self.slot_is_occupied(self.positional_cursor) {
-            self.positional_cursor += 1;
-        }
-
+        // Positional arguments precede all named arguments, so this is a dense prefix.
+        let slot_count = expectations.len();
         if self.positional_cursor >= slot_count {
             let remaining = count_remaining_top_level_positional_items(token_stream).max(1);
             return Err(calls_data::invalid_call_shape(
@@ -1471,54 +1491,9 @@ impl ParameterSlotRouter {
         }
 
         let slot = self.positional_cursor;
-        self.occupy_slot(slot);
+        self.supplied_at[slot] = argument_span;
         self.positional_cursor += 1;
         Ok(Some(ParameterSlot::new(slot)))
-    }
-
-    fn mark_slot_occupied(
-        &mut self,
-        slot: usize,
-        parameter_name: Option<StringId>,
-        span: Option<SourceSpan>,
-        string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        if self.slot_is_occupied(slot) {
-            let diagnostic = calls_data::invalid_call_shape(
-                InvalidCallShapeReason::DuplicateArgument {
-                    parameter_name,
-                    parameter_index: slot,
-                },
-                self.callee_name(string_table),
-                span,
-            );
-            return Err(diagnostic.into());
-        }
-
-        self.occupy_slot(slot);
-        Ok(())
-    }
-
-    /// The parameter slots this list routes, when the receiving surface declares them.
-    ///
-    /// WHAT: `None` marks a surface with no declaration-order slots, whose positional arguments
-    ///       carry no routing decision.
-    fn declared_slot_count(&self) -> Option<usize> {
-        self.occupied_parameter_slots.as_ref().map(Vec::len)
-    }
-
-    /// Whether a declared slot already holds an argument.
-    fn slot_is_occupied(&self, slot: usize) -> bool {
-        self.occupied_parameter_slots
-            .as_ref()
-            .is_some_and(|occupied_slots| occupied_slots[slot])
-    }
-
-    /// Marks a declared slot occupied after this list accepted an argument for it.
-    fn occupy_slot(&mut self, slot: usize) {
-        if let Some(occupied_slots) = self.occupied_parameter_slots.as_mut() {
-            occupied_slots[slot] = true;
-        }
     }
 
     fn callee_name(&self, string_table: &mut StringTable) -> Option<StringId> {
@@ -1530,6 +1505,7 @@ impl ParameterSlotRouter {
                 Some(callee_name.diagnostic_callee_name(string_table))
             }
             CallArgumentSyntax::UnsupportedBuiltinMember { .. }
+            | CallArgumentSyntax::AnonymousCustom
             | CallArgumentSyntax::AnonymousConstRecord => None,
         }
     }

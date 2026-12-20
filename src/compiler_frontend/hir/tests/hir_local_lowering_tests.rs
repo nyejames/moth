@@ -16,7 +16,9 @@ use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
-use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
+use crate::compiler_frontend::hir::expression_store::{
+    HirExpressionStore, HirProjection, HirProjectionRange,
+};
 use crate::compiler_frontend::hir::expressions::{HirExpression, HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::ids::{FieldId, LocalId, RegionId};
 use crate::compiler_frontend::hir::places::HirPlace;
@@ -97,7 +99,11 @@ fn direct_self_update_predicate_requires_the_same_unprojected_place_load() {
 
     let mut expressions = HirExpressionStore::default();
     let projection_range = expressions
-        .append_projections(&[HirProjection::Field(FieldId(0))], None)
+        .extend_projections(
+            HirProjectionRange::empty(),
+            HirProjection::Field(FieldId(0)),
+            None,
+        )
         .expect("test projection should fit the HIR side store");
     let projected_place = HirPlace {
         root: local,

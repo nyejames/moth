@@ -1,6 +1,6 @@
-Leaf = |item I32|
-Holder = |inner Leaf|
-WithCollections = |list [I32], map [String = I32]|
+Leaf = (item I32)
+Holder = (inner Leaf)
+WithCollections = (list [I32], map [String = I32])
 
 replace {holder ~Holder  -> I32:
     ~holder = Holder(Leaf(9))
@@ -66,4 +66,5 @@ slot ~= 1
 source ~= 2
 slot_write(~slot, ~source, replace(~right))
 
-~[:named=[named] method=[method] left=[left.inner.item] right=[right.inner.item] skip=[skip],[skip_left.inner.item],[skip_right.inner.item] committed=[committed],[error_left.inner.item],[error_right.inner.item] builtins=[list_value],[map_value] slot=[slot],[source]]
+$runtime
+[:named=[named] method=[method] left=[left.inner.item] right=[right.inner.item] skip=[skip],[skip_left.inner.item],[skip_right.inner.item] committed=[committed],[error_left.inner.item],[error_right.inner.item] builtins=[list_value],[map_value] slot=[slot],[source]]

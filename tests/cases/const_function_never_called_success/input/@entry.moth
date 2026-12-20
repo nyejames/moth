@@ -3,4 +3,5 @@ square #{value I32  -> I32:
     return value * value
 }
 
-~[: const function never called ]
+$runtime
+[: const function never called ]

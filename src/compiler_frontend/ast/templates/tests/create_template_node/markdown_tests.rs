@@ -108,6 +108,91 @@ fn markdown_allows_literal_head_insert_inside_inline_code_span() {
 }
 
 #[test]
+fn markdown_preserves_inline_code_across_named_slot_occurrences() {
+    for (source, expected) in [
+        (
+            "[[$md:`a[from label]b` @./guide (Guide)\n`c[from label]d` @./guide (Guide)\n`e[from label]f` @./guide (Guide)]:[in label:X]]",
+            "<p><code>aXb</code> <a href=\"./guide\">Guide</a> <code>cXd</code> <a href=\"./guide\">Guide</a> <code>eXf</code> <a href=\"./guide\">Guide</a></p>",
+        ),
+        (
+            "[[$md:Intro\n\n- `a[from label]b`\n  - `c[from label]d`]:[in label:X]]",
+            "<p>Intro</p><ul><li><code>aXb</code><ul><li><code>cXd</code></li></ul></li></ul>",
+        ),
+        (
+            "[[$md:Use `a[from label]b` here.]:[in label:]]",
+            "<p>Use <code>ab</code> here.</p>",
+        ),
+        (
+            "[[$md:Use `a<&[from label]b` here.]:[in label:<b>]]",
+            "<p>Use <code>a&lt;&amp;<b>b</code> here.</p>",
+        ),
+        (
+            "[[$md:# `a[from label]b[from label]c`]:[in label:X]]",
+            "<h1><code>aXbXc</code></h1>",
+        ),
+        (
+            "[[$md:Use `a[from label = \"fallback\"]b` here.]:[in label:]]",
+            "<p>Use <code>ab</code> here.</p>",
+        ),
+        (
+            "[[$md:Use `a[from label = \"fallback\"]b` here.]:]",
+            "<p>Use <code>afallbackb</code> here.</p>",
+        ),
+        (
+            "[[$md:Use `a[from label]b` here.[if from label:yes]]:[in label:]]",
+            "<p>Use <code>ab</code> here.</p>yes",
+        ),
+        (
+            "[[$md:Use `a[from label]b` here.[if from label:yes]]:]",
+            "<p>Use <code>ab</code> here.</p>",
+        ),
+    ] {
+        assert_eq!(folded_template_output(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn markdown_keeps_slot_boundaries_outside_complete_code_spans() {
+    for (source, expected) in [
+        (
+            "[[$md:before[from label]after]:[in label:X]]",
+            "<p>before</p>X<p>after</p>",
+        ),
+        (
+            "[[$md:before `a[from label]b]:[in label:X]]",
+            "<p>before `a</p>X<p>b</p>",
+        ),
+        ("[[$md:[from label]]:[in label:X]]", "X"),
+        (
+            "[[$md:@./guide\n(label `) before[from label]after`]:[in label:X]]",
+            "<p><a href=\"./guide\">label `</a> before</p>X<p>after`</p>",
+        ),
+        (
+            "[[$md:[from label]@./guide\n(label `) before[from label]after`]:[in label:X]]",
+            "X<p><a href=\"./guide\">label `</a> before</p>X<p>after`</p>",
+        ),
+        (
+            "[[$md:[from label]# @./guide\n(label `) before[from label]after`]:[in label:X]]",
+            "X<h1>@./guide</h1><p>(label <code>) beforeXafter</code></p>",
+        ),
+        (
+            "[[$md:# Title[from label][from label]@./guide\n(label `) before[from label]after`]:[in label:X]]",
+            "<h1>Title</h1>XX<p><a href=\"./guide\">label `</a> before</p>X<p>after`</p>",
+        ),
+        (
+            "[[$md:# Title[if from label:yes]@./guide\n(label `) before[from label]after`]:[in label:X]]",
+            "<h1>Title</h1>yes<p><a href=\"./guide\">label `</a> before</p>X<p>after`</p>",
+        ),
+        (
+            "[[$md:@./first\n(label `) `a[from label]b` @./guide (label `\nend `) before[from label]after`]:[in label:X]]",
+            "<p><a href=\"./first\">label `</a> <code>aXb</code> <a href=\"./guide\">label `\nend `</a> before</p>X<p>after`</p>",
+        ),
+    ] {
+        assert_eq!(folded_template_output(source), expected, "{source}");
+    }
+}
+
+#[test]
 fn markdown_keeps_inline_child_templates_inside_current_paragraph() {
     let rendered = folded_template_output("[$md:\nhello [:child] world\n]");
 

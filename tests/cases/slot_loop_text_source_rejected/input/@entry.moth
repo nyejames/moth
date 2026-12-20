@@ -1,2 +1,3 @@
 spell #String = [loop from [Char] |letter, index|:[index]=[letter];]
-~[:[spell:[:hello]]]
+$runtime
+[:[spell:[:hello]]]

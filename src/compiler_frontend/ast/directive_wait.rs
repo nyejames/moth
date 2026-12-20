@@ -14,12 +14,11 @@ use super::templates::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::headers::RequiredDependency;
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) enum DirectiveFrame {
     Operand(OwnedExpr, usize),
-    Parameter(usize, Vec<PathId>),
     LoopScope(Box<ScopeContext<()>>),
     LoopPrefix(Box<super::statements::loop_headers::LoopPrefix>),
     Predicate(Box<super::statements::if_headers::PredicateWait>),
@@ -40,6 +39,20 @@ pub(crate) enum DirectiveFrame {
     Map(usize, Box<super::statements::collections::MapBuild>),
     InitializerTemplate(Box<ScopeContext<()>>),
     Template(Box<TemplateFrame>),
+    TemplateReplay(Box<super::templates::create_template_node::TemplateReplayFrame>),
+    TemplateTypedReplay(Box<super::templates::create_template_node::TemplateTypedReplayFrame>),
+    TemplateFinish(Box<super::templates::create_template_node::TemplateFinishFrame>),
+    NumericCollection(Box<super::statements::collections::NumericCollectionFrame>),
+    NumericPostfix(Box<super::field_access::NumericPostfixFrame>),
+    NumericReceiver(Box<super::field_access::NumericReceiverFrame>),
+    NumericCatch(Box<super::statements::fallible_handling::NumericCatchFrame>),
+    ReturnSlots(Box<super::statements::body_return::ReturnSlots>),
+    NumericValueBlock(Box<super::statements::value_production::NumericValueBlockFrame>),
+    NumericMatch(Box<super::statements::branching::NumericMatchFrame>),
+    NumericThen(Box<super::statements::value_production::parse_values::ThenProgress>),
+    NumericInitializer(Box<ScopeContext<()>>, usize),
+    Numeric(Box<super::statements::numeric_body_completion::NumericFrame>),
+    BodyCompletion(Box<ScopeContext<()>>, usize),
     Head(Box<HeadFrame>),
     Body(Box<BodyFrame>),
     StatementBody(Box<super::statements::body_dispatch::StatementBodyFrame>),
@@ -59,13 +72,13 @@ pub(crate) enum DirectiveFrame {
 
 pub(crate) struct DirectiveWait {
     pub(super) scope: Option<super::ScopeContext<()>>,
-    pub(super) callees: Vec<PathId>,
+    pub(super) callees: Vec<RequiredDependency>,
     pub(super) frames: Vec<DirectiveFrame>,
 }
 
 impl DirectiveWait {
     pub(in crate::compiler_frontend) fn for_operand(
-        callees: Vec<PathId>,
+        callees: Vec<RequiredDependency>,
         operand: DirectiveFrame,
     ) -> super::expressions::error::ExpressionParseError {
         super::expressions::error::ExpressionParseError::DirectiveOperand(Box::new(Self {

@@ -2,4 +2,5 @@
 start #I32 = 99
 number #I32 = coordinate()
 label #String = caption()
-~[:[start],[number],[label]]
+$runtime
+[:[start],[number],[label]]

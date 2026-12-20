@@ -8,4 +8,5 @@ if value {
     else: ~result = "other"
 }
 
-~[:match_guard_literal_success result=[result]]
+$runtime
+[:match_guard_literal_success result=[result]]

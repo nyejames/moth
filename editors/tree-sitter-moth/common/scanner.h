@@ -14,7 +14,7 @@ enum {
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
     DIRECTIVE_OPERAND_START, SLOT_KEY_START, SLOT_KEY_UNICODE_START,
     SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START,
-    CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP,
+    CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP, BINDING_OPTIONAL,
     TYPE_COMMA, RETURN_ARROW, TRAIT_RECEIVER_OPEN,
     ASSIGNMENT_OPERATOR, COMPARISON_BREAK, SUM_BREAK, CONTINUED_SUM_OPERATOR,
     INLINE_BRANCH_GAP, MATCH_IS, ARM_COLON,
@@ -212,10 +212,13 @@ static bool starts_configuration_target(TSLexer *lexer) {
         const enum SourceWordClass type = scan_source_word(lexer);
         if (type != SOURCE_CONFIG_TYPE && type != SOURCE_CONFIG_ALIAS) return false;
     }
-    if (lexer->lookahead == '?') lexer->advance(lexer, false);
-    if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return true;
-    const bool gap = is_whitespace(lexer->lookahead);
+    bool gap = is_whitespace(lexer->lookahead);
     advance_horizontal_whitespace(lexer);
+    if (lexer->lookahead == '?') {
+        lexer->advance(lexer, false);
+        gap = is_whitespace(lexer->lookahead);
+        advance_horizontal_whitespace(lexer);
+    }
     if (lexer->eof(lexer) || is_line_ending(lexer->lookahead)) return true;
     if (lexer->lookahead == '-') {
         lexer->advance(lexer, false);
@@ -613,6 +616,7 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
             return scan_symbol_start(lexer, valid, SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START);
         }
 #ifdef SCAN_MOTH_BINDINGS
+        if (ch == '?' && valid[BINDING_OPTIONAL]) return finish_token(lexer, BINDING_OPTIONAL);
         if (gap && ch == '$' && valid[ANNOTATION_GAP]) return scan_gap(lexer, ANNOTATION_GAP);
         if (ch == '|' && valid[TRAIT_RECEIVER_OPEN]) return scan_trait_receiver_open(lexer);
         if (ch == ',' && valid[TYPE_COMMA]) return scan_type_comma(lexer);

@@ -1,6 +1,6 @@
-DomainError ::
+DomainError = (:
     Missing,
-;
+)
 
 as_domain_value {value I32  -> I32, DomainError!:
     return value

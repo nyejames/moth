@@ -65,11 +65,11 @@ fn presence_only_inline_insert_checks_calls_without_executing_them() {
 #[test]
 fn unresolved_guard_cannot_cross_a_skipped_aggregate_wrapper() {
     for source in [
-        "Record = |value I32|\n\
+        "Record = (value I32)\n\
          number #{this Record -> I32: return this.value}\n\
          author #String = [..\"prefix\", loop 0 to 1 |i|:[if from quiet:[Record(7).number()]]]\n\
          result #= author\n",
-        "Record = |value I32|\n\
+        "Record = (value I32)\n\
          number #{this Record -> I32: return this.value}\n\
          prefix #String = \"prefix\"\n\
          author #String = [..prefix, $html, loop 0 to 1 |i|:[if from quiet:[Record(7).number()]]]\n\
@@ -94,7 +94,7 @@ fn unresolved_guard_cannot_cross_a_skipped_aggregate_wrapper() {
 fn discarded_calls_keep_typed_projections_and_cast_requirements() {
     for method in ["", "number #{this Record -> I32: return this.value}\n"] {
         let declarations = format!(
-            "Record = |value I32|\n{method}Code ::\n    Value |code I32|,\n;\n\
+            "Record = (value I32)\n{method}Code = (:\n    Value = (code I32),\n)\n\
              extract #{{v Code -> I32: return 1}}\n\
              capture #{{items [I64] -> I32: return 1}}\n\
              divide #{{n I32 -> I32: return 6 // n}}\n\
@@ -129,7 +129,7 @@ fn discarded_calls_keep_typed_projections_and_cast_requirements() {
         }
         for application in [
             "out #[I32] = [guard:[in ready:[if true:[accept(cast \"missing\")]]]]",
-            "quiet #String = [:[if from ready:Y]]\n~[:[quiet:[in ready:[accept(cast \"missing\")]]]]",
+            "quiet #String = [:[if from ready:Y]]\n$runtime\n[:[quiet:[in ready:[accept(cast \"missing\")]]]]",
         ] {
             let failure = parse_single_file_ast_diagnostic(&format!(
                 "{declarations}accept #{{value Error -> I32: return 1}}\n{application}\n"
@@ -337,7 +337,7 @@ fn module_constant_value_blocks_prepare_templates_with_live_and_nested_bindings(
 
 #[test]
 fn module_constant_preserves_branch_progress_across_directive_waits() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         gate #{-> Bool: return true}\n\
         out #I32 = if gate() {\n\
             $todo Record(3).note()\n\
@@ -407,7 +407,7 @@ fn eager_const_arguments_keep_inactive_template_calls_unevaluated() {
             );
         }
         let nested = format!(
-            "{header}Boxed = |text String|\n\
+            "{header}Boxed = (text String)\n\
              unbox #{{arg Boxed -> String: return arg.text}}\n\
              result = unbox(Boxed([:ok[if false:[divide(0)]]]))\n"
         );
@@ -508,7 +508,7 @@ fn discarded_calls_validate_arguments_without_executing_siblings() {
 }
 
 #[test]
-fn const_body_directives_cannot_depend_on_partially_prepared_callees() {
+fn const_body_slot_defaults_complete_for_free_functions_and_methods() {
     for (declaration, callee) in [
         (
             "label #{this Record -> String: return \"K\"}",
@@ -516,38 +516,221 @@ fn const_body_directives_cannot_depend_on_partially_prepared_callees() {
         ),
         ("label #{-> String: return \"K\"}", "label()"),
     ] {
-        for template in [format!("[[:P[from x = {callee}][from]]:Z]")] {
-            for body in [
-                format!("read #{{-> String: return {template}}}"),
-                format!("read #{{-> String:\n value #String = {template}\n return value}}"),
-                format!("read #{{-> String:\n value String = {template}\n return value}}"),
-            ] {
-                for (first, second) in [(declaration, body.as_str()), (body.as_str(), declaration)]
-                {
-                    let source = format!("Record = |value I32|\n{first}\n{second}\n");
-                    let failure = parse_single_file_ast_diagnostic(&source);
-                    let diagnostic = assert_ast_diagnostic(
-                        &failure,
-                        "MOTH-RULE-0053",
-                        Some("compile_time_evaluation_error.const_call_in_const_body_directive"),
-                    );
-                    assert_eq!(ast_error_count(&failure), 1, "{source}");
-                    assert_inline_span_at_marker(
-                        ast_error_primary_span(diagnostic),
-                        &source,
-                        "label()",
-                        5,
-                    );
-                }
+        let template = format!("[[:P[from x = {callee}][from]]:Z]");
+        for body in [
+            format!("read #{{-> String: return {template}}}"),
+            format!("read #{{-> String:\n value #String = {template}\n return value}}"),
+            format!("read #{{-> String:\n value String = {template}\n return value}}"),
+        ] {
+            for (first, second) in [(declaration, body.as_str()), (body.as_str(), declaration)] {
+                let source = format!(
+                    "Record = (value I32)\n{first}\n{second}\nout #String = read()\nresult = out\n"
+                );
+                let (ast, _, strings) = parse_single_file_ast(&source);
+                let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast)
+                else {
+                    panic!("expected folded text: {source}");
+                };
+                assert_eq!(strings.resolve(*text), "PKZ", "{source}");
+                assert_eq!(
+                    ast.const_values.execution_meter().borrow().entered_calls,
+                    2,
+                    "{source}"
+                );
             }
         }
     }
-    assert_folded_text_result(
-        "stored #String = \"K\"\n\
-        read #{-> String: return [[:P[from x = stored][from]]:Z]}\n\
-        out #String = read()\nresult = out\n",
-        "PKZ",
+}
+
+#[test]
+fn numeric_receiver_resumes_slot_defaults_in_direct_and_nested_catch() {
+    for directive in [
+        "[from = [number()]]",
+        "[if true:[from = rows.get(9) catch { inner #I32 = number()\n then [inner] }]]",
+    ] {
+        let source = format!(
+            "rows #[[I32]] = [[1]]\n\
+             render #{{ -> [I32]:\n    value ~= 1\n\
+                 output = [[:[value]{directive}]:]\n    return output\n}}\n\
+             number #{{ -> I32: return 2}}\nout #[I32] = render()\nresult = out\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[1, 2]);
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            2,
+            "{source}"
+        );
+    }
+
+    let source = "render #{ -> String:\n    value ~= 1\n\
+        output = [[:[value][from = [number()]]]:]\n    return output\n}\n\
+        number #{ -> I32: return 2}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "output\n}", 6);
+}
+
+#[test]
+fn numeric_slot_wait_keeps_enclosing_constructors_and_return_channels() {
+    let template = "[[:[value][from = [number()]]]:]";
+    for expression in [
+        format!("({template}).length()"),
+        format!("({template}).get(1) catch {{ then 0 }}"),
+    ] {
+        let source = format!(
+            "render #{{ -> I32:\n    value ~= 1\n    output = {expression}\n    return output\n}}\nnumber #{{ -> I32: return 2}}\nout #I32 = render()\nresult = out\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(2));
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+    }
+    let length = format!("({template}).length()");
+    // Header completion must reach the ordinary const eligibility boundary.
+    let stepped = format!(
+        "render #{{ -> I32:\n    value ~= 1\n    loop [0, 1] by {length} {{ return 1 }}\n    return 9\n}}\nnumber #{{ -> I32: return 2}}\n"
     );
+    let failure = parse_single_file_ast_diagnostic(&stepped);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.const_function_execution_unsupported"),
+    );
+    for (body, expected) in [
+        ("output ~= 0\n    ~output = @\n    return output", 2),
+        ("output ~= 1\n    ~output += @\n    return output", 3),
+        ("if true { return @ }\n    return 0", 2),
+        ("output = if true then @ else 0\n    return output", 2),
+        (
+            "output = if value {\n        case 1: then @\n        else: then 0\n    }\n    return output",
+            2,
+        ),
+        (
+            "if value {\n        case 1: return @\n        else: return 0\n    }",
+            2,
+        ),
+        ("loop false { return @ }\n    return 0", 0),
+        ("loop 0 to @ |i| { return i }\n    return 9", 0),
+        ("loop 0 to @ { return 1 }\n    return 9", 1),
+        ("loop [@] |item| { return item }\n    return 9", 2),
+        (
+            "first I32, second = if true then @ + value, 4 else 0, 5\n    return first + second",
+            7,
+        ),
+        (
+            "first, second = if true then @ + value, 4 else 0, 5\n    return first + second",
+            7,
+        ),
+        ("first, second = pair(3, @)\n    return first + second", 5),
+        ("return Boxed(3, @).amount", 2),
+        ("output I64 = cast @\n    return cast output", 2),
+    ] {
+        let body = body.replace('@', &length);
+        let source = format!(
+            "Boxed = (start I32, amount I32)\npair #{{a I32, b I32 -> I32, I32: return a, b}}\nrender #{{ -> I32:\n    value ~= 1\n    {body}\n}}\nnumber #{{ -> I32: return 2}}\nout #I32 = render()\nresult = out\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(expected), "{source}");
+        assert_eq!(
+            ast.const_values.execution_meter().borrow().entered_calls,
+            if body.contains("pair(") { 3 } else { 2 },
+            "{source}"
+        );
+    }
+    let source = format!(
+        "render #{{ -> [[I32]]:\n    value ~= 1\n    output = [[0], {template}, [3]]\n    return output\n}}\nnumber #{{ -> I32: return 2}}\nout #[[I32]] = render()\nresult = out\n"
+    );
+    let (ast, _, _) = parse_single_file_ast(&source);
+    let rows = folded_collection(&ast, &source);
+    assert_eq!(rows.len(), 3);
+    for (row, expected) in rows.iter().zip([&[0][..], &[1, 2], &[3]]) {
+        let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+            panic!("missing row")
+        };
+        assert_i32_items(&ast.const_values, items, expected);
+    }
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
+
+    let source = "pair #{ -> I32, String: return 1, [[:P[from x = label()][from]]:Z]}\n\
+        label #{ -> String: return \"K\"}\n\
+        read #{ -> String: first, second = pair()\n    return [:[first][second]]}\n\
+        out #String = read()\nresult = out\n";
+    let (ast, _, strings) = parse_single_file_ast(source);
+    let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast) else {
+        panic!("expected folded text")
+    };
+    assert_eq!(strings.resolve(*text), "1PKZ");
+}
+
+#[test]
+fn const_body_slot_defaults_resume_repeated_waits_once() {
+    let source = "render #{-> [I32]:\n    value ~= 1\n\
+        output = [[:[value][from first = [first()]][from second = [second()]]]:]\n\
+        return output\n}\n\
+        first #{-> I32: return 2}\nsecond #{-> I32: return 3}\n\
+        out #[I32] = render()\nresult = out\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, source),
+        &[1, 2, 3],
+    );
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 3);
+}
+
+#[test]
+fn uncalled_const_bodies_still_complete_slot_defaults() {
+    for body in [
+        "[[:[from key = [divide(0)]]]:]",
+        "[[:[loop from [I32] |item|:[item][from key = [divide(0)]]]]:]",
+    ] {
+        let source = format!(
+            "read #{{-> [I32]: return {body}}}\n\
+             divide #{{n I32 -> I32: return 6 // n}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.divide_by_zero"),
+        );
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "//", 2);
+    }
+}
+
+#[test]
+fn const_body_slot_defaults_reject_nonconstant_parameters() {
+    let source = "read #{n I32 -> [I32]: return [[:[from key = [number(n)]]]:]}\n\
+        number #{n I32 -> I32: return n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "n)]", 1);
+}
+
+#[test]
+fn const_body_slot_default_retains_real_dependency_cycles() {
+    let source = "frame #[I32] = [:[from key = [number()]]]\n\
+        number #{-> I32: return [[:[from key = [frame.length()]]]:].length()}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+
+    // Method selection creates the second edge during numeric replay, not Stage 3.
+    let source = "Record = (n I32)\nrender #{ -> [I32]: value ~= 1\n    output = [[:[value][from = [Record(2).number()]]]:]\n    return output\n}\nnumber #{ this Record -> I32: return render().length()}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "render()", 6);
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 1);
+    assert_inline_span_at_marker(labels[0], source, "number()", 6);
 }
 
 #[test]
@@ -740,7 +923,7 @@ fn discarded_calls_stay_inactive_across_numeric_completion() {
 }
 
 #[test]
-fn ordinary_local_constants_select_calls_but_const_body_constants_require_ready_values() {
+fn local_constants_complete_required_calls_in_ordinary_and_const_bodies() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         let header = format!("{methods}divide #{{n I32 -> I32: return 6 // n}}\n");
         for output in ["[I32]", "[8 I32]", "String", "[64 Char]"] {
@@ -766,21 +949,83 @@ fn ordinary_local_constants_select_calls_but_const_body_constants_require_ready_
             ("I32", "divide(2)"),
             ("[I32]", "[:[if false:[divide(2)]][1]]"),
         ] {
-            let source = format!(
-                "{header}read #{{-> {ty}:\n    items #{ty} = {value}\n    return items\n}}\n"
-            );
-            let failure = parse_single_file_ast_diagnostic(&source);
-            let diagnostic = assert_ast_diagnostic(
-                &failure,
-                "MOTH-RULE-0053",
-                Some("compile_time_evaluation_error.const_call_in_const_body_local"),
-            );
-            assert_inline_span_at_marker(
-                ast_error_primary_span(diagnostic),
-                &source,
-                "divide(2)",
-                6,
-            );
+            for (first, second) in [
+                (
+                    header.as_str(),
+                    format!("read #{{-> {ty}:\n items #{ty} = {value}\n return items\n}}\n"),
+                ),
+                (
+                    "",
+                    format!(
+                        "read #{{-> {ty}:\n items #{ty} = {value}\n return items\n}}\n{header}"
+                    ),
+                ),
+            ] {
+                let source = format!("{first}{second}out #{ty} = read()\nresult = out\n");
+                let (ast, _, _) = parse_single_file_ast(&source);
+                let expected_calls = if ty == "I32" { 2 } else { 1 };
+                assert_eq!(
+                    ast.const_values.execution_meter().borrow().entered_calls,
+                    expected_calls,
+                    "{source}"
+                );
+            }
         }
+    }
+
+    for (method, call) in [
+        (
+            "value #{this Record -> I32: return this.n}",
+            "Record(6).value()",
+        ),
+        ("value #{-> I32: return 6}", "value()"),
+    ] {
+        let read = format!("read #{{-> String:\n local #String = [:[{call}]]\n return local\n}}");
+        for (first, second) in [(method, read.as_str()), (read.as_str(), method)] {
+            let source = format!(
+                "Record = (n I32)\n{first}\n{second}\nout #String = read()\nresult = out\n"
+            );
+            assert_folded_text_result(&source, "6");
+        }
+    }
+
+    assert_folded_text_result(
+        "identity #{n I32 -> I32: return n}\n\
+         read #{n I32 -> String: return [:[identity(n)]]}\n\
+         out #String = read(6)\nresult = out\n",
+        "6",
+    );
+
+    let failure = parse_single_file_ast_diagnostic(
+        "divide #{n I32 -> I32: return 6 // n}\n\
+         read #{-> I32: unused #I32 = divide(0)\n return 1}\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    for source in [
+        "identity #{n I32 -> I32: return n}\n\
+         read #{n I32 -> I32: local #I32 = identity(n)\n return local}\n",
+        "identity #{n I32 -> I32: return n}\n\
+         read #{n I32 -> I32: local #I32 = n\n return local}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
+        );
+    }
+
+    for body in [
+        "local #I32 = read()\n return local",
+        "unused #String = [:[from x = [:[read()]]]]\n return 1",
+    ] {
+        let source = format!("read #{{-> I32:\n {body}\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
     }
 }

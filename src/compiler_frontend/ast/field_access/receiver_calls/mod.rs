@@ -25,8 +25,8 @@ mod source_methods;
 pub(super) use shared::{finish_pending_receiver_call_expression, recover_pending_producer};
 pub(in crate::compiler_frontend::ast::field_access) use source_methods::lookup_receiver_method;
 pub(crate) use source_methods::{
-    DeferredCallReceiver, DeferredReceiverCall, DeferredReceiverCallee, ReservedGenericRequest,
-    complete_deferred_receiver_call,
+    DeferredCallReceiver, DeferredReceiverCall, DeferredReceiverCallee, NumericReceiverFrame,
+    ReservedGenericRequest, complete_deferred_receiver_call, resume_deferred_receiver_call,
 };
 
 /// True when a receiver type is still an unresolved generic parameter.
@@ -84,6 +84,7 @@ pub(super) fn parse_receiver_method_call_typed(
         receiver_access_mode,
         authored_marker_span,
         scope_context,
+        ..
     } = member_step_context;
 
     // 1. Visible declared source receiver method.

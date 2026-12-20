@@ -1,4 +1,4 @@
-Box = |items [I32]|
+Box = (items [I32])
 
 seed {boxes ~[Box] :
     ~boxes = [Box([0])]
@@ -92,4 +92,5 @@ lane {ok Bool  -> I32:
     return status * 100 + box.items.length() * 10 + error_child.length()
 }
 
-~[:direct=[direct()] projected=[projected()] alias=[aliased(true)] skipped=[aliased(false)] local=[local_only()] success=[lane(true)] error=[lane(false)]]
+$runtime
+[:direct=[direct()] projected=[projected()] alias=[aliased(true)] skipped=[aliased(false)] local=[local_only()] success=[lane(true)] error=[lane(false)]]

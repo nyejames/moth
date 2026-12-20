@@ -5,7 +5,7 @@
 -- A known I64 parameter also types the raw leaf of a named operand argument as a plain call,
 -- including through one optional collection or map layer.
 
-Board = |scores [String = I32], rows [String = [I32]]|
+Board = (scores [String = I32], rows [String = [I32]])
 
 empty_count #{
     items [I32] -> I32
@@ -122,4 +122,5 @@ render_receivers {  -> String, Error!:
 }
 
 result = render_receivers() catch then "failed"
-~[:[result]]
+$runtime
+[:[result]]

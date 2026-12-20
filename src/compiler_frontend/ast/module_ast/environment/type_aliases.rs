@@ -174,7 +174,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let scope_context = self
                 .environment_header_scope(header, string_table)
                 .with_file_visibility(Arc::clone(&visibility))
-                .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
+                .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+                .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
             let target_span = parsed_type_span(target);
             let resolved_target = self.resolve_alias_target(
                 target,

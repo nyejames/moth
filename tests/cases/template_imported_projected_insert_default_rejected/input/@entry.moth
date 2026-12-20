@@ -1,0 +1,4 @@
+@helpers pattern
+render {value String = pattern.title -> String:
+    return value
+}

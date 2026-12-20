@@ -18,4 +18,5 @@ if template_text {
     else: ~template_match_result = "other"
 }
 
-~[:literal_match_with_else_success result=[match_result] template=[template_match_result]]
+$runtime
+[:literal_match_with_else_success result=[match_result] template=[template_match_result]]

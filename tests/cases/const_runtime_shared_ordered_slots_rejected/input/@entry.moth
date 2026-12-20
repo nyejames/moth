@@ -9,4 +9,5 @@ probe {  -> I32:
     return right.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

@@ -1,8 +1,9 @@
-State type T ::
+State type T = (:
     Empty,
-    Full | value T |,
-;
+    Full = ( value T ),
+)
 
 state State of I32 = State::Empty
 
-~[: expected unit choice generic]
+$runtime
+[: expected unit choice generic]

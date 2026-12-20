@@ -1,3 +1,4 @@
 @sub public_value
 
-~[:export_directive_strict_success [public_value]]
+$runtime
+[:export_directive_strict_success [public_value]]

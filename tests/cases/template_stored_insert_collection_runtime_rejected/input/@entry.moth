@@ -8,4 +8,5 @@ count_items {  -> I32:
     return count
 }
 
-~[:[count_items()]]
+$runtime
+[:[count_items()]]

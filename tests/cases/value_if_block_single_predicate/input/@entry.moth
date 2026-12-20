@@ -1,14 +1,14 @@
-Status ::
+Status = (:
     Ready,
     Waiting,
-;
+)
 
-Response ::
+Response = (:
     Ok,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 display {maybe_name String?  -> String:
     name = if maybe_name is |name| {
@@ -39,7 +39,7 @@ qualified_score_for {status Status  -> I32:
 }
 
 error_text {response Response  -> String:
-    return if response is Err(message) {
+    return if response is Err |message| {
         then message
     else:
         then "ok"
@@ -48,7 +48,7 @@ error_text {response Response  -> String:
 
 aliased_error {response Response  -> String:
     message = "outer"
-    return if response is Err(message as error_message) {
+    return if response is Err |message as error_message| {
         then error_message
     else:
         then message

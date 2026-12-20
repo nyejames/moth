@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 
 check {value Bool  -> Bool, Failure!:
     if value {
@@ -16,4 +16,5 @@ recovered = check(false) catch |err| {
 
 exact = check(true) catch then false
 
-~[: custom error catch recovered=[recovered] message=[saved_message] exact=[exact]]
+$runtime
+[: custom error catch recovered=[recovered] message=[saved_message] exact=[exact]]

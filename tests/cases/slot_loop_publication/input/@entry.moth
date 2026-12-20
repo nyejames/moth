@@ -100,39 +100,68 @@ line_17 #String = [:[relay:]|[relay_local:]]
 line_18 #String = [:[relay:[in rows:[:p][:q]]]|[relay_local:[in rows:[:p][:q]]]]
 line_19 #String = [:[grid_imported]|[grid_local_value]]
 
-~[:[line_01]]
-~[:[line_02]]
-~[:[line_03]]
-~[:[line_04]]
-~[:[line_05]]
-~[:[line_06]]
-~[:[line_07]]
-~[:[line_08]]
-~[:[line_09]]
-~[:[line_10]]
-~[:[line_11]]
-~[:[line_12]]
-~[:[line_13]]
-~[:[line_14]]
-~[:[line_15]]
-~[:[line_16]]
-~[:[line_17]]
-~[:[line_18]]
-~[:[line_19]]
+$runtime
+[:[line_01]]
+$runtime
+[:[line_02]]
+$runtime
+[:[line_03]]
+$runtime
+[:[line_04]]
+$runtime
+[:[line_05]]
+$runtime
+[:[line_06]]
+$runtime
+[:[line_07]]
+$runtime
+[:[line_08]]
+$runtime
+[:[line_09]]
+$runtime
+[:[line_10]]
+$runtime
+[:[line_11]]
+$runtime
+[:[line_12]]
+$runtime
+[:[line_13]]
+$runtime
+[:[line_14]]
+$runtime
+[:[line_15]]
+$runtime
+[:[line_16]]
+$runtime
+[:[line_17]]
+$runtime
+[:[line_18]]
+$runtime
+[:[line_19]]
 nested_local #String = [loop from [String] |word|:[[:x[word]]]]
 nested_runtime {value String -> String: return [:[nested:[value]]|[nested_local:[value]]]}
-~[:[nested:[:a]]|[nested_local:[:a]]|[nested_runtime("b")]]
+$runtime
+[:[nested:[:a]]|[nested_local:[:a]]|[nested_runtime("b")]]
 stamp #{text String -> String: return [:<[text]>]}
 defaulted_local #String = [:[stamp("k")][styled_cells_local:[from rows = words_local]]]
-~[:[defaulted:]|[defaulted:[in rows:[:z]]]|[defaulted:[in rows:]]]
-~[:[defaulted_local:]|[defaulted_local:[in rows:[:z]]]|[defaulted_local:[in rows:]]]
-~[:[ordered_text()]]
-~[:[render_runtime(words)]]
-~[:[grid_runtime(["x", "z"], ["y", "q"])]]
-~[:[identity_runtime(7)]]
-~[:[flatten_runtime(matrix_const)]]
-~[:[rows_runtime(matrix_const)]]
-~[:[effect_probe()]]
+$runtime
+[:[defaulted:]|[defaulted:[in rows:[:z]]]|[defaulted:[in rows:]]]
+$runtime
+[:[defaulted_local:]|[defaulted_local:[in rows:[:z]]]|[defaulted_local:[in rows:]]]
+$runtime
+[:[ordered_text()]]
+$runtime
+[:[render_runtime(words)]]
+$runtime
+[:[grid_runtime(["x", "z"], ["y", "q"])]]
+$runtime
+[:[identity_runtime(7)]]
+$runtime
+[:[flatten_runtime(matrix_const)]]
+$runtime
+[:[rows_runtime(matrix_const)]]
+$runtime
+[:[effect_probe()]]
 
 -- A const function applies both twins to its live parameter under a condition.
 live_cells #{items [String], enabled Bool -> String:
@@ -141,4 +170,5 @@ live_cells #{items [String], enabled Bool -> String:
 live_full #= live_cells(["a", "b"], true)
 live_empty #= live_cells([], true)
 live_off #= live_cells(["a"], false)
-~[:[live_full]/[live_empty]/[live_off]]
+$runtime
+[:[live_full]/[live_empty]/[live_off]]

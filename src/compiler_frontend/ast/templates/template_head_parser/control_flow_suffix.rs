@@ -130,12 +130,13 @@ pub(crate) fn parse_if_suffix(
         }
 
         ParsedPredicateHeader::Pattern(predicate) => {
-            // The retained TIR selector has one option payload binding, not a general
-            // guard or tagged capture plan. Keep those pattern forms in ordinary code.
+            // Template heads accept a single predicate, not an additional guard.
             if predicate.guard.is_some()
                 || !matches!(
-                    predicate.pattern,
-                    DeferredArmPattern::Ready(MatchPattern::OptionPresentCapture { .. })
+                    &predicate.pattern,
+                    DeferredArmPattern::Ready(
+                        MatchPattern::OptionPresentCapture { .. } | MatchPattern::Custom { .. }
+                    ) | DeferredArmPattern::PendingChoice(_)
                         | DeferredArmPattern::PendingOption(PendingOptionPattern::PresentCapture(
                             _
                         ))
@@ -158,15 +159,13 @@ pub(crate) fn parse_if_suffix(
             )?;
             let selector = match (predicate.scrutinee, predicate.pattern) {
                 (StatementExpression::Built(scrutinee), DeferredArmPattern::Ready(pattern)) => {
-                    TemplateBranchSelectorDraft::Concrete(
-                        TemplateBranchSelector::OptionPresentCapture {
-                            scrutinee,
-                            pattern: Box::new(pattern),
-                        },
-                    )
+                    TemplateBranchSelectorDraft::Concrete(TemplateBranchSelector::Pattern {
+                        scrutinee,
+                        pattern: Box::new(pattern),
+                    })
                 }
                 (StatementExpression::Retained(deferred), pattern) => {
-                    TemplateBranchSelectorDraft::RetainedOptionPresent {
+                    TemplateBranchSelectorDraft::RetainedPattern {
                         domain: context.numeric_domain_id(),
                         deferred: Box::new(deferred),
                         pattern: Box::new(pattern),
@@ -175,7 +174,7 @@ pub(crate) fn parse_if_suffix(
                 (StatementExpression::Built(_), _) => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
-                        "a built template option capture reached a deferred pattern shape",
+                        "a built template predicate reached a deferred pattern shape",
                     )
                     .into());
                 }
@@ -273,7 +272,6 @@ pub(crate) fn parse_loop_suffix(
     let mut window = token_stream
         .subcursor_window(start_index, body_start_index)
         .map_err(TemplateError::from)?;
-    let mut warnings = Vec::new();
     if has_top_level_suffix_separator_in_window(&mut window) {
         return Err(with_token_span(
             token_stream,
@@ -324,7 +322,6 @@ pub(crate) fn parse_loop_suffix(
             type_interner,
             expression_builder,
             const_values,
-            &mut warnings,
             string_table,
             path_fork,
             SourceSpan::new(token_stream.source_id(), marker_span),
@@ -343,7 +340,6 @@ pub(crate) fn parse_loop_suffix(
             type_interner,
             expression_builder,
             const_values,
-            &mut warnings,
             string_table,
             path_fork,
         )?;
@@ -352,10 +348,6 @@ pub(crate) fn parse_loop_suffix(
             body_context,
         )
     };
-
-    for warning in warnings {
-        context.emit_warning(warning);
-    }
 
     let mut header = match parsed_header {
         ParsedTemplateLoopHeader::Slot(slot_header) => TemplateLoopHeaderDraft::SlotCollection {
@@ -679,7 +671,6 @@ fn parse_slot_loop_header(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    warnings: &mut Vec<DiagnosticDraft>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
     loop_span: SourceSpan,
@@ -753,7 +744,6 @@ fn parse_slot_loop_header(
                     .map(|fv| &fv.visible_type_alias_names),
                 resolved_type_aliases: context.resolved_type_aliases.as_deref(),
                 generic_declarations_by_path: context.generic_declarations_by_path.as_deref(),
-                resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
                 type_environment: type_interner.environment_mut_for_derived_types(),
                 const_values: &*const_values,
                 visible_namespace_records: context
@@ -865,7 +855,6 @@ fn parse_slot_loop_header(
         type_interner,
         expression_builder,
         const_values,
-        warnings,
         string_table,
         path_fork,
     )?;

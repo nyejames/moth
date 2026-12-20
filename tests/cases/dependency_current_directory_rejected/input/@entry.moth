@@ -1,3 +1,4 @@
 @./helper value
 
-~[:unreachable [value]]
+$runtime
+[:unreachable [value]]

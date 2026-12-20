@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 IntBox as Box of I32
 

@@ -399,17 +399,77 @@ fn receiverless_ordinary_head_and_body_share_evidence() {
 }
 
 #[test]
-fn receiverless_nested_control_uses_sibling_numeric_evidence() {
-    let source = "wide #[U64] = [8]\nitems #= [:[if true:[1]][wide]]\nresult = items\n";
+fn receiverless_splices_join_numeric_literals_before_defaulting() {
+    for (entries, expected) in [
+        ("[[3, 2.5]]", [3.0, 2.5]),
+        ("[[2.5, 3]]", [2.5, 3.0]),
+        ("[([3, 2.5])]", [3.0, 2.5]),
+        ("[(([3, 2.5]))]", [3.0, 2.5]),
+        ("[[3]][[2.5]]", [3.0, 2.5]),
+        ("[[2.5]][[3]]", [2.5, 3.0]),
+        ("[[n, 2.5]]", [3.0, 2.5]),
+        ("[[n + 1, 2.5]]", [4.0, 2.5]),
+        ("[[2.5, n]]", [2.5, 3.0]),
+    ] {
+        let source = format!("n #F64 = 3\nitems #= [:{entries}]\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let items = folded_collection(&ast, &source);
+        assert_eq!(items.len(), expected.len());
+        for (&item, expected) in items.iter().zip(expected) {
+            let Some(ConstValuePayload::FixedScalar(value)) = ast.const_values.payload(item) else {
+                panic!("expected a numeric member in {source}");
+            };
+            assert_eq!(value.as_f64(), Some(expected), "{source}");
+        }
+    }
+}
+
+#[test]
+fn receiverless_rows_complete_empty_siblings_and_late_numeric_peers() {
+    for (entries, expected) in [("row, [1]", [8, 1]), ("[1], row", [1, 8])] {
+        let source = format!("row #[I32] = [8]\nitems #= [:[[{entries}]]]\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let rows = folded_collection(&ast, &source);
+        assert_eq!(rows.len(), expected.len());
+        for (&row, value) in rows.iter().zip(expected) {
+            let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(row) else {
+                panic!("expected nested row")
+            };
+            assert_i32_items(&ast.const_values, items, &[value]);
+        }
+    }
+    let source = "items #= [:[[[], [1]]]]\nresult = items\n";
     let (ast, _, _) = parse_single_file_ast(source);
-    let [first, second] = folded_collection(&ast, source) else {
-        panic!("expected both authored contributions");
+    let [empty, row] = folded_collection(&ast, source) else {
+        panic!("expected two rows")
     };
-    for (&item, expected) in [(first, 1), (second, 8)] {
-        let expected = FixedScalarValue::unsigned(FixedScalar::U64, expected).unwrap();
-        assert!(
-            matches!(ast.const_values.payload(item), Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected)
-        );
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*empty) else {
+        panic!("expected empty row")
+    };
+    assert!(items.is_empty());
+    let Some(ConstValuePayload::Collection(items)) = ast.const_values.payload(*row) else {
+        panic!("expected populated row")
+    };
+    assert_i32_items(&ast.const_values, items, &[1]);
+    parse_single_file_ast(
+        "take {v U64 -> U64: return v}\nrun {-> [U64]:\nvalue ~= 1\noutput = [:[value][[4294967296]]]\nobserved = take(value)\nreturn output\n}",
+    );
+}
+
+#[test]
+fn receiverless_nested_control_uses_sibling_numeric_evidence() {
+    for (operand, first_value) in [("[if true:[1]]", 1), ("[[4294967296]]", 4294967296)] {
+        let source = &format!("wide #[U64] = [8]\nitems #= [:{operand}[wide]]\nresult = items\n");
+        let (ast, _, _) = parse_single_file_ast(source);
+        let [first, second] = folded_collection(&ast, source) else {
+            panic!("expected both authored contributions");
+        };
+        for (&item, expected) in [(first, first_value), (second, 8)] {
+            let expected = FixedScalarValue::unsigned(FixedScalar::U64, expected).unwrap();
+            assert!(
+                matches!(ast.const_values.payload(item), Some(ConstValuePayload::FixedScalar(actual)) if *actual == expected)
+            );
+        }
     }
 }
 
@@ -504,7 +564,7 @@ fn inferred_conflicts_precede_later_operand_failures_and_respect_local_constrain
     ] {
         for (parameter, declaration) in [("n I32", ""), ("", "n = 3\n    ")] {
             let source = format!(
-                "Fault = | detail I32 |\nload {{n I32 -> I64, Fault!: return! Fault(n) }}\nwide #I64 = 7\nneed {{n I32:}}\nf {{{parameter}:\n    {declaration}out = {expression}\n    need(n)\n}}\n"
+                "Fault = ( detail I32 )\nload {{n I32 -> I64, Fault!: return! Fault(n) }}\nwide #I64 = 7\nneed {{n I32:}}\nf {{{parameter}:\n    {declaration}out = {expression}\n    need(n)\n}}\n"
             );
             let failure = parse_single_file_ast_diagnostic(&source);
             let diagnostic = assert_ast_diagnostic(
@@ -603,7 +663,7 @@ fn bare_postfix_has_the_same_boundary_for_ready_and_deferred_templates() {
 
 #[test]
 fn a_typed_call_catch_checks_the_whole_newly_inferred_construction_argument() {
-    let source = "Failure = | message String |\npick {value I32 -> I32, Failure!: return value }\nobserve {step I32 -> I32:\n    limit = 3\n    return pick(([7:[step + limit]]).length()) catch then 99\n}\n";
+    let source = "Failure = ( message String )\npick {value I32 -> I32, Failure!: return value }\nobserve {step I32 -> I32:\n    limit = 3\n    return pick(([7:[step + limit]]).length()) catch then 99\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,

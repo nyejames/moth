@@ -1,6 +1,6 @@
 capture_binding {maybe I32?  -> I32:
-    return if maybe is |ACTIVE| then ACTIVE else 0
+    return if maybe is |活| then 活 else 0
 }
 
-ACTIVE = {
+活 = {
 }

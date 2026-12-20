@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 
 load {  -> String, Failure!:
     return! Failure("closed")
@@ -10,4 +10,5 @@ recovered = load() catch |err| {
     ~msg = saved.message
     then "fallback"
 }
-~[: message=[msg] recovered=[recovered]]
+$runtime
+[: message=[msg] recovered=[recovered]]

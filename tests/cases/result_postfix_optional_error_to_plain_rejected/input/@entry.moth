@@ -1,6 +1,6 @@
-SmallError = |
+SmallError = (
     message String,
-|
+)
 
 inner {  -> I32, SmallError?!:
     return! SmallError("optional error")

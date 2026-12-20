@@ -1,1 +1,1 @@
-HiddenStatus :: Ready, Busy;
+HiddenStatus = (: Ready, Busy)

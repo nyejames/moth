@@ -5,4 +5,5 @@ second ~= 1
 ~second = first
 observed = second
 ~first = 9
-~[:seen=[observed] first=[first]]
+$runtime
+[:seen=[observed] first=[first]]

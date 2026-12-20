@@ -1,11 +1,11 @@
 @provider ImportedHolder, imported, local_result
 
-Holder = |data [I32] = [4]|
-Outer = |inner Holder = Holder()|
-SiblingFields = |left Holder = Holder(), right Holder = Holder()|
+Holder = (data [I32] = [4])
+Outer = (inner Holder = Holder())
+SiblingFields = (left Holder = Holder(), right Holder = Holder())
 row #[I32] = [4]
-Pair = |rows [[I32]] = [row, row]|
-NamedHolder = |data [I32] = row|
+Pair = (rows [[I32]] = [row, row])
+NamedHolder = (data [I32] = row)
 
 observe #{pairs [[I32]] -> I32:
     owned ~= copy pairs
@@ -65,4 +65,5 @@ repeated_result #= repeated()
 imported_result #= imported()
 shared_result #= shared()
 parameter_result #= parameters()
-~[:[module_result]/[sibling_result]/[imported_defaults_result]/[folded_result]/[ordinary_result]/[repeated_result]/[imported_result]/[local_result]/[shared_result]/[parameter_result]]
+$runtime
+[:[module_result]/[sibling_result]/[imported_defaults_result]/[folded_result]/[ordinary_result]/[repeated_result]/[imported_result]/[local_result]/[shared_result]/[parameter_result]]

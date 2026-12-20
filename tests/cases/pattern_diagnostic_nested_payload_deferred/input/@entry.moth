@@ -1,15 +1,15 @@
 -- Nested payload patterns should be rejected with a clear deferred diagnostic.
 
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Err("bad")
 
 if r {
-    case Err(message(nested)): io.line([: [nested]])
+    case Err |message(nested)|: io.line([: [nested]])
     else: io.line("other")
 }

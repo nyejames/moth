@@ -135,8 +135,7 @@ fn schema_has_all_explicit_tags_once() {
     }
     // Flag bits stay confined to tags whose meaning depends on authored spelling: numeric
     // literal kind, binding-marker and double-colon attachment, directive-call attachment of `(`, source-directive
-    // adjacency, whether a line-break run contains a blank physical line, and whether a literal
-    // or discarded template body spans a physical line.
+    // adjacency and whether a line-break run contains a blank physical line.
     assert_eq!(
         tags.iter()
             .filter(|tag| {
@@ -149,9 +148,6 @@ fn schema_has_all_explicit_tags_once() {
                         | TokenTag::OPEN_PARENTHESIS
                         | TokenTag::STYLE_DIRECTIVE
                         | TokenTag::NEWLINE
-                        | TokenTag::STRING_SLICE_LITERAL
-                        | TokenTag::RAW_STRING_LITERAL
-                        | TokenTag::TEMPLATE_CLOSE
                 )
             })
             .filter(|tag| tag.allowed_flags() != 0)
@@ -207,14 +203,14 @@ fn unknown_tags_and_reserved_flags_are_rejected() {
     assert_eq!(TokenTag::DOUBLE_COLON.allowed_flags(), 0b11);
     assert!(TokenTag::DOUBLE_COLON.flags_are_valid(0b11));
     assert!(!TokenTag::DOUBLE_COLON.flags_are_valid(0b100));
-    assert_eq!(TokenTag::STRING_SLICE_LITERAL.allowed_flags(), 1);
-    assert_eq!(TokenTag::RAW_STRING_LITERAL.allowed_flags(), 1);
-    assert!(TokenTag::STRING_SLICE_LITERAL.flags_are_valid(1));
-    assert!(!TokenTag::STRING_SLICE_LITERAL.flags_are_valid(0b10));
-    assert_eq!(
-        TokenShape::from_raw_parts(TokenTag::STRING_SLICE_LITERAL.raw(), 0b10, 0),
-        None
-    );
+    for tag in [
+        TokenTag::STRING_SLICE_LITERAL,
+        TokenTag::RAW_STRING_LITERAL,
+        TokenTag::TEMPLATE_CLOSE,
+    ] {
+        assert_eq!(tag.allowed_flags(), 0);
+        assert_eq!(TokenShape::from_raw_parts(tag.raw(), 1, 0), None);
+    }
     assert_eq!(TokenTag::SYMBOL.allowed_flags(), 0);
     assert!(!TokenTag::SYMBOL.flags_are_valid(1));
     assert_eq!(
@@ -378,6 +374,7 @@ fn schema_classifications_match_frontend_semantics() {
         TokenTag::CAST,
         TokenTag::CASE,
         TokenTag::WHEN,
+        TokenTag::INTO,
         TokenTag::THROUGH,
     ] {
         assert!(tag.is_keyword(), "{tag:?}");

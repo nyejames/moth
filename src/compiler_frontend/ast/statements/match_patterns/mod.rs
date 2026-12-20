@@ -16,19 +16,21 @@ mod types;
 //
 // Public types consumed by AST statement parsing, HIR lowering, and tests.
 pub use types::{
-    ChoicePayloadCapture, MatchArm, MatchPattern, PatternValue, PatternValueKind,
+    CaptureSelector, CustomCapture, MatchArm, MatchPattern, PatternValue, PatternValueKind,
     RelationalPatternOp,
 };
 
 // pub(super) surface re-exported to the `statements` parent module.
-pub(super) use types::ParsedChoicePattern;
+pub(super) use types::ParsedCustomPattern;
 
-pub(super) use choice::{finish_pending_choice_pattern, parse_choice_variant_pattern};
+pub(super) use choice::{
+    finish_pending_choice_pattern, parse_custom_pattern, visible_qualifier_nominal_id,
+};
 pub(super) use literal::{
     ensure_pattern_compatible_with_subject, finish_retained_pattern, parse_non_choice_pattern,
 };
 pub(super) use option::{
     OptionCaptureBinding, finish_pending_option_pattern, parse_option_capture_binding,
-    parse_option_pattern,
+    parse_option_value_pattern, wrap_option_present_value,
 };
 pub(crate) use types::MatchSubject;

@@ -4,5 +4,5 @@ e = Reply::Err("captured")
 
 if e {
     case Reply::Success: io.line("ok")
-    case Reply::Err(message): io.line([:imported-alias-message=[message]])
+    case Reply::Err |message|: io.line([:imported-alias-message=[message]])
 }

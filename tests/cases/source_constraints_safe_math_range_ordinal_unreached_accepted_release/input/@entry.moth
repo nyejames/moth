@@ -47,4 +47,5 @@ folded_assertion_break {limit I32  -> I32:
     return limit
 }
 
-~[:done]
+$runtime
+[:done]

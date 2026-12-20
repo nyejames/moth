@@ -1,3 +1,4 @@
 cell #= [:<td>]
 cells #String = [cell, loop from [String] |item|:[item]]
-~[:[cells:]]
+$runtime
+[:[cells:]]

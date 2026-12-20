@@ -1,16 +1,30 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-    Pending |
+    ),
+    Pending = (
         retry_count I32,
         message String,
-    |,
-;
+    ),
+)
+
+describe {
+    response Response -> String
+:
+    if response {
+        case Success: return "success"
+        case Err |message|: return [:err:[message]]
+        case Pending |retry_count, message|: return [:pending:[retry_count]:[message]]
+    }
+}
 
 u = Response::Success
 p = Response::Err("bad")
 n = Response::Pending(3, message = "waiting")
 
-io.line("ok")
+unit_text = describe(u)
+error_text = describe(p)
+pending_text = describe(n)
+$runtime
+[:[unit_text];[error_text];[pending_text]]

@@ -5,4 +5,5 @@ card #= [:named=[from title = title]|cast=[from title = cast 42]|again=[from tit
 plain #= [card:]
 filled #= [card, "POS":[in title:Filled]]
 rendered #= [:plain=[plain]|filled=[filled]]
-~[..rendered]
+$runtime
+[..rendered]

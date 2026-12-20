@@ -379,20 +379,14 @@ fn construction_contributions_share_the_enclosing_catch() {
 }
 
 #[test]
-fn retained_numeric_template_catch_reports_missing_failure_facts() {
-    // See "Deferred numeric template contributions do not reach an enclosing `catch`"
-    // in docs/bug-reports.md. The ordinary bracket retains its whole protected fragment.
-    let ordered = "observe #{ -> I32:\n    source = [1, 2]\n    values [I32] = [:[source.get(9)][2]] catch { return 7 }\n    return values.length()\n}\nvalue #I32 = observe()\nresult = value\n";
-    let ordinary = ordered.replace("[:[source.get(9)][2]]", "[source.get(9), 2]");
-    let (ast, _, _) = parse_single_file_ast(&ordinary);
-    assert_eq!(folded_result_i32(&ast), i32_value(7));
-    let failure = parse_single_file_ast_diagnostic(ordered);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0051",
-        Some("invalid_fallible_handling.catch_on_non_fallible"),
-    );
-    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), ordered, "catch", 5);
+fn retained_numeric_template_catch_recovers_like_an_ordinary_collection() {
+    for literal in ["[:[source.get(9)][2]]", "[source.get(9), 2]"] {
+        let source = format!(
+            "observe #{{ -> I32:\n    source = [1, 2]\n    values [I32] = {literal} catch {{ return 7 }}\n    return values.length()\n}}\nvalue #I32 = observe()\nresult = value\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(folded_result_i32(&ast), i32_value(7), "{literal}");
+    }
 }
 
 #[test]
@@ -425,7 +419,7 @@ fn ordered_const_copy_preserves_its_independent_row() {
 fn ordered_const_functions_read_module_constants_and_const_record_fields() {
     for (declaration, operand) in [
         ("row #[I32] = [1, 2]\n", "row"),
-        ("Box = |items [I32]|\nbox #Box = Box([1, 2])\n", "box.items"),
+        ("Box = (items [I32])\nbox #Box = Box([1, 2])\n", "box.items"),
     ] {
         let source = format!(
             "{declaration}make #{{ -> [[I32]]: return [{operand}:[[0]]] }}\nitems #[[I32]] = make()\nresult = items\n"
@@ -460,13 +454,13 @@ fn eager_ordered_loop_ingests_rows_after_substituting_the_counter() {
 
 #[test]
 fn eager_ordered_head_and_body_ingest_record_constructors() {
-    let source = "Item = |value I32|\nitems #[Item] = [Item(4):[Item(5)]]\nresult = items\n";
+    let source = "Item = (value I32)\nitems #[Item] = [Item(4):[Item(5)]]\nresult = items\n";
     assert_folded_record_values(source, &[4, 5]);
 }
 
 #[test]
 fn eager_ordered_loop_ingests_a_custom_type_list() {
-    let source = "Item = |value I32|\nitems #[Item] = [loop 0 to 2 |i|:[[Item(i), Item(i + 10)]]]\nresult = items\n";
+    let source = "Item = (value I32)\nitems #[Item] = [loop 0 to 2 |i|:[[Item(i), Item(i + 10)]]]\nresult = items\n";
     assert_folded_record_values(source, &[0, 10, 1, 11]);
 }
 

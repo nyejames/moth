@@ -16,7 +16,6 @@ use super::{
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     InvalidControlFlowStatementView, InvalidFallibleHandlingCode, InvalidFallibleHandlingView,
     InvalidMatchPatternView, NonExhaustiveMatchView, UnreachableMatchArmView,
-    invalid_match_pattern_capture_counts,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 
@@ -227,7 +226,6 @@ pub(crate) fn invalid_match_pattern_message(
     reason: InvalidMatchPatternReason,
     variant_name: Option<StringId>,
     scrutinee_name: Option<StringId>,
-    capture_counts: Option<(usize, usize)>,
     names: &[StringId],
     string_table: &dyn StringTableResolver,
 ) -> String {
@@ -249,12 +247,6 @@ pub(crate) fn invalid_match_pattern_message(
         InvalidMatchPatternReason::ScrutineeTypeUnsupportedForRelational => {
             "Relational match patterns are only supported for ordered scalar types: integer, binary-float and Dec types, Byte and Char.".to_string()
         }
-        InvalidMatchPatternReason::UnitVariantHasPayload => {
-            format!("Unit variant {variant_text} cannot have payload captures. Use 'case Variant:' without parentheses.")
-        }
-        InvalidMatchPatternReason::PayloadVariantNeedsBindings => {
-            format!("Payload variant {variant_text} requires capture bindings. Expected 'case {variant_text}(...):'.")
-        }
         InvalidMatchPatternReason::CaptureBindingMustBeFieldName => {
             "Capture binding must be a field name.".to_string()
         }
@@ -265,21 +257,26 @@ pub(crate) fn invalid_match_pattern_message(
             "Choice payload alias must be a local binding name.".to_string()
         }
         InvalidMatchPatternReason::DuplicateCaptureBinding => {
-            format!("Duplicate capture binding in pattern for variant {variant_text}.")
+            format!("Duplicate capture binding {variant_text} in pattern.")
         }
-        InvalidMatchPatternReason::TooManyCaptureBindings
-        | InvalidMatchPatternReason::TooFewCaptureBindings => capture_count_message(
-            &variant_text,
-            capture_counts.unwrap_or_default(),
-            names,
-            string_table,
-        ),
-        InvalidMatchPatternReason::CaptureBindingNameMismatch => capture_name_mismatch_message(
-            &variant_text,
-            capture_counts.unwrap_or_default(),
-            names,
-            string_table,
-        ),
+        InvalidMatchPatternReason::DuplicateSelectedField => {
+            format!("Field {variant_text} is selected more than once in this pattern.")
+        }
+        InvalidMatchPatternReason::CaptureAssignment => {
+            "Use `as` to rename a selected field, for example `|field as name|`.".to_string()
+        }
+        InvalidMatchPatternReason::CustomCaptureContinuation => {
+            "Expected `,` between selected fields or `|` to close the capture.".to_string()
+        }
+        InvalidMatchPatternReason::UnknownSelectedField => {
+            format!("Field {variant_text} is not available in this pattern.")
+        }
+        InvalidMatchPatternReason::MutableCaptureRequiresPlace => {
+            "A mutable capture requires an authored mutable subject place.".to_string()
+        }
+        InvalidMatchPatternReason::ParenthesisedCapture => {
+            "Variant patterns do not take parentheses. Omit them or select named fields with `|field|`.".to_string()
+        }
         InvalidMatchPatternReason::QualifierDoesNotMatchScrutinee => {
             qualifier_mismatch_message(variant_name, scrutinee_name, string_table)
         }
@@ -299,10 +296,10 @@ pub(crate) fn invalid_match_pattern_message(
             "`case none:` is only valid when matching an optional value.".to_string()
         }
         InvalidMatchPatternReason::BareCaptureOnOptionalScrutinee => {
-            "A bare capture name is not allowed on an optional scrutinee. Use `|name|` to capture the present value.".to_string()
+            "A bare name cannot match an optional value. Use a fresh binding such as `|item|` to capture the present value.".to_string()
         }
         InvalidMatchPatternReason::OptionalPresentCaptureOnNonOptional => {
-            "`|name|` capture is only valid when matching an optional value.".to_string()
+            "A pipe capture requires an optional value or a Custom Type.".to_string()
         }
         InvalidMatchPatternReason::EmptyOptionalPresentCapture => {
             "An optional-present capture cannot be empty. Use `|name|` to capture the present value."
@@ -318,54 +315,6 @@ pub(crate) fn invalid_match_pattern_message(
             "Expected a binding name inside `|...|`.".to_string()
         }
     }
-}
-
-/// WHAT: describes a payload capture count that does not match the choice variant.
-/// WHY: listing the declared field names shows which captures the variant takes.
-fn capture_count_message(
-    variant_text: &str,
-    counts: (usize, usize),
-    names: &[StringId],
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let (expected, provided) = counts;
-    let field_word = if expected == 1 { "field" } else { "fields" };
-    let expected_names = names.get(..expected).unwrap_or_default();
-    if expected_names.is_empty() {
-        return format!(
-            "Variant {variant_text} has {expected} payload {field_word}, but this pattern captures {provided}."
-        );
-    }
-    let list = quoted_name_list(expected_names, string_table);
-    format!(
-        "Variant {variant_text} has {expected} payload {field_word}, {list}, but this pattern captures {provided}."
-    )
-}
-
-/// WHAT: describes a payload capture whose name differs from the field at its position.
-/// WHY: naming the expected field and the alias form shows both ways to fix the arm. The
-/// names list holds the declared fields, then the authored capture, then its `as` binding
-/// when one was written, so the alias suggestion keeps the binding the arm body uses.
-fn capture_name_mismatch_message(
-    variant_text: &str,
-    counts: (usize, usize),
-    names: &[StringId],
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let (expected_count, provided) = counts;
-    let (Some(expected), Some(authored)) = (
-        names.get(provided.saturating_sub(1)).copied(),
-        names.get(expected_count).copied(),
-    ) else {
-        return format!("Capture does not match a payload field in variant {variant_text}.");
-    };
-    let binding = names.get(expected_count + 1).copied().unwrap_or(authored);
-    let expected = string_table.resolve(expected);
-    let authored = string_table.resolve(authored);
-    let binding = string_table.resolve(binding);
-    format!(
-        "Capture '{authored}' does not match payload field '{expected}' in variant {variant_text}. Use '{expected}' in this position, or write '{expected} as {binding}' to bind it under a different name."
-    )
 }
 
 /// WHAT: explains a match arm qualifier that names a different choice than the scrutinee.
@@ -423,22 +372,6 @@ fn quoted_variant_text(
     }
 }
 
-/// WHAT: joins quoted names into an English list such as `'a', 'b' and 'c'`.
-/// WHY: capture diagnostics name every expected field in declaration order.
-fn quoted_name_list(names: &[StringId], string_table: &dyn StringTableResolver) -> String {
-    let quoted = names
-        .iter()
-        .map(|name| format!("'{}'", string_table.resolve(*name)))
-        .collect::<Vec<_>>();
-    match quoted.split_last() {
-        Some((last, [])) => last.to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
-}
-
-/// WHAT: renders an invalid match pattern from its reason and the facts its message reads.
-/// WHY: capture-count and unknown-variant messages need the packed counts and the declared name list.
 pub(crate) fn render_invalid_match_pattern(
     diagnostic: &DiagnosticView<'_>,
     facts: &InvalidMatchPatternView,
@@ -449,7 +382,6 @@ pub(crate) fn render_invalid_match_pattern(
             facts.reason,
             facts.variant_name,
             facts.scrutinee_name,
-            invalid_match_pattern_capture_counts(facts),
             diagnostic.string_ids(),
             context.string_table,
         ),
@@ -463,10 +395,10 @@ pub(crate) fn non_exhaustive_match_message(
     string_table: &dyn StringTableResolver,
 ) -> String {
     match reason {
-        NonExhaustiveMatchReason::MissingElseArm => {
+        NonExhaustiveMatchReason::ElseArm => {
             "This match does not cover every possible value. Add an `else:` arm.".to_string()
         }
-        NonExhaustiveMatchReason::MissingVariants => {
+        NonExhaustiveMatchReason::Variants => {
             let variants = missing_variants
                 .iter()
                 .map(|variant| string_table.resolve(*variant).to_string())
@@ -475,11 +407,7 @@ pub(crate) fn non_exhaustive_match_message(
 
             format!("Non-exhaustive choice match. Missing variants: [{variants}].")
         }
-        NonExhaustiveMatchReason::GuardedArmsRequireElse => {
-            "Choice matches with guarded arms must include an explicit `else:` arm in Alpha."
-                .to_string()
-        }
-        NonExhaustiveMatchReason::MissingOptionalPatterns => {
+        NonExhaustiveMatchReason::OptionalPatterns => {
             "Non-exhaustive optional-value match. Add `case none:` or `case |name|:` to cover all cases."
                 .to_string()
         }

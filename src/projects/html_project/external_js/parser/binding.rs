@@ -204,12 +204,17 @@ pub(super) fn bind_js_module(
 
                 match (&annotation.kind, &export.kind) {
                     (
-                        AnnotationKind::Sig { signature_text, .. },
+                        AnnotationKind::Sig {
+                            signature_text,
+                            signature_start,
+                            ..
+                        },
                         JsExportKind::Callable { parameter_count },
                     ) => {
                         let signature_result = parse_signature(SignatureParseInput {
                             text: signature_text,
                             base_byte: annotation.directive_span.byte_start,
+                            signature_start: *signature_start,
                         });
                         diagnostics.extend(signature_result.diagnostics);
 

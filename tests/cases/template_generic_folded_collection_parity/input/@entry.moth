@@ -1,4 +1,4 @@
-Duo = |left [I32], right [I32]|
+Duo = (left [I32], right [I32])
 
 literal type T {ignored T -> [[I32]]:
     row #[I32] = [4]
@@ -21,4 +21,5 @@ observe {pairs [[I32]] -> I32:
     return owned.right.length() * 10 + left.length()
 }
 
-~[:[observe(literal(123))]/[observe(ordered(123))]]
+$runtime
+[:[observe(literal(123))]/[observe(ordered(123))]]

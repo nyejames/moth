@@ -1,4 +1,4 @@
-Box = |items [I32]|
+Box = (items [I32])
 
 probe {  -> I32:
     child ~= [1]
@@ -10,4 +10,5 @@ probe {  -> I32:
     return keeper.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

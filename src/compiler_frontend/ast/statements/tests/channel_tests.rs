@@ -116,6 +116,21 @@ fn readiness_bindings_follow_scopes_and_initializer_order() {
 }
 
 #[test]
+fn readiness_receive_binding_rejects_wrong_case_before_capability_check() {
+    use crate::compiler_frontend::tests::parse_support::{
+        LayoutSite, assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast_diagnostic,
+    };
+
+    let source = "if {\n when BadResult = << endpoint: io.line(BadResult)\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("BadResult").span_in(source))
+    );
+}
+
+#[test]
 fn malformed_standalone_operations_have_operation_specific_reasons() {
     use crate::compiler_frontend::tests::parse_support::{
         assert_ast_diagnostic, parse_single_file_ast_diagnostic,

@@ -4,4 +4,5 @@ read #{value I32  -> I32:
 
 value #I32 = read(41)
 
-~[: parameter-cycle=[value]]
+$runtime
+[: parameter-cycle=[value]]

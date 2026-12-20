@@ -10,4 +10,5 @@ render_commas {  -> String:
     return [:commas result=[result] trailing=[trailing]]
 }
 
-~[:[render_commas()]]
+$runtime
+[:[render_commas()]]

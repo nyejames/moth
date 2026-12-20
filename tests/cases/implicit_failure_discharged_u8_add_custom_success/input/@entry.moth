@@ -1,6 +1,6 @@
-DomainError ::
+DomainError = (:
     Missing,
-;
+)
 
 as_domain_value {left I8, right U8  -> I16, DomainError!:
     return left + right
@@ -10,4 +10,5 @@ left I8 = 127
 right U8 = 255
 result = as_domain_value(left, right) catch then 0
 
-~[: discharged custom u8 add sum=[result]]
+$runtime
+[: discharged custom u8 add sum=[result]]

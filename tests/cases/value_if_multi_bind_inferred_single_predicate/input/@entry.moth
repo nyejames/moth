@@ -1,14 +1,14 @@
-Status ::
+Status = (:
     Ready,
     Waiting,
-;
+)
 
-Response ::
+Response = (:
     Complete,
-    Failed |
+    Failed = (
         message String,
-    |,
-;
+    ),
+)
 
 inline_option {maybe_name String?  -> String, I32:
     label, count = if maybe_name is |name| then name, 1 else "guest", 0
@@ -30,7 +30,7 @@ inline_choice {status Status  -> I32, String:
 }
 
 block_payload {response Response  -> String, I32:
-    text, code = if response is Failed(message) {
+    text, code = if response is Failed |message| {
         then message, 1
     else:
         then "complete", 0

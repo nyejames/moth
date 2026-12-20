@@ -44,7 +44,7 @@ fn split_text_into_lines(content: &str) -> Vec<MarkdownLine> {
 
 fn to_markdown(content: &str, default_tag: &str) -> String {
     let lines = split_text_into_lines(content);
-    let pieces = render_markdown_stream(&lines, default_tag)
+    let pieces = render_markdown_stream(&lines, default_tag, None)
         .expect("markdown rendering should not produce a source error");
 
     pieces
@@ -122,6 +122,7 @@ fn markdown_output_from_spanned_pieces(pieces: &[&str]) -> String {
                     format!("{{dynamic:{}}}", anchor.id.0)
                 }
                 FormatterOpaqueKind::SiteRoot => "{site-root}".to_owned(),
+                FormatterOpaqueKind::SlotBoundary => unreachable!("classification-only anchor"),
             },
         })
         .collect()
@@ -168,6 +169,7 @@ fn markdown_formatter_output_from_text_and_anchors(
                     format!("{{dynamic:{}}}", anchor.id.0)
                 }
                 FormatterOpaqueKind::SiteRoot => "{site-root}".to_owned(),
+                FormatterOpaqueKind::SlotBoundary => unreachable!("classification-only anchor"),
             },
         })
         .collect()
@@ -210,7 +212,7 @@ fn parses_links_for_all_supported_target_prefixes() {
 #[test]
 fn single_slash_link_emits_site_root_anchor_before_suffix() {
     let lines = split_text_into_lines("@/docs (Docs)");
-    let pieces = render_markdown_stream(&lines, "p")
+    let pieces = render_markdown_stream(&lines, "p", None)
         .expect("markdown rendering should not produce a source error");
 
     assert_eq!(pieces.len(), 3);
@@ -244,7 +246,7 @@ fn non_site_root_link_targets_remain_literal_without_resource_anchors() {
 
     for target in targets {
         let input = format!("@{target} (Target)");
-        let pieces = render_markdown_stream(&split_text_into_lines(&input), "p")
+        let pieces = render_markdown_stream(&split_text_into_lines(&input), "p", None)
             .expect("markdown rendering should not produce a source error");
         let rendered = pieces
             .into_iter()
@@ -951,7 +953,7 @@ fn plain_paragraphs_and_list_items_without_markers_have_no_ids() {
     );
 }
 fn markdown_error(content: &str) -> TemplateError {
-    render_markdown_stream(&split_text_into_lines(content), "p")
+    render_markdown_stream(&split_text_into_lines(content), "p", None)
         .expect_err("markdown content should produce a source error")
 }
 

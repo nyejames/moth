@@ -2,24 +2,24 @@
 -- comparison, choice payloads holding U32, optional U32 wrapping and
 -- unwrapping, nested choice payloads, struct field extraction and
 -- collection element extraction.
-Holder ::
-    Single | value U32 |,
-    Pair | first U32, second U32 |,
-;
+Holder = (:
+    Single = ( value U32 ),
+    Pair = ( first U32, second U32 ),
+)
 
-Inner ::
-    Count | value U32 |,
-;
+Inner = (:
+    Count = ( value U32 ),
+)
 
-Outer ::
+Outer = (:
     Empty,
-    Wrapped | inner Inner |,
-;
+    Wrapped = ( inner Inner ),
+)
 
-Point = |
+Point = (
     x U32,
     y U32,
-|
+)
 origin Point = Point(3, 4)
 
 chosen Holder = Holder::Single(7)
@@ -50,4 +50,5 @@ first U32 = items.get(0) catch {
 }
 element_same = first is 10
 
-~[:uint_choice_payload_equality same=[same] different=[different] pair_same=[pair_same] pair_different=[pair_different] variant_mismatch=[variant_mismatch] optional_same=[optional_same] optional_different=[optional_different] optional_missing=[optional_missing] optional_present_vs_missing=[optional_present_vs_missing] nested_same=[nested_same] nested_different=[nested_different] field_same=[field_same] field_different=[field_different] element_same=[element_same]]
+$runtime
+[:uint_choice_payload_equality same=[same] different=[different] pair_same=[pair_same] pair_different=[pair_different] variant_mismatch=[variant_mismatch] optional_same=[optional_same] optional_different=[optional_different] optional_missing=[optional_missing] optional_present_vs_missing=[optional_present_vs_missing] nested_same=[nested_same] nested_different=[nested_different] field_same=[field_same] field_different=[field_different] element_same=[element_same]]

@@ -8,4 +8,5 @@ inner #{value I32  -> I32:
 
 result #I32 = outer(41)
 
-~[: result=[result] ]
+$runtime
+[: result=[result] ]

@@ -8,7 +8,7 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::format::format_finite_float;
 use moth_lexical::numeric::precision::BinaryFloatPrecision;
 
-use super::schema::{PreparedType, validate_and_complete_value};
+use super::schema::{FieldView, PreparedType, validate_and_complete_value};
 use super::{MonError, MonErrorCode, PathSegment, PreparedSchema, Value};
 
 /// Whitespace policy for the private writer service.
@@ -39,10 +39,7 @@ fn encode_document_with_options(
     schema: &PreparedSchema,
     options: WriteOptions,
 ) -> Result<String, MonError> {
-    if !matches!(
-        schema.root,
-        PreparedType::Record { .. } | PreparedType::Struct { .. }
-    ) {
+    if schema.root.record_fields().is_none() {
         return Err(MonError::new(
             MonErrorCode::RootNotRecord,
             None,
@@ -132,12 +129,16 @@ impl<'a> Writer<'a> {
                 Value::Record(fields),
                 PreparedType::Record {
                     fields: schema_fields,
-                }
-                | PreparedType::Struct {
+                },
+            ) => self.write_record(fields, schema_fields.view(), depth),
+            (
+                Value::Record(fields),
+                PreparedType::Custom {
                     fields: schema_fields,
+                    variants,
                     ..
                 },
-            ) => self.write_record(fields, schema_fields, depth),
+            ) if variants.is_empty() => self.write_record(fields, schema_fields.view(), depth),
             (Value::Collection(values), PreparedType::Collection { element }) => {
                 self.write_collection(values, element, depth)
             }
@@ -154,8 +155,12 @@ impl<'a> Writer<'a> {
                     variant,
                     fields,
                 },
-                PreparedType::Choice { variants, .. },
-            ) => self.write_choice(variant, fields, variants, depth),
+                PreparedType::Custom {
+                    fields: common_fields,
+                    variants,
+                    ..
+                },
+            ) => self.write_choice(variant, fields, common_fields, variants, depth),
             // `validate_and_complete_value` makes this unreachable.  Keep a structured guard here
             // so a future prepared-schema change cannot make the writer silently emit bad data.
             _ => self.fail(
@@ -168,7 +173,7 @@ impl<'a> Writer<'a> {
     fn write_record(
         &mut self,
         fields: &[(String, Value)],
-        schema_fields: &super::schema::PreparedFields,
+        schema_fields: FieldView<'_>,
         depth: usize,
     ) -> Result<(), MonError> {
         if fields.len() != schema_fields.len() {
@@ -224,9 +229,9 @@ impl<'a> Writer<'a> {
         element: &PreparedType,
         depth: usize,
     ) -> Result<(), MonError> {
-        self.push_str("{")?;
+        self.push_str("[")?;
         if values.is_empty() {
-            return self.push_str("}");
+            return self.push_str("]");
         }
         if self.options.pretty {
             self.push_str("\n")?;
@@ -251,7 +256,7 @@ impl<'a> Writer<'a> {
             self.push_str("\n")?;
             self.indent(depth)?;
         }
-        self.push_str("}")
+        self.push_str("]")
     }
 
     fn write_map(
@@ -261,10 +266,10 @@ impl<'a> Writer<'a> {
         value_ty: &PreparedType,
         depth: usize,
     ) -> Result<(), MonError> {
-        self.push_str("{")?;
+        self.push_str("[")?;
         if entries.is_empty() {
             self.push_str("=")?;
-            return self.push_str("}");
+            return self.push_str("]");
         }
         if self.options.pretty {
             self.push_str("\n")?;
@@ -291,13 +296,14 @@ impl<'a> Writer<'a> {
             self.push_str("\n")?;
             self.indent(depth)?;
         }
-        self.push_str("}")
+        self.push_str("]")
     }
 
     fn write_choice(
         &mut self,
         variant: &str,
         fields: &[(String, Value)],
+        common_fields: &super::schema::PreparedFields,
         variants: &super::schema::PreparedVariants,
         depth: usize,
     ) -> Result<(), MonError> {
@@ -308,55 +314,16 @@ impl<'a> Writer<'a> {
             );
         };
         let expected = &variants[expected_index];
-        if fields.len() != expected.fields.len() {
-            return self.fail(
-                MonErrorCode::InternalInvariant,
-                "validated MON choice field count did not match its schema",
-            );
-        }
+        let schema_fields = common_fields.with_payload(&expected.fields);
         self.push_str("::")?;
         self.push_str(variant)?;
-        if fields.is_empty() {
+        if schema_fields.is_empty() && fields.is_empty() {
             return Ok(());
         }
-        self.push_str("(")?;
-        if self.options.pretty {
-            self.push_str("\n")?;
-        }
-        for (index, ((name, value), schema_field)) in
-            fields.iter().zip(expected.fields.iter()).enumerate()
-        {
-            if name != &schema_field.name {
-                return self.fail(
-                    MonErrorCode::InternalInvariant,
-                    "validated MON choice field order did not match its schema",
-                );
-            }
-            if index > 0 {
-                self.push_str(",")?;
-                if self.options.pretty {
-                    self.push_str("\n")?;
-                } else {
-                    self.push_str(" ")?;
-                }
-            }
-            if self.options.pretty {
-                self.indent(depth + 1)?;
-            }
-            self.push_str(&schema_field.name)?;
-            self.push_str(" = ")?;
-            self.path.push(PathSegment::Variant(variant.to_owned()));
-            self.path
-                .push(PathSegment::Field(schema_field.name.clone()));
-            self.write_value(value, &schema_field.ty, depth + 1)?;
-            self.path.pop();
-            self.path.pop();
-        }
-        if self.options.pretty {
-            self.push_str("\n")?;
-            self.indent(depth)?;
-        }
-        self.push_str(")")
+        self.path.push(PathSegment::Variant(variant.to_owned()));
+        self.write_record(fields, schema_fields, depth)?;
+        self.path.pop();
+        Ok(())
     }
 
     fn write_number(&mut self, text: &str) -> Result<(), MonError> {

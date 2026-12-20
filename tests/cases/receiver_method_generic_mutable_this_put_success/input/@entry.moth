@@ -1,6 +1,6 @@
-Grid type Item = |
+Grid type Item = (
     values [Item],
-|
+)
 
 put type Item {this ~Grid of Item, index I32, value Item  -> Error!:
     ~this.values.set(index, value)!
@@ -12,4 +12,5 @@ run {  -> I32, Error!:
     return grid.values.get(0)!
 }
 
-~[:[run()!]]
+$runtime
+[:[run()!]]

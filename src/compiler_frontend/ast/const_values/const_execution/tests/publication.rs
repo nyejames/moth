@@ -3,7 +3,57 @@
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::ConstValueMetadata;
 use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+#[test]
+fn default_promotions_share_the_attempt_and_do_not_charge_rows_twice()
+-> Result<(), ConstantFoldError> {
+    use super::super::budget::{MAX_RETAINED_VALUES, charge_new_value_text};
+    use super::super::rewrite::instantiate_default_in_attempt;
+
+    let mut store = ConstValueStore::default();
+    let leaf =
+        store.insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)?;
+    let ty = TypeEnvironment::new().intern_collection(builtin_type_ids::BOOL, None);
+    let root = store.insert_resolved(ty, ConstValuePayload::Collection(vec![leaf, leaf]), None)?;
+    let strings = StringTable::new();
+    let meter = store.execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None)?;
+    let first_steps = budget.attempt.steps.get();
+    let first_rows = store.value_count();
+    let first_bytes = budget.retained_memory_bytes();
+    meter.borrow_mut().limits.max_attempt_steps = first_steps;
+    assert!(matches!(
+        instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None),
+        Err(ConstantFoldError::Budget(exhaustion)) if exhaustion.unit == ConstBudgetUnit::Steps
+    ));
+    assert_eq!(store.value_count(), first_rows);
+    assert_eq!(budget.retained_memory_bytes(), first_bytes);
+    meter.borrow_mut().limits.max_attempt_steps = usize::MAX;
+    assert_eq!(budget.retained_values, 3, "one row and two child edges");
+    let committed = meter.borrow().retained_values;
+    budget.retained_values = MAX_RETAINED_VALUES - 2;
+    assert!(
+        matches!(instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None),
+        Err(ConstantFoldError::Budget(exhaustion)) if exhaustion.unit == ConstBudgetUnit::RetainedValues)
+    );
+    assert_eq!(store.value_count(), first_rows);
+    assert_eq!(meter.borrow().retained_values, committed);
+    assert_eq!(budget.retained_memory_bytes(), first_bytes);
+    budget.retained_values = MAX_RETAINED_VALUES - 3;
+    instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None)?;
+    assert_eq!(budget.retained_values, MAX_RETAINED_VALUES);
+    let retained = budget.retained_memory_bytes();
+    meter.borrow_mut().limits.max_attempt_memory_bytes = retained;
+    let total_retained = meter.borrow().retained_memory_bytes;
+    meter.borrow_mut().limits.max_total_memory_bytes = total_retained;
+    let end = store.value_count();
+    charge_new_value_text(&store, &strings, end, &mut budget)?;
+    assert_eq!(budget.retained_memory_bytes(), retained);
+    Ok(())
+}
 
 fn metadata() -> ConstValueMetadata {
     ConstValueMetadata::resolved(builtin_type_ids::BOOL, None, ValueMode::ImmutableOwned)

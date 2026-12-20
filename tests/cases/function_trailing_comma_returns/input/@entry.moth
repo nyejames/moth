@@ -1,10 +1,10 @@
-Counter = |value I32|
+Counter = (value I32)
 
 seed #{-> I32: return 40}
 offset # {-> I32: return 2}
 identity type T {value T -> T: return value}
 
-Box type T = |item T|
+Box type T = (item T)
 unwrap type T {
     wrapped Box
         of
@@ -61,4 +61,5 @@ value, label = compute()
 counter ~= Counter(0)
 ~counter.set(value)
 fixed [4 I32] = [1]
-~[:[label]=[counter.read()]; sizes=[sizes(fixed, ["two" = 2], Box([3]))]]
+$runtime
+[:[label]=[counter.read()]; sizes=[sizes(fixed, ["two" = 2], Box([3]))]]

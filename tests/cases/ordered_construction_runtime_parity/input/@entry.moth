@@ -1,5 +1,5 @@
-Item = |value I32|
-Bucket = |items [I32]|
+Item = (value I32)
+Bucket = (items [I32])
 
 frozen #[I32] = [1:[2][3]]
 
@@ -87,4 +87,5 @@ recovered = replace(~kept, ~effects, 0) catch then 99
 kept_value = kept.get(0) catch then 0
 effect_count = effects.length()
 bucket = Bucket(items = [:[9]])
-~[:[numbers(true, 10)] | [selected(true, 2, 5)] | [selected(false, 0, 5)] | [observe_copy(5)] | recovered=[recovered] kept=[kept_value] effects=[effect_count] bucket=[render(bucket.items)] call=[render([:[10]])] optional=[measure_optional([:[12]])] fresh=[update_ordered(12)]]
+$runtime
+[:[numbers(true, 10)] | [selected(true, 2, 5)] | [selected(false, 0, 5)] | [observe_copy(5)] | recovered=[recovered] kept=[kept_value] effects=[effect_count] bucket=[render(bucket.items)] call=[render([:[10]])] optional=[measure_optional([:[12]])] fresh=[update_ordered(12)]]

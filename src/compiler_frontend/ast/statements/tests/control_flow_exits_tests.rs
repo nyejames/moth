@@ -17,7 +17,6 @@ use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, 
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionStore,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue,
 };
@@ -74,7 +73,6 @@ impl TestExpressions {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableOwned,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture dynamic Bool reference")
             .id()
@@ -95,7 +93,6 @@ impl TestExpressions {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableOwned,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture named Bool reference")
             .id()

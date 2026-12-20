@@ -1,3 +1,0 @@
-Inner = |text String|
-Outer = |nested Inner|
-record #= Outer(nested = Inner(text = "hello"))

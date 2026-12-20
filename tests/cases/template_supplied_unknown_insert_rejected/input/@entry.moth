@@ -3,4 +3,5 @@
 -- matching positive insert is owned by the attribute-composition case.
 guard_only #= [:<p[if from title:[" data-x"]]></p>]
 wrong = [guard_only:[in typo:x]]
-~[:wrong=[wrong]]
+$runtime
+[:wrong=[wrong]]

@@ -29,4 +29,5 @@ guarded {limit I32  -> I32:
     return seen
 }
 
-~[:ok=1]
+$runtime
+[:ok=1]

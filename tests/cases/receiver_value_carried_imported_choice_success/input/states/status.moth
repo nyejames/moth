@@ -1,4 +1,4 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 label {this Status  -> String:
     result ~= "unknown"

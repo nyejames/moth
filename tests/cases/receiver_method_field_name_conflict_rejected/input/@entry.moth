@@ -1,6 +1,6 @@
-Counter = |
+Counter = (
     count I32,
-|
+)
 
 -- "count" is already a field on Counter
 count {this Counter  -> I32:

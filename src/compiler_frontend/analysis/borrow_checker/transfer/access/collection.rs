@@ -247,7 +247,7 @@ fn capture_builtin_element(
     let lookup = matches!(storage, CallStorage::Get { .. });
     let value =
         if result.is_some_and(|_| lookup || heap_result || input.state.has_value_alternatives()) {
-            let dependency = lookup.then(|| ReceiverDependency {
+            let dependency = lookup.then(|| ReceiverDependency::Lookup {
                 entries: SmallSet::from_iter(elements.ids.iter().copied()),
                 coverage: elements.holder_coverage(),
             });

@@ -7,4 +7,5 @@ square #{value I32  -> I32:
     return result
 }
 first #I32 = square(3)
-~[:first=[first] ]
+$runtime
+[:first=[first] ]

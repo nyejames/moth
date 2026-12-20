@@ -9,7 +9,7 @@
 //! - `render`: dispatches owned render roots to the appropriate accumulator.
 //! - `render_append`: text appending, string coercion and shared template control flow.
 //! - `ordered`: constructs ordinary `[T]` values in authored order.
-//! - `option_capture`: option-present template `if` capture lowering.
+//! - `pattern_capture`: template pattern selection and capture lowering.
 //! - `aggregate`: shared aggregate wrapping after a loop or child emitted output.
 //! - `slot_application`: AST-planned runtime slots lowered through slot accumulators.
 
@@ -25,8 +25,8 @@ use super::LoweredExpression;
 
 mod aggregate;
 mod append_context;
-mod option_capture;
 mod ordered;
+mod pattern_capture;
 mod render;
 mod render_append;
 mod slot_application;

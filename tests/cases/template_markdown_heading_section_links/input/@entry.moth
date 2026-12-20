@@ -2,7 +2,8 @@
 
 section_content #String = section.content
 
-~[$md:
+$runtime
+[$md:
 # Hello World @#hello-world
 
 Jump @#hello-world (Hello World), @#paragraph (Paragraph), @#parent (Parent), @#child (Child), @#imported-section (Imported Section), @#imported-body (Imported body) and @#anchor (Anchor).
@@ -15,4 +16,5 @@ Jump @#hello-world (Hello World), @#paragraph (Paragraph), @#parent (Parent), @#
 @#anchor
 ]
 
-~[:[section_content]]
+$runtime
+[:[section_content]]

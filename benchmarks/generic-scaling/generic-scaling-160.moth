@@ -20,14 +20,14 @@
 -- Deterministic pattern; regenerate the whole series rather than hand editing.
 
 -- Generic constructors: one parameter and two parameters.
-Cell type T = |
+Cell type T = (
     value T,
-|
+)
 
-Pair type A, B = |
+Pair type A, B = (
     first A,
     second B,
-|
+)
 
 -- Generic functions. Each parameter shape wraps one generic application in a
 -- different structural nest, so substitution recurses to a different depth.
@@ -54,645 +54,645 @@ right type A, B {pair Pair of A, B  -> B:
 -- 160 distinct concrete types: each one is a distinct type argument, so
 -- every generic call site below presents a mapping the substitution cache
 -- has not seen.
-Kind0000 = |
+Kind0000 = (
     slot I32,
-|
+)
 
-Kind0001 = |
+Kind0001 = (
     slot I32,
-|
+)
 
-Kind0002 = |
+Kind0002 = (
     slot I32,
-|
+)
 
-Kind0003 = |
+Kind0003 = (
     slot I32,
-|
+)
 
-Kind0004 = |
+Kind0004 = (
     slot I32,
-|
+)
 
-Kind0005 = |
+Kind0005 = (
     slot I32,
-|
+)
 
-Kind0006 = |
+Kind0006 = (
     slot I32,
-|
+)
 
-Kind0007 = |
+Kind0007 = (
     slot I32,
-|
+)
 
-Kind0008 = |
+Kind0008 = (
     slot I32,
-|
+)
 
-Kind0009 = |
+Kind0009 = (
     slot I32,
-|
+)
 
-Kind0010 = |
+Kind0010 = (
     slot I32,
-|
+)
 
-Kind0011 = |
+Kind0011 = (
     slot I32,
-|
+)
 
-Kind0012 = |
+Kind0012 = (
     slot I32,
-|
+)
 
-Kind0013 = |
+Kind0013 = (
     slot I32,
-|
+)
 
-Kind0014 = |
+Kind0014 = (
     slot I32,
-|
+)
 
-Kind0015 = |
+Kind0015 = (
     slot I32,
-|
+)
 
-Kind0016 = |
+Kind0016 = (
     slot I32,
-|
+)
 
-Kind0017 = |
+Kind0017 = (
     slot I32,
-|
+)
 
-Kind0018 = |
+Kind0018 = (
     slot I32,
-|
+)
 
-Kind0019 = |
+Kind0019 = (
     slot I32,
-|
+)
 
-Kind0020 = |
+Kind0020 = (
     slot I32,
-|
+)
 
-Kind0021 = |
+Kind0021 = (
     slot I32,
-|
+)
 
-Kind0022 = |
+Kind0022 = (
     slot I32,
-|
+)
 
-Kind0023 = |
+Kind0023 = (
     slot I32,
-|
+)
 
-Kind0024 = |
+Kind0024 = (
     slot I32,
-|
+)
 
-Kind0025 = |
+Kind0025 = (
     slot I32,
-|
+)
 
-Kind0026 = |
+Kind0026 = (
     slot I32,
-|
+)
 
-Kind0027 = |
+Kind0027 = (
     slot I32,
-|
+)
 
-Kind0028 = |
+Kind0028 = (
     slot I32,
-|
+)
 
-Kind0029 = |
+Kind0029 = (
     slot I32,
-|
+)
 
-Kind0030 = |
+Kind0030 = (
     slot I32,
-|
+)
 
-Kind0031 = |
+Kind0031 = (
     slot I32,
-|
+)
 
-Kind0032 = |
+Kind0032 = (
     slot I32,
-|
+)
 
-Kind0033 = |
+Kind0033 = (
     slot I32,
-|
+)
 
-Kind0034 = |
+Kind0034 = (
     slot I32,
-|
+)
 
-Kind0035 = |
+Kind0035 = (
     slot I32,
-|
+)
 
-Kind0036 = |
+Kind0036 = (
     slot I32,
-|
+)
 
-Kind0037 = |
+Kind0037 = (
     slot I32,
-|
+)
 
-Kind0038 = |
+Kind0038 = (
     slot I32,
-|
+)
 
-Kind0039 = |
+Kind0039 = (
     slot I32,
-|
+)
 
-Kind0040 = |
+Kind0040 = (
     slot I32,
-|
+)
 
-Kind0041 = |
+Kind0041 = (
     slot I32,
-|
+)
 
-Kind0042 = |
+Kind0042 = (
     slot I32,
-|
+)
 
-Kind0043 = |
+Kind0043 = (
     slot I32,
-|
+)
 
-Kind0044 = |
+Kind0044 = (
     slot I32,
-|
+)
 
-Kind0045 = |
+Kind0045 = (
     slot I32,
-|
+)
 
-Kind0046 = |
+Kind0046 = (
     slot I32,
-|
+)
 
-Kind0047 = |
+Kind0047 = (
     slot I32,
-|
+)
 
-Kind0048 = |
+Kind0048 = (
     slot I32,
-|
+)
 
-Kind0049 = |
+Kind0049 = (
     slot I32,
-|
+)
 
-Kind0050 = |
+Kind0050 = (
     slot I32,
-|
+)
 
-Kind0051 = |
+Kind0051 = (
     slot I32,
-|
+)
 
-Kind0052 = |
+Kind0052 = (
     slot I32,
-|
+)
 
-Kind0053 = |
+Kind0053 = (
     slot I32,
-|
+)
 
-Kind0054 = |
+Kind0054 = (
     slot I32,
-|
+)
 
-Kind0055 = |
+Kind0055 = (
     slot I32,
-|
+)
 
-Kind0056 = |
+Kind0056 = (
     slot I32,
-|
+)
 
-Kind0057 = |
+Kind0057 = (
     slot I32,
-|
+)
 
-Kind0058 = |
+Kind0058 = (
     slot I32,
-|
+)
 
-Kind0059 = |
+Kind0059 = (
     slot I32,
-|
+)
 
-Kind0060 = |
+Kind0060 = (
     slot I32,
-|
+)
 
-Kind0061 = |
+Kind0061 = (
     slot I32,
-|
+)
 
-Kind0062 = |
+Kind0062 = (
     slot I32,
-|
+)
 
-Kind0063 = |
+Kind0063 = (
     slot I32,
-|
+)
 
-Kind0064 = |
+Kind0064 = (
     slot I32,
-|
+)
 
-Kind0065 = |
+Kind0065 = (
     slot I32,
-|
+)
 
-Kind0066 = |
+Kind0066 = (
     slot I32,
-|
+)
 
-Kind0067 = |
+Kind0067 = (
     slot I32,
-|
+)
 
-Kind0068 = |
+Kind0068 = (
     slot I32,
-|
+)
 
-Kind0069 = |
+Kind0069 = (
     slot I32,
-|
+)
 
-Kind0070 = |
+Kind0070 = (
     slot I32,
-|
+)
 
-Kind0071 = |
+Kind0071 = (
     slot I32,
-|
+)
 
-Kind0072 = |
+Kind0072 = (
     slot I32,
-|
+)
 
-Kind0073 = |
+Kind0073 = (
     slot I32,
-|
+)
 
-Kind0074 = |
+Kind0074 = (
     slot I32,
-|
+)
 
-Kind0075 = |
+Kind0075 = (
     slot I32,
-|
+)
 
-Kind0076 = |
+Kind0076 = (
     slot I32,
-|
+)
 
-Kind0077 = |
+Kind0077 = (
     slot I32,
-|
+)
 
-Kind0078 = |
+Kind0078 = (
     slot I32,
-|
+)
 
-Kind0079 = |
+Kind0079 = (
     slot I32,
-|
+)
 
-Kind0080 = |
+Kind0080 = (
     slot I32,
-|
+)
 
-Kind0081 = |
+Kind0081 = (
     slot I32,
-|
+)
 
-Kind0082 = |
+Kind0082 = (
     slot I32,
-|
+)
 
-Kind0083 = |
+Kind0083 = (
     slot I32,
-|
+)
 
-Kind0084 = |
+Kind0084 = (
     slot I32,
-|
+)
 
-Kind0085 = |
+Kind0085 = (
     slot I32,
-|
+)
 
-Kind0086 = |
+Kind0086 = (
     slot I32,
-|
+)
 
-Kind0087 = |
+Kind0087 = (
     slot I32,
-|
+)
 
-Kind0088 = |
+Kind0088 = (
     slot I32,
-|
+)
 
-Kind0089 = |
+Kind0089 = (
     slot I32,
-|
+)
 
-Kind0090 = |
+Kind0090 = (
     slot I32,
-|
+)
 
-Kind0091 = |
+Kind0091 = (
     slot I32,
-|
+)
 
-Kind0092 = |
+Kind0092 = (
     slot I32,
-|
+)
 
-Kind0093 = |
+Kind0093 = (
     slot I32,
-|
+)
 
-Kind0094 = |
+Kind0094 = (
     slot I32,
-|
+)
 
-Kind0095 = |
+Kind0095 = (
     slot I32,
-|
+)
 
-Kind0096 = |
+Kind0096 = (
     slot I32,
-|
+)
 
-Kind0097 = |
+Kind0097 = (
     slot I32,
-|
+)
 
-Kind0098 = |
+Kind0098 = (
     slot I32,
-|
+)
 
-Kind0099 = |
+Kind0099 = (
     slot I32,
-|
+)
 
-Kind0100 = |
+Kind0100 = (
     slot I32,
-|
+)
 
-Kind0101 = |
+Kind0101 = (
     slot I32,
-|
+)
 
-Kind0102 = |
+Kind0102 = (
     slot I32,
-|
+)
 
-Kind0103 = |
+Kind0103 = (
     slot I32,
-|
+)
 
-Kind0104 = |
+Kind0104 = (
     slot I32,
-|
+)
 
-Kind0105 = |
+Kind0105 = (
     slot I32,
-|
+)
 
-Kind0106 = |
+Kind0106 = (
     slot I32,
-|
+)
 
-Kind0107 = |
+Kind0107 = (
     slot I32,
-|
+)
 
-Kind0108 = |
+Kind0108 = (
     slot I32,
-|
+)
 
-Kind0109 = |
+Kind0109 = (
     slot I32,
-|
+)
 
-Kind0110 = |
+Kind0110 = (
     slot I32,
-|
+)
 
-Kind0111 = |
+Kind0111 = (
     slot I32,
-|
+)
 
-Kind0112 = |
+Kind0112 = (
     slot I32,
-|
+)
 
-Kind0113 = |
+Kind0113 = (
     slot I32,
-|
+)
 
-Kind0114 = |
+Kind0114 = (
     slot I32,
-|
+)
 
-Kind0115 = |
+Kind0115 = (
     slot I32,
-|
+)
 
-Kind0116 = |
+Kind0116 = (
     slot I32,
-|
+)
 
-Kind0117 = |
+Kind0117 = (
     slot I32,
-|
+)
 
-Kind0118 = |
+Kind0118 = (
     slot I32,
-|
+)
 
-Kind0119 = |
+Kind0119 = (
     slot I32,
-|
+)
 
-Kind0120 = |
+Kind0120 = (
     slot I32,
-|
+)
 
-Kind0121 = |
+Kind0121 = (
     slot I32,
-|
+)
 
-Kind0122 = |
+Kind0122 = (
     slot I32,
-|
+)
 
-Kind0123 = |
+Kind0123 = (
     slot I32,
-|
+)
 
-Kind0124 = |
+Kind0124 = (
     slot I32,
-|
+)
 
-Kind0125 = |
+Kind0125 = (
     slot I32,
-|
+)
 
-Kind0126 = |
+Kind0126 = (
     slot I32,
-|
+)
 
-Kind0127 = |
+Kind0127 = (
     slot I32,
-|
+)
 
-Kind0128 = |
+Kind0128 = (
     slot I32,
-|
+)
 
-Kind0129 = |
+Kind0129 = (
     slot I32,
-|
+)
 
-Kind0130 = |
+Kind0130 = (
     slot I32,
-|
+)
 
-Kind0131 = |
+Kind0131 = (
     slot I32,
-|
+)
 
-Kind0132 = |
+Kind0132 = (
     slot I32,
-|
+)
 
-Kind0133 = |
+Kind0133 = (
     slot I32,
-|
+)
 
-Kind0134 = |
+Kind0134 = (
     slot I32,
-|
+)
 
-Kind0135 = |
+Kind0135 = (
     slot I32,
-|
+)
 
-Kind0136 = |
+Kind0136 = (
     slot I32,
-|
+)
 
-Kind0137 = |
+Kind0137 = (
     slot I32,
-|
+)
 
-Kind0138 = |
+Kind0138 = (
     slot I32,
-|
+)
 
-Kind0139 = |
+Kind0139 = (
     slot I32,
-|
+)
 
-Kind0140 = |
+Kind0140 = (
     slot I32,
-|
+)
 
-Kind0141 = |
+Kind0141 = (
     slot I32,
-|
+)
 
-Kind0142 = |
+Kind0142 = (
     slot I32,
-|
+)
 
-Kind0143 = |
+Kind0143 = (
     slot I32,
-|
+)
 
-Kind0144 = |
+Kind0144 = (
     slot I32,
-|
+)
 
-Kind0145 = |
+Kind0145 = (
     slot I32,
-|
+)
 
-Kind0146 = |
+Kind0146 = (
     slot I32,
-|
+)
 
-Kind0147 = |
+Kind0147 = (
     slot I32,
-|
+)
 
-Kind0148 = |
+Kind0148 = (
     slot I32,
-|
+)
 
-Kind0149 = |
+Kind0149 = (
     slot I32,
-|
+)
 
-Kind0150 = |
+Kind0150 = (
     slot I32,
-|
+)
 
-Kind0151 = |
+Kind0151 = (
     slot I32,
-|
+)
 
-Kind0152 = |
+Kind0152 = (
     slot I32,
-|
+)
 
-Kind0153 = |
+Kind0153 = (
     slot I32,
-|
+)
 
-Kind0154 = |
+Kind0154 = (
     slot I32,
-|
+)
 
-Kind0155 = |
+Kind0155 = (
     slot I32,
-|
+)
 
-Kind0156 = |
+Kind0156 = (
     slot I32,
-|
+)
 
-Kind0157 = |
+Kind0157 = (
     slot I32,
-|
+)
 
-Kind0158 = |
+Kind0158 = (
     slot I32,
-|
+)
 
-Kind0159 = |
+Kind0159 = (
     slot I32,
-|
+)
 
 -- Instantiation churn: one small driver per concrete type, so statements
 -- per function stay constant and only the type count grows.

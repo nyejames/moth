@@ -462,6 +462,17 @@ fn parses_inline_catch_fallback_that_reads_error_binding() {
 }
 
 #[test]
+fn catch_binding_rejects_wrong_case() {
+    let source = "can_error { -> I32, Error!:\n    return 1\n}\nrecover { -> I32:\n    return can_error() catch |BadError| { then 2 }\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("BadError").span_in(source))
+    );
+}
+
+#[test]
 fn catch_body_warnings_require_a_warning_sink() {
     let (expression_catch_ast, _, _) = parse_single_file_ast(
         "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch {\n        if 'x' {\n            case 'x': io.line(\"first\")\n            case 'x': io.line(\"duplicate\")\n            else: io.line(\"other\")\n        }\n        then 2\n    }\n}\n",
@@ -477,13 +488,13 @@ fn catch_body_warnings_require_a_warning_sink() {
     let sink_warning_codes = catch_handler_warning_codes();
     assert_eq!(
         sink_warning_codes,
-        ["MOTH-RULE-0021", "MOTH-RULE-0022"],
-        "binding and handler-body warnings must share the supplied sink in source order"
+        ["MOTH-RULE-0022"],
+        "handler-body warnings must reach the supplied sink"
     );
 }
 
 fn catch_handler_warning_codes() -> Vec<&'static str> {
-    let source = "|BadName| {\n    if 'x' {\n        case 'x': return 0\n        case 'x': return 1\n        else: return 2\n    }\n}";
+    let source = "|error| {\n    if 'x' {\n        case 'x': return 0\n        case 'x': return 1\n        else: return 2\n    }\n}";
     let mut path_fork = PathInternerFork::empty();
     let mut source_context = TestSourceContext::new("@entry.moth");
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -528,7 +539,6 @@ fn catch_handler_warning_codes() -> Vec<&'static str> {
         success_contract: FallibleSuccessContract::Known(&success_types),
         error_return: GenericErrorReturn::Concrete(success_types[0]),
         value_required: true,
-        compilation_stage: "test",
         value_required_span: None,
     };
     let mut type_environment = TypeEnvironment::new();
@@ -1124,7 +1134,7 @@ fn rejects_catch_inside_parenthesized_arithmetic_expression() {
 #[test]
 fn rejects_catch_inside_parenthesized_field_access_base() {
     assert_invalid_fallible_handling(
-        "User = |\n    name String,\n|\n\nload_user {  -> User, Error!:\n    return User(\"Ana\")\n}\n\nrecover {  -> String:\n    default_user = User(\"fallback\")\n    return (load_user() catch { then default_user }).name\n}\n",
+        "User = (\n    name String,\n)\n\nload_user {  -> User, Error!:\n    return User(\"Ana\")\n}\n\nrecover {  -> String:\n    default_user = User(\"fallback\")\n    return (load_user() catch { then default_user }).name\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1348,7 +1358,7 @@ fn truncated_nested_catch_labels_its_own_opening_brace() {
 #[test]
 fn catch_rejects_method_propagation_in_protected_argument_at_the_postfix() {
     let source = r#"
-Point = | x I32 |
+Point = ( x I32 )
 read { this Point -> I32, Error!: return! Error("é") }
 take { number I32 -> I32: return number }
 recover { point Point -> I32, Error!:
@@ -1368,7 +1378,7 @@ recover { point Point -> I32, Error!:
 fn module_constant_catch_preserves_cast_and_binding_across_directive_waits() {
     assert_module_constant_catch_result(
         r#"
-Record = |value I32|
+Record = (value I32)
 enabled #{ -> Bool: return true }
 encoded #{ -> String: return "not a number" }
 
@@ -1401,7 +1411,7 @@ result = output
 fn module_constant_catch_preserves_mutable_receiver_access_across_directive_wait() {
     assert_module_constant_catch_result(
         r#"
-Record = |value I32|
+Record = (value I32)
 enabled #{ -> Bool: return true }
 
 output #I32 = if enabled() {
@@ -1427,7 +1437,7 @@ result = output
 fn module_constant_member_statement_catch_resume_keeps_discarded_result_diagnostic() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-Record = |value I32|
+Record = (value I32)
 enabled #{ -> Bool: return true }
 
 output #I32 = if enabled() {

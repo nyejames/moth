@@ -28,4 +28,5 @@ if char_value {
     else: ~char_result = "after-z"
 }
 
-~[:relational_result=[result] float_result=[float_result] char_result=[char_result]]
+$runtime
+[:relational_result=[result] float_result=[float_result] char_result=[char_result]]

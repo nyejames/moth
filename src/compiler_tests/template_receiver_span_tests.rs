@@ -9,6 +9,61 @@ use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use std::fs;
 
 #[test]
+fn deferred_generic_call_in_wrapper_keeps_its_request_across_public_routes() {
+    let directory = tempfile::tempdir().expect("create generic wrapper project");
+    let root = directory.path();
+    fs::write(
+        root.join("@config.moth"),
+        "project #= (name = \"generic_wrapper_request\")\nhtml #= ()\n",
+    )
+    .expect("write project config");
+    fs::create_dir_all(root.join("facade/provider")).expect("create generic provider");
+    fs::write(
+        root.join("facade/provider/@mod.moth"),
+        "$export\nkeep type Item {x Item -> Item: return x}\n",
+    )
+    .expect("write generic provider");
+    fs::write(
+        root.join("facade/@mod.moth"),
+        "$export @provider\n@provider keep\n$export\n@provider keep\n",
+    )
+    .expect("write generic re-export");
+
+    for (declaration, import) in [
+        ("keep type Item {x Item -> Item: return x}\n", ""),
+        ("", "@facade/provider keep\n"),
+        ("", "@facade keep\n"),
+    ] {
+        for numeric in ["n = 3", "n I64 = 3"] {
+            let source = format!(
+                "{import}{declaration}\
+                 card #= [:<p>[from]</p>]\n\
+                 ch {{n I64 -> Char: return 'a'}}\n\
+                 take {{n I64:}}\n\
+                 run {{-> String:\n    {numeric}\n\
+                     out = [card:[:[keep(ch(n))]]]\n\
+                     take(n)\n    return out\n}}\n\
+                 $runtime\n[:[run()]]\n"
+            );
+            fs::write(root.join("@entry.moth"), &source).expect("write wrapper application");
+            let mut stops = DiagnosticDiscoveryStops::NONE;
+            let result = build_project(
+                &HtmlProjectBuilder::new(),
+                root.to_str().expect("project path is UTF-8"),
+                &[],
+                &BuildConfigInputSet::new(),
+                &mut stops,
+            )
+            .unwrap_or_else(|never| match never {});
+            assert!(
+                matches!(result, Ok(CompilationOutcome::Success { .. })),
+                "generic call inside a wrapper should compile: {source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn second_head_receiver_covers_both_authored_operands() {
     let gap = " ".repeat(1_024);
     let extended_first = format!("@data{gap}outer");

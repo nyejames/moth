@@ -12,4 +12,5 @@ decorated {text String, n I32 -> String:
     return [..text, card, head(text), loop 0 to n |i|:[i]]
 }
 
-~[:[render("pos", 2)]#[render("skip", 0)]#[decorated("pre", 2)]#[decorated("skip", 0)]]
+$runtime
+[:[render("pos", 2)]#[render("skip", 0)]#[decorated("pre", 2)]#[decorated("skip", 0)]]

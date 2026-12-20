@@ -1,4 +1,4 @@
-Pair = |left [I32], right [I32]|
+Pair = (left [I32], right [I32])
 
 peek {value [I32]  -> I32:
     return value.length()
@@ -11,4 +11,5 @@ put {value ~[I32], number I32 :
 pair ~= Pair([1], [2])
 right = pair.right
 put(~pair.left, peek(right))
-~[:[pair.left.length()],[right.length()]]
+$runtime
+[:[pair.left.length()],[right.length()]]

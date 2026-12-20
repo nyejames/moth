@@ -539,7 +539,7 @@ where
         TemplateBranchSelector::Bool(condition) => {
             mutator.mutate_expression_payload(expressions, condition)
         }
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => {
+        TemplateBranchSelector::Pattern { scrutinee, .. } => {
             mutator.mutate_expression_payload(expressions, scrutinee)
         }
     }

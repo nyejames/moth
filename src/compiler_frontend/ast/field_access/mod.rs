@@ -26,14 +26,16 @@ pub(crate) use parse_chain::{
     reference_expression_from_declaration,
 };
 pub(crate) use receiver_calls::{
-    DeferredCallReceiver, DeferredReceiverCall, complete_deferred_receiver_call,
+    DeferredCallReceiver, DeferredReceiverCall, NumericReceiverFrame,
+    complete_deferred_receiver_call, resume_deferred_receiver_call,
 };
 pub(crate) use retained_postfix::{
-    GenericSuccessSlots, RetainedMemberTarget, RetainedOperandContinuation, RetainedOperandInput,
-    RetainedOperandResult, RetainedPostfixStep, RetainedTerminalCall,
+    GenericSuccessSlots, NumericPostfixFrame, RetainedMemberTarget, RetainedOperandContinuation,
+    RetainedOperandInput, RetainedOperandResult, RetainedPostfixStep, RetainedTerminalCall,
     complete_retained_operand_continuation, grouped_evaluation_expected,
-    retain_operand_call_propagation, retain_operand_handling_suffix,
-    retain_pending_operand_member_access, retained_member_target,
+    resume_retained_operand_continuation, retain_operand_call_propagation,
+    retain_operand_handling_suffix, retain_pending_operand_member_access,
+    retained_member_is_mutable_place, retained_member_target,
     retained_operand_numeric_origin_shape, retained_operand_result, retained_operand_result_shape,
     retained_terminal_call,
 };
@@ -79,6 +81,7 @@ pub(crate) enum ReceiverAccessMode {
 pub(crate) struct PostfixChainAccess {
     pub(crate) mode: ReceiverAccessMode,
     pub(crate) authored_marker_span: Option<SourceSpan>,
+    pub(super) preserve_place: bool,
 }
 
 impl PostfixChainAccess {
@@ -87,6 +90,15 @@ impl PostfixChainAccess {
         PostfixChainAccess {
             mode: ReceiverAccessMode::Shared,
             authored_marker_span: None,
+            preserve_place: false,
+        }
+    }
+
+    /// `copy` validates an authored place before any constant projection is folded.
+    pub(crate) fn copy_place() -> Self {
+        Self {
+            preserve_place: true,
+            ..Self::shared()
         }
     }
 
@@ -95,6 +107,7 @@ impl PostfixChainAccess {
         PostfixChainAccess {
             mode: ReceiverAccessMode::Mutable,
             authored_marker_span: marker_span,
+            preserve_place: true,
         }
     }
 }
@@ -110,5 +123,6 @@ pub(super) struct MemberStepContext<'a> {
     /// The authored `~` marker span when the chain was entered through explicit mutable receiver
     /// access. Authored-marker receiver diagnostics point here instead of the method boundary.
     pub(crate) authored_marker_span: Option<SourceSpan>,
+    pub(super) preserve_place: bool,
     pub scope_context: &'a ScopeContext,
 }

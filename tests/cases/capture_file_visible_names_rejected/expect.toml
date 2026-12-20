@@ -10,7 +10,7 @@ code = "MOTH-RULE-0002"
 occurrence = 1
 path = "input/choice_alias/@mod.moth"
 line = 7
-column = 30
+column = 31
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0002"
@@ -24,7 +24,7 @@ code = "MOTH-RULE-0002"
 occurrence = 3
 path = "input/pending_choice_alias/@mod.moth"
 line = 15
-column = 28
+column = 29
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0002"

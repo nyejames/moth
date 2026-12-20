@@ -1,3 +1,4 @@
 @probe first_value
 
-~[: [first_value(3)]]
+$runtime
+[: [first_value(3)]]

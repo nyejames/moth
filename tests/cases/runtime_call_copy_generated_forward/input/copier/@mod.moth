@@ -1,0 +1,9 @@
+$export
+@models Ledger
+
+$export
+duplicate {
+    value Ledger -> Ledger
+:
+    return copy value
+}

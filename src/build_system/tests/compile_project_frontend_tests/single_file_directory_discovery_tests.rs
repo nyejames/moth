@@ -13,7 +13,7 @@ fn single_file_remaps_module_type_environment_nominal_fields() {
     let moth_path = dir.join("test.moth");
     fs::write(
         &moth_path,
-        "Point = |\n    value I32,\n|\npoint = Point(1)\n",
+        "Point = (\n    value I32,\n)\npoint = Point(1)\n",
     )
     .expect("should write .moth");
 
@@ -291,12 +291,12 @@ fn directory_project_remaps_delta_collisions_across_modules() {
     .expect("should write config");
     fs::write(
         dir.join("first/@entry.moth"),
-        "Item = |\n    shared I32,\n    first_only String,\n|\nitem = Item(1, \"first\")\n",
+        "Item = (\n    shared I32,\n    first_only String,\n)\nitem = Item(1, \"first\")\n",
     )
     .expect("should write first entry");
     fs::write(
         dir.join("second/@entry.moth"),
-        "Item = |\n    shared I32,\n    second_only String,\n|\nitem = Item(1, \"second\")\n",
+        "Item = (\n    shared I32,\n    second_only String,\n)\nitem = Item(1, \"second\")\n",
     )
     .expect("should write second entry");
 

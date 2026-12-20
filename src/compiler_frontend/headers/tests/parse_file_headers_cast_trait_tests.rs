@@ -75,8 +75,7 @@ fn header_parsing_rejects_selection_alias_to_core_cast_trait_name() {
         ),
     ];
 
-    let (result, _warnings, _string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
     assert!(
         result.is_err(),
         "a dependency selection alias to a core cast trait name must be rejected"
@@ -104,8 +103,7 @@ fn header_parsing_rejects_module_public_surface_re_export_with_core_cast_trait_n
         ("@helper\n".to_owned(), "src/@entry.moth".to_owned()),
     ];
 
-    let (result, _warnings, _string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
     assert!(
         result.is_err(),
         "module public-surface re-export under a core cast trait name must be rejected"

@@ -45,24 +45,34 @@ const builtinType = _ => choice(...[
 // annotations and return contracts below.
 function typeExpressionRules() {
     return {
-        _type: $ => choice($._base_type, $.generic_type, $.optional_type),
-        _base_type: $ => choice($.type_name, $.qualified_type, $.collection_type, $.fixed_collection_type, $.map_type),
         type_name: $ => choice($.builtin_type, $._nonreceiver_name),
         qualified_type: $ => seq($._nonreceiver_name, repeat1(seq(token.immediate("."), $._inline_gap, $._nonreceiver_name))),
         builtin_type: builtinType,
-        collection_type: $ => seq("[", $._collection_type_tail),
-        fixed_collection_type: $ => seq("[", $._fixed_collection_type_tail),
-        map_type: $ => seq("[", $._map_type_tail),
-        _adjacent_bracket_type: $ => choice(
-            alias($._adjacent_collection_type, $.collection_type),
-            alias($._adjacent_fixed_collection_type, $.fixed_collection_type),
-            alias($._adjacent_map_type, $.map_type),
+        ...nestedTypes(false),
+    };
+}
+
+// Binding annotations stop at a line break at every depth. Share the recursive
+// productions with signatures, aliasing their binding variants to the same CST.
+function nestedTypes(binding) {
+    const key = name => binding ? `_binding_${name.replace(/^_/, "")}` : name;
+    const node = ($, name) => binding ? alias($[key(name)], $[name]) : $[name];
+    return {
+        [key("_type")]: $ => choice($[key("_base_type")], node($, "generic_type"), node($, "optional_type")),
+        [key("_base_type")]: $ => choice($.type_name, $.qualified_type, node($, "collection_type"), node($, "fixed_collection_type"), node($, "map_type")),
+        [key("collection_type")]: $ => seq("[", $[key("_collection_type_tail")]),
+        [key("fixed_collection_type")]: $ => seq("[", $[key("_fixed_collection_type_tail")]),
+        [key("map_type")]: $ => seq("[", $[key("_map_type_tail")]),
+        [key("_adjacent_bracket_type")]: $ => choice(
+            alias($[key("_adjacent_collection_type")], $.collection_type),
+            alias($[key("_adjacent_fixed_collection_type")], $.fixed_collection_type),
+            alias($[key("_adjacent_map_type")], $.map_type),
         ),
-        _adjacent_collection_type: $ => seq(token.immediate("["), $._collection_type_tail),
-        _adjacent_fixed_collection_type: $ => seq(token.immediate("["), $._fixed_collection_type_tail),
-        _adjacent_map_type: $ => seq(token.immediate("["), $._map_type_tail),
-        _collection_type_tail: $ => seq(field("element", $._type), "]"),
-        _fixed_collection_type_tail: $ => seq(
+        [key("_adjacent_collection_type")]: $ => seq(token.immediate("["), $[key("_collection_type_tail")]),
+        [key("_adjacent_fixed_collection_type")]: $ => seq(token.immediate("["), $[key("_fixed_collection_type_tail")]),
+        [key("_adjacent_map_type")]: $ => seq(token.immediate("["), $[key("_map_type_tail")]),
+        [key("_collection_type_tail")]: $ => seq(field("element", $[key("_type")]), "]"),
+        [key("_fixed_collection_type_tail")]: $ => seq(
             choice(
                 // Do not split an exponent or malformed whole spelling into a
                 // capacity and a type name. Width and constant identity are semantic.
@@ -72,25 +82,25 @@ function typeExpressionRules() {
                 ),
                 seq(field("capacity", $._nonreceiver_name), $._binding_type_gap),
             ),
-            field("element", $._type),
+            field("element", $[key("_type")]),
             "]",
         ),
-        _map_type_tail: $ => seq(
-            field("key", $._type), field("operator", $.map_separator), field("value", $._type), "]",
+        [key("_map_type_tail")]: $ => seq(
+            field("key", $[key("_type")]), field("operator", $.map_separator), field("value", $[key("_type")]), "]",
         ),
-        optional_type: $ => seq(field("type", choice($._base_type, $.generic_type)), field("operator", token.immediate("?"))),
+        [key("optional_type")]: $ => seq(field("type", choice($[key("_base_type")], node($, "generic_type"))), field("operator", binding ? alias($._binding_optional, "?") : "?")),
         // A comma followed by `name Type` belongs to the enclosing member list.
         // Keep both parses until the next tokens distinguish them. Where both
         // are complete (unnamed return slots), `of` owns the bare arguments.
-        generic_type: $ => seq(
+        [key("generic_type")]: $ => seq(
             field("constructor", $.type_name),
             $._binding_type_gap, typeWord("of"),
             // A name needs a gap after the keyword. An immediately attached
             // bracket is already a distinct token and can start the argument.
-            field("argument", choice(seq($._binding_type_gap, $._base_type), $._adjacent_bracket_type)),
-            repeat($._additional_type_argument),
+            field("argument", choice(seq($._binding_type_gap, $[key("_base_type")]), $[key("_adjacent_bracket_type")])),
+            repeat($[key("_additional_type_argument")]),
         ),
-        _additional_type_argument: $ => prec.dynamic(1, seq(typeComma($), $._inline_gap, field("argument", $._base_type))),
+        [key("_additional_type_argument")]: $ => prec.dynamic(1, seq(typeComma($), $._inline_gap, field("argument", $[key("_base_type")]))),
     };
 }
 
@@ -101,9 +111,10 @@ const typeRules = {
             field("qualifier", alias($._mutable_type_marker, "~")),
             $._binding_type_gap,
         ),
-        $._type,
+        $._binding_type,
     ),
-    _constant_type_annotation: $ => seq(field("qualifier", alias($._const_type_marker, "#")), $._type),
+    _constant_type_annotation: $ => seq(field("qualifier", alias($._const_type_marker, "#")), $._binding_type),
+    ...nestedTypes(true),
     ...typeExpressionRules(),
     return_contract: $ => returnContract($, ordinaryReturnType($), $.error_return_slot),
     never_return: _ => field("operator", "!"),

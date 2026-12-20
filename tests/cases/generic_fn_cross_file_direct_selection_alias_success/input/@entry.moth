@@ -1,4 +1,5 @@
 @helpers identity as same
 
 value = same("hello")
-~[: [value] ]
+$runtime
+[: [value] ]

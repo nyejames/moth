@@ -1,5 +1,6 @@
 @docs intro_content, selected_local_center
 
-~[:[intro_content]]
+$runtime
+[:[intro_content]]
 
 io.line([: project support=[selected_local_center]])

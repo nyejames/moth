@@ -1,6 +1,6 @@
 //! Compiler-local identifier naming and diagnostic helpers.
 //!
-//! WHAT: owns naming-style checks, warning policy and structured diagnostic construction for
+//! WHAT: owns naming-style checks and structured diagnostic construction for
 //! identifiers; shared character and reserved-name rules come from moth-lexical.
 //! WHY: compiler presentation and diagnostics must remain local without duplicating neutral name
 //! policy across frontend stages.
@@ -12,114 +12,82 @@ use crate::compiler_frontend::keywords;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use moth_lexical::identifier::is_reserved_user_name;
+use moth_lexical::identifier::{is_identifier, is_reserved_user_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IdentifierNamingKind {
     TypeLike,
     ValueLike,
-    TopLevelConstant,
+    Trait,
 }
 
-/// Returns true for CamelCase-style type identifiers with an uppercase first character followed by
-/// alphanumeric characters.
-pub(crate) fn is_camel_case_type_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-
-    first.is_uppercase() && chars.all(|ch| ch.is_alphanumeric())
+fn is_cased(character: char) -> bool {
+    character.is_lowercase()
+        || character.is_uppercase()
+        || !character.to_lowercase().eq(character.to_uppercase())
 }
 
-/// Returns true for lowercase_with_underscores identifiers.
-///
-/// Rule: lowercase letters/digits/underscores only, and at least one lowercase letter.
+/// PascalCase permits uncased letters before the first cased letter.
+fn is_pascal_case_name(name: &str) -> bool {
+    is_identifier(name)
+        && !name.contains('_')
+        && name.chars().any(char::is_alphabetic)
+        && name
+            .chars()
+            .find(|character| is_cased(*character))
+            .is_none_or(char::is_uppercase)
+}
+
+/// Shared snake_case predicate also used for configuration names.
 pub(crate) fn is_lowercase_with_underscores_name(name: &str) -> bool {
-    let mut has_lowercase = false;
-
-    for ch in name.chars() {
-        if ch.is_lowercase() {
-            has_lowercase = true;
-            continue;
-        }
-
-        if ch.is_ascii_digit() || ch == '_' {
-            continue;
-        }
-
-        return false;
-    }
-
-    has_lowercase
+    is_identifier(name)
+        && name.chars().any(char::is_alphabetic)
+        && name
+            .chars()
+            .all(|character| !is_cased(character) || character.is_lowercase())
 }
 
-/// Returns true for UPPER_CASE constant identifiers.
-///
-/// Rule: uppercase letters/digits/underscores only, and at least one uppercase letter.
-pub(crate) fn is_uppercase_constant_name(name: &str) -> bool {
-    let mut has_uppercase = false;
-
-    for ch in name.chars() {
-        if ch.is_uppercase() {
-            has_uppercase = true;
-            continue;
-        }
-
-        if ch.is_ascii_digit() || ch == '_' {
-            continue;
-        }
-
-        return false;
-    }
-
-    has_uppercase
+pub(crate) fn is_uppercase_with_underscores_name(name: &str) -> bool {
+    is_identifier(name)
+        && name.chars().any(char::is_alphabetic)
+        && name
+            .chars()
+            .all(|character| !is_cased(character) || character.is_uppercase())
 }
 
-pub(crate) fn naming_warning_for_identifier(
-    name: crate::compiler_frontend::symbols::string_interning::StringId,
+pub(crate) fn validate_identifier_naming(
+    name: StringId,
     span: Option<SourceSpan>,
     naming_kind: IdentifierNamingKind,
     string_table: &StringTable,
-) -> Option<DiagnosticDraft> {
-    let identifier = string_table.resolve(name);
-    match naming_kind {
-        IdentifierNamingKind::TypeLike => {
-            if is_camel_case_type_name(identifier) {
-                return None;
-            }
-
-            Some(names_declarations::identifier_naming_convention(
-                name,
-                NamingConvention::CamelCase,
-                span,
-            ))
-        }
-        IdentifierNamingKind::ValueLike => {
-            if is_lowercase_with_underscores_name(identifier) {
-                return None;
-            }
-
-            Some(names_declarations::identifier_naming_convention(
-                name,
-                NamingConvention::LowercaseWithUnderscores,
-                span,
-            ))
-        }
-        IdentifierNamingKind::TopLevelConstant => {
-            if is_lowercase_with_underscores_name(identifier)
-                || is_uppercase_constant_name(identifier)
-            {
-                return None;
-            }
-
-            Some(names_declarations::identifier_naming_convention(
-                name,
-                NamingConvention::LowercaseOrUppercaseWithUnderscores,
-                span,
-            ))
-        }
+) -> Result<(), DiagnosticDraft> {
+    if let Some(expected) = naming_violation(string_table.resolve(name), naming_kind) {
+        return Err(names_declarations::identifier_naming_convention(
+            name, expected, span,
+        ));
     }
+    Ok(())
+}
+
+/// Foreign annotations can check the same category before entering the compiler string table.
+pub(crate) fn naming_violation(
+    identifier: &str,
+    naming_kind: IdentifierNamingKind,
+) -> Option<NamingConvention> {
+    let (valid, expected) = match naming_kind {
+        IdentifierNamingKind::TypeLike => {
+            (is_pascal_case_name(identifier), NamingConvention::CamelCase)
+        }
+        IdentifierNamingKind::ValueLike => (
+            is_lowercase_with_underscores_name(identifier),
+            NamingConvention::LowercaseWithUnderscores,
+        ),
+        IdentifierNamingKind::Trait => (
+            is_uppercase_with_underscores_name(identifier),
+            NamingConvention::UppercaseWithUnderscores,
+        ),
+    };
+    (!valid).then_some(expected)
 }
 
 /// Direct diagnostic result for reserved-identifier checks.

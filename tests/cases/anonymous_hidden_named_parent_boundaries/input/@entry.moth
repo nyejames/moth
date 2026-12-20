@@ -1,0 +1,12 @@
+Holder = (child = (value I32))
+Box type T = (value T)
+identity type T {value T -> T:
+    return value
+}
+holder = Holder(child = (value = 7))
+items = ["key" = holder]
+from_map = items.get("key") catch then Holder(child = (value = 0))
+from_function = identity(holder)
+from_constructor = Box(holder)
+$runtime
+[:[from_map.child.value] [from_function.child.value] [from_constructor.value.child.value]]

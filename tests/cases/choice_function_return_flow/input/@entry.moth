@@ -1,4 +1,4 @@
-Status :: Ready, Busy, Offline;
+Status = (: Ready, Busy, Offline)
 
 get_status {  -> Status:
     return Status::Busy
@@ -11,4 +11,5 @@ if current {
     case Busy: ~label = "busy"
     case Offline: ~label = "offline"
 }
-~[:choice_function_return_flow result=[label]]
+$runtime
+[:choice_function_return_flow result=[label]]

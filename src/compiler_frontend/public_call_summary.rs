@@ -192,7 +192,9 @@ impl CallField {
             _ => None,
         };
         let choice = match self {
-            Self::Payload { .. } => choices.iter().find(|layout| layout.frontend_type_id == ty),
+            Self::Field(_) | Self::Payload { .. } => {
+                choices.iter().find(|layout| layout.frontend_type_id == ty)
+            }
             _ => None,
         };
         self.hir_child_with_layout(ty, types, structure, choice)
@@ -209,6 +211,9 @@ impl CallField {
             Self::Field(ordinal) => {
                 if let Some(layout) = structure {
                     let field = layout.fields.get(ordinal as usize)?;
+                    Some((CallFieldHir::Field(field.id.0), field.ty))
+                } else if let Some(layout) = choice {
+                    let field = layout.common_fields.get(ordinal as usize)?;
                     Some((CallFieldHir::Field(field.id.0), field.ty))
                 } else {
                     Some((

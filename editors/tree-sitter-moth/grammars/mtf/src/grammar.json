@@ -3559,48 +3559,6 @@
         }
       ]
     },
-    "_type": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "SYMBOL",
-          "name": "_base_type"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "generic_type"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "optional_type"
-        }
-      ]
-    },
-    "_base_type": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "SYMBOL",
-          "name": "type_name"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "qualified_type"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "collection_type"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "fixed_collection_type"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "map_type"
-        }
-      ]
-    },
     "type_name": {
       "type": "CHOICE",
       "members": [
@@ -3871,6 +3829,48 @@
         }
       ]
     },
+    "_type": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_base_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "generic_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "optional_type"
+        }
+      ]
+    },
+    "_base_type": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "type_name"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "qualified_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "collection_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "fixed_collection_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "map_type"
+        }
+      ]
+    },
     "collection_type": {
       "type": "SEQ",
       "members": [
@@ -4129,11 +4129,8 @@
           "type": "FIELD",
           "name": "operator",
           "content": {
-            "type": "IMMEDIATE_TOKEN",
-            "content": {
-              "type": "STRING",
-              "value": "?"
-            }
+            "type": "STRING",
+            "value": "?"
           }
         }
       ]

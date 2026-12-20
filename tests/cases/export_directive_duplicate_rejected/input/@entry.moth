@@ -1,3 +1,4 @@
 @sub
 
-~[:export_directive_duplicate_rejected]
+$runtime
+[:export_directive_duplicate_rejected]

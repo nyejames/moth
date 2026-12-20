@@ -4,7 +4,8 @@ positional=[from 1]
 default=[from]
 ]
 
-~[wrapper, "P1":
+$runtime
+[wrapper, "P1":
     [in title: Mixed Example]
     Body Text
 ]

@@ -3,6 +3,108 @@
 use super::*;
 
 #[test]
+fn slot_default_catch_executes_only_selected_handler_locals() {
+    let source = "rows #[[I32]] = [[1]]\n\
+        render #{-> [I32]:\n\
+            value ~= 1\n\
+            output = [[:[value][if true:[from = rows.get(0) catch { inner = divide(0)\n\
+            then [inner] }]]]:]\n\
+            return output\n\
+        }\n\
+        divide #{n I32 -> I32: return 1 // n}\n\
+        page #[I32] = render()\nresult = page\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 1]);
+
+    let with_local = source
+        .replace("get(0)", "get(9)")
+        .replace("inner = divide(0)", "inner I32 = divide(1)")
+        .replace("then [inner]", "then make_row(inner)");
+    let with_local = format!("make_row #{{n I32 -> [I32]: return [n + 1]}}\n{with_local}");
+    let (ast, _, _) = parse_single_file_ast(&with_local);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &with_local),
+        &[1, 2],
+    );
+
+    let numeric = with_local.replace("inner I32", "inner #I32").replace(
+        "then make_row(inner)",
+        "extra = 1\n    then [inner + extra]",
+    );
+    let (ast, _, _) = parse_single_file_ast(&numeric);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, &numeric),
+        &[1, 2],
+    );
+
+    let selected = source.replace("rows.get(0)", "rows.get(9)");
+    let failure = parse_single_file_ast_diagnostic(&selected);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    let explicit = source.replace("inner = divide(0)", "inner #= divide(0)");
+    let failure = parse_single_file_ast_diagnostic(&explicit);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    // The handler runs before the body, so it cannot write the body's ready or pending locals.
+    for (outside, write, marker) in [
+        (
+            "outside ~I32 = 0",
+            "~outside = 9\n    inner = 2",
+            "outside = 9",
+        ),
+        ("outside ~= 0", "~outside = 9\n    inner = 2", "outside = 9"),
+        (
+            "outside ~I32 = 0",
+            "~outside, inner = pair()",
+            "outside, inner",
+        ),
+        (
+            "outside ~I32 = 0",
+            "inner, ~outside = pair()",
+            "outside = pair",
+        ),
+    ] {
+        let write = format!("pair #{{-> I32, I32: return 9, 2}}\n{selected}")
+            .replace("value ~= 1", &format!("{outside}\n    value ~= 1"))
+            .replace("inner = divide(0)", write);
+        let failure = parse_single_file_ast_diagnostic(&write);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &write, marker, 7);
+    }
+}
+
+#[test]
+fn slot_default_cannot_return_from_enclosing_function() {
+    let source = "rows #[[I32]] = [[1]]\n\
+        render #{-> [I32]:\n\
+            value ~= 1\n\
+            output = [[:[value][if true:[from = rows.get(9) catch { return [2] }]]]:]\n\
+            return output\n\
+        }\n\
+        result #[I32] = render()\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0042",
+        Some("invalid_control_flow_statement.return_outside_function"),
+    );
+}
+
+#[test]
 fn presence_only_insert_does_not_defer_its_slot_declaration_default() {
     let source = "divide #{n I32 -> I32: return 6 // n}\n\
         guard #[I32] = [:[if from ready:[7]]]\n\
@@ -26,7 +128,7 @@ fn typed_slot_defaults_complete_once_before_application() {
             (frame, method)
         };
         let source = format!(
-            "Record = |value I32|\n{first}{second}\
+            "Record = (value I32)\n{first}{second}\
             a #[I32] = [frame:]\nb #[I32] = [frame:[in key:]]\n\
             both #[I32] = [:[a][b][a]]\nresult = both\n"
         );
@@ -42,7 +144,7 @@ fn typed_slot_defaults_complete_once_before_application() {
 
 #[test]
 fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         echo #{n I32 -> I32: return n}\n\
         take #{a I32, b [I32], c I32 -> I32: return a + b.length() + c}\n\
         read #{v [I32] = [[:[2][from k = [Record(4).number()]]]:] -> I32: return v.length()}\n\
@@ -55,8 +157,109 @@ fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
 }
 
 #[test]
+fn a_default_call_needs_its_exact_signature_before_operand_typing() {
+    let source = "choose #{value I32 = calculate([1]) -> I32: return value}\n\
+        capacity_a #I32 = choose()\n\
+        capacity_b #I32 = 2\n\
+        calculate #{items [capacity_b I32] -> I32: return items.length()}\n\
+        consume #{items [capacity_a I32] -> I32: return 1}\n\
+        values #[I32] = [capacity_a]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1]);
+
+    // The final alias publishes while outer is waiting on choose's default.
+    let nested = source
+        .replace(
+            "capacity_a #I32 = choose()",
+            "outer #{-> I32: return choose()}\ncapacity_a #I32 = outer()",
+        )
+        .replace(
+            "calculate #{items [capacity_b I32]",
+            "Items as [capacity_b I32]\ncalculate #{items Items",
+        );
+    let (ast, _, _) = parse_single_file_ast(&nested);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, &nested), &[1]);
+
+    // Reversed use order must not let set iteration pick the failing alias.
+    let source = "choose #{value I32 = calculate([1], [2]) -> I32: return value}\n\
+        capacity_a #I32 = choose()\n\
+        capacity_b #I32 = 1 // 0\n\
+        capacity_c #I32 = 2 // 0\n\
+        First as [capacity_b I32]\n\
+        Second as [capacity_c I32]\n\
+        calculate #{a Second, b First -> I32: return a.length()}\n\
+        consume #{items [capacity_a I32] -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "// 0", 2);
+}
+
+#[test]
+fn omitted_parameter_cycle_labels_the_intermediate_call() {
+    let source = "select_value #{first I32 = select_value(first = 1),\n    second I32 = select_value(second = 2) -> I32: return first}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        "select_value(second",
+        12,
+    );
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 2);
+    assert_inline_span_at_marker(labels[0], source, "first I32", 5);
+    assert_inline_span_at_marker(labels[1], source, "select_value(first", 12);
+
+    let source = "select_value #{value I32 = make_default() -> I32: return value}\n\
+        make_default #{-> I32: return middle()}\n\
+        middle #{-> I32:\n    first I32 = select_value() + 1\n    return select_value()\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        "select_value()",
+        12,
+    );
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 3);
+    assert_inline_span_at_marker(labels[1], source, "make_default()", 12);
+    assert_inline_span_at_marker(labels[2], source, "middle()", 6);
+
+    let template = source.replace(
+        "first I32 = select_value() + 1",
+        "first String = [:[select_value()]]",
+    );
+    let failure = parse_single_file_ast_diagnostic(&template);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        &template,
+        "select_value()",
+        12,
+    );
+
+    // The second use has an extended span. Its table index is not a byte offset.
+    let wide = format!(
+        "select_value #{{value I32 = seed + {}seed -> I32: return value}}\nseed #I32 = select_value()\n",
+        " ".repeat(1 << 22)
+    );
+    let source = wide.as_str();
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 2);
+    assert_inline_span_at_marker(labels[1], source, "seed +", 4);
+}
+
+#[test]
 fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         frame #[I32] = [:[1][from key = [Record(3).number()]]]\n\
         base #I32 = 7\n\
         number #{this Record -> I32: return base}\n\
@@ -65,7 +268,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 7]);
     for key in ["key", "other"] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
             out #[I32] = [[:[1][from key = [Record(0).number()]]]:[in {key}:]]\n\
             number #{{this Record -> I32: return 6 // this.value}}\n"
         );
@@ -76,7 +279,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
             Some("compile_time_evaluation_error.divide_by_zero"),
         );
     }
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         frame #[I32] = [:[from key = [Record(3).number()]]]\n\
         number #{this Record -> I32: return [frame:].length()}\n";
     let failure = parse_single_file_ast_diagnostic(source);
@@ -87,7 +290,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
 fn nested_default_resumes_after_a_completed_method_receiver() {
     for base in ["Record(2)", "(Record(2))", "Record(1).next()"] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
             score #{{this Record, items [I32] -> I32: return this.value + items.length()}}\n\
             next #{{this Record -> Record: return Record(this.value + 1)}}\n\
             answer #I32 = {base}.score([[:[3][from x = [Record(2).number()]]]:])\n\
@@ -122,7 +325,7 @@ fn nested_default_completes_before_selected_arguments_in_both_schedules() {
                     overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
                     take #{{a I32, b [I32] -> I32: return a + b.length()}}\n\
                     use_items {{a I32, b [I32] -> I32: return a + b.length()}}\n\
-                    Pair = |a I32, b [I32]|\n{consumer}\n"
+                    Pair = (a I32, b [I32])\n{consumer}\n"
                 );
                 let failure = parse_single_file_ast_diagnostic(&source);
                 assert_ast_diagnostic(
@@ -147,7 +350,7 @@ fn nested_default_resumes_range_bounds_and_collection_steps() {
         (format!("record.text by {size}:[9]"), &[9, 9, 9][..], 2),
     ] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
             size #{{v [I32] -> I32: return v.length()}}\n\
             items #[I32] = [5, 6, 7]\n\
             stride #I32 = 1\nrecord #= (text = \"abcde\")\n\
@@ -170,7 +373,7 @@ fn nested_default_resumes_range_bounds_and_collection_steps() {
 
 #[test]
 fn nested_default_in_non_collection_loop_reports_adjacent_identifier() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         size #{v [I32] -> I32: return v.length()}\n\
         out #[I32] = [loop size([[:[1][from k = [Record(2).number()]]]:]) stride:[9]]\n\
         number #{this Record -> I32: return this.value}\n";
@@ -197,7 +400,7 @@ fn pending_guard_cannot_become_a_head_receiver() {
 
 #[test]
 fn nested_default_resumes_each_parameter_once() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         read #{a [I32] = [[:[1][from k = [Record(4).number()]]]:], \
         b [I32] = [[:[2][from k = [Record(5).number()]]]:] -> [I32]: return [:[a][b]]}\n\
         answer #[I32] = read()\n\
@@ -335,7 +538,7 @@ fn deferred_edges_do_not_see_later_locals_during_numeric_completion() {
 
 #[test]
 fn nested_default_completes_before_its_body() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         rows #String = [:<b title=\"[from hint = Record(1).label()]\">a</b>]\n\
         label #{this Record -> String: return \"t\"}\n\
         out #String = [rows:]\nresult = out\n";
@@ -351,7 +554,7 @@ fn nested_default_completes_before_its_body() {
 fn declaration_fields_complete_before_projection_in_authored_order() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         let header = format!(
-            "{methods}Pair = |first I32, second I32|\n\
+            "{methods}Pair = (first I32, second I32)\n\
             divide #{{n I32 -> I32: return 6 // n}}\n\
             overflow #{{n I32 -> I32: return 2147483647 + n}}\n"
         );
@@ -375,7 +578,7 @@ fn declaration_fields_complete_before_projection_in_authored_order() {
             assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
         }
         let source = format!(
-            "{methods}Box = |x I32 = 1|\n\
+            "{methods}Box = (x I32 = 1)\n\
             make #{{n I32 -> Box: return Box(6 // n)}}\n\
             out #I32 = (child = make(2)).child.x\nresult = out\n"
         );
@@ -404,7 +607,7 @@ fn declaration_fields_complete_before_projection_in_authored_order() {
 
 #[test]
 fn staged_const_method_contributes_an_ordered_member() {
-    let source = "Counter = |count I32|\nscore #{this Counter -> I32: return this.count }\nvalues #[I32] = [:[Counter(2).score()]]\nresult = values\n";
+    let source = "Counter = (count I32)\nscore #{this Counter -> I32: return this.count }\nvalues #[I32] = [:[Counter(2).score()]]\nresult = values\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[2]);
 }
@@ -493,7 +696,7 @@ fn forwarded_sibling_preserves_hidden_calls_and_its_own_defaults() {
 
 #[test]
 fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
-    let declarations = "Record = |value I32|\n\
+    let declarations = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n\
         frame #[I32] = [:[divide(2)][if false:[from key]]]\n";
@@ -505,7 +708,7 @@ fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
 
 #[test]
 fn selected_declaration_keeps_text_slot_boundaries() {
-    let declarations = "Record = |value I32|\n\
+    let declarations = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n";
     for output in ["String", "[64 Char]"] {

@@ -12,4 +12,5 @@ pick {key I32, item I32? -> I32:
 
 present I32? = 7
 absent I32? = none
-~[:[pick(0, absent)]/[pick(0, present)]/[pick(-1, present)]/[pick(2, absent)]]
+$runtime
+[:[pick(0, absent)]/[pick(0, present)]/[pick(-1, present)]/[pick(2, absent)]]

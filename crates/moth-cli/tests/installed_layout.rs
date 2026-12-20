@@ -65,8 +65,10 @@ fn write_project(root: &Path) -> PathBuf {
 @builder/web/canvas as drawing_api
 @intro content as intro
 
-~[:[intro]]
-~[p, right: explicit imports]
+$runtime
+[:[intro]]
+$runtime
+[p, right: explicit imports]
 
 draw {  -> String, Error!:
     element = drawing_api.get_canvas("game_canvas")!

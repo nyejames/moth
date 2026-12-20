@@ -2,9 +2,9 @@ FORMATTER = {
     format {This, value I32 -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 format {this Label, value String  -> String:
     return value

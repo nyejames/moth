@@ -895,7 +895,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 builtin_type_ids::STRING,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture reference should commit")
             .id();
@@ -907,7 +906,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture reference should commit")
             .id();
@@ -919,7 +917,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture reference should commit")
             .id();

@@ -3,4 +3,5 @@
 plain #= [card:]
 filled #= [card:[in title:Local title]]
 stored #= [card:[stored_title]]
-~[:plain=[plain]|filled=[filled]|stored=[stored]]
+$runtime
+[:plain=[plain]|filled=[filled]|stored=[stored]]

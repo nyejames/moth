@@ -8,4 +8,5 @@ render_names {  -> String:
     return [:fixed_collection_local_capacity_success first=[first] length=[len]]
 }
 
-~[:[render_names()]]
+$runtime
+[:[render_names()]]

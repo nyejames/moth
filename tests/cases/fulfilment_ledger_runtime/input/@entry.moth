@@ -1,13 +1,13 @@
-Stock = |
+Stock = (
     available I32,
     shipped I32,
     returned I32,
-|
+)
 
-Order ::
-    Request | amount I32 |,
-    Restock | amount I32 |,
-;
+Order = (:
+    Request = ( amount I32 ),
+    Restock = ( amount I32 ),
+)
 
 fulfil_request {stock ~Stock, requested I32  -> I32, Error!:
     if requested <= 0 {
@@ -42,7 +42,7 @@ rejected ~= 0
 loop orders |order| {
     event ~= ""
     if order {
-        case Request(amount):
+        case Request |amount|:
             delivered = fulfil_request(~stock, amount) catch |failure| {
                 ~rejected += 1
                 ~event = [:request[amount]=[failure.code]:[failure.message]]
@@ -58,7 +58,7 @@ loop orders |order| {
                 }
                 ~event = [:request[amount]=[delivered]/[status]]
             }
-        case Restock(amount):
+        case Restock |amount|:
             ~stock.available += amount
             ~stock.returned += amount
             ~event = [:return[amount]]
@@ -70,4 +70,5 @@ loop orders |order| {
     assert(stock.available >= 0)
 }
 
-~[:ledger:[loop ledger |entry|:[entry];]accepted=[accepted],partial=[partial],rejected=[rejected];available=[stock.available],shipped=[stock.shipped],returned=[stock.returned];snapshot=[snapshot.available]/[snapshot.shipped]/[snapshot.returned]]
+$runtime
+[:ledger:[loop ledger |entry|:[entry];]accepted=[accepted],partial=[partial],rejected=[rejected];available=[stock.available],shipped=[stock.shipped],returned=[stock.returned];snapshot=[snapshot.available]/[snapshot.shipped]/[snapshot.returned]]

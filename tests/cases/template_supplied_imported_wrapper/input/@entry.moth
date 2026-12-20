@@ -17,4 +17,5 @@ panel_shown = [panel:[in shown:]]
 panel_both = [panel:[in note:n][in shown:]]
 marks_plain = [marks:]
 marks_present = [marks:[in seeded:]]
-~[:plain=[plain]|labelled=[labelled]|pp=[panel_plain]|pn=[panel_note]|ps=[panel_shown]|pb=[panel_both]|mp=[marks_plain]|mm=[marks_present]]
+$runtime
+[:plain=[plain]|labelled=[labelled]|pp=[panel_plain]|pn=[panel_note]|ps=[panel_shown]|pb=[panel_both]|mp=[marks_plain]|mm=[marks_present]]

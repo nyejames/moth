@@ -905,7 +905,7 @@ fn builtin_numeric_conformance_targets_report_exact_target_spans() {
 
 #[test]
 fn incompatible_fixed_cast_conformances_report_both_source_spans() {
-    let source = "Thing = | value I8 |\nThing must CASTABLE_TO_I8\nThing must TRY_CASTABLE_TO_I8\n";
+    let source = "Thing = ( value I8 )\nThing must CASTABLE_TO_I8\nThing must TRY_CASTABLE_TO_I8\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -965,7 +965,7 @@ fn dec_conformance_targets_report_builtin_target_with_exact_spans() {
 
 #[test]
 fn unknown_trait_reference_diagnostic_retains_exact_reference_span() {
-    let source = "Thing = | value I32 |\nThing must UNKNOWN\n";
+    let source = "Thing = ( value I32 )\nThing must UNKNOWN\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0069", None);
     let trait_span = ast_error_primary_span(diagnostic)

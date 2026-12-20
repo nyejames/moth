@@ -1,4 +1,4 @@
-//! Retained generic struct and choice constructors.
+//! Retained generic Custom Type constructors.
 //!
 //! WHAT: suspends a generic constructor whose arguments still hold pending numeric origins as one
 //! deferred call. Its result shape is linked at parse time from the declared fields and the
@@ -8,16 +8,14 @@
 //! I32 during argument parsing would reject values that the generic instance can represent.
 
 use crate::compiler_frontend::ast::expressions::call_validation::CallDiagnosticName;
-use crate::compiler_frontend::ast::expressions::choice_constructor::{
-    GenericChoiceCompletion, complete_generic_choice_instance,
+use crate::compiler_frontend::ast::expressions::custom_type_constructor::{
+    CustomConstructor, complete_generic_custom_instance,
 };
-use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::OwnedExpr;
-use crate::compiler_frontend::ast::expressions::generic_nominal_inference::GenericNominalConstructorSeed;
-use crate::compiler_frontend::ast::expressions::struct_instance::{
-    GenericStructCompletion, complete_generic_struct_instance,
+use crate::compiler_frontend::ast::expressions::generic_nominal_inference::{
+    GenericNominalConstructorContext, GenericNominalConstructorSeed,
 };
 use crate::compiler_frontend::ast::generic_functions::choose_retained_argument_destination;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -32,39 +30,14 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
-use crate::compiler_frontend::value_mode::ValueMode;
 
-/// The constructor-specific facts a retained generic nominal call finishes with.
-///
-/// WHAT: structs retain declared field views; choices retain payload views with the selected
-///       variant's name, tag and span.
-/// WHY: body-root completion consumes the same per-call views the parser used rather than building
-///      a second view list from the nominal declaration.
-#[derive(Debug, Clone)]
-pub(crate) enum GenericNominalConstructor {
-    Struct {
-        fields: Vec<ConstructorField>,
-        struct_value_mode: ValueMode,
-        enforce_const_record: bool,
-    },
-    Choice {
-        variant_name: StringId,
-        payload_field_views: Vec<ConstructorField>,
-        variant_index: usize,
-        variant_span: Option<SourceSpan>,
-        enforce_constant_context: bool,
-    },
-}
-
-/// One suspended generic struct or choice constructor.
+/// One suspended generic Custom Type constructor.
 ///
 /// WHAT: the nominal identity and its contextual seed, the ordered retained arguments, the symbolic
 ///       result shape the consumer receives, and the constructor facts used at completion.
-/// WHY: the instance is inferred only from completed argument types, so no pending instance key is
-///      interned early. The result shape is the nominal's declared self shape, which is the same
-///      identity the declaration site uses.
+/// WHY: contextual and inherited receiver bindings join completed argument evidence before the
+///      instance is selected. The result shape preserves the nominal's declared self shape.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredGenericNominalCall {
     pub(crate) nominal_path: PathId,
@@ -73,7 +46,7 @@ pub(crate) struct DeferredGenericNominalCall {
     pub(crate) arguments: Vec<DeferredCallArgument>,
     pub(crate) result_shape: KnownShapeId,
     pub(crate) call_span: Option<SourceSpan>,
-    pub(crate) constructor: GenericNominalConstructor,
+    pub(crate) constructor: CustomConstructor,
 }
 
 impl DeferredGenericNominalCall {
@@ -92,13 +65,14 @@ impl DeferredGenericNominalCall {
 /// WHAT: completes every retained argument through the session's shared call-argument service,
 ///       then infers the generic instance from the completed argument types and builds the value
 ///       through the constructor's own finisher.
-/// WHY: the instance can be selected only after the argument leaves are concrete. Reusing the
-///      immediate lane's inference and finisher keeps shape, defaults, routing and access unchanged.
+/// WHY: the receiver and instance edges bind before argument completion. Reusing the immediate
+///      lane's inference and finisher keeps shape, defaults, routing and access unchanged.
 pub(crate) fn complete_deferred_generic_nominal_call<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
 >(
     deferred: DeferredGenericNominalCall,
+    receiver: Option<TypeId>,
     session: &mut S,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let DeferredGenericNominalCall {
@@ -110,6 +84,26 @@ pub(crate) fn complete_deferred_generic_nominal_call<
         call_span,
         constructor,
     } = deferred;
+
+    if let Some(receiver) = receiver {
+        let services = session.session_services();
+        if services
+            .type_interner
+            .environment()
+            .is_anonymous_custom_type(receiver)
+        {
+            seed.bind_receiver(
+                GenericNominalConstructorContext {
+                    nominal_path: &nominal_path,
+                    diagnostic_name,
+                    span: call_span,
+                },
+                receiver,
+                services.type_interner.environment(),
+                services.string_table,
+            )?;
+        }
+    }
 
     // A slot's receiving type comes from this instance's own bindings, so a declared `?` reaches the
     // raw argument. Every instance edge settles and binds into the seed before any argument completes.
@@ -132,74 +126,35 @@ pub(crate) fn complete_deferred_generic_nominal_call<
         path_fork,
     } = session.session_services();
 
-    match constructor {
-        GenericNominalConstructor::Struct {
-            fields,
-            struct_value_mode,
-            enforce_const_record,
-        } => complete_generic_struct_instance(
-            GenericStructCompletion {
-                nominal_path: &nominal_path,
-                diagnostic_name,
-                template_fields: &fields,
-                struct_value_mode: &struct_value_mode,
-                enforce_const_record,
-                constructor_span: call_span,
-                seed,
-                arguments: completed_arguments,
-            },
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-        ),
-        GenericNominalConstructor::Choice {
-            variant_name,
-            payload_field_views,
-            variant_index,
-            variant_span,
-            enforce_constant_context,
-        } => complete_generic_choice_instance(
-            GenericChoiceCompletion {
-                nominal_path: &nominal_path,
-                diagnostic_name,
-                payload_field_views: &payload_field_views,
-                variant_index,
-                variant_name,
-                constructor_span: call_span,
-                variant_span,
-                enforce_constant_context,
-                seed,
-                arguments: completed_arguments,
-            },
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-        ),
-    }
+    complete_generic_custom_instance(
+        &nominal_path,
+        diagnostic_name,
+        &constructor,
+        call_span,
+        seed,
+        completed_arguments,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        path_fork,
+        string_table,
+    )
 }
 
 /// The declared type one argument slot of a retained constructor receives, before the instance's bindings apply.
 ///
-/// WHAT: a struct's declared field type, or the declared payload field type of the selected choice variant.
-///       A unit variant, or a slot past the declared fields, has no type.
+/// WHAT: a declared common or selected payload field type. A slot past the selected fields has
+///       no type, even when a fieldless variant has no payload of its own.
 /// WHY: the slots are the same declared views the immediate lane reads, so the receiving type is read by
 ///      index from them without building a second view list.
-fn declared_slot_type(constructor: &GenericNominalConstructor, slot: usize) -> Option<TypeId> {
-    match constructor {
-        GenericNominalConstructor::Struct { fields, .. } => {
-            fields.get(slot).map(|field| field.type_id)
-        }
-        GenericNominalConstructor::Choice {
-            payload_field_views,
-            ..
-        } => payload_field_views.get(slot).map(|field| field.type_id),
-    }
+fn declared_slot_type(constructor: &CustomConstructor, slot: usize) -> Option<TypeId> {
+    constructor
+        .fields
+        .as_deref()
+        .expect("generic constructors retain declared slots")
+        .get(slot)
+        .map(|field| field.type_id)
 }
 
 /// Settles and binds the instance's own binding edges into the seed's contextual bindings.
@@ -238,7 +193,14 @@ fn bind_instance_edges<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
                     services.type_interner.environment_mut_for_derived_types(),
                     edge.shape,
                 )?;
-                seed.bind_materialised_edge(edge.parameter, type_id);
+                if services
+                    .type_interner
+                    .environment()
+                    .bare_generic_parameter(type_id)
+                    != Some(edge.parameter)
+                {
+                    seed.bind_materialised_edge(edge.parameter, type_id);
+                }
             }
             Ok(())
         }
@@ -293,7 +255,9 @@ fn bind_concrete_instance_arguments<'env, S: DeferredExpressionCompletion<'env> 
         .into());
     }
     for (parameter, argument) in parameters.iter().zip(instance.arguments.iter()) {
-        seed.bind_materialised_edge(parameter.id, *argument);
+        if environment.bare_generic_parameter(*argument) != Some(parameter.id) {
+            seed.bind_materialised_edge(parameter.id, *argument);
+        }
     }
     Ok(())
 }
@@ -307,7 +271,7 @@ fn bind_concrete_instance_arguments<'env, S: DeferredExpressionCompletion<'env> 
 ///      Typed and forward arguments, and slots whose type still mentions an unbound parameter, pass through.
 fn choose_slot_destination<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
     argument: DeferredCallArgument,
-    constructor: &GenericNominalConstructor,
+    constructor: &CustomConstructor,
     seed: &GenericNominalConstructorSeed,
     session: &mut S,
 ) -> DeferredCallArgument {

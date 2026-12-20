@@ -73,4 +73,5 @@ calm {value I32  -> I32:
     return value
 }
 
-~[:ok=guard_skipped(2, 3)]
+$runtime
+[:ok=guard_skipped(2, 3)]

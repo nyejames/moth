@@ -106,7 +106,7 @@ const declarationRules = {
     _payload_field: $ => seq(
         field("name", $._nonreceiver_name), memberGap($), field("type", $._type), defaultValue($),
     ),
-    type_alias: $ => seq(field("name", $.identifier), $._binding_type_gap, typeWord("as"), $._inline_gap, field("type", $._type)),
+    type_alias: $ => seq(field("name", $.identifier), $._binding_type_gap, typeWord("as"), $._inline_gap, field("type", $._binding_type)),
     generic_parameters: $ => seq(typeWord("type"), $._inline_gap, typeList($, $.generic_parameter)),
     generic_parameter: $ => seq(field("name", $._nonreceiver_name), optional(seq(
         $._binding_type_gap, "is", $._inline_gap, field("bound", $.trait_reference),

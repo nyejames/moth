@@ -251,7 +251,7 @@ fn count_root_scope_arena_consumers(headers: &[Header]) -> usize {
             matches!(
                 header.kind,
                 HeaderKind::Function { .. }
-                    | HeaderKind::StartFunction
+                    | HeaderKind::StartFunction { .. }
                     | HeaderKind::ConstTemplate { .. }
             )
         })
@@ -750,16 +750,15 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     // These producers run shared semantic work of their own. Optional discovery
                     // ends before them so their fail-fast boundaries are unchanged.
                     HeaderKind::Function { .. }
-                    | HeaderKind::StartFunction
+                    | HeaderKind::StartFunction { .. }
                     | HeaderKind::ConstTemplate { .. } => {
                         return Err(self.capture_recovered_failure(recovery, string_table));
                     }
 
                     // Headers with no remaining AST body work are passed over without resolving
                     // their source scope or visibility.
-                    HeaderKind::Struct { .. }
+                    HeaderKind::Custom { .. }
                     | HeaderKind::Constant { .. }
-                    | HeaderKind::Choice { .. }
                     | HeaderKind::TypeAlias { .. }
                     | HeaderKind::Trait { .. }
                     | HeaderKind::TraitConformance { .. }
@@ -849,7 +848,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     }
                 }
 
-                HeaderKind::StartFunction => {
+                HeaderKind::StartFunction { .. } => {
                     self.emit_start(
                         header,
                         visibility,
@@ -863,18 +862,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     }
                 }
 
-                HeaderKind::Struct {
-                    generic_parameters, ..
+                HeaderKind::Custom {
+                    generic_parameters,
+                    members,
                 } => {
-                    if !generic_parameters.is_empty() {
+                    if !generic_parameters.is_empty() || !members.variants.is_empty() {
                         continue;
                     }
 
                     self.emit_struct(header)?;
                 }
 
-                // Constants and choices are fully handled during environment construction.
-                HeaderKind::Constant { .. } | HeaderKind::Choice { .. } => {}
+                // Constants are fully handled during environment construction.
+                HeaderKind::Constant { .. } => {}
                 HeaderKind::ConstTemplate { .. } => {
                     let template_path = header.declaration_path;
                     let template_source = self
@@ -1723,6 +1723,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             .canonical_owner_for_header(&header)
             .map_err(|error| self.error_messages(error, string_table))?;
         let start_scope = context.scope;
+        let HeaderKind::StartFunction { runs } = header.kind else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "entry emission received a non-start header"
+            );
+        };
+        let mut runs = runs.into_iter();
         let mut body_cursor = match header.token_sequence {
             Some(sequence) => AstCursor::from_source_sequence(&start_source, sequence),
             None => AstCursor::from_source_tokens(&start_source, header.tokens),
@@ -1732,6 +1739,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
+        body_cursor.set_entry_runs(&mut runs);
         let mut body_warnings = DiagnosticBag::new();
         let body_result = function_body_to_ast(
             &mut body_cursor,

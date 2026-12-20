@@ -1,0 +1,17 @@
+Cell = (n I32)
+Event = (: Open = (saved Cell), Closed)
+forward {value Cell -> Cell: return value}
+event ~= Event::Open(Cell(4))
+held = if true {
+    view = event
+    selected = if view {
+        case Open |saved|: then forward(saved)
+        case Closed: then Cell(1)
+    }
+    then selected
+else:
+    then Cell(0)
+}
+~event = Event::Closed
+$runtime
+[:[held.n]]

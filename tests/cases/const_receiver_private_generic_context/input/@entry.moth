@@ -1,6 +1,6 @@
 @utils compute
 
-Local = |value I32|
+Local = (value I32)
 
 read_value #{this Local  -> I32:
     return this.value
@@ -12,4 +12,5 @@ local_compute type T {ignored T  -> I32:
 
 first = local_compute("local")
 second = compute("imported")
-~[:[first],[second]]
+$runtime
+[:[first],[second]]

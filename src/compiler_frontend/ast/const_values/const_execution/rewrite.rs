@@ -7,7 +7,9 @@
 //! MUST NOT: own executable preparation, the executed-frame machine or eligibility policy. It
 //!           invokes those owners and keeps only the AST rewrite transaction.
 
-use super::budget::{ExecutionBudget, ScratchVec};
+use super::budget::{
+    ExecutionBudget, ScratchVec, charge_new_value_text, register_precharged_value,
+};
 use super::labels;
 use super::places::unwrap_fallible_expression;
 use super::state::{ConstExecutionServices, ConstInterpreter, ExecutionState, FrameBindings};
@@ -25,15 +27,17 @@ use crate::compiler_frontend::ast::const_values::binding::complete_initializer_t
 use crate::compiler_frontend::ast::const_values::required_calls::{
     has_deferred_required_call, has_required_call,
 };
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValuePayload};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
 use crate::compiler_frontend::ast::expressions::expression_rewrite::{
     promote_replacement, replacement_input,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::CompletedOperation;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, ExpressionView,
-    LogicalOperator, OccurrenceFacts, PlaceProjectionView, SuccessShape,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, LogicalOperator,
+    OccurrenceFacts, PlaceProjectionView, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_templates::try_fold_template_expression;
 use crate::compiler_frontend::ast::statements::collections::check_completed_map_keys;
@@ -431,6 +435,42 @@ impl RewriteWalk<'_, '_> {
         ))
     }
 
+    /// Resolve a pending field at its application site. The declaration has already
+    /// evaluated the whole prototype, so one graph copy preserves all internal sharing.
+    fn omitted_field(
+        &mut self,
+        path: PathId,
+        expression: ExprId,
+    ) -> Result<Option<ProjectedConstant>, ConstantFoldError> {
+        let Some(root) = self
+            .interpreter
+            .scope
+            .published_field_default(path, self.interpreter.path_fork)
+        else {
+            return Ok(None);
+        };
+        let view = self.interpreter.builder.view(expression)?;
+        let type_id = view
+            .success_shape()
+            .single()
+            .ok_or_else(live_operand_mismatch)?;
+        let span = view.span();
+        let value = instantiate_default_in_attempt(
+            self.interpreter.constants,
+            self.interpreter.string_table,
+            self.interpreter.budget,
+            root,
+            Some((type_id, self.interpreter.types)),
+            span,
+        )?;
+        Ok(Some(ProjectedConstant {
+            value,
+            type_id,
+            span,
+            value_mode: view.value_mode(),
+        }))
+    }
+
     /// Resolve a root that already names one constant value.
     ///
     /// WHAT: a bare reference to an explicit `#` constant, or a `copy` whose root is a frame
@@ -439,9 +479,10 @@ impl RewriteWalk<'_, '_> {
     ///      never an operand. One substitution here covers bare references, `copy` forms and
     ///      module-constant projections before the generic folder sees a non-constant reference.
     fn root_substitution(
-        &self,
-        view: &ExpressionView<'_>,
+        &mut self,
+        expression: ExprId,
     ) -> Result<Option<ProjectedConstant>, ConstantFoldError> {
+        let view = self.interpreter.builder.view(expression)?;
         let explicit_constant = |path: &PathId| {
             if self.mode.folds_auxiliary()
                 && let Some(value) = self
@@ -460,7 +501,7 @@ impl RewriteWalk<'_, '_> {
         let (root_value, projections) = match view.operation() {
             ExpressionOperationView::Reference(path) => {
                 let Some(value) = explicit_constant(&path) else {
-                    return Ok(None);
+                    return self.omitted_field(path, expression);
                 };
                 (value, Vec::new())
             }
@@ -510,6 +551,28 @@ impl RewriteWalk<'_, '_> {
                 "constant reference used before its single success slot was available",
             )
         })?;
+        // Forward references were validated before selection. Materialise the
+        // receiving optional conversion only if this operand is actually evaluated.
+        let mut value = value;
+        if matches!(view.operation(), ExpressionOperationView::Reference(_)) {
+            let metadata = self
+                .interpreter
+                .constants
+                .metadata(value)
+                .ok_or_else(live_operand_mismatch)?;
+            let actual = metadata.type_id;
+            let types = self.interpreter.types;
+            if types.option_inner_type(type_id) == Some(actual) {
+                let mut promoted = metadata.clone();
+                promoted.type_id = type_id;
+                promoted.span = view.span();
+                promoted.value_kind = crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind::Composite;
+                value = self
+                    .interpreter
+                    .constants
+                    .insert_value(promoted, ConstValuePayload::OptionSome(value))?;
+            }
+        }
         Ok(Some(ProjectedConstant {
             value,
             type_id,
@@ -525,7 +588,12 @@ impl RewriteWalk<'_, '_> {
             ExpressionOperationView::Reference(path) => {
                 if let Some(binding) = self.bindings.get(&path).copied() {
                     Some(self.interpreter.read_place(binding.place(), span)?)
-                } else if let Some(projected) = self.root_substitution(&view)? {
+                } else if let Some(default) = self.omitted_field(path, expression)? {
+                    Some(
+                        self.interpreter
+                            .materialize_value(default.value, Permission::Writable)?,
+                    )
+                } else if let Some(projected) = self.root_substitution(expression)? {
                     Some(
                         self.interpreter
                             .materialize_value(projected.value, Permission::ReadOnly)?,
@@ -554,8 +622,7 @@ impl RewriteWalk<'_, '_> {
                         let value = self.interpreter.read_place(target, span)?;
                         Some(self.interpreter.copy_live_value(value)?)
                     } else {
-                        let view = self.interpreter.builder.view(expression)?;
-                        let Some(projected) = self.root_substitution(&view)? else {
+                        let Some(projected) = self.root_substitution(expression)? else {
                             return Ok(false);
                         };
                         let value = self
@@ -841,10 +908,10 @@ impl RewriteWalk<'_, '_> {
         if self.mode.folds_auxiliary() && self.enter_live(expression)? {
             return Ok(());
         }
-        let view = self.interpreter.builder.view(expression)?;
         if !self.mode.folds_auxiliary()
-            && let Some(projected) = self.root_substitution(&view)?
+            && let Some(projected) = self.root_substitution(expression)?
         {
+            let view = self.interpreter.builder.view(expression)?;
             let metadata = self
                 .interpreter
                 .constants
@@ -879,6 +946,7 @@ impl RewriteWalk<'_, '_> {
             self.results.push((expression, replacement));
             return Ok(());
         }
+        let view = self.interpreter.builder.view(expression)?;
         let base = if self.mode.folds_auxiliary() {
             self.live_results.len()
         } else {
@@ -1171,11 +1239,16 @@ impl RewriteWalk<'_, '_> {
             )?
         } else if expression != rewritten && self.dec_depth == 0 {
             let scope = self.interpreter.scope;
+            let work = self
+                .interpreter
+                .budget
+                .template_work(self.interpreter.budget.span);
             let services = FoldServices::new(
                 self.interpreter.string_table,
                 Some(scope),
                 Some(scope.external_package_registry.as_ref()),
-            );
+            )
+            .comparison_work(&work);
             let required = scope.retains_required_calls() || self.argument_depth != 0;
             let outcome = if required {
                 fold_constant_content(
@@ -1471,6 +1544,31 @@ impl RewriteWalk<'_, '_> {
         self.push_step(RewriteStep::Complete { expression, base })?;
         self.push_step(RewriteStep::Enter { expression: right })
     }
+}
+
+/// Publish a graph in this attempt and extend its charged row range over the promotion.
+pub(super) fn instantiate_default_in_attempt(
+    constants: &mut ConstValueStore,
+    strings: &StringTable,
+    budget: &mut ExecutionBudget,
+    root: ConstValueId,
+    target: Option<(
+        crate::compiler_frontend::datatypes::ids::TypeId,
+        &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    )>,
+    span: Option<SourceSpan>,
+) -> Result<ConstValueId, ConstantFoldError> {
+    let start = constants.value_count();
+    // Settle any earlier untracked rows before publication, so a refusal cannot leave
+    // a newly promoted graph outside the enclosing attempt's charged range.
+    charge_new_value_text(constants, strings, start, budget)?;
+    let mut publication = super::EagerOrderedPublication::within_attempt(budget, span);
+    let value = constants.instantiate_default_with_budget(root, target, span, &mut publication)?;
+    budget.retained_values = publication.commit();
+    for index in start..constants.value_count() {
+        register_precharged_value(constants, strings, index, budget)?;
+    }
+    Ok(value)
 }
 
 // A changed runtime operand rules out a constant result. Avoid rewalking

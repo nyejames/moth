@@ -7,4 +7,5 @@ probe {  -> String:
     return [:[left]/[right]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

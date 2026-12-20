@@ -21,7 +21,7 @@ NUMERIC = {
     calculate {This, operand I32 -> I32}
 }
 
-Scale = |factor I32|
+Scale = (factor I32)
 
 calculate {this Scale, operand I32  -> I32:
     return operand

@@ -10,4 +10,5 @@ inner #String = [$html:<b style="[from tone]">[from]</b>]
 
 rows #String = [$html:<div>[from child]</div>[from]]
 
-~[rows:[in child:[inner:[in tone:inner-red][:[identity("body")]]]][in tone:[identity("outer-red")]][:outer-body]]
+$runtime
+[rows:[in child:[inner:[in tone:inner-red][:[identity("body")]]]][in tone:[identity("outer-red")]][:outer-body]]

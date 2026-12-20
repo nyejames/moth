@@ -6,4 +6,5 @@ render {  -> String:
     }
     return "empty"
 }
-~[:[render()]]
+$runtime
+[:[render()]]

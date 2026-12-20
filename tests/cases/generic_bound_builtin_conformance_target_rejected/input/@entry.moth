@@ -8,10 +8,11 @@ display {this String  -> String:
 
 String must DISPLAY_TEXT
 
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 bad Box of String = Box("local only")
 
-~[:unreachable [bad.value]]
+$runtime
+[:unreachable [bad.value]]

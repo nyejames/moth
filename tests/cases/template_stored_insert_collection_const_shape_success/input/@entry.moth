@@ -24,4 +24,5 @@ render {  -> String:
     return [:[settings.label]/[shared_count]/[local_count]]
 }
 
-~[:[render()]]
+$runtime
+[:[render()]]

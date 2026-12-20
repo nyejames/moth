@@ -6,4 +6,5 @@ add_i8 {left I8, right I8  -> I8:
 }
 
 value = add_i8(1, 2)
-~[:value=[value]]
+$runtime
+[:value=[value]]

@@ -12,16 +12,22 @@
 use super::directive_args::{declaration_operand, reject_directive_operand};
 use super::head_parser::parse_directive_operand_expression_with_resources;
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    ConstBodyPreparationError, ConstBodyReferenceScope, ConstExecutionServices,
+    execute_const_value_block, prepare_const_value_block,
+};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::ExpressionTypingError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::raw::configure_raw_style;
 use crate::compiler_frontend::ast::templates::template::{
@@ -31,9 +37,12 @@ use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuil
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, templates,
+};
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, InvalidTemplateDirectiveReason, InvalidTemplateStructureReason,
+    CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateDirectiveReason,
+    InvalidTemplateStructureReason,
 };
 use crate::compiler_frontend::style_directives::CoreStyleDirectiveKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -46,6 +55,7 @@ use crate::compiler_frontend::type_coercion::parse_context::{
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::grammar::{NumericLiteralKind, NumericLiteralSign};
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 /// Typed result for the connected core-directive family.
@@ -528,6 +538,57 @@ fn parse_slot_default(
     if expression.value_type_id()? != slot_output.result_type() {
         return Err(invalid_default().into());
     }
+    let root = expression.id();
+    let completed = if matches!(
+        expression.operation(),
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(_))
+    ) {
+        let prepared = prepare_const_value_block(
+            root,
+            slot_output.result_type(),
+            expression_builder,
+            ConstBodyReferenceScope {
+                scope: scope_context,
+                path_fork,
+                constants: const_values,
+            },
+        )
+        .map_err(|error| -> ExpressionParseError {
+            match error {
+                ConstBodyPreparationError::Unsupported(rejection) => {
+                    choices_control_flow::compile_time_evaluation_error(
+                        CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
+                        None,
+                        rejection.span.or(span),
+                    )
+                    .into()
+                }
+                ConstBodyPreparationError::Diagnostic(diagnostic) => diagnostic.into(),
+                ConstBodyPreparationError::Infrastructure(error) => error.into(),
+            }
+        })?;
+        let registry = scope_context.const_function_executables();
+        let executables = registry.as_ref().map(|registry| registry.borrow());
+        let empty = FxHashMap::default();
+        execute_const_value_block(
+            ConstExecutionServices {
+                builder: expression_builder,
+                constants: const_values,
+                executables: executables.as_deref().unwrap_or(&empty),
+                scope: scope_context,
+                string_table,
+                types: type_interner.environment(),
+                path_fork,
+            },
+            &prepared,
+            root,
+        )
+        .map_err(ExpressionTypingError::from)
+        .map_err(ExpressionParseError::from)?
+    } else {
+        root
+    };
+    let expression = expression_builder.view(completed)?;
     if slot_output.constructs_collection() {
         let value =
             crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content(

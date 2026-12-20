@@ -4,6 +4,8 @@
 @square packed
 @square forwarded_bounds
 @square shared_values
+@square prepared_local
+@square prepared_template
 
 inner #{value I32  -> I32:
     return value + 1
@@ -13,10 +15,17 @@ outer #{value I32  -> I32:
     return inner(value)
 }
 
+local_prepared #{
+    -> I32
+:
+    value #I32 = inner(40)
+    return value
+}
+
 -- A local match over an imported choice compares the same variant identity as the owner.
 doubled_weight #{size Size  -> I32:
     if size {
-        case Size::Large(weight): return weight * 2
+        case Size::Large |weight|: return weight * 2
         else: return 0
     }
 }
@@ -48,5 +57,9 @@ spread #I32 = width(5)
 low, high = local_forward(10)
 remote #I32 = packed(3)
 shared #I32 = imported_aliases()
+prepared_number #I32 = prepared_local()
+prepared_text #String = prepared_template()
+local_number #I32 = local_prepared()
 
-~[: nested=[nested] imported=[imported] choices=[owner_match],[local_match],[local_default] bounds=[spread],[low],[high],[remote] shared=[shared] ]
+$runtime
+[: nested=[nested] imported=[imported] choices=[owner_match],[local_match],[local_default] bounds=[spread],[low],[high],[remote] shared=[shared] prepared=[prepared_number],[prepared_text],[local_number] ]

@@ -1,2 +1,3 @@
 single_slot #= [: before [from] after]
-~[:template_slot_wrapper_runtime [single_slot:]]
+$runtime
+[:template_slot_wrapper_runtime [single_slot:]]

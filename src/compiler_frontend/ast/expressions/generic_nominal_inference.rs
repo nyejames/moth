@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallDiagnosticName, CallValidationError, ExpectedParameterType, ParameterExpectation,
 };
-use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
+use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorFieldViews;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, OwnedExpr,
 };
@@ -26,10 +26,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{
     GenericInferenceSubject, InvalidGenericInstantiationReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::{
     GenericParameter as EnvironmentGenericParameter, TypeEnvironment,
 };
@@ -40,12 +41,6 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::FxHashMap;
 
-#[derive(Clone, Copy)]
-pub(crate) enum GenericNominalTemplate<'a> {
-    StructFields(&'a [ConstructorField]),
-    ChoiceVariants(&'a [CustomVariantDefinition]),
-}
-
 /// Contextual facts available before a nominal constructor's arguments are parsed.
 ///
 /// WHAT: identifies the generic nominal template and the surrounding expected-result boundary.
@@ -55,7 +50,6 @@ pub(crate) enum GenericNominalTemplate<'a> {
 pub(crate) struct GenericNominalConstructorContext<'a> {
     pub nominal_path: &'a PathId,
     pub diagnostic_name: CallDiagnosticName<'static>,
-    pub template: GenericNominalTemplate<'a>,
     pub span: Option<SourceSpan>,
 }
 
@@ -96,6 +90,24 @@ impl GenericNominalConstructorSeed {
         }
     }
 
+    /// Extend the retained seed with the concrete receiver selected by its parent.
+    pub(crate) fn bind_receiver(
+        &mut self,
+        constructor_context: GenericNominalConstructorContext<'_>,
+        receiver: TypeId,
+        type_environment: &TypeEnvironment,
+        string_table: &mut StringTable,
+    ) -> Result<(), CallValidationError> {
+        collect_expected_type_bindings(
+            &constructor_context,
+            std::slice::from_ref(&receiver),
+            type_environment,
+            &mut self.bindings,
+            &mut self.evidence_locations,
+            string_table,
+        )
+    }
+
     /// The contextual bindings this seed carries into argument inference or retained completion.
     pub(crate) fn bindings(&self) -> &GenericTypeBindings {
         &self.bindings
@@ -121,8 +133,9 @@ impl GenericNominalConstructorSeed {
 
 pub(crate) struct GenericNominalConstructorInput<'a> {
     pub context: GenericNominalConstructorContext<'a>,
-    pub constructor_fields: Option<&'a [ConstructorField]>,
-    pub raw_args: Option<&'a [CallArgument<OwnedExpr>]>,
+    pub declared_type_id: TypeId,
+    pub variant: Option<usize>,
+    pub raw_args: &'a [CallArgument<OwnedExpr>],
     pub expression_builder: &'a AstExpressionBuilder,
 }
 
@@ -134,7 +147,7 @@ pub(crate) struct GenericNominalConstructorInput<'a> {
 ///      argument inference then continues from this exact state instead of recomputing it.
 pub(crate) fn seed_generic_nominal_constructor(
     constructor_context: GenericNominalConstructorContext<'_>,
-    context: &ScopeContext,
+    expected_results: &[TypeId],
     type_environment: &TypeEnvironment,
     string_table: &mut StringTable,
 ) -> Result<GenericNominalConstructorSeed, CallValidationError> {
@@ -143,7 +156,7 @@ pub(crate) fn seed_generic_nominal_constructor(
 
     collect_expected_type_bindings(
         &constructor_context,
-        context,
+        expected_results,
         type_environment,
         &mut bindings,
         &mut evidence_locations,
@@ -177,6 +190,7 @@ pub(crate) fn infer_generic_nominal_constructor(
     // Constructor-argument evidence extends the context-derived partial bindings.
     collect_constructor_argument_bindings(
         &input,
+        context,
         type_interner.environment(),
         &mut bindings,
         &mut evidence_locations,
@@ -206,6 +220,11 @@ pub(crate) fn infer_generic_nominal_constructor(
     let mut missing_parameters = Vec::new();
     for parameter in canonical_parameters {
         if let Some(concrete) = bindings.get(parameter.id) {
+            if type_interner.environment().exposes_anonymous_type(concrete) {
+                return Err(CallValidationError::Diagnostic(
+                    names_declarations::anonymous_type_boundary(input.context.span),
+                ));
+            }
             concrete_arguments.push(concrete);
         } else {
             missing_parameters.push(parameter.name);
@@ -330,7 +349,7 @@ struct NominalBindingEvidenceContext<'a> {
 /// gaps that the expected type leaves ambiguous.
 fn collect_expected_type_bindings(
     constructor_context: &GenericNominalConstructorContext<'_>,
-    context: &ScopeContext,
+    expected_results: &[TypeId],
     type_environment: &TypeEnvironment,
     bindings: &mut GenericTypeBindings,
     evidence_locations: &mut NominalBindingEvidenceLocations,
@@ -345,17 +364,19 @@ fn collect_expected_type_bindings(
         string_table,
     };
 
-    for &expected_type_id in &context.expected_result_type_ids {
-        match type_environment.get(expected_type_id) {
-            // A prior generic instance of the same nominal type gives us direct argument mappings.
-            Some(TypeDefinition::GenericInstance(instance)) => {
-                let Some(base_path) = type_environment.nominal_path_by_id(instance.base) else {
-                    continue;
-                };
-                if base_path != constructor_context.nominal_path {
-                    continue;
-                }
-                let canonical_parameters = type_environment
+    for &target in expected_results {
+        let expected_type_id = type_environment.option_inner_type(target).unwrap_or(target);
+        // A prior generic instance of the same nominal type gives us direct argument mappings.
+        if let Some(TypeDefinition::GenericInstance(instance)) =
+            type_environment.get(expected_type_id)
+        {
+            let Some(base_path) = type_environment.nominal_path_by_id(instance.base) else {
+                continue;
+            };
+            if base_path != constructor_context.nominal_path {
+                continue;
+            }
+            let canonical_parameters = type_environment
                     .canonical_parameters_for_nominal(constructor_context.nominal_path)
                     .ok_or_else(|| {
                         InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
@@ -366,58 +387,26 @@ fn collect_expected_type_bindings(
                         ))
                     })?;
 
-                for (parameter, &argument) in
-                    canonical_parameters.iter().zip(instance.arguments.iter())
-                {
-                    let parameter_id = parameter.id;
-                    let Some(parameter_type_id) =
-                        type_environment.type_id_for_generic_parameter(parameter_id)
-                    else {
-                        continue;
-                    };
-                    collect_nominal_binding_evidence(
-                        &mut evidence_context,
-                        parameter_type_id,
-                        argument,
-                        constructor_context.span,
-                    )?;
+            for (parameter, &argument) in canonical_parameters.iter().zip(instance.arguments.iter())
+            {
+                let parameter_id = parameter.id;
+                let Some(parameter_type_id) =
+                    type_environment.type_id_for_generic_parameter(parameter_id)
+                else {
+                    continue;
+                };
+                // An inherited open argument describes the declaration, not evidence
+                // for its own value. The child fields supply that evidence below.
+                if parameter_type_id == argument {
+                    continue;
                 }
+                collect_nominal_binding_evidence(
+                    &mut evidence_context,
+                    parameter_type_id,
+                    argument,
+                    constructor_context.span,
+                )?;
             }
-
-            // A concrete custom definition of the same path binds the constructor template's half.
-            Some(TypeDefinition::Custom(def)) if &def.path == constructor_context.nominal_path => {
-                match constructor_context.template {
-                    GenericNominalTemplate::StructFields(template_fields) => {
-                        let expected_fields = def.fields.as_ref();
-                        if template_fields.len() != expected_fields.len() {
-                            continue;
-                        }
-                        collect_pairwise_type_bindings(
-                            template_fields
-                                .iter()
-                                .zip(expected_fields)
-                                .map(|(template, expected)| (template.type_id, expected.type_id)),
-                            &mut evidence_context,
-                            constructor_context.span,
-                        )?;
-                    }
-                    GenericNominalTemplate::ChoiceVariants(template_variants) => {
-                        let Some(expected_variants) =
-                            type_environment.variants_for(expected_type_id)
-                        else {
-                            continue;
-                        };
-                        collect_choice_variant_bindings(
-                            template_variants,
-                            expected_variants,
-                            &mut evidence_context,
-                            constructor_context.span,
-                        )?;
-                    }
-                }
-            }
-
-            _ => {}
         }
     }
 
@@ -433,14 +422,20 @@ fn collect_expected_type_bindings(
 /// (e.g. a parameter that only appears in a field whose type is not fixed by the context).
 fn collect_constructor_argument_bindings(
     input: &GenericNominalConstructorInput<'_>,
+    context: &ScopeContext,
     type_environment: &TypeEnvironment,
     bindings: &mut GenericTypeBindings,
     evidence_locations: &mut NominalBindingEvidenceLocations,
     string_table: &mut StringTable,
 ) -> Result<(), CallValidationError> {
-    let (Some(fields), Some(raw_args)) = (input.constructor_fields, input.raw_args) else {
-        return Ok(());
-    };
+    let fields = ConstructorFieldViews::new(
+        context,
+        type_environment,
+        *input.context.nominal_path,
+        input.declared_type_id,
+        input.variant,
+    );
+    let raw_args = input.raw_args;
 
     let resolved_slots = order_call_argument_refs_by_retained_slot(raw_args, fields.len(), 0)?;
 
@@ -545,60 +540,6 @@ fn collect_nominal_binding_evidence(
             .into())
         }
     }
-}
-
-/// Pairwise generic binding collection between two `TypeId` slices.
-///
-/// WHAT: for each position, collects one template-to-concrete binding pair with evidence.
-/// WHY: struct fields and choice payload fields both reduce to matching `TypeId` slices,
-/// so one helper serves both and avoids duplicating the length guard and zipping logic.
-fn collect_pairwise_type_bindings(
-    type_pairs: impl IntoIterator<Item = (TypeId, TypeId)>,
-    context: &mut NominalBindingEvidenceContext<'_>,
-    span: Option<SourceSpan>,
-) -> Result<(), CallValidationError> {
-    for (template_type_id, concrete_type_id) in type_pairs {
-        collect_nominal_binding_evidence(context, template_type_id, concrete_type_id, span)?;
-    }
-
-    Ok(())
-}
-
-/// Pairwise generic binding collection between template choice variants and expected choice variants.
-///
-/// WHAT: for each variant in the choice declaration template, match it with the corresponding
-/// expected variant and, if both are record payloads, delegate to `collect_pairwise_type_bindings`.
-fn collect_choice_variant_bindings(
-    template_variants: &[CustomVariantDefinition],
-    expected_variants: &[CustomVariantDefinition],
-    context: &mut NominalBindingEvidenceContext<'_>,
-    span: Option<SourceSpan>,
-) -> Result<(), CallValidationError> {
-    if template_variants.len() != expected_variants.len() {
-        return Ok(());
-    }
-
-    for (template_variant, expected_variant) in template_variants.iter().zip(expected_variants) {
-        let template_fields = template_variant.payload.as_ref();
-        let expected_fields = expected_variant.payload.as_ref();
-        if template_fields.is_empty() || expected_fields.is_empty() {
-            continue;
-        }
-        if template_fields.len() != expected_fields.len() {
-            continue;
-        }
-
-        collect_pairwise_type_bindings(
-            template_fields
-                .iter()
-                .zip(expected_fields)
-                .map(|(template, expected)| (template.type_id, expected.type_id)),
-            context,
-            span,
-        )?;
-    }
-
-    Ok(())
 }
 
 /// Builds the typed generic-inference diagnostic from a nominal binding conflict.

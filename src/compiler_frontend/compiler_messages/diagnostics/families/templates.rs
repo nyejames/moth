@@ -500,7 +500,7 @@ unit_code! {
         TemplateMatchStyleControlFlowUnsupported = 22,
         TemplateIfConditionNotConst = 23,
         TemplateIfBranchNotConst = 24,
-        TemplateOptionCaptureConstDeferred = 25,
+        TemplatePatternSubjectNotConst = 25,
         TemplateLoopRangeBoundsNotConst = 26,
         TemplateLoopSourceNotConst = 27,
         TemplateLoopConditionNotConst = 28,
@@ -635,8 +635,8 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::TemplateIfBranchNotConst => {
                 (Self::TemplateIfBranchNotConst, None, None)
             }
-            InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred => {
-                (Self::TemplateOptionCaptureConstDeferred, None, None)
+            InvalidTemplateStructureReason::TemplatePatternSubjectNotConst => {
+                (Self::TemplatePatternSubjectNotConst, None, None)
             }
             InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst => {
                 (Self::TemplateLoopRangeBoundsNotConst, None, None)
@@ -830,8 +830,8 @@ impl InvalidTemplateStructureCode {
             Self::TemplateIfBranchNotConst => {
                 InvalidTemplateStructureReason::TemplateIfBranchNotConst
             }
-            Self::TemplateOptionCaptureConstDeferred => {
-                InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred
+            Self::TemplatePatternSubjectNotConst => {
+                InvalidTemplateStructureReason::TemplatePatternSubjectNotConst
             }
             Self::TemplateLoopRangeBoundsNotConst => {
                 InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
@@ -1077,6 +1077,7 @@ diagnostic_family! {
             LabelMessageCode::TEMPLATE_INSERT_APPLICATION,
             LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
             LabelMessageCode::EARLIER_SECTION_MARKER,
+            LabelMessageCode::PREVIOUS_DECLARATION,
         ],
         extra: StringIds,
         ctor: manual,

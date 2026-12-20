@@ -177,7 +177,7 @@ fn push_qualified_reference_diagnostics<'a>(
 /// stays in the spanned group. Its allocation index is not a byte offset, so two extended
 /// spans in one shell are deterministic by path, not necessarily in authored order. Restoring
 /// that order needs the preparation-time occurrence list, which this pass does not own.
-fn hint_span_order_range(span: SourceSpan) -> (u32, u32) {
+pub(crate) fn hint_span_order_range(span: SourceSpan) -> (u32, u32) {
     if let Some(range) = span.local().inline_range() {
         return (range.start(), range.end());
     }
@@ -303,7 +303,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                     constants_by_name.entry(name).or_default().push(path);
                 }
             }
-            HeaderKind::Struct { .. } | HeaderKind::Choice { .. } => {
+            HeaderKind::Custom { .. } => {
                 struct_or_choice_paths.insert(header.declaration_path);
             }
             HeaderKind::ConstTemplate { .. } => {}
@@ -323,6 +323,7 @@ pub(crate) fn add_constant_initializer_dependencies(
 
     for (header_index, header) in headers.iter_mut().enumerate() {
         let mut const_body_references: Vec<InitializerReference>;
+        let mut default_references = Vec::new();
         let current_is_const_function = matches!(
             &header.kind,
             HeaderKind::Function { signature, .. }
@@ -334,7 +335,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                 header.kind,
                 HeaderKind::Constant { .. }
                     | HeaderKind::TypeAlias { .. }
-                    | HeaderKind::Struct { .. }
+                    | HeaderKind::Custom { .. }
                     | HeaderKind::ConstTemplate { .. }
             )
         {
@@ -349,46 +350,45 @@ pub(crate) fn add_constant_initializer_dependencies(
 
         let fragment = matches!(header.kind, HeaderKind::ConstTemplate { .. });
         let mut initializer_locals = BodyLocalBindings::default();
-        let initializer_refs =
-            match &mut header.kind {
-                HeaderKind::Constant { declaration, .. } => {
-                    if let Some(range) = declaration.initializer_range
-                        && !declaration.initializer_references.is_empty()
-                        && let Some(owner) = source_token_owners.get(&range.source())
-                    {
-                        initializer_locals =
-                            collect_initializer_locals(owner.tokens_ref(), range, string_table)
-                                .map_err(|error| {
-                                    HeaderPreparationFailure::Infrastructure(error.into())
-                                })?;
-                    }
-                    &declaration.initializer_references[..]
+        let initializer_refs = match &mut header.kind {
+            HeaderKind::Constant { declaration, .. } => {
+                if let Some(range) = declaration.initializer_range
+                    && !declaration.initializer_references.is_empty()
+                    && let Some(owner) = source_token_owners.get(&range.source())
+                {
+                    initializer_locals =
+                        collect_initializer_locals(owner.tokens_ref(), range, string_table)
+                            .map_err(|error| {
+                                HeaderPreparationFailure::Infrastructure(error.into())
+                            })?;
                 }
-                HeaderKind::Function { signature, .. } if current_is_const_function => {
-                    let source_id = *module_symbols
-                        .source_ids_by_source
-                        .get(&current_source_file)
-                        .ok_or_else(|| {
-                            HeaderPreparationFailure::Infrastructure(
-                                InfrastructureFailure::internal(
-                                    CompilerStage::HeaderParsing,
-                                    "const function body header has no prepared source identity",
-                                )
-                                .into(),
-                            )
-                        })?;
-                    let owner = source_token_owners.get(&source_id).ok_or_else(|| {
+                &declaration.initializer_references[..]
+            }
+            HeaderKind::Function { signature, .. } if current_is_const_function => {
+                let source_id = *module_symbols
+                    .source_ids_by_source
+                    .get(&current_source_file)
+                    .ok_or_else(|| {
                         HeaderPreparationFailure::Infrastructure(
                             InfrastructureFailure::internal(
                                 CompilerStage::HeaderParsing,
-                                "const function body header has no canonical token owner",
+                                "const function body header has no prepared source identity",
                             )
                             .into(),
                         )
                     })?;
-                    let view = TokenFactView::from_source_range(owner.tokens_ref(), header.tokens)
-                        .map_err(|error| {
-                            HeaderPreparationFailure::Infrastructure(
+                let owner = source_token_owners.get(&source_id).ok_or_else(|| {
+                    HeaderPreparationFailure::Infrastructure(
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "const function body header has no canonical token owner",
+                        )
+                        .into(),
+                    )
+                })?;
+                let view = TokenFactView::from_source_range(owner.tokens_ref(), header.tokens)
+                    .map_err(|error| {
+                        HeaderPreparationFailure::Infrastructure(
                             InfrastructureFailure::internal(
                                 CompilerStage::HeaderParsing,
                                 format!(
@@ -397,30 +397,47 @@ pub(crate) fn add_constant_initializer_dependencies(
                             )
                             .into(),
                         )
-                        })?;
-                    const_body_references = collect_scanned_symbol_references(view, source_id);
-                    // Parameter and local names belong to the callable's body scope. The shallow
-                    // token scan cannot resolve them, so exclude them here before they can create an
-                    // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
-                    // so a body-local spelling cannot be a top-level reference.
-                    let mut locals = collect_body_local_bindings(view, string_table)
+                    })?;
+                const_body_references =
+                    collect_scanned_symbol_references(view, source_id, string_table);
+                // Parameter and local names belong to the callable's body scope. The shallow
+                // token scan cannot resolve them, so exclude them here before they can create an
+                // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
+                // so a body-local spelling cannot be a top-level reference.
+                let mut locals = collect_body_local_bindings(view, string_table)
+                    .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
+                let parameter_names: FxHashSet<StringId> = signature
+                    .parameters
+                    .iter()
+                    .filter_map(|parameter| path_fork.component(parameter.id))
+                    .collect();
+                locals.names.extend(parameter_names.iter().copied());
+                const_body_references.retain(|reference| !locals.filters_reference(reference));
+                // Keep default occurrences separate from body and type prerequisites before
+                // any target deduplication. The scheduler requests them by parameter slot.
+                for parameter in &signature.parameters {
+                    if let Some(default) = parameter.default {
+                        let references = collect_const_parameter_default_references(
+                            default,
+                            owner.tokens_ref(),
+                            string_table,
+                        )
                         .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
-                    let parameter_names: FxHashSet<StringId> = signature
-                        .parameters
-                        .iter()
-                        .filter_map(|parameter| path_fork.component(parameter.id))
-                        .collect();
-                    locals.names.extend(parameter_names.iter().copied());
-                    const_body_references.retain(|reference| !locals.filters_reference(reference));
-                    // Const callable defaults are needed during this walk. Other defaults use the
-                    // later signature or nominal field completion path; a constructor that supplies
-                    // a field does not make that field's default a dependency on the nominal type.
-                    for parameter in &signature.parameters {
+                        default_references.extend(
+                            references
+                                .into_iter()
+                                .filter(|reference| !parameter_names.contains(&reference.name))
+                                .map(|reference| (reference, parameter.id)),
+                        );
+                    } else {
+                        // Nested callback contracts do not have a direct parameter-default
+                        // scheduler entry. Preserve their existing hard prerequisites.
                         parameter.visit_dependencies(&mut |dependency| {
                             if let SignatureDependency::Default(default) = dependency {
                                 let references = collect_const_parameter_default_references(
                                     default,
                                     owner.tokens_ref(),
+                                    string_table,
                                 )
                                 .map_err(|error| {
                                     HeaderPreparationFailure::Infrastructure(error.into())
@@ -432,42 +449,48 @@ pub(crate) fn add_constant_initializer_dependencies(
                             Ok::<_, HeaderPreparationFailure>(())
                         })?;
                     }
-                    const_body_references.as_slice()
                 }
+                const_body_references.as_slice()
+            }
 
-                HeaderKind::ConstTemplate { control_references } => control_references.as_slice(),
+            HeaderKind::ConstTemplate { control_references } => control_references.as_slice(),
 
-                HeaderKind::TypeAlias { target } => {
-                    bind_local_type_uses(
-                        target,
-                        visibility,
-                        module_symbols,
-                        &mut capacity_slots,
-                        true,
-                    );
-                    &[]
+            HeaderKind::TypeAlias { target } => {
+                bind_local_type_uses(
+                    target,
+                    visibility,
+                    module_symbols,
+                    &mut capacity_slots,
+                    true,
+                );
+                &[]
+            }
+
+            HeaderKind::Custom {
+                generic_parameters,
+                members,
+            } if generic_parameters.is_empty() => {
+                for field in members.fields.iter_mut().chain(
+                    members
+                        .variants
+                        .iter_mut()
+                        .flat_map(|variant| &mut variant.fields),
+                ) {
+                    field.visit_type_annotations_mut(&mut |annotation| {
+                        bind_local_type_uses(
+                            annotation,
+                            visibility,
+                            module_symbols,
+                            &mut capacity_slots,
+                            true,
+                        );
+                    });
                 }
+                &[]
+            }
 
-                HeaderKind::Struct {
-                    generic_parameters,
-                    fields,
-                } if generic_parameters.is_empty() => {
-                    for field in fields {
-                        field.visit_type_annotations_mut(&mut |annotation| {
-                            bind_local_type_uses(
-                                annotation,
-                                visibility,
-                                module_symbols,
-                                &mut capacity_slots,
-                                true,
-                            );
-                        });
-                    }
-                    &[]
-                }
-
-                _ => &[],
-            };
+            _ => &[],
+        };
 
         let current_path = header.declaration_path;
         // Signature capacities keep their established source-order rule even on a const
@@ -477,14 +500,19 @@ pub(crate) fn add_constant_initializer_dependencies(
         let all_refs = initializer_refs
             .iter()
             .filter(|reference| !initializer_locals.filters_reference(reference))
-            .map(|reference| (reference, current_is_const_function, None))
+            .map(|reference| (reference, current_is_const_function, None, None))
+            .chain(
+                default_references
+                    .iter()
+                    .map(|(reference, slot)| (reference, true, None, Some(*slot))),
+            )
             .chain(
                 header
                     .capacity_references
                     .iter()
-                    .map(|reference| (reference, false, capacity_slots.next().flatten())),
+                    .map(|reference| (reference, false, capacity_slots.next().flatten(), None)),
             );
-        for (reference, is_const_required_reference, capacity_slot) in all_refs {
+        for (reference, is_const_required_reference, capacity_slot, default_slot) in all_refs {
             let resolution = classify_reference(
                 reference,
                 visibility,
@@ -538,9 +566,16 @@ pub(crate) fn add_constant_initializer_dependencies(
                         }
                         *slot.local_binding = Some(path);
                     }
+                    let mut hint = LocalDeclarationOrderingHint::source_owned(path);
+                    if let Some(span) = reference.span {
+                        hint = hint.with_occurrence_span(span);
+                    }
                     edges_to_add.push((
                         header_index,
-                        LocalDeclarationOrderingHint::source_owned(path),
+                        match default_slot {
+                            Some(slot) => hint.with_default_slot(slot),
+                            None => hint,
+                        },
                     ));
                 }
 
@@ -557,9 +592,16 @@ pub(crate) fn add_constant_initializer_dependencies(
                     } else {
                         report.cross_file_edges += 1;
                     }
+                    let mut hint = LocalDeclarationOrderingHint::source_owned(path);
+                    if let Some(span) = reference.span {
+                        hint = hint.with_occurrence_span(span);
+                    }
                     edges_to_add.push((
                         header_index,
-                        LocalDeclarationOrderingHint::source_owned(path),
+                        match default_slot {
+                            Some(slot) => hint.with_default_slot(slot),
+                            None => hint,
+                        },
                     ));
                 }
 
@@ -676,7 +718,18 @@ pub(crate) fn add_constant_initializer_dependencies(
         );
     }
 
+    // The binding walk still has token order. Keep its first source occurrence
+    // before the hint set loses that order, including for extended spans.
+    let mut seen = FxHashSet::default();
+    let mut previous_header = None;
     for (header_index, hint) in edges_to_add {
+        if previous_header != Some(header_index) {
+            seen.clear();
+            previous_header = Some(header_index);
+        }
+        if !seen.insert((hint.path(), hint.default_slot())) {
+            continue;
+        }
         let header = &mut headers[header_index];
         if header.local_ordering_hints.insert(hint) {
             report.added_edges += 1;
@@ -714,6 +767,7 @@ fn collect_initializer_locals(
 fn collect_const_parameter_default_references(
     default: SignatureDefaultTokens,
     tokens: &SourceTokens,
+    string_table: &StringTable,
 ) -> Result<Vec<InitializerReference>, InfrastructureFailure> {
     let source_id = tokens.source();
     Ok(match default.view(tokens)? {
@@ -726,7 +780,7 @@ fn collect_const_parameter_default_references(
                     ),
                 )
             })?;
-            collect_cursor_symbol_references(cursor, source_id)
+            collect_cursor_symbol_references(cursor, source_id, string_table)
         }
         SignatureDefaultView::Range(range) => {
             let view = TokenFactView::from_source_range(tokens, range).map_err(|error| {
@@ -737,7 +791,7 @@ fn collect_const_parameter_default_references(
                     ),
                 )
             })?;
-            collect_scanned_symbol_references(view, source_id)
+            collect_scanned_symbol_references(view, source_id, string_table)
         }
     })
 }
@@ -880,7 +934,7 @@ fn classify_source_declaration_reference(
                     _path: *target_path,
                 }
             }
-            PublicDeclarationSemantics::Struct(_) | PublicDeclarationSemantics::Choice(_)
+            PublicDeclarationSemantics::Custom(_)
                 if reference.followed_by_call || reference.followed_by_choice_namespace =>
             {
                 ConstantReferenceResolution::ConstructorLikeSource {
@@ -957,10 +1011,7 @@ fn is_nominal_constructor(
 
     // Fallback: generic declarations with struct/choice kinds are also constructors.
     if let Some(kind) = module_symbols.generic_declarations_by_path.get(target_path) {
-        return matches!(
-            kind,
-            GenericDeclarationKind::Struct | GenericDeclarationKind::Choice
-        );
+        return matches!(kind, GenericDeclarationKind::Custom);
     }
 
     false

@@ -4,14 +4,14 @@ wrap_message #{label String  -> String:
 }
 
 $export
-Shape = |
+Shape = (
     width I32,
     height I32,
-|
+)
 
 area {this Shape  -> I32:
     return this.width * this.height catch then 0
 }
 
 $export
-UNIT #= 7
+unit #= 7

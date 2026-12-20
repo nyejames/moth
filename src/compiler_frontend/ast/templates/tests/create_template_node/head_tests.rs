@@ -8,7 +8,6 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateConstValueKind, TemplateSegmentOrigin, TemplateType,
@@ -108,9 +107,11 @@ fn assert_stale_template_directive_argument_is_infrastructure(source: &str) {
         )
     };
     let style_directives = frontend_test_style_directives();
+    // A const template reads the initializer rather than an ordinary runtime reference,
+    // so the malformed TIR authority reaches the directive's constant classifier.
     let context = with_test_path_context(
         ScopeContext::new_for_tests(
-            ContextKind::Template,
+            ContextKind::ConstTemplate,
             scope,
             Rc::new(TopLevelDeclarationTable::new(vec![declaration], &path_fork)),
             Arc::new(ExternalPackageRegistry::default()),
@@ -187,7 +188,6 @@ fn imported_const_template_context(
 fn const_required_option_capture_template_with_direct_tir(
     scrutinee: ExprId,
     expression_builder: &mut AstExpressionBuilder,
-    capture_name: StringId,
     capture_path: PathId,
     inner_type_id: TypeId,
     context: &ScopeContext,
@@ -196,13 +196,7 @@ fn const_required_option_capture_template_with_direct_tir(
     let span = None;
 
     let capture_reference = expression_builder
-        .reference_with_type_id(
-            capture_path,
-            inner_type_id,
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(capture_path, inner_type_id, span, ValueMode::ImmutableOwned)
         .expect("capture reference should build")
         .id();
 
@@ -222,12 +216,12 @@ fn const_required_option_capture_template_with_direct_tir(
         );
         let conditional_body = builder.push_sequence_node(vec![hello_node, capture_node], span);
 
-        let selector = TemplateBranchSelector::OptionPresentCapture {
+        let selector = TemplateBranchSelector::Pattern {
             scrutinee,
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: capture_name,
                 binding_path: capture_path,
                 inner_type_id,
+                mutable: false,
                 span,
                 binding_span: None,
             }),

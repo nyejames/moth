@@ -1,3 +1,4 @@
 card #= [:<img src="[from image = @assets/icon.svg]" alt="icon">[from]]
 page #= [:[card:Intro]<main>[from]</main>]
-~[page:Body]
+$runtime
+[page:Body]

@@ -2,7 +2,7 @@ marker {  -> I32:
     return 5
 }
 
-Cell = |value I32|
+Cell = (value I32)
 
 set_from {dest ~I32, source ~I32 :
     ~dest = source
@@ -30,4 +30,5 @@ status = twice(~slot, ~incoming.value, ~later, marker()) catch {
     ~later = 9
     then observed + 0
 }
-~[:[status],[incoming.value],[later]]
+$runtime
+[:[status],[incoming.value],[later]]

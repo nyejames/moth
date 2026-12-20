@@ -7,6 +7,7 @@
 
 use super::lookup::ScopeDeclarationRef;
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::build_config::BuildConfigValueOrigin;
@@ -73,6 +74,59 @@ impl ScopeContext {
         self.is_explicit_compile_time_constant(declaration)
             .then(|| const_values.value_for_path(path))
             .flatten()
+    }
+
+    /// Recognise a canonical constant header before its value has been published.
+    pub(crate) fn pending_module_constant(&self, path: &PathId) -> bool {
+        self.shared
+            .top_level_declarations
+            .get_by_path(path)
+            .is_some_and(|declaration| self.is_unresolved_constant_placeholder(declaration))
+    }
+
+    /// Constructor omissions retain the canonical field path, never its source spelling.
+    fn constructor_field(&self, path: PathId, paths: &PathInternerFork) -> Option<&Declaration> {
+        let parent = paths.try_parent(path)?;
+        let fields =
+            if let Some(fields) = self.resolved_struct_fields_by_path.as_ref()?.get(&parent) {
+                fields.as_slice()
+            } else {
+                let name = paths.component(parent)?;
+                self.choice_variant_shells_by_path
+                    .as_ref()?
+                    .get(&paths.parent(parent)?)?
+                    .iter()
+                    .find(|variant| variant.id == name)?
+                    .fields()
+            };
+        fields.iter().find(|field| field.id == path)
+    }
+
+    pub(crate) fn published_field_default(
+        &self,
+        path: PathId,
+        paths: &PathInternerFork,
+    ) -> Option<ConstValueId> {
+        self.constructor_field(path, paths)?.value.default()
+    }
+
+    /// An omission depends on its selected field, never on defaults of supplied siblings.
+    pub(crate) fn pending_value_owner(
+        &self,
+        path: PathId,
+        paths: &PathInternerFork,
+    ) -> Option<PathId> {
+        if self.pending_module_constant(&path) {
+            return Some(path);
+        }
+        let field = self.constructor_field(path, paths)?;
+        if !matches!(
+            field.value,
+            DeclarationValue::PendingDefault | DeclarationValue::Initializer(_)
+        ) {
+            return None;
+        }
+        Some(path)
     }
 
     /// Apply source visibility and authored `#` provenance before reading folded content.
@@ -161,6 +215,7 @@ impl ScopeContext {
             eager_ordered_types: None,
             template_const_loop_iteration_limit: self.shared.template_const_loop_iteration_limit,
             template_output_limits: None,
+            binding_charge: None,
             template_work: None,
             bindings: Vec::new(),
             source_scope: Some(self),

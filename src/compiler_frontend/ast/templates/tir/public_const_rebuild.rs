@@ -34,7 +34,6 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, StoredTemplateKind, Style, Template, TemplateSegmentOrigin, TemplateType,
@@ -1228,7 +1227,6 @@ impl Rebuild<'_> {
             type_id,
             self.span,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )?;
         let mut node = TemplateIrNode::new(
             TemplateIrNodeKind::DynamicExpression {

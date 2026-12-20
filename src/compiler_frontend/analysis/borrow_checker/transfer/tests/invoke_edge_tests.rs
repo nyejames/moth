@@ -332,7 +332,7 @@ fn retirement_skips_carrier_snapshot_only_when_the_carrier_is_unchanged() {
             CapturedValue {
                 alternatives: vec![ValueAlt {
                     kind: ValueKind::Scalar,
-                    deps: vec![ReceiverDependency {
+                    deps: vec![ReceiverDependency::Lookup {
                         entries: SmallSet::One(holder),
                         coverage: Coverage::Complete,
                     }],
@@ -497,7 +497,7 @@ fn typed_invoke_retires_both_outcomes_and_rebases_retained_entry_cell() {
     let receiver = predecessor.local_alloc_ids(0).0[0];
     let old_value = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(receiver),
             coverage: Coverage::Complete,
         }],
@@ -586,7 +586,7 @@ fn typed_receiving_preserves_each_selected_write_result_tuple() {
     let plain = ValueAlt::plain(ValueKind::Scalar);
     let dependent = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(holder),
             coverage: Coverage::Complete,
         }],
@@ -635,7 +635,7 @@ fn typed_strong_write_kills_old_carrier_but_unresolved_suffix_preserves_it() {
     let cell = CellId::Projected(holder, FieldKey::Field(3));
     let old = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(holder),
             coverage: Coverage::Complete,
         }],
@@ -770,7 +770,7 @@ fn family_replacement_replays_clear_only_and_refill_in_both_lane_orders() {
         std::array::from_fn(|local| predecessor.local_alloc_ids(local).0[0]);
     let alternative = |source| ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(source),
             coverage: Coverage::Complete,
         }],
@@ -945,7 +945,7 @@ fn typed_removal_reads_entry_member_and_detaches_after_receiving() {
         values: vec![item],
         alternatives: vec![ValueAlt {
             kind: ValueKind::Allocation(item),
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(loan),
                 coverage: Coverage::Complete,
             }],
@@ -978,7 +978,7 @@ fn typed_removal_reads_entry_member_and_detaches_after_receiving() {
     batch.member_reads.insert(Carrier::Cell(
         CellId::Projected(holder, FieldKey::Elem),
         CarrierValue::Allocation(item_id),
-        vec![ReceiverDependency {
+        vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(loan),
             coverage: Coverage::Complete,
         }],
@@ -1153,7 +1153,7 @@ fn native_result_publication_preserves_receipts_on_immediate_and_invoke_paths() 
         let cell = CellId::Slot(WrapperId::current(1));
         let dependency = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(predecessor.local_alloc_ids(0).0[0]),
                 coverage: Coverage::Complete,
             }],
@@ -1577,7 +1577,7 @@ fn invoke_success_observes_entry_member_and_rebases_lookup_payload() {
     entry.initialize_parameter(1);
     let old_outcome = entry.local_alloc_ids(1).0[0];
     let receiver = entry.local_alloc_ids(0).0[0];
-    let dependency = |id| ReceiverDependency {
+    let dependency = |id| ReceiverDependency::Lookup {
         entries: [id].into_iter().collect(),
         coverage: Coverage::Complete,
     };

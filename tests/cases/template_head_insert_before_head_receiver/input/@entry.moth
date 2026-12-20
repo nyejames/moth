@@ -3,4 +3,5 @@ outer #= [:<h1>[from title]</h1>[from]]
 inner #= [:<p>[from]</p>]
 ins #= [in title:T]
 
-~[outer, ins:[inner:Body]]
+$runtime
+[outer, ins:[inner:Body]]

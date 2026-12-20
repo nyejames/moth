@@ -24,7 +24,7 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 
     let (ast, mut paths, mut strings) = parse_single_file_ast(
-        r#"Link = |items [I32]|
+        r#"Link = (items [I32])
 wrap {left [I32], right [I32], branch Bool  -> Link:
     if branch {
         return Link(left)
@@ -137,7 +137,7 @@ relay {holder ~Link, next [I32]  -> Link?:
 "#;
 
 fn recursive_module(declarations: &[&str]) -> String {
-    let mut source = String::from("Link = |items [I32]|\n");
+    let mut source = String::from("Link = (items [I32])\n");
     for declaration in declarations {
         source.push_str(declaration);
     }
@@ -164,7 +164,7 @@ stash {flag Bool, left ~Left, right ~Right, incoming [I32]  -> [I32]:
 fn indexed_paths_preserve_slot_order_and_projected_overwrite() {
     with_results(
         r#"
-Link = |items [I32]|
+Link = (items [I32])
 
 wrap {items [I32]  -> Link:
     temp = Link(items)
@@ -255,7 +255,7 @@ fn separate_exits_and_value_if_keep_same_execution_pairs_through_forwarding_and_
         for (body, shares) in [(body, false), (shared_body, true)] {
             let source = format!(
                 r#"
-Pair = |left [I32], right [I32]|
+Pair = (left [I32], right [I32])
 
 forward {{flag Bool, items [I32]  -> Pair:
     selected = select(flag, items, items)
@@ -308,7 +308,7 @@ select {{flag Bool, a [I32], b [I32]  -> Pair:
 fn pairs_from_different_exits_do_not_become_transitive_after_substitution() {
     with_results(
         r#"
-Triple = |left [I32], middle [I32], right [I32]|
+Triple = (left [I32], middle [I32], right [I32])
 
 select {flag Bool, a [I32], b [I32], c [I32], d [I32]  -> Triple:
     if flag {
@@ -402,8 +402,8 @@ caught {rows ~[[I32]], child [I32], ok Bool  -> I32:
 fn snapshots_keep_joint_store_results_and_split_invoke_arity() {
     let fixture = ResultFixture::new(
         r#"
-Item = |tag I32|
-Holder = |item Item|
+Item = (tag I32)
+Holder = (item Item)
 replace {dst ~Holder, x Item, y Item, choose_x Bool :
     if choose_x {
         ~dst.item = x
@@ -716,8 +716,8 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
 fn a_result_and_projected_store_share_one_retained_object() {
     with_results(
         r#"
-Link = |items [I32]|
-Outer = |link Link|
+Link = (items [I32])
+Outer = (link Link)
 
 replace {outer ~Outer, items [I32]  -> Link:
     fresh ~= Link(items)
@@ -755,7 +755,7 @@ through_call {outer ~Outer, items [I32]  -> Link:
 fn returned_option_payload_keeps_the_caller_argument_borrowed() {
     let fixture = ResultFixture::new(
         r#"
-Link = |items [I32]|
+Link = (items [I32])
 
 stop {  -> !:
     assert(false, "missing link")
@@ -774,7 +774,8 @@ probe {  -> I32:
     return view.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -888,7 +889,7 @@ fn a_slot_assigned_a_place_writes_through_it_like_a_defined_alias() {
     // `incoming` into `box.items`. Treating it as a rebind would publish the entry items.
     with_results(
         r#"
-Box = |items [I32]|
+Box = (items [I32])
 
 stash {box ~Box, incoming [I32]  -> [I32]:
     writer ~= [0]
@@ -926,8 +927,8 @@ fn projected_aliases_acquired_on_different_branches_keep_their_own_selectors() {
     // holders would apply each selector to both holders and store heap data into scalar `pad`.
     with_results(
         r#"
-Left = |items [I32], pad I32|
-Right = |pad I32, items [I32]|
+Left = (items [I32], pad I32)
+Right = (pad I32, items [I32])
 
 stash {flag Bool, left ~Left, right ~Right  -> I32:
     writer ~= [0]
@@ -986,7 +987,7 @@ fn a_joined_slot_alternative_still_acquires_an_assigned_alias_in_every_order() {
                 order.reverse();
             }
             let source = format!(
-                "Left = |items [I32]|\nRight = |items [I32]|\n\n{}",
+                "Left = (items [I32])\nRight = (items [I32])\n\n{}",
                 order.join("\n")
             );
             with_results(&source, |function, checker| {
@@ -1011,7 +1012,7 @@ fn elements_captured_from_one_fresh_collection_atom_are_not_must_aliases() {
     // Replacing one capture's field must not strongly kill the other capture's items.
     with_results(
         r#"
-Box = |items [I32]|
+Box = (items [I32])
 
 build {  -> [Box]:
     return [Box([1]), Box([2])]
@@ -1040,7 +1041,7 @@ probe {incoming [I32]  -> [I32]:
 fn replacing_an_empty_caller_cell_keeps_member_success_reachable() {
     let fixture = ResultFixture::new(
         r#"
-Box = |items [I32]|
+Box = (items [I32])
 
 seed {boxes ~[Box] :
     ~boxes = [Box([0])]
@@ -1102,7 +1103,7 @@ lookup {  -> I32, Error!:
 fn resultless_replacement_publishes_the_cell_write() {
     with_results(
         r#"
-Holder = |items [I32]|
+Holder = (items [I32])
 replace {holder ~Holder, source [I32] :
     ~holder.items = source
 }
@@ -1298,7 +1299,7 @@ retarget {dest ~I32, source ~I32 :
 fn replacement_retains_the_loaded_formal_after_its_payload_changes() {
     with_replayed_export(
         r#"
-Holder = |field I32|
+Holder = (field I32)
 retain_operand {holder ~Holder, source ~I32 :
     ~source = 7
     ~holder.field = source
@@ -1346,8 +1347,8 @@ retain_operand {holder ~Holder, source ~I32 :
 fn retention_follows_a_local_pin_after_its_payload_changes() {
     with_replayed_export(
         r#"
-Holder = |selected I32|
-Output = |item I32|
+Holder = (selected I32)
+Output = (item I32)
 retain_pin {holder ~Holder, out ~Output :
     alias ~= holder.selected
     ~alias = 7
@@ -1366,9 +1367,9 @@ fn rooted_pin_write_changes_which_formals_are_retained() {
         for trailing_write in ["", "    ~alias = 7\n"] {
             let source = format!(
                 r#"
-Holder = |selected I32|
-Output = |item I32|
-Input = |item I32|
+Holder = (selected I32)
+Output = (item I32)
+Input = (item I32)
 retain_pin {{holder ~Holder, out ~Output, incoming {incoming_type} :
     alias ~= holder.selected
     ~alias = {rhs}
@@ -1546,7 +1547,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
     use crate::compiler_frontend::public_call_summary::CallParameterPath;
 
     let fixture = ResultFixture::new(
-        "Inner = |value I32, heap [I32]|\nRow = |tag I32, inner Inner|\n\
+        "Inner = (value I32, heap [I32])\nRow = (tag I32, inner Inner)\n\
          append_child {rows ~[Row], child Row, incoming [I32] :\n    ~rows.push(child)\n}\n",
     );
     let checker = fixture.checker();
@@ -1609,6 +1610,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
             entry_allocations: &entry_allocations,
             entry_views: &views,
             retained: Default::default(),
+            retained_cells: Default::default(),
             loans: Vec::new(),
             post: Post::default(),
         };
@@ -1721,7 +1723,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
 fn projected_pin_preserves_holder_selector_and_derivation() {
     with_replayed_export(
         r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin {dest ~I32, holder ~Pair :
     ~dest = holder.selected
 }
@@ -1748,7 +1750,7 @@ pin {dest ~I32, holder ~Pair :
 fn write_after_projected_pin_names_the_cell_for_each_role() {
     with_replayed_export(
         r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin_write {dest ~I32, holder ~Pair :
     ~dest = holder.selected
     ~dest = 7
@@ -1832,7 +1834,7 @@ fn read_after_projected_pin_follows_the_address_at_use() {
     ] {
         let source = format!(
             r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
     ~dest = holder.selected
     {write}
@@ -1884,7 +1886,7 @@ fn projected_pin_at_a_bypass_join_keeps_its_result_and_binding_together() {
     for (write, selected) in [("", true), ("        ~holder.selected = 7\n", false)] {
         let source = format!(
             r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
     if choose {{
         ~dest = holder.selected
@@ -1942,7 +1944,7 @@ pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
 fn coupled_result_and_older_store_keep_their_writer_columns() {
     let candidate = admitted_replay(
         r#"
-Holder = |item I32|
+Holder = (item I32)
 relay {holder ~Holder  -> I32:
     chosen ~= 0
     ~holder.item = chosen
@@ -2012,7 +2014,7 @@ edit {scores ~Scores :
 #[test]
 fn scalar_replacements_distinguish_strength_and_source() {
     const SOURCE: &str = r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 whole {dest ~I32 :
     ~dest = 7
 }
@@ -2123,7 +2125,7 @@ fn assert_imported_installed_post(link: bool) {
         (
             r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
 effect {dest ~Item, replacement ~Item, marker String :
     ~replacement.text = marker
@@ -2142,9 +2144,9 @@ relay {dest ~Item, replacement ~Item, marker String  -> String:
         (
             r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
-Holder = |item Item|
+Holder = (item Item)
 $export
 effect {dest ~Holder, replacement ~Item, marker String :
     ~replacement.text = marker

@@ -1,2 +1,0 @@
-record #= (text = "hello")
-value = copy record

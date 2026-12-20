@@ -5,4 +5,5 @@ overflow {  -> I32, Error!:
 recovered = overflow() catch {
     then 0
 }
-~[: [recovered]]
+$runtime
+[: [recovered]]

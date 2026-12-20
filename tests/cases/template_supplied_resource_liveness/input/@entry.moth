@@ -8,4 +8,5 @@ shown = [probe: [in icon:[@assets/shown.svg]]]
 hidden = [hollow:]
 discarded = [drop: [in mark:[@assets/dropped.svg]]]
 
-~[:shown=[shown]|hidden=[hidden]|discarded=[discarded]]
+$runtime
+[:shown=[shown]|hidden=[hidden]|discarded=[discarded]]

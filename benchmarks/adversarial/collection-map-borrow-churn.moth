@@ -2,9 +2,9 @@
 -- Stresses collection, map, and borrow-checker churn together:
 -- repeated mutations, fallible get/remove/clear, and explicit mutable access.
 
-Counter = |
+Counter = (
     value I32,
-|
+)
 
 increment {this ~Counter :
     ~this.value = this.value + 1
@@ -14,10 +14,10 @@ add {this ~Counter, amount I32 :
     ~this.value = this.value + amount
 }
 
-Item = |
+Item = (
     id I32,
     label String,
-|
+)
 
 -- Collection churn: build, mutate, and collapse.
 run_collection_churn {  -> I32:

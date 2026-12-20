@@ -23,10 +23,10 @@ compare_options {left Dec2?, right Dec2?  -> Bool:
     return left is right
 }
 
-Amount ::
-    Present |value Dec2|,
+Amount = (:
+    Present = (value Dec2),
     Empty,
-;
+)
 
 compare_amounts {left Amount, right Amount  -> Bool:
     return left is right
@@ -62,4 +62,5 @@ same_amount = compare_amounts(same_amount_left, same_amount_right)
 different_payload_amount = compare_amounts(same_amount_left, different_amount_right)
 distinct_tag_amount = compare_amounts(same_amount_left, empty_amount)
 
-~[: number comparison direct=[direct_below]/[direct_negative_boundary]/[direct_above]/[direct_positive_boundary]/[direct_middle] optional=[optional_absent]/[optional_zero]/[optional_negative]/[optional_positive] options=[same_option]/[different_option]/[some_none_option] choices=[same_amount]/[different_payload_amount]/[distinct_tag_amount]]
+$runtime
+[: number comparison direct=[direct_below]/[direct_negative_boundary]/[direct_above]/[direct_positive_boundary]/[direct_middle] optional=[optional_absent]/[optional_zero]/[optional_negative]/[optional_positive] options=[same_option]/[different_option]/[some_none_option] choices=[same_amount]/[different_payload_amount]/[distinct_tag_amount]]

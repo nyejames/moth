@@ -43,5 +43,7 @@ render_literal_step {-> String:
     return local
 }
 
-~[:[render_named_step()]]
-~[:[render_literal_step()]]
+$runtime
+[:[render_named_step()]]
+$runtime
+[:[render_literal_step()]]

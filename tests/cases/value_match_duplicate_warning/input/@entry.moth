@@ -1,4 +1,4 @@
-Status :: Ready, Busy, Offline;
+Status = (: Ready, Busy, Offline)
 
 label_for {current Status  -> String:
     return if current {
@@ -11,4 +11,5 @@ label_for {current Status  -> String:
 
 label = label_for(Status::Busy)
 
-~[:value_match_duplicate_warning result=[label]]
+$runtime
+[:value_match_duplicate_warning result=[label]]

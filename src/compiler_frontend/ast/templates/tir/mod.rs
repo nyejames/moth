@@ -115,7 +115,7 @@ pub(crate) use ids::{
 
 pub(crate) use numeric_intake::{
     ClaimedTemplateOperand, NumericTemplateIntakePosition, PendingNumericTemplateIntake,
-    RangeOperandSlot,
+    RangeOperandSlot, RetainedRangeHeaderId,
 };
 
 pub(crate) use expression_overlays::{

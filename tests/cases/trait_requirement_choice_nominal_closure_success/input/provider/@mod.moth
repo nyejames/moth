@@ -9,15 +9,15 @@ KIND_LABEL = {
 }
 
 $export
-Kind ::
+Kind = (:
     Small,
     Large,
-;
+)
 
 $export
-Maker = |
+Maker = (
     label String,
-|
+)
 
 $export
 make_maker {  -> Maker:

@@ -6,23 +6,23 @@
 -- equality and inequality. Each dimension is named and independently observable
 -- through one top-level runtime output event.
 
-Inner ::
-    A | value I32 |,
+Inner = (:
+    A = ( value I32 ),
     B,
-;
+)
 
-Outer ::
+Outer = (:
     First,
     Second,
-    Word | text String |,
-    Count | numeric_value I32 |,
-    Wrapped | inner Inner |,
-;
+    Word = ( text String ),
+    Count = ( numeric_value I32 ),
+    Wrapped = ( inner Inner ),
+)
 
-OptionalPayload ::
-    Present | value String? |,
+OptionalPayload = (:
+    Present = ( value String? ),
     Empty,
-;
+)
 
 word_suffix String = "x"
 
@@ -49,4 +49,5 @@ optional_none String? = none
 optional_payload_none_same = OptionalPayload::Present(optional_none) is OptionalPayload::Present(optional_none)
 optional_payload_none_different = OptionalPayload::Present(optional_none) is OptionalPayload::Present("x")
 
-~[:choice_equality_truth_table unit_same=[unit_same] unit_different=[unit_different] word_same_payload=[word_same_payload] word_different_payload=[word_different_payload] unit_vs_payload=[unit_vs_payload] different_payload_variants=[different_payload_variants] nested_same=[nested_same] nested_different=[nested_different] choice_template_same_payload=[choice_template_same_payload] option_template_same_payload=[option_template_same_payload] optional_payload_same=[optional_payload_same] optional_payload_different=[optional_payload_different] optional_payload_none_same=[optional_payload_none_same] optional_payload_none_different=[optional_payload_none_different]]
+$runtime
+[:choice_equality_truth_table unit_same=[unit_same] unit_different=[unit_different] word_same_payload=[word_same_payload] word_different_payload=[word_different_payload] unit_vs_payload=[unit_vs_payload] different_payload_variants=[different_payload_variants] nested_same=[nested_same] nested_different=[nested_different] choice_template_same_payload=[choice_template_same_payload] option_template_same_payload=[option_template_same_payload] optional_payload_same=[optional_payload_same] optional_payload_different=[optional_payload_different] optional_payload_none_same=[optional_payload_none_same] optional_payload_none_different=[optional_payload_none_different]]

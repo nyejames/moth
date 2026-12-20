@@ -46,13 +46,15 @@ value
 `[decorate_const("label")]`
 ]
 
-~[$md:
+$runtime
+[$md:
 # Docs @#docs
 Hello from markdown.
 Soft line break continues here.
 ]
 
-~[$md:
+$runtime
+[$md:
 value
 
 [bound]
@@ -60,18 +62,26 @@ value
 [:child]
 ]
 
-~[$md:[decorate("label")]]
+$runtime
+[$md:[decorate("label")]]
 
-~[$md:`[decorate("label")]`]
+$runtime
+[$md:`[decorate("label")]`]
 
-~[$md:[show(3)]]
+$runtime
+[$md:[show(3)]]
 
-~[:[render()]]
+$runtime
+[:[render()]]
 
-~[$md:[count(4)]]
+$runtime
+[$md:[count(4)]]
 
-~[$md:`[fixed_text()]`]
+$runtime
+[$md:`[fixed_text()]`]
 
-~[$md:[fixed_text()]]
+$runtime
+[$md:[fixed_text()]]
 
-~[:[fixed_text()]]
+$runtime
+[:[fixed_text()]]

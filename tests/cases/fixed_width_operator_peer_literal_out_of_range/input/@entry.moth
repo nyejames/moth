@@ -3,4 +3,5 @@ hidden { :
     value = x + 300
 }
 
-~[:unreachable]
+$runtime
+[:unreachable]

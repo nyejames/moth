@@ -5,4 +5,5 @@ if name {
     else: ~picked = "miss"
 }
 
-~[:html_resource_match_guard_reachable picked=[picked]]
+$runtime
+[:html_resource_match_guard_reachable picked=[picked]]

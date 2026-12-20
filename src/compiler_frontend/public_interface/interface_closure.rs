@@ -11,11 +11,10 @@
 use super::model::OrderedCallDescriptorRecord;
 use super::model::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
-    PublicChoiceSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
+    PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicEvidenceRecord, PublicFunctionCategory, PublicFunctionSemantics,
     PublicGenericParameterSurface, PublicInterfaceDraft, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicStructSemantics,
-    PublicTraitSemantics,
+    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicTraitSemantics,
 };
 use super::{ProviderInterfaceId, SourceProviderDependencySet};
 use crate::compiler_frontend::canonical_type_identity::{
@@ -448,10 +447,7 @@ impl ClosureWork {
             PublicDeclarationSemantics::Function(function) => {
                 self.enqueue_function_dependencies(function)
             }
-            PublicDeclarationSemantics::Struct(structure) => {
-                self.enqueue_struct_dependencies(structure)
-            }
-            PublicDeclarationSemantics::Choice(choice) => self.enqueue_choice_dependencies(choice),
+            PublicDeclarationSemantics::Custom(custom) => self.enqueue_custom_dependencies(custom),
             PublicDeclarationSemantics::TransparentAlias(alias) => {
                 self.enqueue_type(&alias.target_type_identity)
             }
@@ -486,27 +482,20 @@ impl ClosureWork {
         }
     }
 
-    fn enqueue_struct_dependencies(&mut self, structure: &PublicStructSemantics) {
-        self.enqueue_generic_parameters(&structure.generic_parameters);
-        for field in &structure.fields {
+    fn enqueue_custom_dependencies(&mut self, custom: &PublicCustomSemantics) {
+        self.enqueue_generic_parameters(&custom.generic_parameters);
+        for field in custom.fields.iter().chain(
+            custom
+                .variants
+                .iter()
+                .flat_map(|variant| variant.payload_fields.iter()),
+        ) {
             self.enqueue_type(&field.type_identity);
             if let Some(default) = &field.folded_default {
                 self.enqueue_folded_value(default);
             }
         }
-        for method in &structure.receiver_methods {
-            self.enqueue_receiver_method_dependencies(method);
-        }
-    }
-
-    fn enqueue_choice_dependencies(&mut self, choice: &PublicChoiceSemantics) {
-        self.enqueue_generic_parameters(&choice.generic_parameters);
-        for variant in &choice.variants {
-            for field in &variant.payload_fields {
-                self.enqueue_type(&field.type_identity);
-            }
-        }
-        for method in &choice.receiver_methods {
+        for method in &custom.receiver_methods {
             self.enqueue_receiver_method_dependencies(method);
         }
     }
@@ -572,8 +561,7 @@ impl ClosureWork {
             | CanonicalTypeIdentity::Collection { .. }
             | CanonicalTypeIdentity::OrderedMap { .. }
             | CanonicalTypeIdentity::Option(_)
-            | CanonicalTypeIdentity::GenericParameter(_)
-            | CanonicalTypeIdentity::AnonymousConstRecord => {}
+            | CanonicalTypeIdentity::GenericParameter(_) => {}
         }
     }
 
@@ -916,11 +904,8 @@ fn collect_concrete_callable_origins(
                 origins.push(origin.clone());
             }
         }
-        PublicDeclarationSemantics::Struct(structure) => {
-            collect_concrete_receiver_origins(&structure.receiver_methods, origins)
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            collect_concrete_receiver_origins(&choice.receiver_methods, origins)
+        PublicDeclarationSemantics::Custom(custom) => {
+            collect_concrete_receiver_origins(&custom.receiver_methods, origins)
         }
         PublicDeclarationSemantics::TransparentAlias(_)
         | PublicDeclarationSemantics::Constant(_)
@@ -959,8 +944,7 @@ fn collect_type_origins(identity: &CanonicalTypeIdentity, origins: &mut Vec<Orig
         | CanonicalTypeIdentity::Collection { .. }
         | CanonicalTypeIdentity::OrderedMap { .. }
         | CanonicalTypeIdentity::Option(_)
-        | CanonicalTypeIdentity::GenericParameter(_)
-        | CanonicalTypeIdentity::AnonymousConstRecord => {}
+        | CanonicalTypeIdentity::GenericParameter(_) => {}
     });
 }
 

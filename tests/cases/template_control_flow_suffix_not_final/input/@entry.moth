@@ -1,5 +1,6 @@
 show = true
 
-~[if show, $raw:
+$runtime
+[if show, $raw:
     Visible
 ]

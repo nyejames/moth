@@ -1,19 +1,19 @@
-TaskResult ::
-    Success |
+TaskResult = (:
+    Success = (
         value I32,
         label String,
-    |,
-    Failure |
+    ),
+    Failure = (
         reason String,
         code I32,
-    |,
+    ),
     Pending,
-;
+)
 
 format_task {t TaskResult  -> String:
     if t {
-        case Success(value, label): return "ok"
-        case Failure(reason, code): return "err"
+        case Success |value, label|: return "ok"
+        case Failure |reason, code|: return "err"
         case Pending: return "pending"
     }
 }

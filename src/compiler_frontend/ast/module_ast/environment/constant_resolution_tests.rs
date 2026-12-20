@@ -73,11 +73,15 @@ fn foreign_constant_content_stays_on_the_infrastructure_lane() {
 #[test]
 fn text_unavailable_fold_keeps_its_precise_diagnostic() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let root = expression_builder.reference_with_type_id(crate::compiler_frontend::symbols::path_interner::PathId::ROOT,
-    crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
-    None,
-    ValueMode::ImmutableOwned,
-    crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,).expect("reference fits").id();
+    let root = expression_builder
+        .reference_with_type_id(
+            crate::compiler_frontend::symbols::path_interner::PathId::ROOT,
+            crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("reference fits")
+        .id();
     let fold = Ok(ConstantFoldOutcome::Refused {
         root,
         reason: ConstantFoldRefusalReason::StructuralTextUnavailable(evaluation_diagnostic(
@@ -96,11 +100,15 @@ fn text_unavailable_fold_keeps_its_precise_diagnostic() {
 #[test]
 fn ordinary_non_constant_folds_defer_to_the_not_foldable_refusal() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let root = expression_builder.reference_with_type_id(crate::compiler_frontend::symbols::path_interner::PathId::ROOT,
-    crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
-    None,
-    ValueMode::ImmutableOwned,
-    crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,).expect("reference fits").id();
+    let root = expression_builder
+        .reference_with_type_id(
+            crate::compiler_frontend::symbols::path_interner::PathId::ROOT,
+            crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("reference fits")
+        .id();
     let not_constant = Ok(ConstantFoldOutcome::NotConstant(root));
     let source_diagnostic = Err(ConstantFoldError::Diagnostic(evaluation_diagnostic(
         CompileTimeEvaluationErrorReason::DivideByZero,

@@ -7,6 +7,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
     ExternalJsBindingShape, InvalidExternalModuleView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+use crate::compiler_frontend::compiler_messages::render::terminal;
 use crate::compiler_frontend::external_packages::ExternalNumericContract;
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -484,7 +485,7 @@ fn reexported_js_final_calls_retain_provider_runtime_candidate() {
     .expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
-        "@components animate_canvas, observed\nanimate_canvas(\"canvas\")\n~[:[observed()]]\n",
+        "@components animate_canvas, observed\nanimate_canvas(\"canvas\")\n$runtime\n[:[observed()]]\n",
     )
     .expect("should write page");
     fs::write(
@@ -1760,12 +1761,12 @@ fn html_js_provider_direct_alias_for_function_and_opaque_type_resolves() {
     .expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
-        "@drawing.js Widget as Canvas, draw as render\nvalue = render()\n",
+        "@drawing.js Widget as Canvas, draw as render\nvalue = render(1, 2)\n",
     )
     .expect("should write page");
     fs::write(
         dir.join("drawing.js"),
-        "/**\n * @moth.opaque Widget\n */\n/**\n * @moth.sig draw {-> I32}\n */\nexport function draw() { return 1; }\n",
+        "/**\n * @moth.opaque Widget\n */\n/**\n * @moth.sig draw {valid_name I32, 名称 I32 -> I32}\n */\nexport function drawShape(firstValue, secondValue) { return firstValue; }\n",
     )
     .expect("should write js");
 
@@ -1785,8 +1786,8 @@ fn html_js_provider_direct_alias_for_function_and_opaque_type_resolves() {
     assert!(
         modules
             .successful_module_views()
-            .any(|module| module_contains_external_module_export(module, "draw")),
-        "HIR should contain provider export metadata for aliased JS function"
+            .any(|module| module_contains_external_module_export(module, "drawShape")),
+        "HIR should retain the distinct host export for the aliased Moth function"
     );
 }
 
@@ -1840,6 +1841,138 @@ fn html_js_provider_receiver_method_in_project_local_js_rejected() {
         rendered.contains("drawing.js"),
         "provider diagnostic primary path should resolve to the JS source, got: {rendered}"
     );
+}
+
+#[test]
+fn html_js_provider_rejects_invalid_authored_names_before_import_binding() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (directive, name, declaration, code) in [
+        ("opaque", "bad_name", "*/", "MOTH-RULE-0021"),
+        ("opaque", "When", "*/", "MOTH-RULE-0039"),
+        (
+            "sig",
+            "badName",
+            "{-> I32} */\nexport function hostName() { return 4; }",
+            "MOTH-RULE-0021",
+        ),
+        (
+            "sig",
+            "_when",
+            "{-> I32} */\nexport function hostName() { return 4; }",
+            "MOTH-RULE-0039",
+        ),
+        (
+            "const",
+            "badName",
+            "U32 */\nexport const HOST_NAME = 4;",
+            "MOTH-RULE-0021",
+        ),
+        (
+            "const",
+            "_when",
+            "U32 */\nexport const HOST_NAME = 4;",
+            "MOTH-RULE-0039",
+        ),
+        (
+            "param",
+            "BadName",
+            "I32 -> I32} */\nexport function hostIdentity(value) { return value; }",
+            "MOTH-RULE-0021",
+        ),
+        (
+            "param",
+            "into",
+            "I32 -> I32} */\nexport function hostIdentity(value) { return value; }",
+            "MOTH-RULE-0039",
+        ),
+        (
+            "param",
+            "_INTO",
+            "I32 -> I32} */\nexport function hostIdentity(value) { return value; }",
+            "MOTH-RULE-0039",
+        ),
+    ] {
+        for namespace in [false, true] {
+            let temp = tempfile::tempdir().expect("should create temp dir");
+            let dir = temp.path();
+            fs::write(
+                dir.join("@config.moth"),
+                "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            )
+            .expect("should write config");
+            let import = if namespace {
+                "@drawing.js as api\n".to_owned()
+            } else {
+                let alias = if directive == "opaque" {
+                    "Renamed"
+                } else {
+                    "renamed"
+                };
+                let selected = if directive == "param" {
+                    "identity"
+                } else {
+                    name
+                };
+                format!("@drawing.js {selected} as {alias}\n")
+            };
+            fs::write(dir.join("@entry.moth"), &import).expect("should write page");
+            let source = if directive == "param" {
+                format!("/** @moth.sig identity {{{name} {declaration}")
+            } else {
+                format!("/** @moth.{directive} {name} {declaration}")
+            };
+            fs::write(dir.join("drawing.js"), &source).expect("should write js");
+
+            let mut config = Config::new(dir.to_path_buf());
+            let style_directives = StyleDirectiveRegistry::built_ins();
+            let mut warning_owner = fresh_warning_owner();
+            let mut frontend_surface = builder_surface_with_html_js_provider();
+            let result = compile_project_frontend(
+                &mut config,
+                None,
+                &style_directives,
+                &mut frontend_surface,
+                &mut warning_owner,
+            );
+            let reports = diagnosed_reports(&result);
+            let (report, view) = reports
+                .iter_severity(DiagnosticSeverity::Error)
+                .find(|(_, view)| view.descriptor().code == code)
+                .expect("the authored declaration must be rejected");
+            let context = DiagnosticRenderContext::for_report(report);
+            let primary = context
+                .site_position(view.primary_site())
+                .expect("the authored name has a source position");
+            assert!(primary.path.ends_with("drawing.js"));
+            assert_eq!(primary.start.line, 0);
+            let start = u32::try_from(source.find(name).expect("name occurs in annotation"))
+                .expect("fixture offset fits");
+            assert_eq!(primary.start.column, start);
+            assert_eq!(
+                primary.end.column,
+                start + u32::try_from(name.len()).expect("name fits")
+            );
+            let labels = view.durable_labels().collect::<Vec<_>>();
+            assert_eq!(labels.len(), 1);
+            assert!(matches!(
+                labels[0].message,
+                DurableLabelMessage::ExternalImportSite
+            ));
+            let import_site = context
+                .site_position(labels[0].site)
+                .expect("the import has an exact source position");
+            assert!(import_site.path.ends_with("@entry.moth"));
+            assert_eq!(import_site.start.line, 0);
+            assert_eq!(import_site.start.column, 0);
+            assert_eq!(import_site.end.line, 0);
+            assert_eq!(import_site.end.column, "@drawing.js".len() as u32);
+            let rendered = terminal::format_label_messages_view(view, context);
+            assert!(
+                rendered.iter().any(|line| line.contains("imported here")),
+                "{rendered:?}"
+            );
+        }
+    }
 }
 
 #[test]

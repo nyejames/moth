@@ -27,7 +27,6 @@ use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, 
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, MapEntry,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
     FoldedValueMaterialiser, materialize_public_folded_value,
 };
@@ -527,22 +526,10 @@ fn folded_graph_round_trips_shared_coercions_and_shared_inner_allocations() {
         multi_bind_target(path, ty, mode, MultiBindTargetKind::Declaration, None)
     });
     let writer_ref = builder
-        .reference_with_type_id(
-            writer,
-            expected_outer,
-            None,
-            ValueMode::MutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(writer, expected_outer, None, ValueMode::MutableOwned)
         .unwrap();
     let observer_ref = builder
-        .reference_with_type_id(
-            observer,
-            expected_outer,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(observer, expected_outer, None, ValueMode::ImmutableOwned)
         .unwrap();
     let item = builder
         .fixed_scalar(&mut imported, i32_value(1), None, ValueMode::ImmutableOwned)
@@ -1267,7 +1254,8 @@ probe {  -> I32:
     return last
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#;
     let (ast, mut paths, mut strings) = parse_single_file_ast(source);
     let registry = ExternalPackageRegistry::new();
@@ -1421,7 +1409,6 @@ fn i32_read(builder: &mut AstExpressionBuilder, path: PathId) -> ExprId {
             builtin_type_ids::fixed_scalar(FixedScalar::I32),
             None,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("test reference should construct")
         .id()

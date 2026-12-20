@@ -11,4 +11,5 @@ guarded {left I32, right I32  -> I32:
 seven I32 = 7
 zero I32 = 0
 value = guarded(seven, zero)
-~[:value=[value]]
+$runtime
+[:value=[value]]

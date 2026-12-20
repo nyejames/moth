@@ -1,7 +1,7 @@
 @provider LEFT_TEXT, RIGHT_TEXT, FIRST_TEXT, SECOND_TEXT
 
-Label = |text String|
-Box type T = |value T|
+Label = (text String)
+Box type T = (value T)
 
 left_text {this Label  -> String:
     return [:left=[this.text]]

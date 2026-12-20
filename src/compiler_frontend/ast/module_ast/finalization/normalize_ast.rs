@@ -24,7 +24,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView, OccurrenceFacts, OwnedCompletedExpressionInput,
     PlaceProjectionView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::failure_classification::collect_expression_failure_facts;
 use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSource;
 use crate::compiler_frontend::ast::module_ast::environment::ResolvedPublicTypeRootKind;
@@ -42,7 +41,9 @@ use crate::compiler_frontend::ast::templates::tir::{
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    names_declarations, templates,
+};
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticDraft, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
 };
@@ -53,7 +54,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -197,7 +198,7 @@ impl AstFinalizer<'_, '_> {
                         *signature = normalized.clone();
                     }
                 }
-                ResolvedPublicTypeRootKind::Struct { type_id, fields } => {
+                ResolvedPublicTypeRootKind::Custom { type_id } => {
                     let definition = type_environment.get(*type_id).ok_or_else(|| {
                         InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                             "public default synchronization: a struct root at {:?} references TypeId({}) which has no type definition in the type environment",
@@ -206,9 +207,8 @@ impl AstFinalizer<'_, '_> {
                         ))
                     })?;
                     let struct_definition = match definition {
-                        TypeDefinition::Custom(definition) if definition.is_field_only() => {
-                            definition
-                        }
+                        TypeDefinition::Custom(definition) if definition.has_variants() => continue,
+                        TypeDefinition::Custom(definition) => definition,
                         _ => {
                             return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                                 "public default synchronization: a struct root at {:?} references TypeId({}) which is not a struct definition",
@@ -230,7 +230,7 @@ impl AstFinalizer<'_, '_> {
                         }
                     } else {
                         // Non-generic struct: must have exactly one emitted declaration.
-                        let normalized = normalized_struct_fields_by_path
+                        let _normalized = normalized_struct_fields_by_path
                             .get(&root.path)
                             .copied()
                             .ok_or_else(|| {
@@ -240,7 +240,7 @@ impl AstFinalizer<'_, '_> {
                                     type_id.0
                                 ))
                             })?;
-                        *fields = normalized.to_vec();
+                        // Strict completion already published folded defaults in the shared field table.
                     }
                 }
                 _ => {}
@@ -723,6 +723,7 @@ fn normalize_loop_bindings(
 
 struct ArtifactDiscardScratch<'a> {
     path_fork: &'a PathInternerFork,
+    string_table: &'a mut StringTable,
     stored_template_artifacts: FxHashMap<ConstValueId, InvalidTemplateStructureReason>,
     pending: Vec<ArtifactDiscardFrame>,
     results: Vec<(ExprId, ExprId)>,
@@ -731,9 +732,14 @@ struct ArtifactDiscardScratch<'a> {
 }
 
 impl<'a> ArtifactDiscardScratch<'a> {
-    fn new(constants: &ConstValueStore, path_fork: &'a PathInternerFork) -> Self {
+    fn new(
+        constants: &ConstValueStore,
+        path_fork: &'a PathInternerFork,
+        string_table: &'a mut StringTable,
+    ) -> Self {
         Self {
             path_fork,
+            string_table,
             stored_template_artifacts: constants.stored_template_artifacts(),
             pending: Vec::new(),
             results: Vec::new(),
@@ -742,7 +748,7 @@ impl<'a> ArtifactDiscardScratch<'a> {
         }
     }
 
-    /// A surviving folded read needs ordinary values. An exact const-record selection consumes
+    /// A surviving folded read needs ordinary values. An exact constant selection consumes
     /// the field without materialising its record, so the caller can skip traversing its base.
     fn validate_folded_read(
         &mut self,
@@ -761,13 +767,16 @@ impl<'a> ArtifactDiscardScratch<'a> {
             ExpressionOperationView::Constant(id) => Some(id),
             ExpressionOperationView::Reference(path) => constants.value_for_path(&path),
             ExpressionOperationView::Copy(place) => {
-                let root = constants.value_for_path(&place.metadata().root);
-                root.filter(|&id| {
-                    place.projections().next().is_none()
-                        || constants.metadata(id).is_some_and(|metadata| {
-                            metadata.const_record_state != ConstRecordState::ConstRecord
-                        })
-                })
+                let mut selected = constants.value_for_path(&place.metadata().root);
+                for projection in place.projections() {
+                    selected = match (selected, projection) {
+                        (Some(id), PlaceProjectionView::Field { field, .. }) => {
+                            constants.field_value(id, field, self.path_fork)
+                        }
+                        _ => None,
+                    };
+                }
+                selected
             }
             ExpressionOperationView::FieldAccess { .. } => {
                 constants.selected_const_record_field(expression, self.path_fork)
@@ -775,6 +784,15 @@ impl<'a> ArtifactDiscardScratch<'a> {
             _ => None,
         };
         if let Some(value) = value {
+            if self.stored_template_artifacts.contains_key(&value)
+                && let Some(path) = self.unsupported_member_path(value, constants)
+            {
+                return Err(names_declarations::unsupported_runtime_member(
+                    path,
+                    expression.span(),
+                )
+                .into());
+            }
             validate_executable_constant(
                 value,
                 expression.span(),
@@ -782,6 +800,63 @@ impl<'a> ArtifactDiscardScratch<'a> {
             )?;
         }
         Ok(value.is_some() && matches!(operation, ExpressionOperationView::FieldAccess { .. }))
+    }
+
+    /// Follow only branches already classified as containing a non-executable helper.
+    /// The stored graph is acyclic and child verdicts let this find one path without
+    /// expanding shared subgraphs or inspecting unrelated siblings.
+    fn unsupported_member_path(
+        &mut self,
+        mut value: ConstValueId,
+        constants: &ConstValueStore,
+    ) -> Option<StringId> {
+        let mut names = Vec::new();
+        while constants.stored_template_escape(value, false).is_none() {
+            let (child, name) = match constants.payload(value)? {
+                ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
+                    let field = fields
+                        .iter()
+                        .find(|field| self.stored_template_artifacts.contains_key(&field.value))?;
+                    (field.value, self.path_fork.component(field.name))
+                }
+                ConstValuePayload::Collection(values) => (
+                    *values
+                        .iter()
+                        .find(|id| self.stored_template_artifacts.contains_key(id))?,
+                    None,
+                ),
+                ConstValuePayload::Map(entries) => {
+                    let child = entries
+                        .iter()
+                        .flat_map(|entry| [entry.key, entry.value])
+                        .find(|id| self.stored_template_artifacts.contains_key(id))?;
+                    (child, None)
+                }
+                ConstValuePayload::Range { start, end } => {
+                    let child = [*start, *end]
+                        .into_iter()
+                        .find(|id| self.stored_template_artifacts.contains_key(id))?;
+                    (child, None)
+                }
+                ConstValuePayload::Coerced(child) | ConstValuePayload::OptionSome(child) => {
+                    (*child, None)
+                }
+                _ => return None,
+            };
+            if let Some(name) = name {
+                names.push(name);
+            }
+            value = child;
+        }
+        if names.is_empty() {
+            return None;
+        }
+        let path = names
+            .into_iter()
+            .map(|name| self.string_table.resolve(name))
+            .collect::<Vec<_>>()
+            .join(".");
+        Some(self.string_table.intern(&path))
     }
 }
 
@@ -865,8 +940,9 @@ pub(super) fn discard_nonexecutable_template_artifacts(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     path_fork: &PathInternerFork,
+    string_table: &mut StringTable,
 ) -> Result<(), TemplateNormalizationError> {
-    let mut scratch = ArtifactDiscardScratch::new(const_values, path_fork);
+    let mut scratch = ArtifactDiscardScratch::new(const_values, path_fork, string_table);
     discard_nonexecutable_template_artifacts_in_nodes(
         ast,
         expression_builder,
@@ -1226,7 +1302,6 @@ fn replace_inactive_assertion_message(
     let type_id = view.value_type_id()?;
     let none = constants.insert_resolved(type_id, ConstValuePayload::OptionNone, view.span())?;
     let mut classification = view.classification();
-    classification.const_record_state = ConstRecordState::RuntimeValue;
     classification.contains_regular_division = false;
     let mut input = OwnedCompletedExpressionInput {
         operation: CompletedOperation::Constant(none),

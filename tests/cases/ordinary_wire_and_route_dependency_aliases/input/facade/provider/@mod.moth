@@ -1,2 +1,2 @@
 $export
-Notice = |label String|
+Notice = (label String)

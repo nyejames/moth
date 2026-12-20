@@ -7,4 +7,5 @@
 label #= "Priya"
 runtime_key String = "Priya"
 unknown = [runtime_key = 1, label = 2]
-~[:[quoted()] [listed()] [templated()] [called()] [routed()] [required_local()] [required_called()] [unknown.length]]
+$runtime
+[:[quoted()] [listed()] [templated()] [called()] [routed()] [required_local()] [required_called()] [unknown.length]]

@@ -1,7 +1,7 @@
 //! Declaration shell parsing for constants and variables.
 //!
 //! WHAT: parses the structural components of a declaration (mutability marker, type annotation,
-//! initializer token slice, and initializer reference hints) into `DeclarationSyntax` and
+//! and initializer token range) into `DeclarationSyntax` and
 //! `BindingTargetSyntax` shells.
 //! WHY: header parsing stores these shells so that dependency sorting can see initializer
 //! references, while AST resolves the full expression semantics later.
@@ -126,7 +126,7 @@ pub fn parse_declaration_syntax(
             && !matches!(&target.type_annotation, ParsedTypeRef::Inferred)
     });
 
-    let (initializer_range, initializer_references) = match token_stream.current_tag() {
+    let initializer_range = match token_stream.current_tag() {
         TokenTag::ASSIGN => {
             if let Some(diagnostic) = separator_equality_mistake(
                 token_stream.current_token_ref(),
@@ -144,7 +144,7 @@ pub fn parse_declaration_syntax(
                 token_stream.refresh();
                 result
             };
-            let (range, references) = result.map_err(|failure| match failure {
+            let range = result.map_err(|failure| match failure {
                 TokenScanFailure::Diagnostic(diagnostic) => {
                     HeaderParseFailure::Diagnostic(diagnostic)
                 }
@@ -161,13 +161,11 @@ pub fn parse_declaration_syntax(
                     ),
                 ));
             }
-            (Some(range), references)
+            Some(range)
         }
         // A `$config`-marked binding may omit its initializer: contract resolution supplies either
         // the external input or the declared absence.
-        TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE if config_input_span.is_some() => {
-            (None, Vec::new())
-        }
+        TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE if config_input_span.is_some() => None,
         TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE => {
             return Err(HeaderParseFailure::Diagnostic(
                 names_declarations::missing_declaration_initializer(
@@ -209,7 +207,7 @@ pub fn parse_declaration_syntax(
         type_annotation: target.type_annotation,
         config_contract,
         initializer_range,
-        initializer_references,
+        initializer_references: Vec::new(),
         span: target.span,
     })
 }

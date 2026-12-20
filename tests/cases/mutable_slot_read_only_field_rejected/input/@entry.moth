@@ -1,6 +1,7 @@
-Pair = | left I32, right I32 |
+Pair = ( left I32, right I32 )
 
 pair = Pair(1, 2)
 code ~= 0
 ~code = pair.left
-~[: code=[code]]
+$runtime
+[: code=[code]]

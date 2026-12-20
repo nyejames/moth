@@ -3,4 +3,5 @@
 value = render_value(7)
 io.line([: [value]])
 
-~[:<main>[value]</main>]
+$runtime
+[:<main>[value]</main>]

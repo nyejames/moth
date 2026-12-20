@@ -26,4 +26,5 @@ left #Bool = guard(false, 0)
 right #Bool = either(true, 0)
 pure #Bool = divides(false, 1, 0)
 nested #Bool = negated(true, 1, 0)
-~[: [left] [right] [pure] [nested]]
+$runtime
+[: [left] [right] [pure] [nested]]

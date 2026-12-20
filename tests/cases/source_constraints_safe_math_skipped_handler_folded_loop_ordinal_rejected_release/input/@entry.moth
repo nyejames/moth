@@ -20,4 +20,5 @@ skipped_loop_guard {limit I32  -> I32:
     return result
 }
 
-~[: [skipped_loop_guard(2)]]
+$runtime
+[: [skipped_loop_guard(2)]]

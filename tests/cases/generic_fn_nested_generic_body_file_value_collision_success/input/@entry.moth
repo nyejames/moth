@@ -2,4 +2,5 @@
 
 value = forward("x")
 
-~[: [value] ]
+$runtime
+[: [value] ]

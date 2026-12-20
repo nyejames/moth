@@ -14,7 +14,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeEndKind, RangeLoopSpec};
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::markdown::markdown_formatter;
 use crate::compiler_frontend::ast::templates::template::{
@@ -87,6 +86,7 @@ fn build_test_fold_context<'a>(
         template_const_loop_iteration_limit:
             crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         template_output_limits: None,
+        binding_charge: None,
         template_work: None,
         bindings: vec![],
         source_scope: None,
@@ -1307,7 +1307,6 @@ fn final_view_fold_loop_binding_and_body_provenance_reach_exact_result() {
                     builtin_type_ids::fixed_scalar(FixedScalar::I32),
                     None,
                     ValueMode::ImmutableReference,
-                    ConstRecordState::RuntimeValue,
                 )
                 .expect("loop binding reference should construct")
                 .id();

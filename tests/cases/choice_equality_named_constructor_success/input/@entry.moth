@@ -1,4 +1,4 @@
-Response :: Success, Err | message String |;
+Response = (: Success, Err = ( message String ))
 
 if Response::Err(message = "bad") is Response::Err(message = "bad") {
     io.line("equal")

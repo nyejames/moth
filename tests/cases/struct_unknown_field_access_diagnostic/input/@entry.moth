@@ -1,7 +1,7 @@
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 p = Point(1, 2)
 io.line([: [p.z]])

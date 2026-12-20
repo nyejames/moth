@@ -1,5 +1,5 @@
-Leaf = |item I32|
-Holder = |inner Leaf|
+Leaf = (item I32)
+Holder = (inner Leaf)
 
 replace {holder ~Holder  -> I32:
     ~holder = Holder(Leaf(9))
@@ -12,4 +12,5 @@ observe {target ~Holder, second ~Holder  -> I32:
 
 holder ~= Holder(Leaf(2))
 result = observe(~holder, ~holder)
-~[:[result]]
+$runtime
+[:[result]]

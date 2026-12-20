@@ -22,13 +22,13 @@ fn private_generic_arguments_remain_closure_reachable_without_private_base_selec
     let argument = OriginTypeId::new(
         module.clone(),
         "Argument".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let identity = CanonicalTypeIdentity::ModulePrivateGenericInstance {
         base: ModulePrivateNominalIdentity::new(
             module,
             "HiddenBox".to_owned(),
-            OriginTypeCategory::Struct,
+            OriginTypeCategory::Custom,
         ),
         arguments: vec![CanonicalTypeIdentity::SourceNominal(argument.clone())].into_boxed_slice(),
     };

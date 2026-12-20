@@ -189,7 +189,6 @@ fn ast_counters_record_stable_metrics_when_stdout_is_suppressed() {
 #[test]
 fn expression_storage_census_records_issuing_owner_buffers() {
     use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::datatypes::builtin_type_ids;
     use crate::compiler_frontend::symbols::path_interner::PathId;
     use crate::compiler_frontend::value_mode::ValueMode;
@@ -205,7 +204,6 @@ fn expression_storage_census_records_issuing_owner_buffers() {
             builtin_type_ids::BOOL,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("single fixture reference fits store");
     let statistics = builder.storage_statistics();

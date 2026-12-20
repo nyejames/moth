@@ -1,4 +1,4 @@
-AlphaCard = | title String, body String |
+AlphaCard = ( title String, body String )
 
 render_alpha {  -> String:
     card = AlphaCard("Alpha", "Medium file with a struct, constructor, and runtime template.")

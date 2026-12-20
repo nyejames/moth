@@ -35,6 +35,8 @@ pub struct FormatterAnchorId(pub usize);
 pub enum FormatterOpaqueKind {
     ChildTemplate,
     DynamicExpression,
+    /// A structural slot seen only during formatter run classification.
+    SlotBoundary,
     SiteRoot,
 }
 

@@ -1,0 +1,10 @@
+change {slot ~I32 -> Bool:
+    ~slot = 3
+    return false
+}
+current ~I32 = 1
+alias ~= current
+if alias {
+    case > 0 if change(~current): io.line("selected")
+    else: io.line("fallback")
+}

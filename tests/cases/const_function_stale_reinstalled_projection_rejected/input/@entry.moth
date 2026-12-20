@@ -1,4 +1,4 @@
-Box = |values [I32]|
+Box = (values [I32])
 
 identity #{view [I32]  -> [I32]:
     return view
@@ -13,4 +13,5 @@ stale #{  -> I32:
 }
 
 result #I32 = stale()
-~[:result=[result]]
+$runtime
+[:result=[result]]

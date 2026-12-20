@@ -1,26 +1,26 @@
 //! HIR type-lowering helpers.
 //!
-//! WHAT: validates frontend `TypeId`s and manages generic struct/choice registration for HIR.
-//! WHY: HIR carries frontend semantic `TypeId`s directly. This module owns generic
-//!      nominal instance registration and defensive type-id validation.
-//!
-//! Compatibility boundary:
-//! `GenericInstantiationKey` is retained here only as a lowering-local side-table key for
-//! generic struct/choice layout registration. It is derived from canonical frontend `TypeId`
-//! information before HIR and must not become a second semantic type identity system.
+//! HIR nominal layouts are registered once per completed frontend `TypeId`.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::generic_instantiation_key_argument_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
-use crate::compiler_frontend::hir::module::{HirChoice, HirChoiceField, HirChoiceVariant};
+use crate::compiler_frontend::hir::hir_side_table::HirLocation;
+use crate::compiler_frontend::hir::ids::{ChoiceId, FieldId, StructId};
+use crate::compiler_frontend::hir::module::{
+    HirChoice, HirChoiceCommonField, HirChoiceField, HirChoiceVariant,
+};
 use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
-use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringId;
+
+#[derive(Clone, Copy)]
+pub(crate) enum HirNominalId {
+    Struct(StructId),
+    Choice(ChoiceId),
+}
 
 impl<'a> HirBuilder<'a> {
     /// Verifies that a frontend `TypeId` is registered in `TypeEnvironment`.
@@ -48,150 +48,196 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
-    pub(crate) fn resolve_or_register_generic_struct(
+    /// Consume the completed canonical member view without reconstructing its identity.
+    pub(crate) fn register_nominal_type(
         &mut self,
-        key: &crate::compiler_frontend::datatypes::generic_identity_bridge::GenericInstantiationKey,
-        nominal_path: &PathId,
-        _type_id: crate::compiler_frontend::datatypes::ids::TypeId,
-    ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
-        if let Some(&struct_id) = self.generic_structs_by_key.get(key) {
-            return Ok(struct_id);
+        type_id: TypeId,
+    ) -> Result<HirNominalId, HirConstructionFailure> {
+        if let Some(id) = self.nominals_by_type.get(&type_id) {
+            return Ok(*id);
         }
-
-        // Compute the generic instance TypeId in the frontend TypeEnvironment so that
-        // substituted fields are available for backend lowering.
-        let instance_type_id = {
-            let nominal_id = self
-                .type_environment
-                .nominal_id_for_path(nominal_path)
-                .ok_or_else(|| {
-                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                        CompilerStage::HirConstruction,
-                        format!(
-                            "Base struct '{}' not found in HIR TypeEnvironment",
-                            self.symbol_name_for_diagnostics(nominal_path)
-                        ),
-                    )
-                })?;
-            let arg_ids = generic_instantiation_key_argument_type_ids(
-                key,
-                &mut self.type_environment,
+        self.lower_type_id(type_id)?;
+        if !self.type_environment.custom_members_published(type_id) {
+            return Err(InfrastructureFailure::hir_transformation(
+                "HIR nominal type has no completed canonical members",
             )
+            .into());
+        }
+        let definition = self
+            .type_environment
+            .custom_type_for(type_id)
             .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(CompilerStage::HirConstruction,
-                    format!(
-                        "Generic struct '{}' has an argument that is not registered in HIR TypeEnvironment",
-                        self.symbol_name_for_diagnostics(nominal_path)
-                    ),
+                InfrastructureFailure::hir_transformation(
+                    "HIR nominal type has no custom definition",
                 )
             })?;
-            self.type_environment
-                .intern_generic_instance(nominal_id, arg_ids)
-        };
-
-        let struct_id = self.allocate_struct_id();
-        let mut hir_fields = Vec::new();
-
-        // Copy only compact field facts before mutating the builder. Keeping a
-        // borrowed `TypeEnvironment` view across `self` mutations would conflict
-        // with field-id allocation and defensive type validation.
-        let field_definitions: Vec<_> = self
-            .type_environment
-            .fields_for(instance_type_id)
-            .map(|fields| {
-                fields
-                    .iter()
-                    .map(|field| (field.name, field.type_id))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        for (field_name, field_type_id) in field_definitions {
-            let field_type = self.lower_type_id(field_type_id)?;
-            let field_id = self.allocate_field_id();
-            self.fields_by_struct_and_name
-                .insert((struct_id, field_name), field_id);
-            self.side_table.bind_field_name(field_id, field_name);
-            hir_fields.push(HirField {
-                id: field_id,
-                ty: field_type,
+        let path = definition.path;
+        let has_variants = definition.has_variants();
+        if has_variants {
+            let id = self.allocate_choice_id();
+            self.nominals_by_type
+                .insert(type_id, HirNominalId::Choice(id));
+            self.side_table.bind_choice_name(id, path);
+            let index = id.0 as usize;
+            debug_assert_eq!(index, self.module.choices.len());
+            self.module.choices.push(HirChoice {
+                frontend_type_id: type_id,
+                common_fields: Vec::new(),
+                variants: Vec::new(),
             });
+            let common_fields = self.lower_choice_common_fields(type_id)?;
+            let variants = self.lower_choice_variants_for_type_id(type_id)?;
+            self.module.choices[index].common_fields = common_fields;
+            self.module.choices[index].variants = variants;
+            Ok(HirNominalId::Choice(id))
+        } else {
+            let fields: Vec<_> = self
+                .type_environment
+                .fields_for(type_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation("Struct has no canonical fields")
+                })?
+                .iter()
+                .map(|field| (field.name, field.type_id, field.span))
+                .collect();
+            let id = self.allocate_struct_id();
+            let mut hir_fields = Vec::with_capacity(fields.len());
+            for (name, field_type, span) in fields {
+                let ty = self.lower_type_id(field_type)?;
+                let field_id = self.allocate_field_id();
+                self.fields_by_struct_and_name.insert((id, name), field_id);
+                self.side_table.bind_field_name(field_id, name);
+                self.side_table
+                    .map_ast_to_hir(span, HirLocation::Field(field_id));
+                self.side_table
+                    .map_hir_source_span(HirLocation::Field(field_id), span);
+                hir_fields.push(HirField { id: field_id, ty });
+            }
+            self.nominals_by_type
+                .insert(type_id, HirNominalId::Struct(id));
+            self.side_table.bind_struct_name(id, path);
+            self.push_struct(HirStruct {
+                id,
+                frontend_type_id: type_id,
+                fields: hir_fields,
+            });
+            Ok(HirNominalId::Struct(id))
         }
-
-        let hir_struct = HirStruct {
-            id: struct_id,
-            frontend_type_id: instance_type_id,
-            fields: hir_fields,
-        };
-
-        self.generic_structs_by_key
-            .insert(key.to_owned(), struct_id);
-        self.side_table.bind_struct_name(struct_id, *nominal_path);
-        self.side_table
-            .bind_generic_struct_instance(struct_id, key.to_owned());
-        self.push_struct(hir_struct);
-
-        Ok(struct_id)
     }
 
-    pub(crate) fn resolve_or_register_generic_choice(
+    pub(crate) fn struct_id_for_type(
         &mut self,
-        key: &crate::compiler_frontend::datatypes::generic_identity_bridge::GenericInstantiationKey,
-        nominal_path: &PathId,
-        _type_id: crate::compiler_frontend::datatypes::ids::TypeId,
-        _span: &Option<SourceSpan>,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        if let Some(&choice_id) = self.generic_choices_by_key.get(key) {
-            return Ok(choice_id);
-        }
-
-        // Compute the generic instance TypeId in the frontend TypeEnvironment so that
-        // substituted variants are available for backend lowering.
-        let instance_type_id = {
-            let nominal_id = self
-                .type_environment
-                .nominal_id_for_path(nominal_path)
-                .ok_or_else(|| {
-                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                        CompilerStage::HirConstruction,
-                        format!(
-                            "Base choice '{}' not found in HIR TypeEnvironment",
-                            self.symbol_name_for_diagnostics(nominal_path)
-                        ),
-                    )
-                })?;
-            let arg_ids = generic_instantiation_key_argument_type_ids(
-                key,
-                &mut self.type_environment,
+        type_id: TypeId,
+    ) -> Result<StructId, HirConstructionFailure> {
+        match self.register_nominal_type(type_id)? {
+            HirNominalId::Struct(id) => Ok(id),
+            HirNominalId::Choice(_) => Err(InfrastructureFailure::hir_transformation(
+                "Expected field-only custom type",
             )
+            .into()),
+        }
+    }
+
+    pub(crate) fn choice_id_for_type(
+        &mut self,
+        type_id: TypeId,
+    ) -> Result<ChoiceId, HirConstructionFailure> {
+        match self.register_nominal_type(type_id)? {
+            HirNominalId::Choice(id) => Ok(id),
+            HirNominalId::Struct(_) => Err(InfrastructureFailure::hir_transformation(
+                "Expected variant-bearing custom type",
+            )
+            .into()),
+        }
+    }
+
+    pub(crate) fn common_field_id_for_selector(
+        &mut self,
+        type_id: TypeId,
+        index: u32,
+        name: StringId,
+        result_type: TypeId,
+    ) -> Result<FieldId, HirConstructionFailure> {
+        let canonical_name = self
+            .type_environment
+            .fields_for(type_id)
+            .and_then(|fields| fields.get(index as usize))
+            .and_then(|field| self.path_fork.try_component(field.name));
+        if canonical_name != Some(name) {
+            return Err(InfrastructureFailure::hir_transformation(
+                "Common field selector name disagrees with canonical member",
+            )
+            .into());
+        }
+        self.common_field_id_for_type(type_id, index, result_type)
+    }
+
+    /// Translate a canonical common-member index to the physical HIR field.
+    pub(crate) fn common_field_id_for_type(
+        &mut self,
+        type_id: TypeId,
+        index: u32,
+        result_type: TypeId,
+    ) -> Result<FieldId, HirConstructionFailure> {
+        let canonical = self
+            .type_environment
+            .fields_for(type_id)
+            .and_then(|fields| fields.get(index as usize))
             .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(CompilerStage::HirConstruction,
-                    format!(
-                        "Generic choice '{}' has an argument that is not registered in HIR TypeEnvironment",
-                        self.symbol_name_for_diagnostics(nominal_path)
-                    ),
-                )
+                InfrastructureFailure::hir_transformation("Invalid common field selector")
             })?;
-            self.type_environment
-                .intern_generic_instance(nominal_id, arg_ids)
+        if canonical.type_id != result_type {
+            return Err(InfrastructureFailure::hir_transformation(
+                "Common field selector type disagrees with canonical member",
+            )
+            .into());
+        }
+        let field = match self.register_nominal_type(type_id)? {
+            HirNominalId::Struct(id) => self
+                .struct_index_by_id
+                .get(&id)
+                .and_then(|&layout_index| self.module.structs.get(layout_index))
+                .and_then(|layout| layout.fields.get(index as usize))
+                .map(|field| field.id),
+            HirNominalId::Choice(id) => self
+                .module
+                .choices
+                .get(id.0 as usize)
+                .and_then(|layout| layout.common_fields.get(index as usize))
+                .map(|field| field.id),
         };
+        field.ok_or_else(|| {
+            InfrastructureFailure::hir_transformation("Missing HIR common field selector").into()
+        })
+    }
 
-        let choice_id = self.allocate_choice_id();
-        let hir_variants = self.lower_choice_variants_for_type_id(instance_type_id)?;
-
-        self.generic_choices_by_key
-            .insert(key.to_owned(), choice_id);
-        self.side_table.bind_choice_name(choice_id, *nominal_path);
-        self.side_table
-            .bind_generic_choice_instance(choice_id, key.to_owned());
-        let index = choice_id.0 as usize;
-        debug_assert!(index == self.module.choices.len());
-        self.module.choices.push(HirChoice {
-            frontend_type_id: instance_type_id,
-            variants: hir_variants,
-        });
-
-        Ok(choice_id)
+    pub(crate) fn lower_choice_common_fields(
+        &mut self,
+        type_id: TypeId,
+    ) -> Result<Vec<HirChoiceCommonField>, HirConstructionFailure> {
+        let fields: Vec<_> = self
+            .type_environment
+            .fields_for(type_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation("Choice has no common field metadata")
+            })?
+            .iter()
+            .map(|field| (field.name, field.type_id, field.span))
+            .collect();
+        let mut lowered = Vec::with_capacity(fields.len());
+        for (name, type_id, span) in fields {
+            let ty = self.lower_type_id(type_id)?;
+            let id = self.allocate_field_id();
+            self.side_table.bind_field_name(id, name);
+            self.side_table.map_ast_to_hir(span, HirLocation::Field(id));
+            self.side_table
+                .map_hir_source_span(HirLocation::Field(id), span);
+            let name = self.path_fork.try_component(name).ok_or_else(|| {
+                InfrastructureFailure::hir_transformation("Choice common field is missing a name")
+            })?;
+            lowered.push(HirChoiceCommonField { id, name, ty });
+        }
+        Ok(lowered)
     }
 
     pub(crate) fn lower_choice_variants_for_type_id(

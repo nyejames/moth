@@ -1,3 +1,4 @@
-value = @core/math PI
+value = @core/math pi
 
-~[: [value] ]
+$runtime
+[: [value] ]

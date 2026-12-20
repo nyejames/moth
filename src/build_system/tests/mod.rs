@@ -22,19 +22,17 @@ use crate::compiler_frontend::compiler_messages::compiler_errors::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
-use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    names_declarations, project_config,
+    choices_control_flow, names_declarations, project_config,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticBag, InvalidConfigReason, NamingConvention, PreparedFailure,
+    CompilerStage, DiagnosticBag, InvalidConfigReason, PreparedFailure,
 };
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::ids::HirValueId;
-use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::settings::{Config, ProjectConfigError};
 
 use std::path::{Path, PathBuf};
@@ -265,10 +263,6 @@ fn html_project(output_files: Vec<OutputFile>, entry_page_rel: Option<PathBuf>) 
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
     }
-}
-
-fn naming_convention_warning(name: StringId, span: Option<SourceSpan>) -> DiagnosticDraft {
-    names_declarations::identifier_naming_convention(name, NamingConvention::CamelCase, span)
 }
 
 struct LateFailureBuilder {
@@ -545,7 +539,7 @@ impl BackendBuilder for MultiModuleDiagnosticBuilder {
             let mut strings = context.diagnostic_strings();
             (
                 names_declarations::unknown_value_name(strings.intern("homepage diagnostic"), None),
-                naming_convention_warning(strings.intern("x"), None),
+                choices_control_flow::unreachable_match_arm(None),
             )
         };
 

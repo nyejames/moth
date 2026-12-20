@@ -1,14 +1,14 @@
-Status ::
+Status = (:
     Ready,
-    Loading |
+    Loading = (
         progress I32,
-    |,
-;
+    ),
+)
 
 status = Status::Loading(42)
 
 if status {
-    case Loading(progress as p) if p is 42: io.line("guarded-renamed-progress=42")
+    case Loading |progress as p| if p is 42: io.line("guarded-renamed-progress=42")
     case Ready: io.line("ready")
     else: io.line("other")
 }

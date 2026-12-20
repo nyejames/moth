@@ -45,7 +45,7 @@ mod values;
 // unrelated immutable const receiver method that these fixtures never call.
 const DECLARATION_SCHEDULE_PREFIXES: [&str; 2] = [
     "",
-    "Record = |value I32|\nnumber #{this Record -> I32: return this.value}\n",
+    "Record = (value I32)\nnumber #{this Record -> I32: return this.value}\n",
 ];
 
 fn i32_value(value: i64) -> FixedScalarValue {

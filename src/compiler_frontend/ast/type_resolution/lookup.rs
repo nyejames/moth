@@ -211,7 +211,7 @@ pub(crate) fn declaration_is_nominal_type(
         .is_some_and(|declaration| {
             matches!(
                 declaration.value,
-                DeclarationValue::Shell(DeclarationShell::Struct | DeclarationShell::Choice)
+                DeclarationValue::Shell(DeclarationShell::Custom)
             )
         })
 }
@@ -681,7 +681,7 @@ fn resolve_source_declaration_type(
     namespaced: bool,
 ) -> TypeResolutionResult<Option<TypeId>> {
     match declaration.value {
-        DeclarationValue::Shell(DeclarationShell::Struct | DeclarationShell::Choice) => {
+        DeclarationValue::Shell(DeclarationShell::Custom) => {
             reject_bare_generic_type_name(visible_name, &declaration.id, span, context)?;
             Ok(registered_nominal_type_id(declaration, context))
         }
@@ -742,10 +742,7 @@ fn reject_bare_generic_type_name(
         return Ok(());
     };
 
-    if matches!(
-        kind,
-        GenericDeclarationKind::Struct | GenericDeclarationKind::Choice
-    ) {
+    if matches!(kind, GenericDeclarationKind::Custom) {
         return Err(generics_traits_api::invalid_generic_instantiation(
             Some(visible_name),
             InvalidGenericInstantiationReason::MissingTypeArguments,
@@ -780,10 +777,7 @@ fn resolve_generic_base_path(
         ));
     };
 
-    if !matches!(
-        kind,
-        GenericDeclarationKind::Struct | GenericDeclarationKind::Choice
-    ) {
+    if !matches!(kind, GenericDeclarationKind::Custom) {
         return Err(generics_traits_api::invalid_generic_instantiation(
             visible_name,
             InvalidGenericInstantiationReason::TypeDoesNotAcceptArguments,

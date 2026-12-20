@@ -1,4 +1,5 @@
 $export
 greeting #= "hello"
 
-~[:["page"]]
+$runtime
+[:["page"]]

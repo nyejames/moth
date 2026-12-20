@@ -20,4 +20,5 @@ collection_probe {  -> I32:
     }
     return seen + removed
 }
-~[:[map_probe()]/[collection_probe()]]
+$runtime
+[:[map_probe()]/[collection_probe()]]

@@ -10,4 +10,5 @@ consume #{  -> I32:
 }
 
 result #I32 = consume()
-~[:result=[result]]
+$runtime
+[:result=[result]]

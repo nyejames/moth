@@ -1,5 +1,6 @@
 use super::super::{
-    BorrowState, Coverage, ValueKind, remap_dependencies, remap_value_alternatives,
+    BorrowState, Coverage, ReceiverDependency, ValueKind, remap_dependencies,
+    remap_value_alternatives,
 };
 use super::bindings::BindingTarget;
 use super::graph::EdgeEnd;
@@ -59,6 +60,8 @@ impl BorrowState {
                 }
                 alt
             });
+            row.selection_prefix
+                .remap(|cell| cell.remap(|slot| slot, &map));
             for (cell, deps) in &mut row.routes {
                 *cell = cell.remap(|slot| slot, &map);
                 remap_dependencies(deps, &map);
@@ -240,7 +243,7 @@ impl BorrowState {
                     add(value.id);
                 }
                 for dep in &alternative.deps {
-                    for &id in dep.entries.as_slice() {
+                    for id in dep.allocations() {
                         add(id);
                     }
                 }
@@ -271,12 +274,17 @@ impl BorrowState {
                     add(holder);
                 }
             }
+            for cell in row.selection_prefix.as_slice() {
+                if let CellId::Projected(holder, _) = *cell {
+                    add(holder);
+                }
+            }
             for (cell, deps) in &row.routes {
                 if let CellId::Projected(holder, _) = *cell {
                     add(holder);
                 }
                 for dep in deps {
-                    for &id in dep.entries.as_slice() {
+                    for id in dep.allocations() {
                         add(id);
                     }
                 }
@@ -301,6 +309,21 @@ impl BorrowState {
                 .flatten()
                 {
                     expected_users.insert((target, row.wrapper));
+                }
+            }
+            for cell in row.selection_prefix.as_slice() {
+                if let CellId::Slot(slot) = cell {
+                    expected_users.insert((*slot, row.wrapper));
+                }
+            }
+            for (cell, deps) in &row.routes {
+                if let CellId::Slot(slot) = cell {
+                    expected_users.insert((*slot, row.wrapper));
+                }
+                for dep in deps {
+                    if let ReceiverDependency::Selection(CellId::Slot(slot)) = dep {
+                        expected_users.insert((*slot, row.wrapper));
+                    }
                 }
             }
             if row.wrapper.age == WrapperAge::Current
@@ -333,7 +356,7 @@ impl BorrowState {
             let dependencies = values
                 .iter()
                 .flat_map(|value| &value.deps)
-                .flat_map(|dependency| dependency.entries.as_slice().iter().copied());
+                .flat_map(|dependency| dependency.allocations());
             for id in holder
                 .into_iter()
                 .chain(stored)

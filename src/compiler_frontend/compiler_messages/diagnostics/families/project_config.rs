@@ -258,6 +258,10 @@ diagnostic_family! {
     }
 }
 
+/// Bound the active chain, separately from the primary and the selected
+/// declaration or parameter that identifies the requested fact.
+pub(crate) const MAX_CYCLE_PARTICIPANTS: usize = 16;
+
 /// The circular-dependency draft stores its path as one fixed-width fact.
 pub(crate) fn circular_dependency(path: PathId, span: Option<SourceSpan>) -> DiagnosticDraft {
     DiagnosticDraft::with_facts(&CIRCULAR_DEPENDENCY, span, |cursor| {

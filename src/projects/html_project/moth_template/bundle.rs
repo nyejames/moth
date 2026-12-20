@@ -230,7 +230,6 @@ pub(super) fn prepare_file_value_bundle(
                     // exhaustion is a typed source-capacity rejection, not infrastructure.
                     SourceDatabaseError::Capacity(capacity) => {
                         FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                            warnings: DiagnosticBag::new(),
                             diagnostic: token_lexical::source_span_capacity(
                                 0,
                                 u32::MAX,

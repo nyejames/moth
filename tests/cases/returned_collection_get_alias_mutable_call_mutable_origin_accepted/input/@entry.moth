@@ -1,7 +1,7 @@
 -- Pushing through a mutable alias of a projected field is legal when the alias's value
 -- provenance stays on mutable storage and no shared alias observes the collection.
 
-Pair = | first [I32] |
+Pair = ( first [I32] )
 
 first {rows [[I32]]  -> [I32], Error!:
     return rows.get(0)!

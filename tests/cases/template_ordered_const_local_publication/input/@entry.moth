@@ -26,4 +26,5 @@ folded_count #= local_count()
 folded_text #= local_text()
 folded_row #= nested_row()
 
-~[:[folded_count]/[module_names.length()]/[ordinary_count()]|[folded_text]|[folded_row]]
+$runtime
+[:[folded_count]/[module_names.length()]/[ordinary_count()]|[folded_text]|[folded_row]]

@@ -1,8 +1,8 @@
-Palette = |
+Palette = (
     red String = "red",
     green String = "green",
-|
-Box type A = |value A|
+)
+Box type A = (value A)
 
 palette #= Palette()
 other #= palette

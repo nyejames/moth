@@ -12,4 +12,5 @@ from_i32 = bump(1, 2147483647, one)
 small I16 = 1
 from_i16 = bump(small, 2147483647, one)
 
-~[:i32=[from_i32] i16=[from_i16]]
+$runtime
+[:i32=[from_i32] i16=[from_i16]]

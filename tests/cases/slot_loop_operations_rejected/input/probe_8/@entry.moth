@@ -1,4 +1,4 @@
-Product = |price I32|
+Product = (price I32)
 format_price #{price I32 -> String: return [:[price] GBP]}
 
 probe_8 #String = [loop from [[I32]] |row|:

@@ -6,7 +6,7 @@
 //!      compiler-owned directive and declaration enums its diagnostics carry.
 
 use crate::compiler_frontend::compiler_messages::{
-    ExternalJsAnnotationDirective, ExternalJsDeclarationKind,
+    ExternalJsAnnotationDirective, ExternalJsDeclarationKind, NamingConvention,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 
@@ -83,6 +83,13 @@ pub enum JsDiagnosticKind {
     },
     AnnotationExportKindMismatch,
     InvalidConstant,
+    InvalidMothName {
+        name: String,
+        expected: NamingConvention,
+    },
+    ReservedMothName {
+        name: String,
+    },
     DuplicateMothName,
     DuplicateJsExportName,
     DefaultExport,

@@ -12,5 +12,7 @@ probe_local {-> String:
     local = [[[:[ancestry_local:[in flag:[from flag]]][value][from]]:[1][in flag:[from ghost]]]:[[[4]]]]
     return [:[local.length()]]
 }
-~[:[probe_imported()]]
-~[:[probe_local()]]
+$runtime
+[:[probe_imported()]]
+$runtime
+[:[probe_local()]]

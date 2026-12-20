@@ -571,7 +571,6 @@ fn emits_structured_match_without_inlining_synthetic_merge_arm() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
@@ -581,12 +580,10 @@ fn emits_structured_match_without_inlining_synthetic_merge_arm() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         body: BlockId(3),
                     },
                 ],
@@ -692,7 +689,6 @@ fn literal_match_uses_structured_lowering_when_cfg_is_acyclic() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
@@ -702,12 +698,10 @@ fn literal_match_uses_structured_lowering_when_cfg_is_acyclic() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         body: BlockId(3),
                     },
                 ],
@@ -790,6 +784,160 @@ fn literal_match_uses_structured_lowering_when_cfg_is_acyclic() {
     );
 }
 
+/// A false guard resumes pattern dispatch, while a matching true guard selects its body.
+#[test]
+fn guarded_match_dispatch_stays_structured() {
+    let mut expressions = HirExpressionStore::default();
+    let mut path_fork = PathInternerFork::empty();
+    let mut string_table = StringTable::new();
+    let (type_environment, types) = build_type_environment();
+    let region = RegionId(0);
+    let subject = expression(
+        HirExpressionKind::Load(HirPlace::local(LocalId(0))),
+        types.i32,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let guard = expression(
+        HirExpressionKind::Load(HirPlace::local(LocalId(1))),
+        types.boolean,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let first_pattern = i32_expression(2, types.i32, region, &mut expressions);
+    let second_pattern = i32_expression(2, types.i32, region, &mut expressions);
+    let first_result = i32_expression(10, types.i32, region, &mut expressions);
+    let second_result = i32_expression(20, types.i32, region, &mut expressions);
+    let default_result = i32_expression(30, types.i32, region, &mut expressions);
+    let first_return = append_values(&[first_result], &mut expressions);
+    let second_return = append_values(&[second_result], &mut expressions);
+    let default_return = append_values(&[default_result], &mut expressions);
+    let blocks = vec![
+        HirBlock {
+            id: BlockId(0),
+            region,
+            locals: vec![local(0, types.i32, region), local(1, types.boolean, region)],
+            statements: vec![],
+            terminator: HirTerminator::Match {
+                scrutinee: subject,
+                arms: vec![
+                    HirMatchArm {
+                        pattern: HirPattern::Literal(first_pattern),
+                        body: BlockId(1),
+                    },
+                    HirMatchArm {
+                        pattern: HirPattern::Wildcard,
+                        body: BlockId(3),
+                    },
+                ],
+            },
+        },
+        HirBlock {
+            id: BlockId(1),
+            region,
+            locals: vec![],
+            statements: vec![],
+            terminator: HirTerminator::If {
+                condition: guard,
+                then_block: BlockId(2),
+                else_block: BlockId(3),
+            },
+        },
+        HirBlock {
+            id: BlockId(2),
+            region,
+            locals: vec![],
+            statements: vec![],
+            terminator: HirTerminator::Return(first_return),
+        },
+        HirBlock {
+            id: BlockId(3),
+            region,
+            locals: vec![],
+            statements: vec![],
+            terminator: HirTerminator::Match {
+                scrutinee: subject,
+                arms: vec![
+                    HirMatchArm {
+                        pattern: HirPattern::Literal(second_pattern),
+                        body: BlockId(4),
+                    },
+                    HirMatchArm {
+                        pattern: HirPattern::Wildcard,
+                        body: BlockId(5),
+                    },
+                ],
+            },
+        },
+        HirBlock {
+            id: BlockId(4),
+            region,
+            locals: vec![],
+            statements: vec![],
+            terminator: HirTerminator::Return(second_return),
+        },
+        HirBlock {
+            id: BlockId(5),
+            region,
+            locals: vec![],
+            statements: vec![],
+            terminator: HirTerminator::Return(default_return),
+        },
+    ];
+    let function = HirFunction {
+        id: FunctionId(0),
+        entry: BlockId(0),
+        params: vec![LocalId(0), LocalId(1)],
+        return_contract: HirFunctionReturnContract::Returns(CallableReturnShape::from_slots(
+            vec![types.i32],
+            None,
+        )),
+    };
+    let module = build_module(
+        expressions,
+        &mut path_fork,
+        &mut string_table,
+        "guarded_match",
+        blocks,
+        function,
+        &[(LocalId(0), "subject"), (LocalId(1), "guard")],
+    );
+    let output = lower_hir_to_js(
+        &module,
+        &NumericProofs::default(),
+        &string_table,
+        default_config(),
+        &type_environment,
+        &path_fork.snapshot_table(),
+    )
+    .expect("guarded match lowering should succeed");
+    let function_name = expected_dev_function_name("guarded_match", 0);
+    let body = helper_source(&output.source, &function_name);
+    assert!(!body.contains("switch (__bb"));
+    assert!(body.contains("&&"));
+    let script = format!(
+        "{}\nconsole.log(JSON.stringify([{}(2, true), {}(2, false), {}(3, true)]));",
+        output.source, function_name, function_name, function_name
+    );
+    let runtime = std::process::Command::new("node")
+        .args(["--eval", &script])
+        .output()
+        .expect("Node.js is required for guarded match runtime tests");
+    assert!(
+        runtime.status.success(),
+        "guarded match runtime failed: {}",
+        String::from_utf8_lossy(&runtime.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(runtime.stdout)
+            .expect("Node output should be UTF-8")
+            .trim(),
+        "[10,20,30]"
+    );
+}
+
 /// Verifies that OptionPresent match patterns lower to a some-tag check without
 /// payload comparison. [cfg]
 #[test]
@@ -841,12 +989,10 @@ fn option_present_match_checks_some_tag_without_payload_comparison() {
                 arms: vec![
                     HirMatchArm {
                         pattern: HirPattern::OptionPresent,
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         body: BlockId(2),
                     },
                 ],
@@ -967,7 +1113,6 @@ fn literal_match_uses_dispatcher_when_cfg_contains_cycle() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
@@ -977,7 +1122,6 @@ fn literal_match_uses_dispatcher_when_cfg_contains_cycle() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(3),
                     },
                 ],
@@ -1108,7 +1252,6 @@ fn structured_match_merge_convergence_lowers_jump_arguments() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(1),
                     },
                     HirMatchArm {
@@ -1118,12 +1261,10 @@ fn structured_match_merge_convergence_lowers_jump_arguments() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         body: BlockId(3),
                     },
                 ],
@@ -1279,7 +1420,6 @@ fn dispatcher_match_merge_convergence_lowers_jump_arguments() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(2),
                     },
                     HirMatchArm {
@@ -1289,12 +1429,10 @@ fn dispatcher_match_merge_convergence_lowers_jump_arguments() {
                             RegionId(0),
                             &mut expressions,
                         )),
-                        guard: None,
                         body: BlockId(3),
                     },
                     HirMatchArm {
                         pattern: HirPattern::Wildcard,
-                        guard: None,
                         body: BlockId(4),
                     },
                 ],
@@ -1424,130 +1562,6 @@ fn dispatcher_match_merge_convergence_lowers_jump_arguments() {
     );
 }
 
-/// Verifies guarded match-arm conditions emit as literal-check && guard-check conjunctions. [cfg]
-#[test]
-fn match_guard_condition_emits_pattern_and_guard_conjunction() {
-    let mut expressions = HirExpressionStore::default();
-    let mut path_fork = PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let (type_environment, types) = build_type_environment();
-
-    let blocks = vec![
-        HirBlock {
-            id: BlockId(0),
-            region: RegionId(0),
-            locals: vec![
-                local(0, types.i32, RegionId(0)),
-                local(1, types.boolean, RegionId(0)),
-            ],
-            statements: vec![
-                statement(
-                    1,
-                    HirStatementKind::Write {
-                        target: HirWriteTarget::DefineLocal(LocalId(0)),
-                        value: i32_expression(1, types.i32, RegionId(0), &mut expressions),
-                    },
-                ),
-                statement(
-                    2,
-                    HirStatementKind::Write {
-                        target: HirWriteTarget::DefineLocal(LocalId(1)),
-                        value: bool_expression(true, types.boolean, RegionId(0), &mut expressions),
-                    },
-                ),
-            ],
-            terminator: HirTerminator::Match {
-                scrutinee: expression(
-                    HirExpressionKind::Load(HirPlace::local(LocalId(0))),
-                    types.i32,
-                    RegionId(0),
-                    ValueKind::RValue,
-                    &mut expressions,
-                ),
-                arms: vec![
-                    HirMatchArm {
-                        pattern: HirPattern::Literal(i32_expression(
-                            1,
-                            types.i32,
-                            RegionId(0),
-                            &mut expressions,
-                        )),
-                        guard: Some(expression(
-                            HirExpressionKind::Load(HirPlace::local(LocalId(1))),
-                            types.boolean,
-                            RegionId(0),
-                            ValueKind::Place,
-                            &mut expressions,
-                        )),
-                        body: BlockId(1),
-                    },
-                    HirMatchArm {
-                        pattern: HirPattern::Wildcard,
-                        guard: None,
-                        body: BlockId(2),
-                    },
-                ],
-            },
-        },
-        HirBlock {
-            id: BlockId(1),
-            region: RegionId(0),
-            locals: vec![],
-            statements: vec![],
-            terminator: HirTerminator::Jump {
-                target: BlockId(2),
-                args: vec![],
-            },
-        },
-        HirBlock {
-            id: BlockId(2),
-            region: RegionId(0),
-            locals: vec![],
-            statements: vec![],
-            terminator: HirTerminator::Return(append_values(&[], &mut expressions)),
-        },
-    ];
-
-    let function = HirFunction {
-        id: FunctionId(0),
-        entry: BlockId(0),
-        params: vec![],
-        return_contract: HirFunctionReturnContract::Returns(CallableReturnShape::from_slots(
-            vec![],
-            None,
-        )),
-    };
-
-    let module = build_module(
-        expressions,
-        &mut path_fork,
-        &mut string_table,
-        "main",
-        blocks,
-        function,
-        &[(LocalId(0), "subject"), (LocalId(1), "guard_flag")],
-    );
-
-    let output = lower_hir_to_js(
-        &module,
-        &NumericProofs::default(),
-        &string_table,
-        default_config(),
-        &type_environment,
-        &path_fork.snapshot_table(),
-    )
-    .expect("JS lowering should succeed");
-
-    assert!(
-        output.source.contains("if (((__match_value_") && output.source.contains("=== 1)) && ("),
-        "guarded match arm should emit conjunction between pattern and guard"
-    );
-    assert!(
-        !output.source.contains("switch (__bb"),
-        "acyclic guarded match should remain structured"
-    );
-}
-
 /// Verifies malformed non-exhaustive dispatcher match emits stable runtime fallback. [cfg]
 #[test]
 fn dispatcher_match_without_selected_arm_emits_no_arm_selected_fallback() {
@@ -1590,12 +1604,6 @@ fn dispatcher_match_without_selected_arm_emits_no_arm_selected_fallback() {
                     pattern: HirPattern::Literal(i32_expression(
                         0,
                         types.i32,
-                        RegionId(0),
-                        &mut expressions,
-                    )),
-                    guard: Some(bool_expression(
-                        false,
-                        types.boolean,
                         RegionId(0),
                         &mut expressions,
                     )),

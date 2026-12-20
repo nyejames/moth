@@ -24,7 +24,6 @@ fn non_word_spellings_stay_unclassified() {
         "_block",
         "block_value",
         "group",
-        "into",
         "where",
         "u8",
         "i64",
@@ -63,6 +62,7 @@ fn structural_words_are_exact_keywords_and_reserve_case_variants() {
         ("case", SourceWord::Case),
         ("from", SourceWord::From),
         ("in", SourceWord::In),
+        ("into", SourceWord::Into),
         ("through", SourceWord::Through),
         ("when", SourceWord::When),
     ] {
@@ -85,6 +85,8 @@ fn structural_words_are_exact_keywords_and_reserve_case_variants() {
         "_in",
         "_IN",
         "__in",
+        "Into",
+        "_INTO",
         "Through",
         "__through",
         "When",
@@ -104,7 +106,7 @@ fn structural_words_are_exact_keywords_and_reserve_case_variants() {
         "inner",
         "in_",
         "_inx",
-        "into",
+        "into_value",
         "throughput",
         "whenever",
     ] {

@@ -9,9 +9,9 @@ abort type T is STOPPABLE {value T  -> !:
 }
 
 $export
-Other = |
+Other = (
     code I32,
-|
+)
 
 settle type T is STOPPABLE {value T  -> !:
     value.stop()

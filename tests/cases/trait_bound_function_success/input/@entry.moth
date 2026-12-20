@@ -2,9 +2,9 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -17,4 +17,5 @@ identity type T is DISPLAY_TEXT {value T  -> T:
 }
 
 label = identity(Label("ok"))
-~[:trait_bound_function_success [label.display()]]
+$runtime
+[:trait_bound_function_success [label.display()]]

@@ -8,4 +8,5 @@ if value {
     else: ~result = "other"
 }
 
-~[:pattern_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_duplicate_literal_warning result=[result]]

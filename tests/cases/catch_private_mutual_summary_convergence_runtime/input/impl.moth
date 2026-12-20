@@ -18,7 +18,7 @@ second {text String, again Bool  -> I32:
     return first(text, again)
 }
 
-DomainError :: Invalid;
+DomainError = (: Invalid)
 
 builtin_forward {text String  -> I32, Error!:
     return first(text, true)

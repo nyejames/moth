@@ -121,6 +121,7 @@ define_source_words! {
     Loop => ("loop", Keyword, None);
     From => ("from", Keyword, None);
     In => ("in", Keyword, None);
+    Into => ("into", Keyword, None);
     To => ("to", Keyword, None);
     Through => ("through", Keyword, None);
     By => ("by", Keyword, None);

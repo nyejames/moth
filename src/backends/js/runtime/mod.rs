@@ -174,7 +174,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_runtime_binding_helpers();
         self.emit_runtime_alias_helpers();
         self.emit_runtime_computed_place_helpers();
-        self.emit_runtime_clone_helpers(emitted_code_uses_maps);
+        self.emit_runtime_clone_helpers();
         self.emit_runtime_error_helpers();
         self.emit_runtime_collection_helpers();
         if emitted_code_uses_maps {

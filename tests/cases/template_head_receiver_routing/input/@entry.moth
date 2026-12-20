@@ -34,9 +34,9 @@ cell_groups {left_cell String, right_cell String -> String:
     return [:[td:[left_cell][right_cell]]/[td:[[..left_cell, ..right_cell]]]]
 }
 
-Letter = |
+Letter = (
     letter Char,
-|
+)
 
 need_i32 {value I32:}
 
@@ -151,12 +151,14 @@ splice_before_effect {-> [I32]:
 render_ordered_slots {-> String:
     return [:[loop nested_folded |row|:([loop row |cell|:[cell]])]/[loop nested_runtime(1, [2, 3]) |row|:([loop row |cell|:[cell]])]|[loop folded_rows |row|:([loop row |cell|:[cell]])]/[loop rows([1, 2], [[3], [4, 5]]) |row|:([loop row |cell|:[cell]])]/[loop rows_then_row([[3], [4, 5]], [1, 2]) |row|:([loop row |cell|:[cell]])]|[loop folded_texts |text|:[text]]/[loop texts("b") |text|:[text]]|[literal_rows(2).length()]|[loop folded_default |item|:[item]]/[loop runtime_default(6) |item|:[item]]/[loop folded_bytes |item|:[item]]|[loop body_pair |item|:[item]]/[loop body_pair_runtime(3, 4) |item|:[item]]|[loop fixed_body_folded |item|:[item]]/[loop fixed_body_runtime(two_fixed) |item|:[item]]|[loop loop_fill(3) |item|:[item]]/[loop loop_fill(0) |item|:[item]]|[loop splice_before_effect() |item|:[item]]|]
 }
-~[:[render_ordered_slots()]]
+$runtime
+[:[render_ordered_slots()]]
 
 render_mixed_slots {-> String:
     return [:[folded]|[emit("runtime.png", 3, true)]|[emit_generic([7, 8])]|[cell_groups("a", "b")]|[cell_groups("", "b")]|[cell_groups("", "")]|[projected_ready(Letter('q'), 3, true)]/[projected_ready(Letter('q'), 3, false)]|[projected_deferred(Letter('z'), true)]/[projected_deferred(Letter('z'), false)]/[renamed_output]|[loop_text("R", 2)]/[loop_text("R", 0)]|[runtime_order()]|[grouped(true)]|[grouped(false)]|[loop surrounded |item|:[item]]|[loop typed_empty_first |item|:[item]]|[loop ordered_runtime([4, 5]) |item|:[item]]|[loop ordered_runtime(empty_items) |item|:[item]]|[loop fixed_runtime(fixed_argument) |glyph|:[glyph]]]
 }
-~[:[render_mixed_slots()]]
+$runtime
+[:[render_mixed_slots()]]
 
 byte_rows #[[U8]] = [:[ :[from 1]][from 2]]
 byte_row #[U8] = [4, 5]
@@ -186,7 +188,8 @@ read_generic type T {value T -> String: return held.ready}
 read_const #{-> String: return held.ready}
 folded_field_read #= read_const()
 
-~[:|[loop folded_byte_rows |row|:([loop row |cell|:[cell]])]/[loop runtime_byte_rows(byte_row) |row|:([loop row |cell|:[cell]])]|[loop deferred_splice() |item|:[item]]/[loop deferred_store() |row|:([loop row |cell|:[cell]])]|[loop folded_fixed_control |item|:[item]]/[loop runtime_fixed_control(7) |item|:[item]]|[folded_field_read]/[read_generic(true)]]
+$runtime
+[:|[loop folded_byte_rows |row|:([loop row |cell|:[cell]])]/[loop runtime_byte_rows(byte_row) |row|:([loop row |cell|:[cell]])]|[loop deferred_splice() |item|:[item]]/[loop deferred_store() |row|:([loop row |cell|:[cell]])]|[loop folded_fixed_control |item|:[item]]/[loop runtime_fixed_control(7) |item|:[item]]|[folded_field_read]/[read_generic(true)]]
 
 word_wrapper #[String] = [:[ :<[from 1]>][from 2]]
 fixed_word_wrapper #[3 String] = [:[ :<[from 1]>][from 2]]
@@ -207,7 +210,8 @@ fixed_fallback #[4 I32] = [7]
 inherited_fallback #[4 I32] = [:[from 1 = fixed_fallback][if true:[loop 0 to 1:[from 1 = fixed_fallback]]]]
 folded_inherited_fallback #= [inherited_fallback:]
 
-~[:|[loop raw_slot |word|:([word])]/[loop conditional_raw_slot |word|:([word])]/[loop fixed_raw_slot |word|:([word])]/[loop runtime_raw_slot(word_list) |word|:([word])]|[loop folded_empty_row |row|:([loop row |cell|:[cell]])]/[loop runtime_empty_row(second_row) |row|:([loop row |cell|:[cell]])]|[loop folded_inherited_fallback |item|:[item]]]
+$runtime
+[:|[loop raw_slot |word|:([word])]/[loop conditional_raw_slot |word|:([word])]/[loop fixed_raw_slot |word|:([word])]/[loop runtime_raw_slot(word_list) |word|:([word])]|[loop folded_empty_row |row|:([loop row |cell|:[cell]])]/[loop runtime_empty_row(second_row) |row|:([loop row |cell|:[cell]])]|[loop folded_inherited_fallback |item|:[item]]]
 
 inside_rows #[[I32]] = [:[from = [[7]]]]
 outside_rows #[[I32]] = [:[from]]
@@ -255,7 +259,8 @@ fresh_rows_after_splice {b I32 -> [[I32]]:
 render_routed_receivers_and_guards {-> String:
     return [:[folded_nested_receiver.length()]/[nested_receiver_if(true).length()]/[nested_receiver_if(false).length()]|[nested_receiver_loop(2).length()]/[nested_receiver_loop(0).length()]|[nested_receiver_option(4).length()]/[nested_receiver_option(none).length()]|[folded_fixed_guard]/[folded_fixed_guard_default]/[runtime_fixed_guard(fixed_argument)]|([head_empty_fixed])/([body_empty_fixed])/([head_empty_fixed_runtime('y')])/([body_empty_fixed_runtime('z')])|[loop literal_members_before_effect() |item|:[item]]|[loop fresh_rows_after_splice(2) |row|:([loop row |cell|:[cell]])]]
 }
-~[:[render_routed_receivers_and_guards()]]
+$runtime
+[:[render_routed_receivers_and_guards()]]
 
 replay_pair #[[I32]] = [:[from 1][from 1]]
 folded_replay_pair #= [replay_pair, [[1]]:]
@@ -303,7 +308,8 @@ runtime_fixed_child {flag Bool -> [5 Char]:
     return [outer_fixed_capacity:[if flag:[inner_fixed_capacity:]]]
 }
 
-~[:[folded_replay_length]/[loop runtime_replay(2) |row|:[loop row |item|:[item]]]|[render_retained_control()]|[selected_relay]|[named_fixed_empty]/[runtime_named_fixed(true)]|[folded_fixed_child]/[runtime_fixed_child(true)]]
+$runtime
+[:[folded_replay_length]/[loop runtime_replay(2) |row|:[loop row |item|:[item]]]|[render_retained_control()]|[selected_relay]|[named_fixed_empty]/[runtime_named_fixed(true)]|[folded_fixed_child]/[runtime_fixed_child(true)]]
 
 pending_mix #String = [:[relay_frame:[from 1]]/[from 2]]
 pending_relay #String = [pending_mix:X[if from active:[from forwarded = fixed_guard_fallback]]["Y"]]
@@ -324,7 +330,8 @@ plain_nested_if {flag Bool -> [[I32]]:
 render_nested_contracts {-> String:
     return [:[pending_rendered]|[head_named_empty]/[nested_named_empty]/[named_guard_empty]/[head_named_runtime("v")]|[plain_nested_folded.length()]/[plain_nested_if(true).length()]/[plain_nested_if(false).length()]]
 }
-~[:[render_nested_contracts()]]
+$runtime
+[:[render_nested_contracts()]]
 
 replay_relay #[[I32]] = [replay_pair:[ :[from 1]]]
 folded_relay_length #I32 = retained_length([replay_relay, 7:])
@@ -334,7 +341,7 @@ folded_forwarded_length #I32 = retained_length([forwarded_replay:[1]])
 partial_replay #[[I32]] = [replay_with_dynamic_tail, [[1]]:[from]]
 runtime_partial_replay {n I32 -> [[I32]]: return [partial_replay:[[n]]]}
 runtime_forwarded_replay {n I32 -> [[I32]]: return [forwarded_replay:[n]]}
-ReplayRows = |left [I32], right [I32]|
+ReplayRows = (left [I32], right [I32])
 runtime_retained_length {source [[I32]] -> I32:
     left = source.get(0) catch then []
     right = source.get(1) catch then []
@@ -346,7 +353,8 @@ runtime_retained_length {source [[I32]] -> I32:
 render_relay_identity {-> String:
     return [:[folded_relay_length]/[folded_forwarded_length]/[runtime_retained_length(runtime_partial_replay(3))]/[runtime_retained_length(runtime_forwarded_replay(1))]]
 }
-~[:[render_relay_identity()]]
+$runtime
+[:[render_relay_identity()]]
 
 scoped_replays #[[I32]] = [:[forwarded_replay:[1]][forwarded_replay:[2]][from]]
 show_scoped_replays {n I32 -> String:
@@ -354,13 +362,14 @@ show_scoped_replays {n I32 -> String:
 }
 layout_mix #String = [:[from 1 = "one"]/[relay_frame:[from 2 = "two"]]]
 nbsp_content #String = [layout_mix, $raw: [[]]]
-~[:[show_scoped_replays(3)]|[nbsp_content]]
+$runtime
+[:[show_scoped_replays(3)]|[nbsp_content]]
 
 loop_replays #[[I32]] = [:[loop 0 to 2:[forwarded_replay:[1]]][from]]
 read_loop_replays {n I32 -> [[I32]]: return [loop_replays:[[n]]]}
 loop_routed_replays #[[I32]] = [:[loop 0 to 2:[forwarded_replay:[from]]]]
 read_loop_routed_replays {n I32 -> [[I32]]: return [loop_routed_replays:[n]]}
-ReplayIterations = |left [I32], same [I32], other [I32]|
+ReplayIterations = (left [I32], same [I32], other [I32])
 observe_loop_replay {source [[I32]] -> String:
     left = source.get(0) catch then []
     same = source.get(1) catch then []
@@ -371,7 +380,8 @@ observe_loop_replay {source [[I32]] -> String:
     return [:[owned.same.length()]/[owned.other.length()]]
 }
 folded_loop_replay #= [loop_replays:[[3]]]
-~[:[observe_loop_replay(folded_loop_replay)]|[observe_loop_replay(read_loop_replays(3))]|[observe_loop_replay(read_loop_routed_replays(3))]]
+$runtime
+[:[observe_loop_replay(folded_loop_replay)]|[observe_loop_replay(read_loop_replays(3))]|[observe_loop_replay(read_loop_routed_replays(3))]]
 
 -- A whole [] stores one empty row. Nonempty entries can instead select a splice.
 first_word_row #[[String]] = [["a"]]
@@ -381,4 +391,5 @@ runtime_grid {word String -> [[String]]:
     return [word_grid, ([]), [word], [["c"], ["d"]]:]
 }
 folded_empty_head #= [row_wrap, [], [2, 3]:]
-~[:[loop folded_empty_head |row|:([loop row |item|:[item]])]|[loop folded_grid |row|:([loop row |item|:[item]])]/[loop runtime_grid("B") |row|:([loop row |item|:[item]])]]
+$runtime
+[:[loop folded_empty_head |row|:([loop row |item|:[item]])]|[loop folded_grid |row|:([loop row |item|:[item]])]/[loop runtime_grid("B") |row|:([loop row |item|:[item]])]]

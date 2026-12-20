@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 get {this Box of I32  -> I32:
     return this.value

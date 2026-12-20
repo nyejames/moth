@@ -1,5 +1,7 @@
-~[:custom higher const loop before]
+$runtime
+[:custom higher const loop before]
 [loop 0 to 10001 |item|:
     x
 ]
-~[:custom higher const loop after]
+$runtime
+[:custom higher const loop after]

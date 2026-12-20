@@ -17,4 +17,5 @@ skipped_assert_guard {limit I32  -> I32:
     return result
 }
 
-~[: [skipped_assert_guard(2)]]
+$runtime
+[: [skipped_assert_guard(2)]]

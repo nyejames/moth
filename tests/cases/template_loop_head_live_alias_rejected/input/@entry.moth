@@ -12,4 +12,5 @@ render {n I32 -> String:
     return [:[output][alias]]
 }
 
-~[:[render(2)]]
+$runtime
+[:[render(2)]]

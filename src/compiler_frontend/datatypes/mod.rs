@@ -16,10 +16,8 @@
 //!   identity and normalized-text facts live in `moth_lexical`.
 //! - `parsed.rs` — retained authored type syntax before resolution (no semantic identity).
 //! - `display.rs` — type name rendering through `StringTable`.
-//! - `queries.rs` — semantic fact queries over `TypeId + TypeEnvironment`.
 //! - `generic_parameters.rs` — parsed generic parameter declarations and scopes.
 //! - `generic_bindings.rs` — TypeId-native generic parameter bindings.
-//! - `generic_identity_bridge.rs` — HIR/diagnostic bridge keys only.
 //! - `numeric_power.rs` — portable binary64 power for compiler-owned constant folding; JS and
 //!   Wasm emit matching target-local implementations of the same algorithm.
 //!
@@ -32,7 +30,6 @@ pub mod definitions;
 pub mod display;
 pub mod environment;
 pub mod generic_bindings;
-pub mod generic_identity_bridge;
 pub mod generic_parameters;
 pub mod ids;
 pub(crate) mod number;
@@ -40,7 +37,6 @@ pub(crate) mod numeric_operators;
 pub(crate) mod numeric_power;
 pub(crate) mod numeric_scalar;
 pub mod parsed;
-pub mod queries;
 
 // Re-export for convenience; `SuccessSlots` stays private to the shape owner.
 pub use callable_returns::{CallableEvaluation, CallableReturnShape, FunctionReturnContract};

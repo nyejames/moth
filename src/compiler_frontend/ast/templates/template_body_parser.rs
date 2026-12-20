@@ -17,7 +17,9 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
-use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+use crate::compiler_frontend::ast::expressions::expression_rpn::{
+    ExpressionRpnItem, single_operand,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
 };
@@ -33,11 +35,13 @@ use crate::compiler_frontend::ast::field_access::{
 };
 use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
 use crate::compiler_frontend::ast::numeric_construction::{
+    DeferredCollectionReceiver, DeferredExpression, DeferredLiteralValue,
     DeferredNumericExpression, item_is_literal_recipe_shape, items_contain_unresolvable_numeric,
     merged_receiver_type,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
-    KnownShape, exact_shape_type, fragment_shape,
+    KnownShape, exact_shape_type, fragment_shape, materialise_known_shape,
+    register_open_literal_shape_hint,
 };
 use crate::compiler_frontend::ast::templates::create_template_node::{
     NestedTemplate, TemplateFinish, TemplatePathTables, TemplatePosition, finish_template,
@@ -781,7 +785,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 )?;
             }
 
-            TemplateBranchSelectorDraft::RetainedOptionPresent {
+            TemplateBranchSelectorDraft::RetainedPattern {
                 domain,
                 deferred,
                 pattern,
@@ -1023,9 +1027,10 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 && (receiving_output.is_some_and(ConstructionOutput::is_text) && !routed_fixed_text
                     || construction_context.output().is_none() && head.direct_assignment.is_some())
             {
-                return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
-                    self.token_stream.current_span(),
-                ))
+                return Err(types_borrows_targets::empty_literal_error(
+                    types_borrows_targets::EmptyLiteralProblem::MissingType,
+                    Some(self.token_stream.current_span()),
+                )
                 .into());
             }
             if let Some(span) = head.spread_typo {
@@ -1992,7 +1997,11 @@ pub(super) fn empty_body_element(
     string_table: &mut StringTable,
 ) -> BodyParseResult<OwnedExpr> {
     if environment.collection_shape(element_type).is_none() {
-        return Err(types_borrows_targets::empty_collection_type_ambiguity(span).into());
+        return Err(types_borrows_targets::empty_literal_error(
+            types_borrows_targets::EmptyLiteralProblem::MissingType,
+            span,
+        )
+        .into());
     }
     let payload = if element_type == builtin_type_ids::STRING {
         ConstValuePayload::String(ConstStringValue::Text(string_table.intern("")))
@@ -2013,6 +2022,7 @@ pub(super) fn complete_inference(
     }
     complete_declarations(construction, Some(output), &mut services)?;
     for entry in std::mem::take(&mut construction.contributions) {
+        hint_contribution(&entry, output, &mut services);
         complete_contribution(construction, output, entry, false, None, &mut services)?;
     }
     finish_inferred_structural_children(construction, output, services)
@@ -2101,9 +2111,11 @@ pub(super) fn select_inferred_output(
                 .iter()
                 .find(|entry| matches!(entry.evidence, ContributionEvidence::Empty))
             {
-                return Err(
-                    types_borrows_targets::empty_collection_type_ambiguity(entry.span).into(),
-                );
+                return Err(types_borrows_targets::empty_literal_error(
+                    types_borrows_targets::EmptyLiteralProblem::MissingType,
+                    entry.span,
+                )
+                .into());
             }
             return Err(templates::invalid_template_structure(
                 InvalidTemplateStructureReason::OrderedConstruction {
@@ -2199,6 +2211,33 @@ pub(super) fn complete_declarations(
     Ok(())
 }
 
+/// Raw aggregate leaves need the selected element before their operand resolves.
+/// A numeric interpolation hint alone does not supply a collection destination.
+pub(super) fn hint_contribution(
+    entry: &ConstructionContribution,
+    output: ConstructionOutput,
+    services: &mut DeferredExpressionServices<'_, '_>,
+) {
+    let environment = services.type_interner.environment();
+    if let ContributionEvidence::Retained {
+        weak: Some(_),
+        element_shape,
+        ..
+    } = entry.evidence
+        && let Some(element) = output
+            .interpolation_expected_type(environment)
+            .literal_destination_type_id()
+    {
+        register_open_literal_shape_hint(
+            &mut services.context.numeric_state_mut(),
+            environment,
+            element_shape,
+            element,
+            entry.span,
+        );
+    }
+}
+
 pub(super) fn complete_contribution(
     construction: &mut TemplateConstructionContext,
     output: ConstructionOutput,
@@ -2219,7 +2258,11 @@ pub(super) fn complete_contribution(
             collection_type,
         } = output
         else {
-            return Err(types_borrows_targets::empty_collection_type_ambiguity(span).into());
+            return Err(types_borrows_targets::empty_literal_error(
+                types_borrows_targets::EmptyLiteralProblem::MissingType,
+                span,
+            )
+            .into());
         };
         let target = if routed {
             OrderedLiteralReceiver {
@@ -2571,27 +2614,71 @@ pub(super) fn retain_contribution_evidence(
         ) => element,
         _ => shape,
     };
-    let weak = if let KnownShape::Numeric(class) = state.shape(shape)
+    // A closed aggregate still owns numeric positions, but can select its shape
+    // before replay. Pending bindings and call results must wait for the body.
+    let aggregate = independent_aggregate(items);
+    let weak = if let KnownShape::Numeric(class) = state.shape(element_shape)
         && merged_receiver_type(&mut state, class)?.is_none()
         && !state.class_is_forward(class)
-        && items.iter().all(item_is_literal_recipe_shape)
+        && (aggregate || items.iter().all(item_is_literal_recipe_shape))
     {
         Some(state.class_family(class))
     } else {
         None
     };
-    let exact_type = if weak.is_none() {
-        exact_shape_type(&mut state, environment, shape)?
-    } else {
+    let exact_type = if weak.is_some() {
         None
+    } else if aggregate {
+        Some(materialise_known_shape(&mut state, environment, shape)?)
+    } else {
+        exact_shape_type(&mut state, environment, shape)?
     };
     Ok(ContributionEvidence::Retained {
         element_shape,
         exact_type,
         weak,
         needs_replay: weak.is_none()
+            && !aggregate
             && (exact_type.is_none() || items_contain_unresolvable_numeric(items)),
     })
+}
+
+fn independent_aggregate(items: &[ExpressionRpnItem]) -> bool {
+    fn independent(entry: &DeferredLiteralValue) -> bool {
+        match entry {
+            DeferredLiteralValue::Ready(_) => true,
+            DeferredLiteralValue::Incomplete(literal) => !literal.needs_numeric_completion,
+            DeferredLiteralValue::Joined {
+                fragment,
+                forward: false,
+                ..
+            } => {
+                fragment.items.iter().all(item_is_literal_recipe_shape)
+                    || independent_aggregate(&fragment.items)
+            }
+            _ => false,
+        }
+    }
+    let Some(ExpressionRpnItem::PendingNumericExpression { expression, .. }) =
+        single_operand(items)
+    else {
+        return false;
+    };
+    match expression.as_ref() {
+        DeferredExpression::Collection(row) => {
+            matches!(
+                row.receiver,
+                None | Some(DeferredCollectionReceiver::Exact(_))
+            ) && row.shape.is_some()
+                && !row.elements.is_empty()
+                && row.elements.iter().all(independent)
+        }
+        DeferredExpression::Map(map) => map
+            .entries
+            .iter()
+            .all(|pair| independent(&pair.key) && independent(&pair.value)),
+        _ => false,
+    }
 }
 
 // -------------------------

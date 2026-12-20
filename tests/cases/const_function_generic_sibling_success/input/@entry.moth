@@ -3,4 +3,5 @@
 folded #I32 = plus_one(5)
 
 [: folded=[folded] ]
-~[: runtime=[identity(5)] ]
+$runtime
+[: runtime=[identity(5)] ]

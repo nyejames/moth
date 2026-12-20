@@ -1,4 +1,4 @@
 $export
-Row = |name String|
+Row = (name String)
 $export
 cells #String = [loop from [Row] |row, i|:[i]]

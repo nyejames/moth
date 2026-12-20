@@ -87,6 +87,9 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct EntryCapture {
     pub role: Option<typed::guard::Role>,
     pub writable: Option<bool>,
     pub address: Option<AddressSet>,
+    /// Caller storage traversed before reaching this entry value.
+    pub selection_traversal: SmallSet<CellId>,
+    pub selection_traversal_coverage: Option<Coverage>,
     /// This port observes a cell; intermediate wrapper facts are for guards,
     /// not targets that a certificate may link or rebind.
     pub cell_only: bool,
@@ -184,6 +187,21 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
         .collect()
 }
 
+fn selection_traversal(place: &PlaceResolution) -> (SmallSet<CellId>, Coverage) {
+    let mut cells = place.traversal.clone();
+    for &cell in place.address.selection_prefix() {
+        cells.insert(cell);
+    }
+    let coverage = if place.traversal_coverage == Coverage::Partial
+        || place.address.selection_prefix_coverage() == Coverage::Partial
+    {
+        Coverage::Partial
+    } else {
+        Coverage::Complete
+    };
+    (cells, coverage)
+}
+
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_value_port(
     state: &BorrowState,
     mutable: &[bool],
@@ -206,6 +224,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
     let derivation = origin
         .map(|origin| origin.wrapper)
         .or_else(|| place.projection_owner());
+    let (selection_traversal, selection_traversal_coverage) = selection_traversal(&place);
     let content = required(place.content)?;
     let coverage = content.holder_coverage();
     let referent = heap
@@ -223,6 +242,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn capture_local_valu
     Ok(EntryCapture {
         ty: Some(ty),
         address: Some(place.address),
+        selection_traversal,
+        selection_traversal_coverage: Some(selection_traversal_coverage),
         value,
         allocation_coverage: heap.then_some(coverage),
         origin,
@@ -396,6 +417,9 @@ fn capture_typed_actuals_in<const QUALIFIED: bool>(
             }
             if let Some(place) = place {
                 capture.address = Some(place.address.clone());
+                let (traversal, coverage) = selection_traversal(place);
+                capture.selection_traversal = traversal;
+                capture.selection_traversal_coverage = Some(coverage);
                 capture.origin = place.captured_origin();
                 capture.derivation = capture
                     .origin
@@ -467,6 +491,8 @@ fn capture_typed_actuals_in<const QUALIFIED: bool>(
                 }
             } else if !input.stats.sparse || !place_argument {
                 capture.role = Some(typed::guard::Role::Slot);
+            } else {
+                capture.selection_traversal_coverage = Some(Coverage::Partial);
             }
             if actual.heap {
                 capture.allocation_coverage =
@@ -642,17 +668,22 @@ fn capture_entry_edge_in<const QUALIFIED: bool>(
         graph.readonly_retained = restriction.kind == ReadOnlyAccess::RetainedReference;
         graph.readonly_source = restriction.source;
     }
-    let mut address = AddressSet::from_cells(
-        graph
-            .ids
-            .iter()
-            // Views distinguish occurrences of a physical holder, not extra
-            // candidate cells. Use them as holders only without physical IDs.
-            .chain(graph.views.iter().filter(|_| graph.ids.is_empty()))
-            .map(|&id| CellId::Projected(id, key)),
-        graph.holder_coverage(),
-    );
-    state.capture_holder_views(&mut address, &graph.views);
+    let mut address = if graph.ids.is_empty() {
+        // Views distinguish occurrences of a physical holder, not extra cells.
+        let mut address = AddressSet::from_cells(
+            graph.views.iter().map(|&id| CellId::Projected(id, key)),
+            graph.holder_coverage(),
+        );
+        state.capture_holder_views(&mut address, &graph.views);
+        for alternative in &graph.alternatives {
+            if alternative.kind == PayloadKind::Unknown {
+                address.add_retained_dependencies(&alternative.deps);
+            }
+        }
+        address
+    } else {
+        state.project_addresses(&graph, key)
+    };
     if matches!(address.cells(), [CellId::Projected(holder, _)] if state.alloc_singular(*holder)) {
         address = address.with_singleton_proof();
     }
@@ -674,8 +705,26 @@ fn capture_entry_edge_in<const QUALIFIED: bool>(
     } else {
         (state.capture_scalar_projection(&graph, key), None, None)
     };
+    let mut selection_traversal = entry.selection_traversal.clone();
+    if let Some(parent) = &entry.address {
+        for &cell in parent.cells().iter().chain(parent.selection_prefix()) {
+            selection_traversal.insert(cell);
+        }
+    }
+    let selection_traversal_coverage = if entry.selection_traversal_coverage
+        == Some(Coverage::Partial)
+        || entry.address.as_ref().is_some_and(|address| {
+            address.may_coverage() == Coverage::Partial
+                || address.selection_prefix_coverage() == Coverage::Partial
+        }) {
+        Some(Coverage::Partial)
+    } else {
+        entry.selection_traversal_coverage
+    };
     Ok(EntryCapture {
         address: Some(address),
+        selection_traversal,
+        selection_traversal_coverage,
         value,
         ty: Some(ty),
         allocation_coverage: coverage,
@@ -700,6 +749,8 @@ impl Default for EntryCapture {
             role: None,
             writable: None,
             address: None,
+            selection_traversal: SmallSet::Empty,
+            selection_traversal_coverage: None,
             cell_only: false,
             route_wrapper: None,
             value: CapturedValue::default(),

@@ -316,12 +316,12 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "a renamed payload field must not create a dependency edge",
         source: concat!(
-            "Status ::\n",
-            "    Failed | value I32 |,\n",
-            ";\n",
+            "Status = (:\n",
+            "    Failed = ( value I32 ),\n",
+            ")\n",
             "holder #{status Status  -> I32:\n",
             "    if status {\n",
-            "        case Failed(value as captured): return captured\n",
+            "        case Failed |value as captured|: return captured\n",
             "    }\n",
             "    return 0\n",
             "}\n",
@@ -332,12 +332,12 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "a guard argument must remain a dependency reference",
         source: concat!(
-            "Status ::\n",
-            "    Failed | value I32 |,\n",
-            ";\n",
+            "Status = (:\n",
+            "    Failed = ( value I32 ),\n",
+            ")\n",
             "holder #{status Status  -> I32:\n",
             "    if status {\n",
-            "        case Failed(value as captured) if positive(threshold): return captured\n",
+            "        case Failed |value as captured| if positive(threshold): return captured\n",
             "    }\n",
             "    return 0\n",
             "}\n",
@@ -365,6 +365,56 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
 ];
 
 #[test]
+fn const_parameter_defaults_keep_slot_prerequisites_separate_from_callable_edges() {
+    let source = concat!(
+        "capacity #I32 = 2\n",
+        "select #{value I32 = make_default(), items [capacity I32] = [capacity] -> I32:\n",
+        "    return value + capacity\n",
+        "}\n",
+        "make_default #{-> I32:\n",
+        "    return select(1, [1])\n",
+        "}\n",
+    );
+    let (headers, mut string_table, mut path_fork) =
+        parse_module_headers(&[("src/@entry.moth", source)], "src/@entry.moth");
+    let header = |name: &str| {
+        headers
+            .headers
+            .iter()
+            .find(|header| header_name(header, &string_table, &path_fork) == name)
+            .expect("expected declaration")
+    };
+    let select = header("select");
+    let select_path = select.declaration_path;
+    let HeaderKind::Function { signature, .. } = &select.kind else {
+        panic!("expected function");
+    };
+    let value_slot = signature.parameters[0].id;
+    let items_slot = signature.parameters[1].id;
+    let capacity = header("capacity").declaration_path;
+    let make_default = header("make_default").declaration_path;
+
+    let sorted = resolve_module_dependencies(
+        headers,
+        &ContentSourceTargets::empty(),
+        &mut string_table,
+        &mut path_fork,
+    )
+    .expect("a default-only call must not create a declaration cycle");
+    let prerequisites = sorted
+        .module_symbols
+        .const_declaration_prerequisites
+        .as_ref()
+        .expect("free const functions retain prerequisites");
+    let has = |owner, target| prerequisites[&owner].iter().any(|edge| edge.path == target);
+    assert!(has(select_path, capacity));
+    assert!(has(items_slot, capacity));
+    assert!(has(value_slot, make_default));
+    assert!(!has(select_path, make_default));
+    assert!(has(make_default, select_path));
+}
+
+#[test]
 fn const_declaration_dependencies_order_by_the_declaration_graph() {
     for case in CONST_DEPENDENCY_CASES {
         let (headers, mut string_table, mut path_fork) =
@@ -381,7 +431,7 @@ fn const_declaration_dependencies_order_by_the_declaration_graph() {
         let order = sorted
             .headers
             .iter()
-            .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
             .map(|header| header_name(header, &string_table, &path_fork))
             .collect::<Vec<_>>();
         let position = |name: &str| {
@@ -419,9 +469,9 @@ fn const_declaration_dependencies_order_by_the_declaration_graph() {
 fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
-            ("src/a.moth", "@b Middle\nTop #Middle = Middle\n"),
-            ("src/b.moth", "@c Thing\nMiddle #Thing = Thing\n"),
-            ("src/c.moth", "Thing #I32 = 1\n"),
+            ("src/a.moth", "@b middle\ntop #middle = middle\n"),
+            ("src/b.moth", "@c thing\nmiddle #thing = thing\n"),
+            ("src/c.moth", "thing #I32 = 1\n"),
         ],
         "src/a.moth",
     );
@@ -437,20 +487,20 @@ fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last(
     let non_start_order = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect::<Vec<_>>();
 
-    assert_eq!(non_start_order, vec!["Thing", "Middle", "Top"]);
+    assert_eq!(non_start_order, vec!["thing", "middle", "top"]);
     assert!(matches!(
         sorted.headers.last().map(|header| &header.kind),
-        Some(HeaderKind::StartFunction)
+        Some(HeaderKind::StartFunction { .. })
     ));
 
     let start_order = sorted
         .headers
         .iter()
-        .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| {
             let mut scratch = Vec::new();
             path_fork.render_portable(header.declaration_path, &string_table, &mut scratch)
@@ -462,8 +512,10 @@ fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last(
 
 #[test]
 fn dependency_sort_preserves_root_activity_metadata() {
-    let (headers, mut string_table, mut path_fork) =
-        parse_module_headers(&[("src/a.moth", "[:[static]]\n~[runtime]\n")], "src/a.moth");
+    let (headers, mut string_table, mut path_fork) = parse_module_headers(
+        &[("src/a.moth", "[:[static]]\n$runtime\n[runtime]\n")],
+        "src/a.moth",
+    );
 
     let sorted = resolve_module_dependencies(
         headers,
@@ -483,17 +535,17 @@ fn reports_circular_dependencies() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
             ("src/main.moth", "[: [\"cycle\"]]\n"),
-            ("src/a.moth", "@b Middle\nTop #Middle = Middle\n"),
-            ("src/b.moth", "@a Top\nMiddle #Top = Top\n"),
+            ("src/a.moth", "@b middle\ntop #middle = middle\n"),
+            ("src/b.moth", "@a top\nmiddle #top = top\n"),
         ],
         "src/main.moth",
     );
     let cycle_header_name_span = headers
         .headers
         .iter()
-        .find(|header| header_name(header, &string_table, &path_fork) == "Middle")
+        .find(|header| header_name(header, &string_table, &path_fork) == "middle")
         .map(|header| header.name_span)
-        .expect("cycle fixture must contain the Middle header");
+        .expect("cycle fixture must contain the middle header");
 
     let boundary = diagnosed_result(
         resolve_module_dependencies(
@@ -505,6 +557,14 @@ fn reports_circular_dependencies() {
         .expect_err("cycle should fail dependency sorting"),
     );
 
+    assert_eq!(
+        diagnosed_reports(&boundary)
+            .iter()
+            .filter(|(_, diagnostic)| diagnostic.family_view::<CircularDependencyView>().is_some())
+            .count(),
+        1,
+        "the same cycle must be reported only once"
+    );
     let mut cycle_path_scratch = Vec::new();
     let (report, cycle_diagnostic, cycle_facts) = diagnosed_reports(&boundary)
         .iter()
@@ -515,7 +575,7 @@ fn reports_circular_dependencies() {
                 report.context().strings(),
                 &mut cycle_path_scratch,
             );
-            (path.contains("Top") || path.contains("Middle")).then_some((report, diagnostic, facts))
+            (path.contains("top") || path.contains("middle")).then_some((report, diagnostic, facts))
         })
         .unwrap_or_else(|| panic!("expected a cycle diagnostic, got: {boundary:?}"));
     assert_eq!(cycle_diagnostic.descriptor().code, "MOTH-RULE-0033");
@@ -524,7 +584,7 @@ fn reports_circular_dependencies() {
         report.context().strings(),
         &mut cycle_path_scratch,
     );
-    assert!(rendered_cycle_path.contains("Top") || rendered_cycle_path.contains("Middle"));
+    assert!(rendered_cycle_path.contains("top") || rendered_cycle_path.contains("middle"));
     let actual_span = match cycle_diagnostic.primary_site() {
         SiteRef::Local(span) => span,
         site => panic!("cycle should retain its exact local header span, got {site:?}"),
@@ -537,15 +597,51 @@ fn reports_circular_dependencies() {
 }
 
 #[test]
+fn reports_independent_cycles_after_a_shared_ancestor() {
+    let (headers, mut string_table, mut path_fork) = parse_module_headers(
+        &[
+            ("src/main.moth", "[: [\"cycles\"]]\n"),
+            (
+                "src/a.moth",
+                "@b middle\n@d other\nfirst #= middle + other\n",
+            ),
+            ("src/b.moth", "@c last\nmiddle #= last\n"),
+            ("src/c.moth", "@b middle\nlast #= middle\n"),
+            ("src/d.moth", "@e final_value\nother #= final_value\n"),
+            ("src/e.moth", "@d other\nfinal_value #= other\n"),
+        ],
+        "src/main.moth",
+    );
+    let boundary = diagnosed_result(
+        resolve_module_dependencies(
+            headers,
+            &ContentSourceTargets::empty(),
+            &mut string_table,
+            &mut path_fork,
+        )
+        .expect_err("both cycles should fail dependency sorting"),
+    );
+
+    assert_eq!(
+        diagnosed_reports(&boundary)
+            .iter()
+            .filter(|(_, diagnostic)| diagnostic.family_view::<CircularDependencyView>().is_some())
+            .count(),
+        2,
+        "each independent cycle must retain one diagnostic"
+    );
+}
+
+#[test]
 fn constant_initializer_creates_dependency_sort_edge() {
     // WHY: constant initializer references create dependency edges that the sorting pass must
     // respect.
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
-            // ValueHolder's initializer references Value.
-            // That reference creates a dependency edge from ValueHolder to Value.
-            ("src/a.moth", "@b Value\nValueHolder #= Value\n"),
-            ("src/b.moth", "Value #I32 = 42\n"),
+            // value_holder's initializer references value.
+            // That reference creates a dependency edge from value_holder to value.
+            ("src/a.moth", "@b value\nvalue_holder #= value\n"),
+            ("src/b.moth", "value #I32 = 42\n"),
         ],
         "src/a.moth",
     );
@@ -561,15 +657,15 @@ fn constant_initializer_creates_dependency_sort_edge() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
-    // Both headers must be present and Value must precede ValueHolder.
+    // Both headers must be present and value must precede value_holder.
     assert_eq!(
         non_start_names,
-        vec!["Value", "ValueHolder"],
-        "constant initializer dependency must order Value before ValueHolder"
+        vec!["value", "value_holder"],
+        "constant initializer dependency must order value before value_holder"
     );
 }
 
@@ -578,7 +674,7 @@ fn same_file_backward_constant_reference_is_accepted() {
     // WHY: a constant that references an earlier constant in the same file is a backward
     // reference and must be accepted in source order.
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
-        &[("src/a.moth", "Value #I32 = 42\nValueHolder #= Value\n")],
+        &[("src/a.moth", "value #I32 = 42\nvalue_holder #= value\n")],
         "src/a.moth",
     );
 
@@ -593,13 +689,13 @@ fn same_file_backward_constant_reference_is_accepted() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
     assert_eq!(
         non_start_names,
-        vec!["Value", "ValueHolder"],
+        vec!["value", "value_holder"],
         "same-file backward constant reference should preserve source order"
     );
     let typed_constant = sorted.module_symbols.ordered_semantic_declarations[0]
@@ -639,7 +735,7 @@ fn function_body_references_do_not_influence_header_provided_sort_order() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -660,7 +756,7 @@ fn function_error_return_dependency_orders_error_type_before_function() {
                 "src/app.moth",
                 "@errors AppError\nparse{  -> I32, AppError!:\n    return 1\n}\n",
             ),
-            ("src/errors.moth", "AppError = |message String|\n"),
+            ("src/errors.moth", "AppError = (message String)\n"),
         ],
         "src/app.moth",
     );
@@ -676,7 +772,7 @@ fn function_error_return_dependency_orders_error_type_before_function() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -713,7 +809,7 @@ fn capacity_reference_in_collection_type_orders_constant_before_user() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -845,7 +941,7 @@ fn capacity_reference_in_function_signature_creates_dependency_edge() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -877,7 +973,7 @@ fn capacity_reference_in_type_alias_creates_dependency_edge() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -895,13 +991,13 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
             (
                 "src/a.moth",
                 "@b limit\n\
-                 Buffer = |\n\
+                 Buffer = (\n\
                      items [limit I32],\n\
-                 |\n\
-                 Status :: Pending |\n\
+                 )\n\
+                 Status = (: Pending = (\n\
                      items [limit I32],\n\
-                 |\n\
-                 ;\n\
+                 )\n\
+                 )\n\
                  make{  -> [limit I32]:\n\
                      return []\n\
                  }\n",
@@ -922,7 +1018,7 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction))
+        .filter(|h| !matches!(h.kind, HeaderKind::StartFunction { .. }))
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
@@ -940,10 +1036,10 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
             "src/app.moth",
             "rows #I32 = 2\n\
              cols #I32 = 3\n\
-             Row = |value I32|\n\
-             Wrapper type T = |value T|\n\
+             Row = (value I32)\n\
+             Wrapper type T = (value T)\n\
              Grid as [rows [cols Row]]\n\
-             Panel = |first Wrapper of [rows Row], field Grid, resized [cols Row], repeated [rows Row], again [cols Row]|\n",
+             Panel = (first Wrapper of [rows Row], field Grid, resized [cols Row], repeated [rows Row], again [cols Row])\n",
         )],
         "src/app.moth",
     );
@@ -989,9 +1085,10 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
         ParsedTypeRef::Named { span: Some(_), local_binding: Some(path), .. } if *path == row
     ));
 
-    let HeaderKind::Struct { fields, .. } = &header("Panel").kind else {
+    let HeaderKind::Custom { members, .. } = &header("Panel").kind else {
         panic!("expected Panel struct");
     };
+    let fields = &members.fields;
     let field_index = |name: &str| -> usize {
         fields
             .iter()
@@ -1034,7 +1131,7 @@ fn qualified_alias_target_orders_provider_declaration_before_alias() {
                 "src/app.moth",
                 "@models as models\nAlias as models.Target\n",
             ),
-            ("src/models.moth", "Target = |value I32|\n"),
+            ("src/models.moth", "Target = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1055,7 +1152,7 @@ fn qualified_alias_target_orders_provider_declaration_before_alias() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1076,8 +1173,8 @@ fn qualified_type_hint_ignores_colliding_structural_provider_path() {
                  @models/Target as other\n\
                  Alias as models.Target\n",
             ),
-            ("src/models.moth", "Target = |value I32|\n"),
-            ("src/models/Target.moth", "Other = |value I32|\n"),
+            ("src/models.moth", "Target = (value I32)\n"),
+            ("src/models/Target.moth", "Other = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1093,7 +1190,7 @@ fn qualified_type_hint_ignores_colliding_structural_provider_path() {
         .headers
         .iter()
         .enumerate()
-        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|(index, header)| (header_name(header, &string_table, &path_fork), index))
         .collect::<Vec<_>>();
     let position = |name: &str| {
@@ -1116,9 +1213,9 @@ fn qualified_alias_in_struct_field_orders_provider_declaration_before_struct() {
         &[
             (
                 "src/app.moth",
-                "@models as models\nHolder = |value models.Target|\n",
+                "@models as models\nHolder = (value models.Target)\n",
             ),
-            ("src/models.moth", "Target = |value I32|\n"),
+            ("src/models.moth", "Target = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1133,7 +1230,7 @@ fn qualified_alias_in_struct_field_orders_provider_declaration_before_struct() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1167,7 +1264,7 @@ fn qualified_alias_transitively_waits_for_fixed_capacity_constant() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1186,10 +1283,10 @@ fn qualified_aliases_with_duplicate_terminal_names_keep_distinct_edges() {
                 "src/app.moth",
                 "@left as left\n\
                  @right as right\n\
-                 Holder = |left left.Shared, right right.Shared|\n",
+                 Holder = (left left.Shared, right right.Shared)\n",
             ),
-            ("src/left.moth", "Shared = |value I32|\n"),
-            ("src/right.moth", "Shared = |value I32|\n"),
+            ("src/left.moth", "Shared = (value I32)\n"),
+            ("src/right.moth", "Shared = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1205,7 +1302,7 @@ fn qualified_aliases_with_duplicate_terminal_names_keep_distinct_edges() {
         .headers
         .iter()
         .enumerate()
-        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|(_, header)| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|(index, header)| (header_name(header, &string_table, &path_fork), index))
         .collect();
     let holder_position = positions
@@ -1266,7 +1363,7 @@ fn trait_requirement_type_dependencies_order_required_type_before_trait() {
                      display {This -> Message}\n\
                  }\n",
             ),
-            ("src/types.moth", "Message = | text String |\n"),
+            ("src/types.moth", "Message = ( text String )\n"),
         ],
         "src/traits.moth",
     );
@@ -1282,7 +1379,7 @@ fn trait_requirement_type_dependencies_order_required_type_before_trait() {
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1300,7 +1397,7 @@ fn trait_conformance_references_do_not_create_dependency_sort_edges() {
             (
                 "src/app.moth",
                 "@traits DISPLAYABLE\n\
-                 Label = | text String |\n\
+                 Label = ( text String )\n\
                  Label must DISPLAYABLE\n",
             ),
             (
@@ -1385,7 +1482,7 @@ fn source_package_public_export_ordering_fixture(
     route: Option<&str>,
 ) -> (BoundModuleHeaders, StringTable, PathInternerFork) {
     let (mut headers, mut string_table, mut path_fork) = parse_module_headers(
-        &[("src/page.moth", "NeedsWidget #String = \"ok\"\n")],
+        &[("src/page.moth", "needs_widget #String = \"ok\"\n")],
         "src/page.moth",
     );
 
@@ -1409,7 +1506,7 @@ fn source_package_public_export_ordering_fixture(
     let dependent_header = headers
         .headers
         .iter_mut()
-        .find(|header| header_name(header, &string_table, &path_fork) == "NeedsWidget")
+        .find(|header| header_name(header, &string_table, &path_fork) == "needs_widget")
         .expect("expected dependent header");
     dependent_header
         .local_ordering_hints
@@ -1449,13 +1546,13 @@ fn source_package_public_export_dependency_edges_do_not_require_concrete_header_
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
     assert_eq!(
         non_start_names,
-        vec!["NeedsWidget"],
+        vec!["needs_widget"],
         "source-backed package public export paths may differ from concrete source headers"
     );
 }
@@ -1516,7 +1613,7 @@ fn external_package_dependency_type_hint_does_not_survive_binding_as_graph_parti
     let non_start_names: Vec<_> = sorted
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect();
 
@@ -1766,6 +1863,82 @@ fn sorted_header_index(
 }
 
 #[test]
+fn const_parameter_content_and_qualified_references_keep_slot_ownership() {
+    let (headers, targets, mut strings, mut paths) = parse_module_headers_with_content_sources(
+        &[
+            (
+                "@entry.moth",
+                concat!(
+                    "render #{text String = @docs/intro.mtf, value I32 = @helper answer, ",
+                    "other I32 = @helper calculate(), ",
+                    "callback {item String = @docs/nested.mtf, nested I32 = @helper nested_answer} -> I32:\n",
+                    "    content = @docs/intro.mtf\n",
+                    "    return @helper answer\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "helper.moth",
+                "answer #I32 = 2\nnested_answer #I32 = 3\ncalculate #{-> I32: return 1}\n",
+            ),
+        ],
+        &[("docs/intro.mtf", "intro"), ("docs/nested.mtf", "nested")],
+        &[],
+        "@entry.moth",
+    );
+    let render = headers
+        .headers
+        .iter()
+        .find(|header| header_name(header, &strings, &paths) == "render")
+        .expect("render header");
+    let render_path = render.declaration_path;
+    let HeaderKind::Function { signature, .. } = &render.kind else {
+        panic!("expected function");
+    };
+    let slots: Vec<_> = signature
+        .parameters
+        .iter()
+        .map(|parameter| parameter.id)
+        .collect();
+    let sorted = resolve_module_dependencies(headers, &targets, &mut strings, &mut paths)
+        .expect("default occurrences must not create declaration cycles");
+    let content = sorted.headers
+        [sorted_header_index(&sorted, "docs/intro.mtf/content", &strings, &paths)]
+    .declaration_path;
+    let answer = sorted.headers
+        [sorted_header_index(&sorted, "helper.moth/answer", &strings, &paths)]
+    .declaration_path;
+    let nested_content = sorted.headers
+        [sorted_header_index(&sorted, "docs/nested.mtf/content", &strings, &paths)]
+    .declaration_path;
+    let nested_answer = sorted.headers
+        [sorted_header_index(&sorted, "helper.moth/nested_answer", &strings, &paths)]
+    .declaration_path;
+    let calculate = sorted.headers
+        [sorted_header_index(&sorted, "helper.moth/calculate", &strings, &paths)]
+    .declaration_path;
+    let prerequisites = sorted
+        .module_symbols
+        .const_declaration_prerequisites
+        .as_ref()
+        .expect("const callable prerequisites");
+    let has = |owner, target| prerequisites[&owner].iter().any(|edge| edge.path == target);
+    assert!(has(slots[0], content));
+    assert!(has(slots[1], answer));
+    assert!(has(render_path, content));
+    assert!(has(render_path, answer));
+    assert!(has(render_path, nested_content));
+    assert!(has(render_path, nested_answer));
+    assert!(!prerequisites.get(&slots[3]).is_some_and(|edges| {
+        edges
+            .iter()
+            .any(|edge| edge.path == nested_content || edge.path == nested_answer)
+    }));
+    assert!(has(slots[2], calculate));
+    assert!(!has(render_path, calculate));
+}
+
+#[test]
 fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
     let (headers, content_source_targets, mut string_table, mut path_fork) =
         parse_module_headers_with_content_sources(
@@ -1774,9 +1947,9 @@ fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
                 "render {header String = [: [@docs/intro.mtf] ]  -> String:\n\
                  \x20   return header\n\
                  }\n\
-                 Card = |\n\
+                 Card = (\n\
                  \x20   icon String = [: [@legal/notice.md] ],\n\
-                 |\n",
+                 )\n",
             )],
             &[("docs/intro.mtf", "intro template body")],
             &[("legal/notice.md", "# Notice")],
@@ -2299,7 +2472,10 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
     assert_eq!(
         occurrences
             .iter()
-            .filter(|occurrence| occurrence.const_required)
+            .filter(|occurrence| {
+                occurrence.demand
+                    != crate::compiler_frontend::headers::qualified_references::HeaderExpressionDemand::Runtime
+            })
             .count(),
         2,
         "both ordinary and nested callback defaults are const-required"
@@ -2307,7 +2483,10 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
     assert_eq!(
         occurrences
             .iter()
-            .filter(|occurrence| !occurrence.const_required)
+            .filter(|occurrence| {
+                occurrence.demand
+                    == crate::compiler_frontend::headers::qualified_references::HeaderExpressionDemand::Runtime
+            })
             .count(),
         2,
         "runtime body occurrences stay Stage 0 provider facts only"
@@ -2320,7 +2499,7 @@ fn bare_struct_field_defaults_do_not_order_the_whole_nominal() {
         "value I32 = origin",
         "callback {nested {value I32 = origin}}",
     ] {
-        let record = format!("@values origin\nEditor = |{field}|\n");
+        let record = format!("@values origin\nEditor = ({field})\n");
         let (headers, mut strings, mut paths) = parse_module_headers(
             &[
                 ("src/@entry.moth", "@record Editor\n"),

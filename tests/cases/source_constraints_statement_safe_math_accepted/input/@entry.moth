@@ -29,4 +29,5 @@ nested_statement_after_guard {limit I32  -> I32:
     return seen
 }
 
-~[:ordinary=[ordinary_statement(1)] skipped=[dead_boundary_skipped(2)] nested=[nested_statement_after_guard(4)]]
+$runtime
+[:ordinary=[ordinary_statement(1)] skipped=[dead_boundary_skipped(2)] nested=[nested_statement_after_guard(4)]]

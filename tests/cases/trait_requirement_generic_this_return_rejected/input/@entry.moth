@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 WRAPPER = {
     wrap {This -> Box of This}

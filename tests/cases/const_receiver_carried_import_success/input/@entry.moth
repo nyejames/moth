@@ -17,4 +17,5 @@ measure #{  -> I32:
 }
 
 sharing #I32 = measure()
-~[:bounds=[first],[second] choice=[choice] shared=[sharing]]
+$runtime
+[:bounds=[first],[second] choice=[choice] shared=[sharing]]

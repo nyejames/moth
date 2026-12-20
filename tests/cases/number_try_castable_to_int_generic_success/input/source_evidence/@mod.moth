@@ -1,11 +1,11 @@
 $export
-Label = |
+Label = (
     text String,
-|
+)
 $export
-DomainError ::
+DomainError = (:
     Invalid,
-;
+)
 $export
 label_from_text {text String  -> Label:
     return Label(text)

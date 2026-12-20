@@ -201,6 +201,8 @@ pub(crate) struct AstBuildRequest<'a> {
     pub(crate) capacity_estimate: FrontendArenaCapacityEstimate,
     pub(crate) resolved_file_references: ResolvedFileReferenceTable,
     pub(crate) module_origin: Option<StableModuleOriginIdentity>,
+    pub(crate) source_module_origins:
+        Option<Arc<crate::compiler_frontend::source_module_origin::SourceModuleOriginTable>>,
     pub(crate) public_source_trait_origins: Arc<FxHashMap<PathId, OriginTraitId>>,
     pub(crate) build_config_values:
         Arc<crate::compiler_frontend::build_config::ResolvedBuildConfigMap>,
@@ -239,7 +241,6 @@ fn source_identity_facts(
             // the typed source-capacity diagnostic lane instead of the infrastructure lane.
             SourceDatabaseError::Capacity(capacity) => {
                 FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                    warnings: DiagnosticBag::new(),
                     diagnostic: token_lexical::source_span_capacity(
                         0,
                         u32::MAX,
@@ -276,7 +277,6 @@ fn source_identity_facts_for_id(
         .map_err(|error| match error {
             SourceDatabaseError::Capacity(capacity) => {
                 FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                    warnings: DiagnosticBag::new(),
                     diagnostic: token_lexical::source_span_capacity(
                         0,
                         u32::MAX,
@@ -325,7 +325,6 @@ fn source_identity_facts_for_owner(
         .map_err(|error| match error {
             SourceDatabaseError::Capacity(capacity) => {
                 FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                    warnings: DiagnosticBag::new(),
                     diagnostic: token_lexical::source_span_capacity(
                         0,
                         u32::MAX,
@@ -553,6 +552,7 @@ impl<'a> CompilerFrontend<'a> {
             capacity_estimate,
             resolved_file_references,
             module_origin,
+            source_module_origins,
             public_source_trait_origins,
             build_config_values,
             builder_root_slots,
@@ -586,6 +586,40 @@ impl<'a> CompilerFrontend<'a> {
                 &sorted.binding_environment.qualified_reference_targets,
             ),
             module_origin,
+            literal_domain: source_module_origins.map(|origins| {
+                // Reached facades in a flattened unit do not publish the selected root's
+                // interface. Their same-named declarations retain their owned-source identity.
+                let mut public_paths: rustc_hash::FxHashSet<_> = sorted
+                    .module_symbols
+                    .module_root_public_exports
+                    .iter()
+                    .filter(|(root, _)| !origins.is_synthetic() || **root == entry_dir)
+                    .flat_map(|(_, entries)| entries.iter())
+                    .chain(
+                        sorted
+                            .module_symbols
+                            .source_package_public_exports
+                            .values()
+                            .filter(|_| !origins.is_synthetic())
+                            .flat_map(|entries| entries.iter()),
+                    )
+                    .filter_map(|entry| entry.target.source_path().copied())
+                    .collect();
+                if origins.is_synthetic() {
+                    for header in &sorted.headers {
+                        if matches!(
+                            header.file_role,
+                            crate::compiler_frontend::headers::parse_file_headers::FileRole::ReachedApiFacadeRoot(_)
+                        ) {
+                            public_paths.remove(&header.declaration_path);
+                        }
+                    }
+                }
+                crate::compiler_frontend::ast::LiteralDomain::Source {
+                    origins,
+                    public_paths: Arc::new(public_paths),
+                }
+            }),
             public_source_trait_origins,
             frozen_identity_handle,
         }));

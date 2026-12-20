@@ -1,0 +1,15 @@
+Palette = (
+    red String = "red",
+    green String = "green",
+)
+
+palette #= Palette()
+
+get_palette {-> Palette:
+    return palette
+}
+
+picked = get_palette()
+
+$runtime
+[:[picked.green]]

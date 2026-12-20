@@ -1,4 +1,4 @@
-RelayParts = |first [I32], second [I32]|
+RelayParts = (first [I32], second [I32])
 
 assemble_parts #{shared Bool  -> RelayParts:
     first_part [I32] = [1]

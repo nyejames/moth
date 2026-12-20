@@ -1,10 +1,10 @@
-ErrA = |
+ErrA = (
     message String,
-|
+)
 
-ErrB = |
+ErrB = (
     message String,
-|
+)
 
 inner {  -> I32, ErrA!:
     return! ErrA("failed")

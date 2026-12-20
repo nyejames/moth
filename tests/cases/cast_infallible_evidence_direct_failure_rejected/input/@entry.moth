@@ -1,4 +1,4 @@
-Count = |value U8|
+Count = (value U8)
 
 to_u8 {this Count  -> U8:
     return this.value + this.value

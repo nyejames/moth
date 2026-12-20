@@ -43,6 +43,7 @@ mod retained;
 
 pub(crate) use inline_then_else::InlineBranchWait;
 pub(crate) use retained::{DeferredValueBlock, RetainedValueBlock, complete_deferred_value_block};
+pub(crate) use retained::{NumericValueBlockFrame, resume_deferred_value_block};
 
 use full_match::{ValueMatchHead, ValueMatchParseInput};
 use inline_then_else::same_logical_line;

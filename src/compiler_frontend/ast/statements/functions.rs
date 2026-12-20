@@ -300,6 +300,13 @@ pub(crate) fn signature_member_to_declaration(
     let type_annotation = match &member.kind {
         SignatureMemberKind::DeclaredType(annotation) => annotation,
         SignatureMemberKind::Callback(_) => return Err(deferred_callback_slot(member.span).into()),
+        SignatureMemberKind::Inline(_) => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "inline field reached callable parameter resolution",
+            )
+            .into());
+        }
     };
     let resolved = resolve_signature_type_annotation(
         type_annotation,
@@ -369,12 +376,20 @@ pub(crate) fn signature_member_to_declaration(
     {
         DeclarationValue::Absent
     } else {
+        let mut authored_context;
+        let default_scope = if default_mode == SignatureDefaultMode::KeepAuthored {
+            authored_context = expression_context.to_owned();
+            authored_context.retain_declaration_calls();
+            &authored_context
+        } else {
+            expression_context
+        };
         let default = parse_signature_default_expression(
             member,
             source_owner,
             type_id,
             destination_resolved.then_some(mismatch_context),
-            expression_context,
+            default_scope,
             type_interner,
             expression_builder,
             const_values,
@@ -411,11 +426,22 @@ pub(crate) fn signature_member_to_declaration(
 /// Diagnose receiving slots only: nested signatures cannot reach lowering independently.
 pub(crate) fn deferred_callback_slots(
     members: &[SignatureMemberSyntax],
-) -> impl Iterator<Item = DiagnosticDraft> {
-    members.iter().filter_map(|member| match member.kind {
-        SignatureMemberKind::Callback(_) => Some(deferred_callback_slot(member.span)),
-        SignatureMemberKind::DeclaredType(_) => None,
-    })
+    diagnostics: &mut crate::compiler_frontend::compiler_messages::DiagnosticBag,
+) {
+    for member in members {
+        match &member.kind {
+            SignatureMemberKind::Callback(_) => {
+                diagnostics.push(deferred_callback_slot(member.span))
+            }
+            SignatureMemberKind::DeclaredType(_) => {}
+            SignatureMemberKind::Inline(child) => {
+                deferred_callback_slots(&child.fields, diagnostics);
+                for variant in &child.variants {
+                    deferred_callback_slots(&variant.fields, diagnostics);
+                }
+            }
+        }
+    }
 }
 
 fn deferred_callback_slot(span: Option<SourceSpan>) -> DiagnosticDraft {
@@ -616,9 +642,6 @@ fn resolve_signature_type_annotation(
             resolved_type_aliases: expression_context.resolved_type_aliases.as_deref(),
             generic_declarations_by_path: expression_context
                 .generic_declarations_by_path
-                .as_deref(),
-            resolved_struct_fields_by_path: expression_context
-                .resolved_struct_fields_by_path
                 .as_deref(),
             type_environment: type_interner.environment_mut_for_derived_types(),
             const_values,

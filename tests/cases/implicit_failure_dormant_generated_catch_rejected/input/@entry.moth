@@ -19,4 +19,5 @@ inspect {value I32  -> I32:
     return value
 }
 
-~[:[inspect(3)]]
+$runtime
+[:[inspect(3)]]

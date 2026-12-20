@@ -5,4 +5,5 @@ render {style String -> String:
     return [td:[in style:[style]]]
 }
 
-~[:before[render("color:red")]after]
+$runtime
+[:before[render("color:red")]after]

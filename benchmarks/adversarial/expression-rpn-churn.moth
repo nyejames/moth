@@ -2,18 +2,18 @@
 -- Stresses expression evaluation and choice pattern matching through a
 -- reverse-Polish-notation interpreter that churns many binary operations.
 
-Op ::
-    Push | value F64 |,
+Op = (:
+    Push = ( value F64 ),
     Add,
     Sub,
     Mul,
     Div,
     Neg,
-;
+)
 
-Token = |
+Token = (
     kind Op,
-|
+)
 
 push {value F64  -> Token:
     return Token(Op::Push(value))
@@ -44,7 +44,7 @@ eval_tokens {tokens [Token]  -> F64:
     stack ~[F64] = []
     loop tokens |token| {
         if token.kind {
-            case Push(value):
+            case Push |value|:
                 ~stack.push(value)
             case Add:
                 apply_binary(~stack, "add")

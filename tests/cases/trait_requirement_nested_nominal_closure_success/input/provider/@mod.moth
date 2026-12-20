@@ -4,19 +4,19 @@ BOX_SOURCE = {
 }
 
 $export
-Helper = |
+Helper = (
     text String,
-|
+)
 
 $export
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 $export
-Maker = |
+Maker = (
     label String,
-|
+)
 
 $export
 make_maker {  -> Maker:

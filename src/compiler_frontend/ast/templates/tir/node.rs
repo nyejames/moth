@@ -485,8 +485,8 @@ pub(crate) enum RetainedNumericIntakeRole {
 pub(crate) enum TemplateBranchSelectorKind {
     /// A boolean condition.
     Bool,
-    /// An option-present capture: the parsed pattern travels in the store's selector row.
-    OptionPresent,
+    /// A pattern predicate whose parsed pattern travels in the store's selector row.
+    Pattern,
 }
 
 impl RetainedNumericIntakeRole {
@@ -512,9 +512,9 @@ impl RetainedNumericIntakeRole {
                 ..
             } => InvalidTemplateStructureReason::TemplateIfConditionNotConst,
             Self::ConditionalSelector {
-                kind: TemplateBranchSelectorKind::OptionPresent,
+                kind: TemplateBranchSelectorKind::Pattern,
                 ..
-            } => InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+            } => InvalidTemplateStructureReason::TemplatePatternSubjectNotConst,
         }
     }
 

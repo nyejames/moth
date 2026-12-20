@@ -199,19 +199,16 @@ fn unclosed_trait_names_the_trait_declaration() {
 }
 
 #[test]
-fn unclosed_choice_names_the_choice_declaration() {
-    let source = "Status ::\n    Ready,\n    Waiting\n";
+fn unclosed_custom_type_labels_its_parenthesis() {
+    let source = "Status = (:\n    Ready,\n    Waiting\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(result, "a missing choice closer should be rejected");
+    let errors = expect_header_error(result, "a missing custom type closer should be rejected");
 
-    assert_unclosed_scope(
+    assert_delimiter_eof_labels(
         &errors,
-        source,
-        SourceScopeConstruct::ChoiceDeclaration,
-        "unclosed_source_scope.choice_declaration",
         &[(
-            ExpectedLabelRole::UnclosedScopeStartsHere,
-            source_span_for(source, "::", 0),
+            ExpectedLabelRole::UnclosedDelimiterStartsHere,
+            source_span_for(source, "(", 0),
         )],
     );
 }
@@ -294,29 +291,12 @@ fn a_direct_child_closer_is_labelled_below_the_innermost_open_scope() {
 #[test]
 fn wrong_callback_closer_keeps_its_authored_token_and_innermost_opener() {
     for (source, wrong, wrong_occurrence, opener_occurrence) in [
-        ("Editor = |cb {x I32|\n", "|", 1, 0),
+        ("Editor = (cb {x I32)\n", ")", 0, 0),
         ("f {outer {inner {x I32) : }\n", ")", 0, 2),
         ("f {outer {inner {x I32 = (1)) : }\n", ")", 1, 2),
-        ("Editor = |cb {x I32 = 1|\n", "|", 1, 0),
+        ("Editor = (child = (cb {x I32 = 1))\n", ")", 0, 0),
         ("f {outer {inner {x I32 = (1) ] : }\n", "]", 0, 2),
         ("f {outer {inner {x I32 ] : }\n", "]", 0, 2),
-        ("f {:\n    Local = |cb {x I32 = 1|\n}\n", "|", 1, 1),
-        (
-            "f {:\n    if true {\n        Local = |cb {x I32 = 1|\n    }\n}\n",
-            "|",
-            1,
-            2,
-        ),
-        ("f {:\n    Local = |cb {x I32 = (1) ]\n}\n", "]", 0, 1),
-        ("f {:\n    Local = |cb {x I32 = (1))\n}\n", ")", 1, 1),
-        ("f {:\n    Local = |cb {x I32;\n}\n", ";", 0, 1),
-        ("f {:\n    Local = |cb {x I32 = 1]\n}\n}\n", "]", 0, 1),
-        (
-            "f {:\n    Local = |cb {x I32 = (cast \"4\") catch |failure| { then 4 }]\n}\n",
-            "]",
-            0,
-            1,
-        ),
     ] {
         let outcome =
             parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
@@ -344,16 +324,16 @@ fn wrong_callback_closer_keeps_its_authored_token_and_innermost_opener() {
 }
 
 #[test]
-fn truncated_body_local_callback_labels_its_opener() {
-    let source = "f {:\n    Local = |cb {x I32 = 1\n";
+fn truncated_inline_callback_labels_its_opener() {
+    let source = "Editor = (child = (cb {x I32 = 1\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(outcome, "truncated body-local callback");
+    let errors = expect_header_error(outcome, "truncated inline callback");
     assert_delimiter_eof_labels(
         &errors,
         &[(
             ExpectedLabelRole::UnclosedDelimiterStartsHere,
-            source_span_for(source, "{", 1),
+            source_span_for(source, "{", 0),
         )],
     );
     assert_eq!(

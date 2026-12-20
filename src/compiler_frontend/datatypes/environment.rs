@@ -24,7 +24,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 use crate::compiler_frontend::traits::ids::TraitId;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use super::callable_returns::FunctionReturnContract;
@@ -34,16 +34,12 @@ use super::definitions::{
     FunctionTypeDefinition, GenericInstanceDefinition, GenericParameterDefinition, TypeDefinition,
 };
 use super::generic_bindings::{BindingConflict, GenericTypeBindings};
-use super::generic_identity_bridge::{
-    BuiltinTypeKey as BridgeBuiltinTypeKey, GenericInstantiationKey, TypeIdentityKey,
-};
 use super::generic_parameters::TypeParameterId;
 use super::ids::{
     BuiltinTypeConstructor, BuiltinTypeKey, ConstructedTypeKey, FunctionTypeKey,
     GenericInstanceKey, GenericParameterId, GenericParameterListId, NominalTypeId, TypeConstructor,
     TypeId, builtin_type_ids,
 };
-use super::queries::TypeKind;
 use super::{BuiltinScalarReceiver, ReceiverKey};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -94,12 +90,27 @@ struct GenericInstanceMembers {
     variants: Box<[CustomVariantDefinition]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NominalOrigin {
+    Named,
+    Inline,
+    Literal,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct NominalRegistration {
     type_id: TypeId,
     // An unresolved shell is not a completed empty type. A choice can own variant
     // identities before consumers may interpret empty payloads as bare variants.
     members_published: bool,
+    origin: NominalOrigin,
+    diagnostic_origin: Option<crate::compiler_frontend::source::SourceSpan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyRestriction {
+    MissingCopyGuarantee,
+    NonCopyableType,
 }
 
 /// Owns resolved frontend semantic type identity.
@@ -150,12 +161,6 @@ pub struct TypeEnvironment {
 
     // Seeded builtins.
     builtins: BuiltinTypes,
-
-    // Compile-time-only anonymous const-record marker, interned once by `new`.
-    //
-    // Deliberately not part of `BuiltinTypes`: builtin handles look source-visible, while
-    // this marker is never writable or spellable in source.
-    anonymous_const_record: TypeId,
 
     // Cached substituted members for generic instances.
     // WHAT: eagerly computed when a generic instance is interned so that
@@ -308,7 +313,6 @@ impl TypeEnvironment {
                 range: TypeId(0),
                 none: TypeId(0),
             },
-            anonymous_const_record: TypeId(0),
             generic_instance_members: FxHashMap::default(),
             substitution_cache: FxHashMap::default(),
         };
@@ -348,26 +352,12 @@ impl TypeEnvironment {
             none: none_id,
         };
 
-        // Intern the compile-time-only anonymous const-record marker exactly once. It is not
-        // a struct, has no fields, and is never source-writable; complete anonymous const
-        // records share this one module-local TypeId without unifying literal sites.
-        env.anonymous_const_record =
-            env.insert_definition(TypeDefinition::AnonymousConstRecordMarker);
-
         env
     }
 
     /// Returns handles for all seeded builtin types.
     pub fn builtins(&self) -> &BuiltinTypes {
         &self.builtins
-    }
-
-    /// Returns the compile-time-only anonymous const-record marker type.
-    ///
-    /// Every complete anonymous const record in this environment shares this one `TypeId`.
-    /// `fields_for` never returns fields for it and it never lowers to a runtime type.
-    pub fn anonymous_const_record_type(&self) -> TypeId {
-        self.anonymous_const_record
     }
 
     /// Fork a generated-local environment from this completed requester environment.
@@ -393,7 +383,6 @@ impl TypeEnvironment {
             next_generic_parameter_id: self.next_generic_parameter_id,
             next_generic_parameter_list_id: self.next_generic_parameter_list_id,
             builtins: self.builtins,
-            anonymous_const_record: self.anonymous_const_record,
             generic_instance_members: FxHashMap::default(),
             substitution_cache: FxHashMap::default(),
         }
@@ -772,8 +761,7 @@ impl TypeEnvironment {
             TypeDefinition::Builtin(..)
             | TypeDefinition::Custom(..)
             | TypeDefinition::External(..)
-            | TypeDefinition::GenericParameter(..)
-            | TypeDefinition::AnonymousConstRecordMarker => crate::compiler_bug!(
+            | TypeDefinition::GenericParameter(..) => crate::compiler_bug!(
                 CompilerStage::AstConstruction,
                 "non-substitutable type definitions return before building a substitution source"
             ),
@@ -1108,7 +1096,79 @@ impl TypeEnvironment {
         &mut self,
         definition: CustomTypeDefinition,
     ) -> (NominalTypeId, TypeId) {
-        self.register_custom(definition, true)
+        self.register_custom(definition, true, NominalOrigin::Named)
+    }
+
+    /// Literal sites have ordinary fields but no independent source type binding.
+    pub(crate) fn register_literal_type(
+        &mut self,
+        definition: CustomTypeDefinition,
+        span: crate::compiler_frontend::source::SourceSpan,
+    ) -> TypeId {
+        let (nominal, type_id) = self.register_custom(definition, true, NominalOrigin::Literal);
+        let local_index = nominal.0 as usize - self.inherited_nominal_count();
+        self.nominal_registrations[local_index].diagnostic_origin = Some(span);
+        type_id
+    }
+
+    /// Local authored origins are diagnostic metadata, not nominal identity.
+    pub(crate) fn anonymous_diagnostic_origin(
+        &self,
+        type_id: TypeId,
+    ) -> Option<crate::compiler_frontend::source::SourceSpan> {
+        if self.base.is_some() || !self.is_anonymous_custom_type(type_id) {
+            return None;
+        }
+        let nominal = self.custom_type_for(type_id)?.id;
+        // An inherited fork can use a different source-id domain from its base. A matching
+        // numeric SourceId alone does not make an inherited span local to the diagnostic.
+        let local_index = (nominal.0 as usize).checked_sub(self.inherited_nominal_count())?;
+        self.nominal_registrations
+            .get(local_index)?
+            .diagnostic_origin
+    }
+
+    pub(crate) fn register_inline_shell(
+        &mut self,
+        definition: CustomTypeDefinition,
+        span: Option<crate::compiler_frontend::source::SourceSpan>,
+    ) -> (NominalTypeId, TypeId) {
+        let (nominal, type_id) = self.register_custom(definition, false, NominalOrigin::Inline);
+        let local_index = nominal.0 as usize - self.inherited_nominal_count();
+        self.nominal_registrations[local_index].diagnostic_origin = span;
+        (nominal, type_id)
+    }
+
+    fn nominal_origin(&self, id: TypeId) -> Option<NominalOrigin> {
+        let registration = self.nominal_registration(self.custom_type_for(id)?.id)?;
+        if registration.origin != NominalOrigin::Named {
+            return Some(registration.origin);
+        }
+        // Imported and generated definitions have canonical rather than authored ownership.
+        Some(
+            match self.canonical_identity_for_type_id(registration.type_id) {
+                Some(CanonicalTypeIdentity::SourceNominal(origin))
+                    if origin.const_site().is_some() =>
+                {
+                    NominalOrigin::Literal
+                }
+                Some(CanonicalTypeIdentity::SourceNominal(origin))
+                    if !origin.member_route().is_empty() =>
+                {
+                    NominalOrigin::Inline
+                }
+                Some(CanonicalTypeIdentity::ModulePrivateNominal(origin))
+                    if !origin.member_route().is_empty() =>
+                {
+                    NominalOrigin::Inline
+                }
+                _ => NominalOrigin::Named,
+            },
+        )
+    }
+
+    pub(crate) fn is_const_site_type(&self, id: TypeId) -> bool {
+        self.nominal_origin(id) == Some(NominalOrigin::Literal)
     }
 
     /// Registers identity and variant names before payloads are available.
@@ -1116,13 +1176,14 @@ impl TypeEnvironment {
         &mut self,
         definition: CustomTypeDefinition,
     ) -> (NominalTypeId, TypeId) {
-        self.register_custom(definition, false)
+        self.register_custom(definition, false, NominalOrigin::Named)
     }
 
     fn register_custom(
         &mut self,
         mut definition: CustomTypeDefinition,
         members_published: bool,
+        origin: NominalOrigin,
     ) -> (NominalTypeId, TypeId) {
         let nominal_id = NominalTypeId(self.nominal_count() as u32);
         definition.id = nominal_id;
@@ -1131,6 +1192,8 @@ impl TypeEnvironment {
         self.nominal_registrations.push(NominalRegistration {
             type_id,
             members_published,
+            origin,
+            diagnostic_origin: None,
         });
         self.nominal_by_path.insert(canonical_path, nominal_id);
         (nominal_id, type_id)
@@ -1197,20 +1260,6 @@ impl TypeEnvironment {
             return None;
         }
         self.types.get_mut(index - inherited_count)
-    }
-
-    /// Returns the high-level kind of the type.
-    pub fn type_kind(&self, id: TypeId) -> Option<TypeKind> {
-        self.get(id).map(|definition| match definition {
-            TypeDefinition::Builtin(..) => TypeKind::Builtin,
-            TypeDefinition::Custom(..) => TypeKind::Custom,
-            TypeDefinition::Constructed(..) => TypeKind::Constructed,
-            TypeDefinition::Function(..) => TypeKind::Function,
-            TypeDefinition::External(..) => TypeKind::External,
-            TypeDefinition::GenericParameter(..) => TypeKind::GenericParameter,
-            TypeDefinition::GenericInstance(..) => TypeKind::GenericInstance,
-            TypeDefinition::AnonymousConstRecordMarker => TypeKind::AnonymousConstRecordMarker,
-        })
     }
 
     /// Returns the nominal path registered for a `NominalTypeId`, if any.
@@ -1617,83 +1666,108 @@ impl TypeEnvironment {
         }
     }
 
-    /// Returns true if values of this type can be compared with runtime equality.
-    ///
-    /// WHAT: scalar equality and choice payload equality are frontend semantic facts.
-    /// WHY: comparison typing queries canonical type identity and runtime-equality facts from
-    ///       this environment.
+    /// Copy eligibility is a property of the complete type, including inactive payloads.
+    pub(crate) fn check_explicit_copy(&self, id: TypeId) -> Result<(), CopyRestriction> {
+        let mut pending = vec![id];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(current) = pending.pop() {
+            if !seen.insert(current) {
+                continue;
+            }
+            match self.get(current) {
+                Some(TypeDefinition::Builtin(_)) => {}
+                Some(TypeDefinition::Constructed(constructed)) => {
+                    pending.extend(constructed.arguments.iter().copied());
+                }
+                Some(TypeDefinition::Custom(_) | TypeDefinition::GenericInstance(_)) => {
+                    if !self.custom_members_published(current) {
+                        return Err(CopyRestriction::NonCopyableType);
+                    }
+                    pending.extend(self.all_custom_fields(current).map(|field| field.type_id));
+                }
+                Some(TypeDefinition::GenericParameter(_)) => {
+                    return Err(CopyRestriction::MissingCopyGuarantee);
+                }
+                _ => return Err(CopyRestriction::NonCopyableType),
+            }
+        }
+        Ok(())
+    }
+
+    /// Static equality covers all possible payloads, not just the currently active one.
+    /// The explicit walk rejects recursive shapes and visits shared nominal subtrees once.
     pub fn supports_runtime_equality(&self, id: TypeId) -> bool {
-        self.supports_runtime_equality_with_visited(id, &mut FxHashSet::default())
-    }
-
-    fn supports_runtime_equality_with_visited(
-        &self,
-        id: TypeId,
-        visited_choices: &mut FxHashSet<TypeId>,
-    ) -> bool {
-        // WHAT: option equality delegates to the exact inner type.
-        // WHY: optional Byte and other fixed scalars share their direct equality contract.
-        if let Some(inner) = self.option_inner_type(id) {
-            return self.supports_runtime_equality_with_visited(inner, visited_choices);
-        }
-
-        if id == self.builtins.string || self.fixed_scalar(id).is_some() {
-            return true;
-        }
-
-        match self.get(id) {
-            Some(TypeDefinition::Builtin(builtin)) => matches!(
-                builtin.key,
-                BuiltinTypeKey::Bool | BuiltinTypeKey::Char | BuiltinTypeKey::Number(_)
-            ),
-
-            Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
-                self.payloads_support_runtime_equality(id, visited_choices)
-            }
-
-            Some(TypeDefinition::GenericInstance(_))
-                if self
-                    .custom_type_for(id)
-                    .is_some_and(CustomTypeDefinition::has_variants) =>
-            {
-                self.payloads_support_runtime_equality(id, visited_choices)
-            }
-
-            Some(TypeDefinition::Custom(_))
-            | Some(TypeDefinition::GenericInstance(_))
-            | Some(TypeDefinition::Function(..))
-            | Some(TypeDefinition::External(..))
-            | Some(TypeDefinition::GenericParameter(..))
-            | Some(TypeDefinition::AnonymousConstRecordMarker)
-            | None
-            | Some(TypeDefinition::Constructed(..)) => false,
-        }
-    }
-
-    fn payloads_support_runtime_equality(
-        &self,
-        id: TypeId,
-        visited_choices: &mut FxHashSet<TypeId>,
-    ) -> bool {
-        if !visited_choices.insert(id) {
-            return false;
-        }
-
-        let Some(variants) = self.variants_for(id) else {
-            visited_choices.remove(&id);
-            return false;
-        };
-        for variant in variants {
-            for field in variant.payload.iter() {
-                if !self.supports_runtime_equality_with_visited(field.type_id, visited_choices) {
-                    visited_choices.remove(&id);
-                    return false;
+        let mut pending = Vec::new();
+        let mut seen = FxHashMap::default();
+        let mut next = Some((id, false));
+        while let Some((mut ty, leaving)) = next {
+            if leaving {
+                seen.insert(ty, true);
+            } else {
+                while let Some(inner) = self.option_inner_type(ty) {
+                    ty = inner;
+                }
+                if ty != self.builtins.string && self.fixed_scalar(ty).is_none() {
+                    match self.get(ty) {
+                        Some(TypeDefinition::Builtin(builtin))
+                            if matches!(
+                                builtin.key,
+                                BuiltinTypeKey::Bool
+                                    | BuiltinTypeKey::Char
+                                    | BuiltinTypeKey::Number(_)
+                            ) => {}
+                        Some(TypeDefinition::Custom(_) | TypeDefinition::GenericInstance(_)) => {
+                            match seen.get(&ty) {
+                                Some(false) => return false,
+                                Some(true) => {}
+                                None => {
+                                    if !self.custom_members_published(ty) {
+                                        return false;
+                                    }
+                                    seen.insert(ty, false);
+                                    pending.push((ty, true));
+                                    pending.extend(
+                                        self.all_custom_fields(ty)
+                                            .map(|field| (field.type_id, false)),
+                                    );
+                                }
+                            }
+                        }
+                        _ => return false,
+                    }
                 }
             }
+            next = pending.pop();
         }
-
-        visited_choices.remove(&id);
         true
+    }
+
+    pub(crate) fn is_anonymous_custom_type(&self, id: TypeId) -> bool {
+        matches!(
+            self.nominal_origin(id),
+            Some(NominalOrigin::Inline | NominalOrigin::Literal)
+        )
+    }
+
+    /// Constructed containers do not give their contents a name. A named Custom Type does:
+    /// its hidden descendants may cross the boundary as part of that value.
+    pub(crate) fn exposes_anonymous_type(&self, id: TypeId) -> bool {
+        match self.get(id) {
+            Some(TypeDefinition::Constructed(container)) => container
+                .arguments
+                .iter()
+                .any(|&child| self.exposes_anonymous_type(child)),
+            _ => self.is_anonymous_custom_type(id),
+        }
+    }
+
+    pub(crate) fn all_custom_fields(&self, id: TypeId) -> impl Iterator<Item = &FieldDefinition> {
+        self.fields_for(id).into_iter().flatten().chain(
+            self.variants_for(id)
+                .into_iter()
+                .flatten()
+                .flat_map(|variant| variant.payload.iter()),
+        )
     }
 
     /// Returns the `TypeId` for a generic parameter, if already registered.
@@ -1862,72 +1936,7 @@ impl TypeEnvironment {
 
             TypeDefinition::Constructed(..)
             | TypeDefinition::Function(..)
-            | TypeDefinition::GenericParameter(..)
-            | TypeDefinition::AnonymousConstRecordMarker => None,
-        }
-    }
-
-    /// Converts a `TypeId` to a `TypeIdentityKey` for HIR compatibility.
-    ///
-    /// WHAT: maps `TypeId` to the compatibility key used by `GenericInstantiationKey` and HIR
-    ///       generic struct/choice registration.
-    /// WHY: HIR registration consumes the canonical generic identity owned by this environment.
-    pub fn type_id_to_type_identity_key(&self, id: TypeId) -> Option<TypeIdentityKey> {
-        match self.get(id)? {
-            TypeDefinition::Builtin(builtin) => match builtin.key {
-                BuiltinTypeKey::Bool => Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::Bool)),
-                BuiltinTypeKey::Char => Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::Char)),
-                BuiltinTypeKey::Range => {
-                    Some(TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::Range))
-                }
-                BuiltinTypeKey::FixedScalar(scalar) => Some(TypeIdentityKey::Builtin(
-                    BridgeBuiltinTypeKey::FixedScalar(scalar),
-                )),
-                BuiltinTypeKey::Number(scale) => Some(TypeIdentityKey::Builtin(
-                    BridgeBuiltinTypeKey::Number(scale),
-                )),
-                BuiltinTypeKey::None => None,
-            },
-            TypeDefinition::Custom(definition) => Some(TypeIdentityKey::Nominal(definition.path)),
-            TypeDefinition::Constructed(constructed) => match constructed.constructor {
-                TypeConstructor::Builtin(BuiltinTypeConstructor::Collection { fixed_capacity }) => {
-                    let element_id = constructed.arguments.first()?;
-                    Some(TypeIdentityKey::Collection {
-                        element: Box::new(self.type_id_to_type_identity_key(*element_id)?),
-                        fixed_capacity,
-                    })
-                }
-                TypeConstructor::Builtin(BuiltinTypeConstructor::Option) => {
-                    let inner_id = constructed.arguments.first()?;
-                    Some(TypeIdentityKey::Option(Box::new(
-                        self.type_id_to_type_identity_key(*inner_id)?,
-                    )))
-                }
-                TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap) => {
-                    let key_id = constructed.arguments.first()?;
-                    let value_id = constructed.arguments.get(1)?;
-                    Some(TypeIdentityKey::Map {
-                        key: Box::new(self.type_id_to_type_identity_key(*key_id)?),
-                        value: Box::new(self.type_id_to_type_identity_key(*value_id)?),
-                    })
-                }
-            },
-            TypeDefinition::GenericInstance(instance) => {
-                let base_path = *self.nominal_path_by_id(instance.base)?;
-                let arguments = instance
-                    .arguments
-                    .iter()
-                    .map(|arg| self.type_id_to_type_identity_key(*arg))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-                    base_path,
-                    arguments,
-                }))
-            }
-            TypeDefinition::External(ext) => Some(TypeIdentityKey::External(ext.type_id)),
-            TypeDefinition::Function(_)
-            | TypeDefinition::GenericParameter(_)
-            | TypeDefinition::AnonymousConstRecordMarker => None,
+            | TypeDefinition::GenericParameter(..) => None,
         }
     }
 
@@ -2220,8 +2229,7 @@ impl TypeEnvironment {
             TypeDefinition::Builtin(..)
             | TypeDefinition::Constructed(..)
             | TypeDefinition::External(..)
-            | TypeDefinition::GenericInstance(..)
-            | TypeDefinition::AnonymousConstRecordMarker => {}
+            | TypeDefinition::GenericInstance(..) => {}
         }
     }
 

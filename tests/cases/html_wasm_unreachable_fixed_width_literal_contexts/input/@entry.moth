@@ -113,10 +113,10 @@ hide_paren { :
     v U8 = (5)
 }
 
-Holder = |
+Holder = (
     first U8,
     second U8 = 9,
-|
+)
 
 hide_struct { :
     made = Holder(1, second = 2)
@@ -132,4 +132,5 @@ hide_pcall { :
     hide_pdef(v = 255)
 }
 
-~[:unreachable fixed width literal contexts]
+$runtime
+[:unreachable fixed width literal contexts]

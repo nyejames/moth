@@ -2,9 +2,9 @@ IDENTITY = {
     identify {This -> I32}
 }
 
-Thing = |
+Thing = (
     value I32,
-|
+)
 
 identify {this Thing  -> !:
     assert(false, "identify")

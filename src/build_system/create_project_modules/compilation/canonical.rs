@@ -660,7 +660,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
             string_table_base_len: base_len,
             path_base_len,
             prepared,
-            preparation_warnings,
             #[cfg(feature = "timers")]
             timing_module_key,
             ..
@@ -679,7 +678,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
                 path_base_len,
                 global_path_table,
                 prepared,
-                preparation_warnings,
                 known_generated,
                 None,
                 None,
@@ -698,7 +696,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
                 path_base_len,
                 global_path_table,
                 prepared,
-                preparation_warnings,
                 known_generated,
                 None,
                 None,
@@ -720,7 +717,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
         path_base_len: usize,
         global_path_table: &PathTable,
         prepared: PreparedModule,
-        preparation_warnings: Vec<DiagnosticDraft>,
         known_generated: KnownGeneratedFunctions<'_>,
         build_config_values_override: Option<&ResolvedBuildConfigMap>,
         check_only_provider_bindings: Option<&[module_inventory::CheckOnlyProviderBinding]>,
@@ -840,17 +836,11 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
         let semantic_result = compile_module(
             &compile_context,
             prepared.semantic,
-            preparation_warnings,
             known_generated,
             module_context,
         );
         #[cfg(not(feature = "timers"))]
-        let semantic_result = compile_module(
-            &compile_context,
-            prepared.semantic,
-            preparation_warnings,
-            known_generated,
-        );
+        let semantic_result = compile_module(&compile_context, prepared.semantic, known_generated);
         #[cfg(feature = "timers")]
         timing_guard_frontend_module_semantic_total_2.finish();
         let outcome = match semantic_result {
@@ -889,7 +879,6 @@ fn compile_check_only_job(
         external_packages,
         external_dependency_resolution_table,
         mut prepared,
-        preparation_warnings,
     } = job;
     // The caller proves the unit is not blocked before admitting it, so admission accounting never
     // charges a dependant that contributes no diagnostics of its own.
@@ -944,7 +933,6 @@ fn compile_check_only_job(
             path_base_len,
             global_path_table,
             prepared,
-            preparation_warnings,
             known_generated,
             Some(&check_only_build_config_values),
             Some(&provider_bindings),
@@ -963,7 +951,6 @@ fn compile_check_only_job(
             path_base_len,
             global_path_table,
             prepared,
-            preparation_warnings,
             known_generated,
             Some(&check_only_build_config_values),
             Some(&provider_bindings),

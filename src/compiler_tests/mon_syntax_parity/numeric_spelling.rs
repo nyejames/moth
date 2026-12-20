@@ -18,8 +18,9 @@ use super::support::{
 fn box_schema(number_type: SchemaType) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", number_type)],
         },
     )])
@@ -43,7 +44,7 @@ fn accepted_number(
     fixture(
         name,
         literal,
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(schema_type),
         SourceExpectation::Accept,
         MonExpectation::Accept(box_expected(value)),
@@ -62,7 +63,7 @@ fn rejected_number(
     fixture(
         name,
         format!("value = Box(number = {spelling})"),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(schema_type),
         source,
         mon,

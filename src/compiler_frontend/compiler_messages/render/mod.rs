@@ -447,6 +447,7 @@ pub(crate) fn invalid_template_directive_message(
             format!("Unknown directive '{name}'.")
         }
         InvalidTemplateDirectiveReason::MissingArgument => match name {
+            "region" => "`$region` requires a bare label, such as `$region scratch`.".to_owned(),
             "in" => "`in` needs a bare slot name. Write `[in title: ...]`.".to_owned(),
             "from" => "Supply a compile-time default after `=` or remove `=` to leave the slot without a default.".to_owned(),
             "doc" | "todo" => {
@@ -488,6 +489,7 @@ pub(crate) fn invalid_template_directive_message(
         }
         InvalidTemplateDirectiveReason::InvalidArgument { detail } => {
             let message = match name {
+                "region" => "`$region` requires one bare snake_case label, not `_` or a value.".to_owned(),
                 "doc" | "todo" => {
                     format!("`${name}` requires exactly one compile-time `String` operand.")
                 }
@@ -499,6 +501,8 @@ pub(crate) fn invalid_template_directive_message(
             }
         }
         InvalidTemplateDirectiveReason::DirectiveNotAllowedHere => match name {
+            "runtime" => "`$runtime` requires a direct fragment in the active entry file.".to_owned(),
+            "region" => "`$region` cannot declare a runtime region in configuration.".to_owned(),
             "export" => {
                 "`$export` is only valid in `@mod.moth` or `@package.moth`, on its own line before an eligible public declaration or direct-selection dependency clause.".to_owned()
             }
@@ -509,6 +513,8 @@ pub(crate) fn invalid_template_directive_message(
             _ => format!("Directive '{name}' is not allowed here."),
         },
         InvalidTemplateDirectiveReason::UnexpectedArguments => match name {
+            "region" => "Supply exactly one bare label after `$region`.".to_owned(),
+            "runtime" => "`$runtime` takes no operand. Put the entry fragment on the following line.".to_owned(),
             "config" => {
                 format!(
                     "`${name}` takes no operand and must occupy its own line. Remove the operand, colon, or parentheses after it."
@@ -593,6 +599,12 @@ pub(crate) fn invalid_template_directive_message(
             "`in` requires a slot name.\n                 Use `[in title: ...]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::WrongContext => match name {
+            "runtime" => {
+                "`$runtime` is a source directive, not a template-head directive. Place it before one direct unnamed entry fragment on a later line, with no intervening blank line.".to_owned()
+            }
+            "region" => {
+                "`$region name` is a source directive, not a template-head directive. Place it before an eligible standalone runtime scope, loop or statement `if` on a later line, with no intervening blank line.".to_owned()
+            }
             "config" => {
                 "`$config` is a source modifier and cannot appear in a template head.".to_owned()
             }
@@ -624,6 +636,8 @@ pub(crate) fn invalid_template_directive_message(
             )
         }
         InvalidTemplateDirectiveReason::DanglingModifier => match name {
+            "runtime" => "`$runtime` must precede one direct unnamed entry fragment on a later line, with no intervening blank line. Add that fragment or remove the directive.".to_owned(),
+            "region" => "`$region name` must precede an eligible standalone runtime scope, loop or statement `if` on a later line, with no intervening blank line. Add that construct or remove the directive.".to_owned(),
             "export" => "`$export` must immediately precede an eligible public declaration or direct-selection dependency clause.\n                 Add an eligible item on the following line, or remove the directive.".to_owned(),
             "config" => "`$config` must immediately precede an explicitly typed top-level compile-time `#` binding.\n                 Add that binding on the following line, or remove the directive.".to_owned(),
             "doc" => "`$doc` must immediately precede an eligible declaration.\n                 Add the declaration on the following line, or remove the directive.".to_owned(),
@@ -641,6 +655,8 @@ pub(crate) fn invalid_template_directive_message(
             )
         }
         InvalidTemplateDirectiveReason::WrongTarget => match name {
+            "runtime" => "`$runtime` must precede a direct entry fragment on a later line.".to_owned(),
+            "region" => "`$region` must precede a standalone runtime scope, loop or statement `if`.".to_owned(),
             "config" => {
                 "`$config` must modify one explicitly typed top-level compile-time `#` binding."
                     .to_owned()
@@ -1060,23 +1076,13 @@ pub(crate) fn invalid_choice_variant_message(
 
     match reason {
         InvalidChoiceVariantReason::EmptyRecordBody => {
-            "Choice variant record body cannot be empty.".to_owned()
+            "A variant payload needs at least one field. Use a bare variant name for a fieldless variant.".to_owned()
         }
         InvalidChoiceVariantReason::RecursiveDeclaration => {
             "Recursive choice declarations are not supported.".to_owned()
         }
-        InvalidChoiceVariantReason::ConstructorStyleNotSupported => {
-            "Constructor-style choice declarations are not supported.".to_owned()
-        }
-        InvalidChoiceVariantReason::PayloadShorthandNotSupported => {
-            "Choice payload shorthand is not supported. Use a record body `| field Type, ... |`."
-                .to_owned()
-        }
-        InvalidChoiceVariantReason::UnexpectedSeparator => {
-            "Unexpected separator in choice variant declaration.".to_owned()
-        }
         InvalidChoiceVariantReason::MissingVariants => {
-            "Choice declarations must define at least one variant.".to_owned()
+            "A variant section must declare at least one variant after `:`.".to_owned()
         }
         InvalidChoiceVariantReason::UnknownVariant => match variant_suggestion.as_deref() {
             Some(suggested) => format!(
@@ -1096,9 +1102,13 @@ pub(crate) fn invalid_choice_variant_message(
                 "Unit variant '{choice_name}::{variant_name}' cannot be called as a constructor."
             )
         }
-        InvalidChoiceVariantReason::PayloadVariantMissingArguments => {
+        InvalidChoiceVariantReason::FieldOnlyQualifier => "A field-only Custom Type has no variants. Use its named constructor.".to_owned(),
+        InvalidChoiceVariantReason::MissingVariant => "This Custom Type requires a variant. Use `Type::Variant` and supply its fields.".to_owned(),
+        InvalidChoiceVariantReason::AliasConstructor => "An alias cannot construct or qualify a Custom Type. Use the original type name.".to_owned(),
+        InvalidChoiceVariantReason::UnreceivedVariant => "`::Variant` needs a known receiving type. Qualify it with the type name.".to_owned(),
+        InvalidChoiceVariantReason::VariantMissingParentheses => {
             format!(
-                "Payload variant '{choice_name}::{variant_name}' requires constructor arguments."
+                "Variant '{choice_name}::{variant_name}' has fields and requires constructor parentheses. Use `()` when all fields have defaults."
             )
         }
     }
@@ -1214,27 +1224,18 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::NegatedMatchPattern => {
             "Negated match patterns (for example 'case not ...:') are deferred."
         }
-        DeferredFeatureReason::NamedPayloadPatternAssignment => {
-            "Named payload pattern assignment is deferred. Use positional capture with the field name."
-        }
         DeferredFeatureReason::NestedPayloadPattern => {
             "Nested payload patterns are deferred. Use flat capture bindings with declared field names only."
-        }
-        DeferredFeatureReason::ChoiceVariantDefaultValue => {
-            "Choice variant default values are deferred for Alpha. Declare explicit unit or payload variants and pass values when constructing payload variants."
         }
         DeferredFeatureReason::GenericReceiverMethod => {
             "Receiver methods on instantiated generic receiver types are not supported. Define the method on the generic type declaration using the receiver type's own parameters."
         }
         DeferredFeatureReason::DeclaredRegion => {
-            "Declared regions using `name:` and `into name` are accepted but not implemented yet."
+            "Declared regions using `$region name` and `into name` are not implemented yet."
         }
         DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::Channels => {
             "Channel operations and child tasks are not supported yet."
-        }
-        DeferredFeatureReason::RuntimeAnonymousRecord => {
-            "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }
     }
 }
@@ -1359,11 +1360,8 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
         InvalidExpressionReason::ExtensionlessFileValue => {
             "A file value needs an explicit extension. Write the path with a file extension, or use a dependency clause to bind declarations.".to_owned()
         }
-        InvalidExpressionReason::EmptyRuntimeAnonymousRecord => {
-            "Empty anonymous records are outside the initial runtime surface.".to_owned()
-        }
         InvalidExpressionReason::AnonymousRecordFieldNotNamed => {
-            "Each const-record parameter needs a value. Write `name = value`.".to_owned()
+            "Each anonymous literal field needs a value. Write `name = value`.".to_owned()
         }
         InvalidExpressionReason::NotAfterOperand => {
             "`not` negates the value after it, so it cannot follow a value. Write `not value`, or `left is not right` to compare.".to_owned()

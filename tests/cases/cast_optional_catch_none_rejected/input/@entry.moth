@@ -3,4 +3,5 @@ maybe I32? = cast "42" catch {
 }
 
 text = if maybe is |value| then value else -1
-~[: optional cast catch none: [text]]
+$runtime
+[: optional cast catch none: [text]]

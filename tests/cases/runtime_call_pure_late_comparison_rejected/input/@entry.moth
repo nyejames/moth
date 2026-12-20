@@ -1,4 +1,4 @@
-Pair = |left I32, right I32|
+Pair = (left I32, right I32)
 
 observe {target ~I32, selected Bool, ignored I32  -> Bool:
     return selected
@@ -11,4 +11,5 @@ replace {target ~I32  -> I32:
 
 pair ~= Pair(2, 4)
 value = observe(~pair.left, pair.left is 2, replace(~pair.left))
-~[:[value]]
+$runtime
+[:[value]]

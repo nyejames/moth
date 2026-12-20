@@ -1,17 +1,17 @@
-Leaf ::
-    Stamped | stamp String |,
+Leaf = (:
+    Stamped = ( stamp String ),
     Empty,
-;
+)
 
-Pair ::
-    Both | first Leaf, second Leaf |,
+Pair = (:
+    Both = ( first Leaf, second Leaf ),
     Empty,
-;
+)
 
-Selector ::
+Selector = (:
     Skip,
     Test,
-;
+)
 
 make #{  -> Pair:
     leaf ~= Leaf::Stamped("folded-guard-marker")
@@ -27,4 +27,5 @@ judge {subject Selector, candidate Pair  -> String:
 
 matching = Pair::Both(Leaf::Stamped("folded-guard-marker"), Leaf::Stamped("folded-guard-marker"))
 different = Pair::Both(Leaf::Empty, Leaf::Empty)
-~[:skip=[judge(Selector::Skip, matching)] hit=[judge(Selector::Test, matching)] unequal=[judge(Selector::Test, different)]]
+$runtime
+[:skip=[judge(Selector::Skip, matching)] hit=[judge(Selector::Test, matching)] unequal=[judge(Selector::Test, different)]]

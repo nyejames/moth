@@ -1,5 +1,5 @@
-@limits/LIMIT LIMIT as Limit
-@limits/DOUBLE DOUBLE
+@limits/LIMIT limit as imported_limit
+@limits/DOUBLE double
 @sizes capacity
 
 items ~[capacity String] = []
@@ -13,4 +13,5 @@ items ~[capacity String] = []
 }
 len = items.length()
 
-~[:imported_chain limit=[Limit] double=[DOUBLE] length=[len]]
+$runtime
+[:imported_chain limit=[imported_limit] double=[double] length=[len]]

@@ -1,9 +1,9 @@
 -- Replacing scalar and nested fields must not retain value-block results or
 -- traversal scratch. Both nested allocations are built before the loop.
-Holder = |value I32|
-Nested = |items [I32]|
-Container = |inner Nested|
-Guard = |done Bool|
+Holder = (value I32)
+Nested = (items [I32])
+Container = (inner Nested)
+Guard = (done Bool)
 
 apply #{limit I32  -> I32:
     holder ~= Holder(0)
@@ -43,4 +43,5 @@ read_unchanged #{limit I32  -> I32:
 
 value #I32 = apply(40000)
 unchanged #I32 = read_unchanged(60000)
-~[:value=[value] unchanged=[unchanged]]
+$runtime
+[:value=[value] unchanged=[unchanged]]

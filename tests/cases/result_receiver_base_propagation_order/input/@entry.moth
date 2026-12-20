@@ -1,10 +1,10 @@
-User = |
+User = (
     score I32,
-|
+)
 
-Bag = |
+Bag = (
     values [I32],
-|
+)
 
 read_score {this User  -> I32:
     return this.score

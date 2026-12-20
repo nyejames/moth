@@ -7,7 +7,7 @@ use super::super::schema::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    CountPair, OptCountFact, OptStringFact, OptTypeFact, OptUnitFact, UnitFact, unit_code,
+    OptCountFact, OptStringFact, OptTypeFact, OptUnitFact, UnitFact, unit_code,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     LabelDraftMessage, LabelMessageCode,
@@ -37,10 +37,9 @@ use crate::compiler_frontend::symbols::string_interning::StringId;
 
 unit_code! {
     impl NonExhaustiveMatchReason {
-        MissingElseArm = 1,
-        MissingVariants = 2,
-        GuardedArmsRequireElse = 3,
-        MissingOptionalPatterns = 4,
+        ElseArm = 1,
+        Variants = 2,
+        OptionalPatterns = 4,
     }
 }
 unit_code! {
@@ -71,7 +70,6 @@ unit_code! {
         UnexpectedPipe = 4,
         UnexpectedArrow = 5,
         UnexpectedWildcard = 6,
-        AnonymousDeclaredRegion = 7,
         GenericParameterOutsideDeclarationHeader = 8,
         UnexpectedOf = 9,
         UnexpectedScopeCloseInExpression = 10,
@@ -87,14 +85,15 @@ unit_code! {
     impl InvalidChoiceVariantReason {
         EmptyRecordBody = 1,
         RecursiveDeclaration = 2,
-        ConstructorStyleNotSupported = 3,
-        PayloadShorthandNotSupported = 4,
-        UnexpectedSeparator = 5,
         MissingVariants = 6,
         UnknownVariant = 7,
         UnitVariantWithParentheses = 8,
         UnitVariantAsConstructor = 9,
-        PayloadVariantMissingArguments = 10,
+        FieldOnlyQualifier = 11,
+        MissingVariant = 12,
+        AliasConstructor = 13,
+        UnreceivedVariant = 14,
+        VariantMissingParentheses = 10,
     }
 }
 
@@ -138,15 +137,16 @@ unit_code! {
         NegativeLiteralNotNumeric = 3,
         LiteralTypeUnsupported = 4,
         ScrutineeTypeUnsupportedForRelational = 5,
-        UnitVariantHasPayload = 6,
-        PayloadVariantNeedsBindings = 7,
         CaptureBindingMustBeFieldName = 8,
         ExpectedLocalBindingAfterAs = 9,
         AliasMustBeLocalBinding = 10,
         DuplicateCaptureBinding = 11,
-        TooManyCaptureBindings = 12,
-        CaptureBindingNameMismatch = 13,
-        TooFewCaptureBindings = 14,
+        DuplicateSelectedField = 29,
+        CaptureAssignment = 33,
+        CustomCaptureContinuation = 34,
+        UnknownSelectedField = 30,
+        MutableCaptureRequiresPlace = 31,
+        ParenthesisedCapture = 32,
         QualifierDoesNotMatchScrutinee = 15,
         ExpectedVariantNameAfterQualifier = 16,
         MustUseVariantNamesNotLiterals = 17,
@@ -584,8 +584,6 @@ unit_code! {
         ConstWorkLimitExceeded = 25,
         ConstMemoryLimitExceeded = 26,
         ConstHardSafetyLimitExceeded = 27,
-        ConstCallInConstBodyLocal = 28,
-        ConstCallInConstBodyDirective = 30,
     }
 }
 
@@ -842,9 +840,8 @@ diagnostic_family! {
             reason: UnitFact<InvalidMatchPatternReason>,
             variant_name: OptStringFact,
             scrutinee_name: OptStringFact,
-            counts: OptCountFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::EARLIER_SELECTED_FIELD, LabelMessageCode::EARLIER_CAPTURE_BINDING],
         extra: StringIds,
         ctor: manual,
         reason_key: reason,
@@ -860,45 +857,23 @@ pub(crate) fn invalid_match_pattern(
     scrutinee_name: Option<StringId>,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
-    invalid_match_pattern_with_names(reason, variant_name, scrutinee_name, None, Vec::new(), span)
+    invalid_match_pattern_with_names(reason, variant_name, scrutinee_name, Vec::new(), span)
 }
 
-/// Stores an invalid match-pattern draft with optional counts and extra names.
-///
-/// Capture-count reasons pack expected then provided counts into `counts` and store the
-/// declared payload field names in `names`. A capture-name mismatch packs the expected count
-/// with the failing capture's one-based position and appends the authored capture name, then
-/// its `as` binding when one was written. Unknown-variant reasons leave `counts` empty and
-/// store available variant names in declaration order. A qualifier mismatch stores the
-/// authored qualifier in `variant_name`.
+/// Stores an invalid match-pattern draft with available variant names.
 pub(crate) fn invalid_match_pattern_with_names(
     reason: InvalidMatchPatternReason,
     variant_name: Option<StringId>,
     scrutinee_name: Option<StringId>,
-    capture_counts: Option<(usize, usize)>,
     names: Vec<StringId>,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     DiagnosticDraft::with_facts(&INVALID_MATCH_PATTERN, span, |cursor| {
         cursor.push::<UnitFact<InvalidMatchPatternReason>>(&reason)?;
         cursor.push::<OptStringFact>(&variant_name)?;
-        cursor.push::<OptStringFact>(&scrutinee_name)?;
-        cursor.push::<OptCountFact>(&match capture_counts {
-            Some((expected, provided)) => Some(CountPair { expected, provided }.pack()?),
-            None => None,
-        })
+        cursor.push::<OptStringFact>(&scrutinee_name)
     })
     .with_string_ids(names)
-}
-
-/// Decode packed capture counts when this reason stored a pair.
-pub(crate) fn invalid_match_pattern_capture_counts(
-    facts: &InvalidMatchPatternView,
-) -> Option<(usize, usize)> {
-    facts.counts.map(|packed| {
-        let pair = CountPair::unpack(packed);
-        (pair.expected, pair.provided)
-    })
 }
 
 diagnostic_family! {
@@ -952,6 +927,21 @@ diagnostic_family! {
         view: CompileTimeEvaluationErrorView,
         render: render_compile_time_evaluation_error,
     }
+}
+
+/// Identify budget refusals without treating other compile-time failures as resource exhaustion.
+pub(crate) fn is_const_budget_exhaustion(draft: &DiagnosticDraft) -> bool {
+    use super::super::facts::FactCodec;
+
+    std::ptr::eq(draft.core.family, &COMPILE_TIME_EVALUATION_ERROR)
+        && matches!(
+            UnitFact::<CompileTimeEvaluationErrorReason>::decode(&draft.core.facts[0..1]),
+            Some(
+                CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded
+                    | CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded
+                    | CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded
+            )
+        )
 }
 
 /// Compile-time evaluation draft without a numeric domain.

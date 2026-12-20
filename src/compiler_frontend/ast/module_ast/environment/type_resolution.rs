@@ -12,10 +12,13 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, DeclarationShell, DeclarationValue, NodeKind,
 };
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstBodyPreparationError, ConstBodyReferenceScope, const_body_rejection_diagnostic,
     executable_for_const_declaration,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::required_const_dependencies;
+use crate::compiler_frontend::ast::const_values::store::{ConstValueField, ConstValueMetadata};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::function_body_to_ast;
@@ -32,16 +35,15 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableOwner,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, SignatureDefaultMode, SignatureTypeFallbackPolicy,
+    FunctionParameter, SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
+    parse_signature_default_expression, signature_member_error_with_span,
     signature_member_to_declaration,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
-    StructFieldResolutionError, collect_type_parameter_ids_from_choice_variants,
-    collect_type_parameter_ids_from_declarations, resolve_choice_variant_payload_types,
-    resolve_struct_constructor_shell_types, resolve_struct_field_types,
+    StructFieldResolutionError, collect_type_parameter_ids_from_type, resolve_struct_field_types,
     validate_generic_parameters_used, validate_no_non_generic_payload_self_reference,
-    validate_no_recursive_generic_type, validate_no_recursive_runtime_structs,
+    validate_no_recursive_custom_types, validate_no_recursive_generic_type,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -54,10 +56,10 @@ use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, CustomVariantDefinition,
 };
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
-use crate::compiler_frontend::declaration_syntax::choice::{
-    ChoiceVariant, ChoiceVariantPayload, ChoiceVariantPayloadSyntax, ChoiceVariantSyntax,
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureMemberKind, SignatureMemberSyntax,
 };
-use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberSyntax;
+use crate::compiler_frontend::headers::RequiredDependency;
 use std::sync::Arc;
 
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -73,12 +75,6 @@ use crate::timing_scope_attributed_opt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
-#[derive(Clone, Copy)]
-enum MemberShellSemanticContext {
-    StructField,
-    ChoicePayloadField,
-}
-
 /// How far one Stage 3 constant walk runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConstantWalkScope {
@@ -86,6 +82,13 @@ enum ConstantWalkScope {
     UntilAliasesPublished,
     /// Cover the whole ordered sequence with trait metadata available.
     WholeModule,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemberPass {
+    Shape,
+    PrepareDefaults,
+    Publish,
 }
 
 struct NominalBoundSurfaceValidationContext<'a> {
@@ -120,36 +123,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .module_symbols
                 .source_path_for_header(header)
                 .expect("header body range has no prepared source-path identity");
-            let (generic_parameters, source_by_path, shell, variants) = match &header.kind {
-                HeaderKind::Struct {
-                    generic_parameters, ..
-                } => (
-                    generic_parameters,
-                    &mut self.struct_source_by_path,
-                    DeclarationShell::Struct,
-                    Box::default(),
-                ),
-                HeaderKind::Choice {
-                    generic_parameters,
-                    variants,
-                } => (
-                    generic_parameters,
-                    &mut self.choice_source_by_path,
-                    DeclarationShell::Choice,
-                    variants
-                        .iter()
-                        .enumerate()
-                        .map(|(tag, variant)| CustomVariantDefinition {
-                            name: variant.id,
-                            tag,
-                            payload: Box::new([]),
-                            span: variant.span,
-                        })
-                        .collect(),
-                ),
-                _ => continue,
+            let HeaderKind::Custom {
+                generic_parameters,
+                members,
+            } = &header.kind
+            else {
+                continue;
             };
-            source_by_path.insert(header.declaration_path, source_file);
+            self.nominal_source_by_path
+                .insert(header.declaration_path, source_file);
+            let shell = DeclarationShell::Custom;
 
             let generic_param_list_id = if generic_parameters.is_empty() {
                 None
@@ -167,17 +150,71 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 Some(list_id)
             };
 
-            let (_, type_id) = self
-                .type_environment
-                .register_nominal_shell(CustomTypeDefinition {
-                    id: NominalTypeId(0),
-                    path: header.declaration_path,
-                    generic_parameters: generic_param_list_id,
-                    fields: Box::new([]),
-                    variants,
-                });
-            Rc::make_mut(&mut self.nominal_type_ids_by_path)
-                .insert(header.declaration_path, type_id);
+            members.visit_definitions(
+                header.declaration_path,
+                None,
+                &mut |path, syntax, origin| {
+                    let definition = CustomTypeDefinition {
+                        id: NominalTypeId(0),
+                        path,
+                        generic_parameters: generic_param_list_id,
+                        fields: Box::new([]),
+                        variants: syntax
+                            .variants
+                            .iter()
+                            .enumerate()
+                            .map(|(tag, variant)| CustomVariantDefinition {
+                                name: variant.id,
+                                tag,
+                                payload: Box::new([]),
+                                span: variant.span,
+                            })
+                            .collect(),
+                    };
+                    let (nominal, base) = if path == header.declaration_path {
+                        self.type_environment.register_nominal_shell(definition)
+                    } else {
+                        self.type_environment
+                            .register_inline_shell(definition, origin)
+                    };
+                    let type_id = if path != header.declaration_path
+                        && let Some(list_id) = generic_param_list_id
+                    {
+                        // Hidden identities include *all* enclosing arguments, even those unused
+                        // in this child. Generic-use checks below examine the actual leaves only.
+                        let parameters = self
+                            .type_environment
+                            .generic_parameters(list_id)
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "missing enclosing generic parameter list",
+                                )
+                            })?;
+                        let arguments = parameters
+                            .parameters
+                            .iter()
+                            .map(|parameter| {
+                                self.type_environment
+                                    .type_id_for_generic_parameter(parameter.id)
+                                    .ok_or_else(|| {
+                                        InfrastructureFailure::internal(
+                                            CompilerStage::AstConstruction,
+                                            "missing enclosing generic parameter type",
+                                        )
+                                    })
+                            })
+                            .collect::<Result<Box<[_]>, _>>()?;
+                        self.type_environment
+                            .intern_generic_instance(nominal, arguments)
+                    } else {
+                        base
+                    };
+                    Rc::make_mut(&mut self.nominal_type_ids_by_path).insert(path, type_id);
+                    Ok::<_, InfrastructureFailure>(())
+                },
+            )?;
+            let type_id = self.nominal_type_ids_by_path[&header.declaration_path];
 
             self.replace_declaration(
                 declaration_id,
@@ -196,13 +233,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(())
     }
 
-    /// Build unresolved member shells after local aliases are available.
-    ///
-    /// WHAT: stores unresolved struct field and choice payload shells used as constructor
-    /// scaffold. Final TypeIds still come from the later constant-aware member pass.
-    /// WHY: member types may name same-module aliases, so this must follow alias resolution
-    /// without waiting for folded constant capacities.
-    /// Struct defaults stay unfolded here; the strict member pass folds them once constants publish.
+    /// Build common and payload shells after alias resolution, before constant capacities are
+    /// known. The declaration schedule publishes each default after its own dependencies.
     pub(in crate::compiler_frontend::ast) fn prepare_nominal_member_shells(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
@@ -211,58 +243,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<(), ExpressionParseError> {
         for &declaration_id in &declaration_lanes.nominals {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
-            self.prepare_nominal_member_shell(
-                header,
-                SignatureDefaultMode::KeepAuthored,
-                string_table,
-            )?;
+            self.complete_custom_members(header, None, MemberPass::Shape, string_table)?;
         }
-
-        Ok(())
-    }
-
-    /// Build the unresolved member shells for one nominal declaration.
-    ///
-    /// WHY: the Stage 3 constant walk repeats this for a nominal once its member aliases and
-    /// capacity constants are published, so the constructor scaffold it feeds is never built
-    /// from a provisional alias target. The shell passes keep struct defaults unfolded, because the
-    /// module constants they name may not be published yet. Shell passes never report member
-    /// warnings: the strict member pass folds every default and reports those warnings once.
-    fn prepare_nominal_member_shell(
-        &mut self,
-        header: &Header,
-        default_mode: SignatureDefaultMode,
-        string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        match &header.kind {
-            HeaderKind::Struct { fields, .. } => {
-                let (unresolved_fields, _) = self.unresolved_member_syntax_to_declarations(
-                    header,
-                    fields,
-                    MemberShellSemanticContext::StructField,
-                    string_table,
-                    SignatureTypeFallbackPolicy::AllowUnresolvedCapacity,
-                    default_mode,
-                    false,
-                )?;
-                Rc::make_mut(&mut self.resolved_struct_fields_by_path)
-                    .insert(header.declaration_path.to_owned(), unresolved_fields);
-            }
-            HeaderKind::Choice { variants, .. } => {
-                let (unresolved_variants, _) = self.unresolved_choice_variants_for_header(
-                    header,
-                    variants,
-                    string_table,
-                    SignatureTypeFallbackPolicy::AllowUnresolvedCapacity,
-                    default_mode,
-                    false,
-                )?;
-                Rc::make_mut(&mut self.choice_variant_shells_by_path)
-                    .insert(header.declaration_path.to_owned(), unresolved_variants);
-            }
-            _ => {}
-        }
-
         Ok(())
     }
 
@@ -280,15 +262,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         aliases_waiting_for_constants: &FxHashSet<PathId>,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        // Constructor scaffolds are built inside the Stage 3 walk below, so each nominal's
-        // shells follow the aliases and capacity constants its members use.
-
-        // -------------------
-        //  Resolve constants
-        // -------------------
-        // The guard is scoped to the constant pass alone. Left at function scope it would drop at
-        // the end of this function and bill the struct-field and choice-variant loops below to a
-        // metric named for constant resolution.
         {
             timing_scope_attributed_opt!(
                 _constant_header_guard,
@@ -307,292 +280,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             )?;
         }
 
-        // ----------------------------
-        //  Resolve struct field types
-        // ----------------------------
-        for &declaration_id in &declaration_lanes.structs {
-            let header = declaration_lanes.header(declaration_id, sorted_headers)?;
-            let HeaderKind::Struct {
-                generic_parameters,
-                fields,
-            } = &header.kind
-            else {
-                continue;
-            };
-
-            let visibility = self.header_visibility(header)?;
-
-            let source_file_scope = self.header_source_path(header);
-            let generic_parameter_scope = self.generic_parameter_scope_for_header(
-                header,
-                generic_parameters,
-                &visibility,
-                string_table,
-            )?;
-            // Rebuild member shells after constants are available so fixed-capacity
-            // expressions in field types fold into final canonical TypeIds. The
-            // earlier shell table is intentionally only a constructor-parsing scaffold.
-            let resolved_fields = {
-                let (unresolved_fields, field_context) = self
-                    .unresolved_member_syntax_to_declarations(
-                        header,
-                        fields,
-                        MemberShellSemanticContext::StructField,
-                        string_table,
-                        SignatureTypeFallbackPolicy::StrictCapacity,
-                        SignatureDefaultMode::FoldNow,
-                        true,
-                    )?;
-                let (mut type_resolution_context, path_fork) = self
-                    .type_resolution_context_with_path_fork(
-                        &visibility,
-                        generic_parameter_scope.as_ref(),
-                        Some(trait_environment),
-                    );
-
-                resolve_struct_field_types(
-                    &header.declaration_path,
-                    &unresolved_fields,
-                    &mut type_resolution_context,
-                    string_table,
-                    path_fork,
-                    Some(&field_context),
-                )
-                .map_err(|error| match error {
-                    StructFieldResolutionError::Diagnostic(diagnostic) => {
-                        ExpressionParseError::Diagnostic(diagnostic)
-                    }
-                    StructFieldResolutionError::Infrastructure(error) => {
-                        ExpressionParseError::from(*error)
-                    }
-                })?
-            };
-
-            // Write final canonical struct field definitions into the identity-only
-            // TypeEnvironment registration.
-            let field_definitions = field_definitions_from_declarations(&resolved_fields);
-
-            if let Some(&type_id) = self.nominal_type_ids_by_path.get(&header.declaration_path) {
-                self.type_environment.update_nominal_members(
-                    type_id,
-                    field_definitions,
-                    Box::new([]),
-                );
-            }
-
-            // Update the AST-owned shell table with resolved fields so later stages
-            // (including constant parsing) see canonical member metadata.
-            Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(
-                header.declaration_path.to_owned(),
-                resolved_fields.to_owned(),
-            );
-
-            // Every generic parameter declared on the struct must appear in at least one
-            // field type; unused parameters indicate a declaration error.
-            let mut used_parameters = FxHashSet::default();
-            let empty_canonical_by_local = FxHashMap::default();
-            let canonical_by_local = self
-                .generic_parameter_lists_by_path
-                .get(&header.declaration_path)
-                .map(|registered| &registered.canonical_by_local)
-                .unwrap_or(&empty_canonical_by_local);
-            collect_type_parameter_ids_from_declarations(
-                &resolved_fields,
-                canonical_by_local,
-                &self.type_environment,
-                &mut used_parameters,
-            );
-            validate_generic_parameters_used(
-                generic_parameters,
-                &used_parameters,
-                &header.declaration_path,
-                header.name_span,
-            )?;
-
-            // Generic structs must not contain recursive field types that reference
-            // the struct itself through generic parameters.
-            if !generic_parameters.is_empty() {
-                for field in &resolved_fields {
-                    validate_no_recursive_generic_type(
-                        &header.declaration_path,
-                        field.type_id,
-                        &self.type_environment,
-                        field.binding_span,
-                    )?;
-                }
-            }
-
-            // Record the source file that owns this struct for later diagnostic rendering.
-            self.struct_source_by_path.insert(
-                header.declaration_path.to_owned(),
-                source_file_scope.to_owned(),
-            );
-        }
-
-        // --------------------------------------
-        //  Resolve choice variant payload types
-        // --------------------------------------
-        for &declaration_id in &declaration_lanes.choices {
-            let header = declaration_lanes.header(declaration_id, sorted_headers)?;
-            let HeaderKind::Choice {
-                generic_parameters,
-                variants,
-            } = &header.kind
-            else {
-                continue;
-            };
-
-            let source_file_scope = self.header_source_path(header);
-            let visibility = self.header_visibility(header)?;
-
-            let generic_parameter_scope = self.generic_parameter_scope_for_header(
-                header,
-                generic_parameters,
-                &visibility,
-                string_table,
-            )?;
-            // Rebuild payload shells after constants for the same reason as struct
-            // fields: final semantic member types must preserve folded fixed capacities.
-            let resolved_variants = {
-                let (unresolved_variants, payload_context) = self
-                    .unresolved_choice_variants_for_header(
-                        header,
-                        variants,
-                        string_table,
-                        SignatureTypeFallbackPolicy::StrictCapacity,
-                        SignatureDefaultMode::FoldNow,
-                        true,
-                    )?;
-                let mut type_resolution_context = self.type_resolution_context_for_with_traits(
-                    &visibility,
-                    generic_parameter_scope.as_ref(),
-                    Some(trait_environment),
-                );
-
-                resolve_choice_variant_payload_types(
-                    &unresolved_variants,
-                    &mut type_resolution_context,
-                    string_table,
-                    payload_context.as_ref(),
-                )?
-            };
-
-            // Every generic parameter declared on the choice must appear in at least one
-            // variant payload type; unused parameters indicate a declaration error.
-            let mut used_parameters = FxHashSet::default();
-            let empty_canonical_by_local = FxHashMap::default();
-            let canonical_by_local = self
-                .generic_parameter_lists_by_path
-                .get(&header.declaration_path)
-                .map(|registered| &registered.canonical_by_local)
-                .unwrap_or(&empty_canonical_by_local);
-            collect_type_parameter_ids_from_choice_variants(
-                &resolved_variants,
-                canonical_by_local,
-                &self.type_environment,
-                &mut used_parameters,
-            );
-            validate_generic_parameters_used(
-                generic_parameters,
-                &used_parameters,
-                &header.declaration_path,
-                header.name_span,
-            )?;
-
-            // Generic choices must not contain recursive payload types that reference
-            // the choice itself through generic parameters.
-            if !generic_parameters.is_empty() {
-                for variant in &resolved_variants {
-                    if let ChoiceVariantPayload::Record { fields } = &variant.payload {
-                        for field in fields {
-                            validate_no_recursive_generic_type(
-                                &header.declaration_path,
-                                field.type_id,
-                                &self.type_environment,
-                                field.binding_span,
-                            )?;
-                        }
-                    }
-                }
-            }
-
-            // Write final canonical choice variant definitions into the identity-only
-            // TypeEnvironment registration.
-            let mut variant_definitions = Vec::with_capacity(resolved_variants.len());
-            for (tag, variant) in resolved_variants.iter().enumerate() {
-                let payload = match &variant.payload {
-                    ChoiceVariantPayload::Unit => Box::new([]),
-                    ChoiceVariantPayload::Record { fields } => {
-                        field_definitions_from_declarations(fields)
-                    }
-                };
-
-                variant_definitions.push(CustomVariantDefinition {
-                    name: variant.id,
-                    tag,
-                    payload,
-                    span: variant.span,
-                });
-            }
-
-            let Some(&choice_type_id) = self.nominal_type_ids_by_path.get(&header.declaration_path)
-            else {
-                let error = InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "Choice '{}' was not registered before resolved variant update",
-                        self.path_fork.render_portable(
-                            header.declaration_path,
-                            string_table,
-                            &mut Vec::new(),
-                        )
-                    ),
-                );
-                return Err(error.into());
-            };
-
-            self.type_environment.update_nominal_members(
-                choice_type_id,
-                Box::new([]),
-                variant_definitions.into_boxed_slice(),
-            );
-
-            // Update the AST-owned shell table with resolved variants for later
-            // constant constructor parsing and body emission.
-            Rc::make_mut(&mut self.choice_variant_shells_by_path).insert(
-                header.declaration_path.to_owned(),
-                resolved_variants.to_owned(),
-            );
-            self.choice_source_by_path.insert(
-                header.declaration_path.to_owned(),
-                source_file_scope.to_owned(),
-            );
-
-            // Replace the placeholder declaration with the resolved choice type.
-            self.replace_declaration(
-                declaration_id,
-                Declaration {
-                    id: header.declaration_path.to_owned(),
-                    type_id: choice_type_id,
-                    type_syntax: None,
-                    value_mode: ValueMode::ImmutableReference,
-                    value: DeclarationValue::Shell(DeclarationShell::Choice),
-                    binding_span: header.name_span,
-                    config_contract: None,
-                },
-            )?;
-        }
-
-        // ----------------------------
-        //  Validate no recursive runtime structs
-        // ----------------------------
-        // Ensure no runtime struct contains itself as a field type, directly or indirectly.
-        // This check runs after all field types are resolved so the full graph is visible.
-        validate_no_recursive_runtime_structs(
-            &self.resolved_struct_fields_by_path,
-            &self.type_environment,
-            &*self.path_fork,
-        )?;
+        validate_no_recursive_custom_types(&self.type_environment, self.path_fork)?;
 
         Ok(())
     }
@@ -612,16 +300,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<(), ExpressionParseError> {
         for &declaration_id in &declaration_lanes.nominals {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
-            let (generic_parameters, owner_kind) = match &header.kind {
-                HeaderKind::Struct {
-                    generic_parameters, ..
-                } => (generic_parameters, PublicGenericOwnerKind::Struct),
-                HeaderKind::Choice {
-                    generic_parameters, ..
-                } => (generic_parameters, PublicGenericOwnerKind::Choice),
-
-                _ => continue,
+            let HeaderKind::Custom {
+                generic_parameters, ..
+            } = &header.kind
+            else {
+                continue;
             };
+            let owner_kind = PublicGenericOwnerKind::Custom;
 
             if generic_parameters.is_empty() {
                 continue;
@@ -711,40 +396,21 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     )?;
                 }
 
-                HeaderKind::Struct { .. } => {
-                    let Some(fields) = self
-                        .resolved_struct_fields_by_path
-                        .get(&header.declaration_path)
-                    else {
-                        continue;
-                    };
-                    for field in fields.clone() {
-                        self.validate_nominal_generic_bound_type_id(
-                            field.type_id,
-                            field.binding_span,
-                            &validation_context,
-                        )?;
-                    }
-                }
-
-                HeaderKind::Choice { .. } => {
-                    let Some(variants) = self
-                        .choice_variant_shells_by_path
-                        .get(&header.declaration_path)
-                    else {
-                        continue;
-                    };
-                    for variant in variants.clone() {
-                        if let ChoiceVariantPayload::Record { fields } = variant.payload {
-                            for field in fields {
+                HeaderKind::Custom { members, .. } => {
+                    members.visit_definitions(
+                        header.declaration_path,
+                        None,
+                        &mut |path, _, _| {
+                            for field in self.custom_fields(&path) {
                                 self.validate_nominal_generic_bound_type_id(
                                     field.type_id,
                                     field.binding_span,
                                     &validation_context,
                                 )?;
                             }
-                        }
-                    }
+                            Ok::<_, ExpressionParseError>(())
+                        },
+                    )?;
                 }
 
                 HeaderKind::Function { .. } => {
@@ -807,190 +473,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .and_then(|path| self.path_fork.component(*path));
         validate_nominal_generic_bound_evidence(type_id, instance_name, span, &evidence_context)
             .map_err(ExpressionParseError::from)
-    }
-
-    /// Resolve struct field and choice variant types needed for constant constructor parsing.
-    ///
-    /// WHAT: resolves one nominal's member shells into constructor scaffold types.
-    /// WHY: constant initializers may contain struct or choice constructors; those constructors
-    /// need resolved member types to validate arity and field compatibility at parse time. The
-    /// Stage 3 constant walk calls this at the nominal's own position, after its member aliases
-    /// and capacity constants exist.
-    fn resolve_constructor_shell_for_nominal(
-        &mut self,
-        header: &Header,
-        trait_environment: &TraitEnvironment,
-        string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        {
-            match &header.kind {
-                HeaderKind::Struct {
-                    generic_parameters, ..
-                } => {
-                    let visibility = self.header_visibility(header)?;
-
-                    let generic_parameter_scope = self.generic_parameter_scope_for_header(
-                        header,
-                        generic_parameters,
-                        &visibility,
-                        string_table,
-                    )?;
-
-                    let unresolved_fields = self
-                        .resolved_struct_fields_by_path
-                        .get(&header.declaration_path)
-                        .cloned()
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                                "Struct constructor shells were not registered before constant resolution.",
-                            )
-                        })?;
-                    let resolved_fields = {
-                        // The scope holds shared handles to the shell tables.
-                        // It must end before the write below, or Rc::make_mut
-                        // clones the whole table once per nominal.
-                        let scope_context = self
-                            .environment_header_scope(header, string_table)
-                            .with_file_visibility(Arc::clone(&visibility))
-                            .with_resolved_module_constants(Rc::clone(
-                                &self.resolved_module_constants,
-                            ))
-                            .with_choice_variant_shells_by_path(Rc::clone(
-                                &self.choice_variant_shells_by_path,
-                            ));
-                        let (mut type_resolution_context, path_fork) = self
-                            .type_resolution_context_with_path_fork(
-                                &visibility,
-                                generic_parameter_scope.as_ref(),
-                                Some(trait_environment),
-                            );
-                        resolve_struct_constructor_shell_types(
-                            &header.declaration_path,
-                            &unresolved_fields,
-                            &mut type_resolution_context,
-                            string_table,
-                            path_fork,
-                            Some(&scope_context),
-                        )
-                    }
-                    .map_err(|error| match error {
-                        StructFieldResolutionError::Diagnostic(diagnostic) => {
-                            ExpressionParseError::Diagnostic(diagnostic)
-                        }
-                        StructFieldResolutionError::Infrastructure(error) => {
-                            ExpressionParseError::from(*error)
-                        }
-                    })?;
-
-                    // Publish the completed constructor field signature to the canonical
-                    // nominal definition before any constant initializer can intern a generic
-                    // instance.  Generic instances eagerly cache substituted fields; leaving
-                    // this base definition empty makes an instance created by an earlier type
-                    // annotation retain a zero-parameter constructor view forever.
-                    if let Some(&struct_type_id) =
-                        self.nominal_type_ids_by_path.get(&header.declaration_path)
-                    {
-                        let field_definitions =
-                            field_definitions_from_declarations(&resolved_fields);
-                        self.type_environment.update_nominal_members(
-                            struct_type_id,
-                            field_definitions,
-                            Box::new([]),
-                        );
-                    }
-
-                    // Store resolved constructor shell types for constant parsing.
-                    Rc::make_mut(&mut self.resolved_struct_fields_by_path)
-                        .insert(header.declaration_path.to_owned(), resolved_fields);
-                }
-
-                HeaderKind::Choice {
-                    generic_parameters, ..
-                } => {
-                    let visibility = self.header_visibility(header)?;
-
-                    let generic_parameter_scope = self.generic_parameter_scope_for_header(
-                        header,
-                        generic_parameters,
-                        &visibility,
-                        string_table,
-                    )?;
-
-                    let unresolved_variants = self
-                        .choice_variant_shells_by_path
-                        .get(&header.declaration_path)
-                        .cloned()
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                                "Choice variant shells were not registered before constant resolution.",
-                            )
-                        })?;
-                    let resolved_variants = {
-                        // The scope holds shared handles to the shell tables.
-                        // It must end before the write below, or Rc::make_mut
-                        // clones the whole table once per nominal.
-                        let scope_context = self
-                            .environment_header_scope(header, string_table)
-                            .with_file_visibility(Arc::clone(&visibility))
-                            .with_resolved_module_constants(Rc::clone(
-                                &self.resolved_module_constants,
-                            ))
-                            .with_choice_variant_shells_by_path(Rc::clone(
-                                &self.choice_variant_shells_by_path,
-                            ));
-                        let mut type_resolution_context = self
-                            .type_resolution_context_for_with_traits(
-                                &visibility,
-                                generic_parameter_scope.as_ref(),
-                                Some(trait_environment),
-                            );
-                        resolve_choice_variant_payload_types(
-                            &unresolved_variants,
-                            &mut type_resolution_context,
-                            string_table,
-                            Some(&scope_context),
-                        )
-                    }?;
-
-                    // Publish the completed payload signature before a constant annotation can
-                    // intern a generic choice instance.  As with structs, the canonical
-                    // environment owns the eager substituted-instance cache, so updating the
-                    // base definition is what refreshes any instance created from its shell.
-                    if let Some(&choice_type_id) =
-                        self.nominal_type_ids_by_path.get(&header.declaration_path)
-                    {
-                        let mut variant_definitions = Vec::with_capacity(resolved_variants.len());
-                        for (tag, variant) in resolved_variants.iter().enumerate() {
-                            let payload = match &variant.payload {
-                                ChoiceVariantPayload::Unit => Box::new([]),
-                                ChoiceVariantPayload::Record { fields } => {
-                                    field_definitions_from_declarations(fields)
-                                }
-                            };
-                            variant_definitions.push(CustomVariantDefinition {
-                                name: variant.id,
-                                tag,
-                                payload,
-                                span: variant.span,
-                            });
-                        }
-                        self.type_environment.update_nominal_members(
-                            choice_type_id,
-                            Box::new([]),
-                            variant_definitions.into_boxed_slice(),
-                        );
-                    }
-
-                    // Store resolved constructor shell types for constant parsing.
-                    Rc::make_mut(&mut self.choice_variant_shells_by_path)
-                        .insert(header.declaration_path.to_owned(), resolved_variants);
-                }
-
-                _ => {}
-            }
-        }
-
-        Ok(())
     }
 
     /// Publish constant-dependent aliases before user trait definitions resolve.
@@ -1065,7 +547,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if declaration_lanes.constants.is_empty()
             && aliases_waiting_for_constants.is_empty()
             && !module_has_const_functions
+            && declaration_lanes.const_declaration_prerequisites.is_none()
         {
+            for &id in &declaration_lanes.nominals {
+                self.complete_custom_members(
+                    declaration_lanes.header(id, sorted_headers)?,
+                    Some(trait_environment),
+                    MemberPass::Publish,
+                    string_table,
+                )?;
+            }
             return Ok(());
         }
 
@@ -1103,9 +594,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 trait_environment,
                 string_table,
             )?;
-            schedule.require(&type_prerequisites);
+            schedule.require_hard(&type_prerequisites)?;
         }
-        while let Some((declaration_id, step)) = schedule.next()? {
+        // Publishing the last alias may unblock an active body or default. Drain
+        // those continuations before dropping their scopes and typed roots.
+        while let Some((declaration_id, step)) =
+            schedule.next(scope == ConstantWalkScope::UntilAliasesPublished && aliases_left == 0)?
+        {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             match &header.kind {
                 HeaderKind::TypeAlias { .. }
@@ -1128,57 +623,236 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         )?;
                     }
                     aliases_left -= 1;
-                    if scope == ConstantWalkScope::UntilAliasesPublished && aliases_left == 0 {
-                        break;
-                    }
                 }
-                HeaderKind::Struct { .. } | HeaderKind::Choice { .. } => {
-                    // Rebuild this nominal's constructor scaffold now that every alias and
-                    // capacity constant it depends on is published.
-                    self.prepare_nominal_member_shell(
-                        header,
-                        SignatureDefaultMode::KeepAuthored,
-                        string_table,
-                    )?;
-                    self.resolve_constructor_shell_for_nominal(
-                        header,
-                        trait_environment,
-                        string_table,
-                    )?;
+                HeaderKind::Custom { members, .. } => {
+                    if let DeclarationStep::ResolveField(path)
+                    | DeclarationStep::PublishField(path) = step
+                    {
+                        let slot = schedule.field(path);
+                        let field = match slot.variant {
+                            Some(tag) => &self.choice_variant_shells_by_path[&slot.owner][tag]
+                                .fields()[slot.index],
+                            None => &self.resolved_struct_fields_by_path[&slot.owner][slot.index],
+                        };
+                        if matches!(
+                            field.value,
+                            DeclarationValue::Absent | DeclarationValue::Default(_)
+                        ) {
+                            continue;
+                        }
+                        let scope = self
+                            .environment_header_scope(header, string_table)
+                            .with_file_visibility(self.header_visibility(header)?)
+                            .with_resolved_module_constants(Rc::clone(
+                                &self.resolved_module_constants,
+                            ))
+                            .with_choice_variant_shells_by_path(Rc::clone(
+                                &self.choice_variant_shells_by_path,
+                            ));
+                        if step == DeclarationStep::ResolveField(path) {
+                            let dependencies = match field.value.initializer() {
+                                Some(root) => required_const_dependencies(
+                                    root,
+                                    &self.context.expression_builder,
+                                    &scope,
+                                    self.path_fork,
+                                )?,
+                                None => self.resolved_struct_fields_by_path[&path]
+                                    .iter()
+                                    .map(|child| RequiredDependency {
+                                        path: child.id,
+                                        site: slot.member.span,
+                                    })
+                                    .collect(),
+                            };
+                            schedule.resume_after(
+                                declaration_id,
+                                DeclarationStep::PublishField(path),
+                                &dependencies,
+                            );
+                        } else {
+                            let metadata = ConstValueMetadata::resolved(
+                                field.type_id,
+                                slot.member.span,
+                                field.value_mode,
+                            );
+                            let value = if let Some(root) = field.value.initializer() {
+                                match self.fold_custom_default(
+                                    root,
+                                    slot.member,
+                                    &scope,
+                                    string_table,
+                                ) {
+                                    Ok(value) => value,
+                                    Err(error) => {
+                                        return Err(match slot.variant {
+                                            Some(tag) => self.label_choice_payload_failure(
+                                                error,
+                                                self.choice_variant_shells_by_path[&slot.owner]
+                                                    [tag]
+                                                    .span,
+                                            ),
+                                            None => error,
+                                        });
+                                    }
+                                }
+                            } else {
+                                // Only field-only children with defaults for every member qualify.
+                                // ResolveField scheduled those members before this publication.
+                                let entries = self.resolved_struct_fields_by_path[&path]
+                                    .iter()
+                                    .map(|child| ConstValueField {
+                                        name: child.id,
+                                        value: child
+                                            .value
+                                            .default()
+                                            .expect("scheduled child default"),
+                                    });
+                                self.context
+                                    .const_values
+                                    .derive_record_default(metadata, entries)?
+                            };
+                            drop(scope);
+                            // The schedule and typed shells retain the same owner and source-list
+                            // order. Publication changes a slot's value, never its position.
+                            let fields = match slot.variant {
+                                None => Rc::make_mut(&mut self.resolved_struct_fields_by_path)
+                                    .get_mut(&slot.owner)
+                                    .unwrap(),
+                                Some(tag) => {
+                                    let variants =
+                                        Rc::make_mut(&mut self.choice_variant_shells_by_path)
+                                            .get_mut(&slot.owner)
+                                            .unwrap();
+                                    let ChoiceVariantPayload::Record { fields } =
+                                        &mut variants[tag].payload
+                                    else {
+                                        return Err(InfrastructureFailure::internal(
+                                            CompilerStage::AstConstruction,
+                                            "scheduled default belongs to a unit variant",
+                                        )
+                                        .into());
+                                    };
+                                    fields
+                                }
+                            };
+                            fields[slot.index].value = DeclarationValue::Default(value);
+                        }
+                        continue;
+                    }
+                    if step == DeclarationStep::ResolveShape {
+                        self.complete_custom_members(
+                            header,
+                            Some(trait_environment),
+                            MemberPass::Shape,
+                            string_table,
+                        )?;
+                    } else if members.has_field_defaults()
+                        && step != DeclarationStep::FinishDefaults
+                    {
+                        if !schedule.fields_prepared(declaration_id) {
+                            self.complete_custom_members(
+                                header,
+                                Some(trait_environment),
+                                MemberPass::PrepareDefaults,
+                                string_table,
+                            )?;
+                            schedule.mark_fields_prepared(declaration_id);
+                        }
+                        if step == DeclarationStep::Resolve {
+                            // An omitted slot may have been demanded early. The declaration root
+                            // still visits every default, even on unconstructed variants.
+                            let mut defaults = Vec::new();
+                            members.visit_definitions(
+                                header.declaration_path,
+                                None,
+                                &mut |_, syntax, _| {
+                                    defaults.extend(
+                                        syntax
+                                            .all_fields()
+                                            .filter(|field| {
+                                                field.default.is_some()
+                                                    || matches!(
+                                                        field.kind,
+                                                        SignatureMemberKind::Inline(_)
+                                                    )
+                                            })
+                                            .map(|field| RequiredDependency {
+                                                path: field.id,
+                                                site: field.span,
+                                            }),
+                                    );
+                                    Ok::<_, InfrastructureFailure>(())
+                                },
+                            )?;
+                            schedule.resume_after(
+                                declaration_id,
+                                DeclarationStep::FinishDefaults,
+                                &defaults,
+                            );
+                        }
+                    } else {
+                        self.complete_custom_members(
+                            header,
+                            Some(trait_environment),
+                            MemberPass::Publish,
+                            string_table,
+                        )?;
+                    }
                 }
                 HeaderKind::Function { signature, .. }
                     if signature.evaluation == CallableEvaluation::Const =>
                 {
-                    if schedule.enabled() {
-                        if step == DeclarationStep::Resolve {
-                            let dependencies = match self.prepare_const_parameter_defaults(
-                                declaration_id,
+                    match step {
+                        DeclarationStep::RequireContract => {
+                            if !self
+                                .resolved_function_signatures_by_path
+                                .contains_key(&header.declaration_path)
+                            {
+                                let mut prerequisites =
+                                    self.unresolved_const_signature_type_dependencies(header)?;
+                                schedule.require_contract_prerequisites(&mut prerequisites)?;
+                            }
+                            continue;
+                        }
+                        DeclarationStep::ResolveParameter(index) => {
+                            let path = signature.parameters[index].id;
+                            let dependencies = match self.prepare_const_parameter_default(
                                 header,
-                                trait_environment,
+                                index,
                                 string_table,
-                                directive_waits.remove(&declaration_id),
+                                directive_waits.remove(&path),
                             ) {
                                 Err(ExpressionParseError::DirectiveOperand(wait)) => {
                                     schedule.resume_after(declaration_id, step, &wait.callees);
-                                    directive_waits.insert(declaration_id, wait);
+                                    directive_waits.insert(path, wait);
                                     continue;
                                 }
                                 result => result?,
                             };
                             schedule.resume_after(
                                 declaration_id,
-                                DeclarationStep::FinishDefaults,
+                                DeclarationStep::PublishParameter(index),
                                 &dependencies,
                             );
                             continue;
                         }
-                        self.publish_const_parameter_defaults(header, string_table)?;
-                    } else {
-                        self.resolve_one_function_signature(
+                        DeclarationStep::PublishParameter(index) => {
+                            self.publish_const_parameter_default(header, index, string_table)?;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    if !self
+                        .resolved_function_signatures_by_path
+                        .contains_key(&header.declaration_path)
+                    {
+                        self.resolve_signature_contract(
                             declaration_id,
                             header,
                             trait_environment,
                             string_table,
+                            SignatureDefaultMode::DeferParameterDefaults,
                         )?;
                     }
                     self.resolve_receiver_method_signatures(
@@ -1187,18 +861,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         trait_environment,
                         string_table,
                     )?;
-                    self.prepare_const_function_body(header, sorted_headers, string_table)?;
-                    if schedule.enabled() {
-                        let executables = self.const_function_executables.borrow();
-                        let executable =
-                            executables.get(&header.declaration_path).ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::AstConstruction,
-                                    "Prepared const declaration has no executable.",
-                                )
-                            })?;
-                        schedule.require(&executable.callees);
-                    }
+                    let dependencies = match self.prepare_const_function_body(
+                        header,
+                        sorted_headers,
+                        string_table,
+                        directive_waits.remove(&header.declaration_path),
+                    ) {
+                        Err(ExpressionParseError::DirectiveOperand(wait)) if schedule.enabled() => {
+                            schedule.resume_after(declaration_id, step, &wait.callees);
+                            directive_waits.insert(header.declaration_path, wait);
+                            continue;
+                        }
+                        result => result?,
+                    };
+                    schedule.require(&dependencies);
                 }
                 HeaderKind::Constant { .. }
                     if !self.resolved_module_constants.contains(declaration_id) =>
@@ -1233,7 +909,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             ),
                             receiver_methods,
                             schedule_const_calls: schedule.enabled(),
-                            directive_resume: directive_waits.remove(&declaration_id),
+                            directive_resume: directive_waits.remove(&header.declaration_path),
                             file_visibility: &visibility,
                             source_file_scope,
                             type_environment: &mut self.type_environment,
@@ -1249,7 +925,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     let resolved = match resolved {
                         Err(ExpressionParseError::DirectiveOperand(wait)) => {
                             schedule.resume_after(declaration_id, step, &wait.callees);
-                            directive_waits.insert(declaration_id, wait);
+                            directive_waits.insert(header.declaration_path, wait);
                             continue;
                         }
                         result => result?,
@@ -1286,6 +962,47 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
 
         Ok(())
+    }
+
+    /// Publish only the selected slot. Sibling defaults may themselves depend on its caller.
+    fn fold_custom_default(
+        &mut self,
+        root: crate::compiler_frontend::ast::expressions::expression_store::ExprId,
+        field: &SignatureMemberSyntax,
+        scope: &ScopeContext,
+        strings: &mut StringTable,
+    ) -> Result<crate::compiler_frontend::ast::const_values::ConstValueId, ExpressionParseError>
+    {
+        let mut cache = TypeCompatibilityCache::new();
+        let types = AstTypeInterner::new(&mut self.type_environment, &mut cache);
+        let expression = self.context.expression_builder.own(root);
+
+        crate::compiler_frontend::ast::const_values::required_calls::validate_default_references(
+            expression.id(),
+            &self.context.expression_builder,
+            scope,
+            &self.context.const_values,
+            types.environment(),
+        )?;
+        let expression = crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
+                    scope,
+                    expression,
+                    types.environment(),
+                    &mut self.context.expression_builder,
+                    &mut self.context.const_values,
+                    strings,
+                    self.path_fork,
+                )
+                .map_err(|error| signature_member_error_with_span(error.into(), field))?;
+        fold_signature_default(
+            expression,
+            scope,
+            &types,
+            &mut self.context.expression_builder,
+            &mut self.context.const_values,
+            strings,
+        )
+        .map_err(|error| signature_member_error_with_span(error, field))
     }
 
     /// Resolve receiver-method signatures needed to classify const-body receiver calls.
@@ -1374,13 +1091,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         header: &Header,
         sorted_headers: &[Header],
         string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
+        directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
+    ) -> Result<Vec<RequiredDependency>, ExpressionParseError> {
         self.has_const_functions = true;
         if self
             .prepared_const_function_paths
-            .contains(&header.declaration_path)
+            .contains_key(&header.declaration_path)
         {
-            return Ok(());
+            return Ok(Vec::new());
         }
 
         let Some(resolved_signature) = self
@@ -1427,25 +1145,34 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
             .with_const_function_executables(Rc::clone(&self.const_function_executables))
             .with_receiver_methods(receiver_methods)
+            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path))
             .with_source_file_scope(source_file_scope)
             .with_const_body(header.name_span);
+        let resuming = directive_resume.is_some();
+        if let Some(wait) = directive_resume {
+            context.resume_directive(*wait)?;
+        } else {
+            context.declaration_const_callees = Some(Rc::new(std::cell::RefCell::new(Vec::new())));
+        }
         context.kind = ContextKind::Function;
         context.enclosing_callable = Some(enclosing_callable_contract(
             &resolved_signature.signature,
             EnclosingCallableOwner::Function,
         ));
-        context
-            .set_local_declarations(
-                resolved_signature
-                    .signature
-                    .parameters
-                    .iter()
-                    .map(FunctionParameter::to_local_declaration)
-                    .collect(),
-                &*self.path_fork,
-                string_table,
-            )
-            .map_err(ExpressionParseError::Diagnostic)?;
+        if !resuming {
+            context
+                .set_local_declarations(
+                    resolved_signature
+                        .signature
+                        .parameters
+                        .iter()
+                        .map(FunctionParameter::to_local_declaration)
+                        .collect(),
+                    &*self.path_fork,
+                    string_table,
+                )
+                .map_err(ExpressionParseError::Diagnostic)?;
+        }
 
         let body_cursor = {
             let Some(owner) = self.source_token_owners.get(&header.tokens.source()) else {
@@ -1489,7 +1216,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // shares the module tables and allocates one sibling frame, so the body's own locals never
         // leak into the reference check.
         let reference_scope = context.clone();
-        let node = function_body_to_ast(
+        let node = match function_body_to_ast(
             &mut body_cursor,
             context,
             None,
@@ -1499,9 +1226,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &mut self.warnings,
             string_table,
             &mut *self.path_fork,
-        )?
+        ) {
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.scope = Some(reference_scope.suspend());
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            result => result?,
+        }
         .expect_complete_nodes("a source function body")?;
-        let executable = match executable_for_const_declaration(
+        let mut executable = match executable_for_const_declaration(
             &resolved_signature.signature,
             &node,
             &self.context.expression_builder,
@@ -1524,6 +1257,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 return Err(ExpressionParseError::Infrastructure(error));
             }
         };
+        let dependencies = std::mem::take(&mut executable.pending_dependencies);
+        if let Some(callees) = &reference_scope.declaration_const_callees {
+            executable.declaration_callees = std::mem::take(&mut *callees.borrow_mut());
+        }
+        executable.preparation_order = self.prepared_const_function_bodies.len();
         self.const_function_executables
             .borrow_mut()
             .insert(header.declaration_path, executable);
@@ -1532,194 +1270,398 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             span: header.name_span,
             scope: header.declaration_path,
         };
-        self.prepared_const_function_paths
-            .insert(header.declaration_path);
+        self.prepared_const_function_paths.insert(
+            header.declaration_path,
+            self.prepared_const_function_bodies.len(),
+        );
         self.prepared_const_function_bodies.push(node);
         increment_ast_counter(AstCounter::ConstFunctionBodiesPrepared);
+        Ok(dependencies)
+    }
+
+    /// Shape dependencies never demand a field's value. Type authored defaults once,
+    /// then publish their frozen graphs when the scheduler has completed their prerequisites.
+    fn complete_custom_members(
+        &mut self,
+        header: &Header,
+        traits: Option<&TraitEnvironment>,
+        pass: MemberPass,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let publishing = pass == MemberPass::Publish;
+        let HeaderKind::Custom {
+            generic_parameters,
+            members,
+        } = &header.kind
+        else {
+            return Ok(());
+        };
+        let visibility = self.header_visibility(header)?;
+        let parameters = if traits.is_some() {
+            self.generic_parameter_scope_for_header(
+                header,
+                generic_parameters,
+                &visibility,
+                strings,
+            )?
+        } else {
+            None
+        };
+        let owner = self.token_owner(header.tokens.source()).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Custom Type has no prepared source",
+            )
+        })?;
+        let range = owner.full_range().map_err(|error| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("invalid Custom Type source range: {error:?}"),
+            )
+        })?;
+        let source = AstCursor::from_source_tokens(&owner, range)?;
+        let mut used = FxHashSet::default();
+        members.visit_definitions(header.declaration_path, None, &mut |path, syntax, _| {
+            // Drop the shared scope before writing the member maps to avoid an Rc clone
+            // of every earlier declaration on each insertion.
+            let (fields, variants) = {
+                let scope = self
+                    .environment_header_scope(header, strings)
+                    .with_file_visibility(Arc::clone(&visibility))
+                    .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+                    .with_choice_variant_shells_by_path(Rc::clone(
+                        &self.choice_variant_shells_by_path,
+                    ));
+                let mut resolve =
+                    |fields: &[SignatureMemberSyntax],
+                     variant: Option<usize>|
+                     -> Result<Vec<Declaration>, ExpressionParseError> {
+                        if fields.is_empty() {
+                            return Ok(Vec::new());
+                        }
+                        // The retained syntax and each publication have the same declaration
+                        // order. Borrow the earlier slots rather than cloning them into a map.
+                        let previous = match variant {
+                            Some(index) => scope.choice_variant_shells_by_path.as_ref()
+                                .and_then(|rows| rows.get(&path))
+                                .and_then(|rows| rows.get(index)).map(ChoiceVariant::fields),
+                            None => scope.resolved_struct_fields_by_path.as_ref()
+                                .and_then(|rows| rows.get(&path)).map(Vec::as_slice),
+                        }.unwrap_or_default();
+                        let mut declarations = self.custom_member_declarations(
+                            fields,
+                            &source,
+                            &scope,
+                            strings,
+                            traits.is_some(),
+                        )?;
+                        if variant.is_some() && generic_parameters.is_empty() {
+                            for field in &declarations {
+                                validate_no_non_generic_payload_self_reference(
+                                    &header.declaration_path,
+                                    field.type_id,
+                                    &self.type_environment,
+                                    field.binding_span,
+                                )?;
+                            }
+                        }
+                        if let Some(traits) = traits {
+                            let (mut context, paths) = self.type_resolution_context_with_path_fork(
+                                &visibility,
+                                parameters.as_ref(),
+                                Some(traits),
+                            );
+                            let parent = if variant.is_some() {
+                                paths.parent(fields[0].id).ok_or_else(|| {
+                                    InfrastructureFailure::internal(
+                                        CompilerStage::AstConstruction,
+                                        "payload field has no owner",
+                                    )
+                                })?
+                            } else {
+                                path
+                            };
+                            resolve_struct_field_types(
+                                &parent,
+                                &mut declarations,
+                                &mut context,
+                                strings,
+                                paths,
+                                Some(&scope),
+                            )
+                            .map_err(|error| match error {
+                                StructFieldResolutionError::Diagnostic(diagnostic) => {
+                                    ExpressionParseError::Diagnostic(diagnostic)
+                                }
+                                StructFieldResolutionError::Infrastructure(error) => {
+                                    ExpressionParseError::from(*error)
+                                }
+                            })?;
+                            if pass != MemberPass::Shape {
+                                for (declaration, old) in declarations.iter_mut().zip(previous) {
+                                    if matches!(declaration.value, DeclarationValue::PendingDefault)
+                                        && matches!(old.value, DeclarationValue::Initializer(_) | DeclarationValue::Default(_)) {
+                                        declaration.value = old.value.clone();
+                                    }
+                                }
+                                self.prepare_custom_field_defaults(
+                                    fields,
+                                    &mut declarations,
+                                    &source,
+                                    &scope,
+                                    strings,
+                                )?;
+                            }
+                            if publishing {
+                                let (context, _) = self.type_resolution_context_with_path_fork(
+                                    &visibility,
+                                    parameters.as_ref(),
+                                    Some(traits),
+                                );
+                                crate::compiler_frontend::ast::type_resolution::validate_struct_field_defaults(
+                                    &declarations,
+                                    &context,
+                                )
+                                .map_err(|error| match error {
+                                    StructFieldResolutionError::Diagnostic(diagnostic) => {
+                                        ExpressionParseError::Diagnostic(diagnostic)
+                                    }
+                                    StructFieldResolutionError::Infrastructure(error) => {
+                                        ExpressionParseError::from(*error)
+                                    }
+                                })?;
+                            }
+                            if let Some(registered) = self
+                                .generic_parameter_lists_by_path
+                                .get(&header.declaration_path)
+                            {
+                                for (field, syntax) in declarations.iter().zip(fields) {
+                                    if matches!(syntax.kind, SignatureMemberKind::Inline(_)) {
+                                        continue;
+                                    }
+                                    collect_type_parameter_ids_from_type(
+                                        field.type_id,
+                                        &registered.canonical_by_local,
+                                        &self.type_environment,
+                                        &mut used,
+                                    );
+                                    validate_no_recursive_generic_type(
+                                        &header.declaration_path,
+                                        field.type_id,
+                                        &self.type_environment,
+                                        field.binding_span,
+                                    )?;
+                                    if field.value.default().is_some()
+                                        && self
+                                            .type_environment
+                                            .contains_generic_parameter(field.type_id)
+                                    {
+                                        return Err(
+                                            names_declarations::invalid_struct_default_value(
+                                                field.binding_span,
+                                            )
+                                            .into(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Ok(declarations)
+                    };
+                let fields = resolve(&syntax.fields, None)?;
+                let mut variants = Vec::with_capacity(syntax.variants.len());
+                for (index, variant) in syntax.variants.iter().enumerate() {
+                    let payload = if variant.fields.is_empty() {
+                        ChoiceVariantPayload::Unit
+                    } else {
+                        let fields = match resolve(&variant.fields, Some(index)) {
+                            Ok(fields) => fields,
+                            Err(error) => {
+                                return Err(self.label_choice_payload_failure(error, variant.span));
+                            }
+                        };
+                        ChoiceVariantPayload::Record { fields }
+                    };
+                    variants.push(ChoiceVariant {
+                        id: variant.id,
+                        span: variant.span,
+                        payload,
+                    });
+                }
+                if traits.is_none() || publishing {
+                    self.warnings.extend(scope.take_emitted_warnings());
+                }
+                (fields, variants)
+            };
+            if traits.is_some() {
+                let base = self
+                    .type_environment
+                    .nominal_id_for_path(&path)
+                    .and_then(|id| self.type_environment.type_id_for_nominal_id(id))
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "missing registered Custom Type",
+                        )
+                    })?;
+                let definitions = variants
+                    .iter()
+                    .enumerate()
+                    .map(|(tag, variant)| CustomVariantDefinition {
+                        name: variant.id,
+                        tag,
+                        span: variant.span,
+                        payload: field_definitions_from_declarations(variant.fields()),
+                    })
+                    .collect();
+                self.type_environment.update_nominal_members(
+                    base,
+                    field_definitions_from_declarations(&fields),
+                    definitions,
+                );
+            }
+            Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(path, fields);
+            if !variants.is_empty() {
+                Rc::make_mut(&mut self.choice_variant_shells_by_path).insert(path, variants);
+            }
+            Ok::<_, ExpressionParseError>(())
+        })?;
+        if traits.is_some() {
+            validate_generic_parameters_used(
+                generic_parameters,
+                &used,
+                &header.declaration_path,
+                header.name_span,
+            )?;
+        }
         Ok(())
     }
 
-    /// Convert parsed signature member syntax into unresolved `Declaration` shells.
-    ///
-    /// WHAT: produces `Declaration` values for struct fields or choice payload fields
-    /// from the shared signature-member parser.
-    /// WHY: struct and choice declarations use the same surface syntax for members,
-    /// but struct defaults require different diagnostics when they reference non-constant values.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "member resolution keeps the mutable environment builder, header, fields, context, policies, flags and mutable string table as separate inputs"
-    )]
-    fn unresolved_member_syntax_to_declarations(
+    fn custom_member_declarations(
         &mut self,
-        header: &Header,
         fields: &[SignatureMemberSyntax],
-        member_context: MemberShellSemanticContext,
-        string_table: &mut StringTable,
-        fallback_policy: SignatureTypeFallbackPolicy,
-        default_mode: SignatureDefaultMode,
-        emit_warnings: bool,
-    ) -> Result<(Vec<Declaration>, ScopeContext), ExpressionParseError> {
-        let visibility = self.header_visibility(header)?;
-
-        let field_context = self
-            .environment_header_scope(header, string_table)
-            .with_file_visibility(Arc::clone(&visibility))
-            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
-            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
-
-        // Parse each field inside a temporary scope so that type-resolution errors
-        // can be remapped to the appropriate diagnostic for struct defaults vs choice payloads.
-        let conversion_result = (|| -> Result<Vec<Declaration>, ExpressionParseError> {
-            let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "member-bearing header has no prepared source token owner",
-                )
+        source: &AstCursor,
+        scope: &ScopeContext,
+        strings: &mut StringTable,
+        strict: bool,
+    ) -> Result<Vec<Declaration>, ExpressionParseError> {
+        let fallback = if strict {
+            SignatureTypeFallbackPolicy::StrictCapacity
+        } else {
+            SignatureTypeFallbackPolicy::AllowUnresolvedCapacity
+        };
+        // Shells expose field types before callable contracts exist. Authored defaults are
+        // parsed once in the ordered member pass, after those contracts have been prepared.
+        let defaults = SignatureDefaultMode::DeferParameterDefaults;
+        let mut cache = TypeCompatibilityCache::new();
+        let mut types = AstTypeInterner::new(&mut self.type_environment, &mut cache);
+        let mut declarations = Vec::with_capacity(fields.len());
+        for field in fields {
+            if let SignatureMemberKind::Inline(child) = &field.kind {
+                let type_id = self.nominal_type_ids_by_path[&field.id];
+                let mut value = DeclarationValue::Absent;
+                if child.variants.is_empty() {
+                    let children = &self.resolved_struct_fields_by_path[&field.id];
+                    if children.iter().all(|child| {
+                        matches!(
+                            child.value,
+                            DeclarationValue::Default(_)
+                                | DeclarationValue::Initializer(_)
+                                | DeclarationValue::PendingDefault
+                        )
+                    }) {
+                        value = DeclarationValue::PendingDefault;
+                    }
+                }
+                declarations.push(Declaration {
+                    id: field.id,
+                    type_id,
+                    type_syntax: None,
+                    value_mode: field.value_mode,
+                    value,
+                    binding_span: field.span,
+                    config_contract: None,
+                });
+                continue;
+            }
+            let mut declaration = signature_member_to_declaration(
+                field,
+                source,
+                scope,
+                &mut types,
+                &mut self.context.expression_builder,
+                &mut self.context.const_values,
+                strings,
+                fallback,
+                defaults,
+                self.path_fork,
+                TypeMismatchContext::StructFieldDefault,
+            )
+            .map_err(|error| match error {
+                ExpressionParseError::NonConstantReferenceInConstant(diagnostic) => {
+                    ExpressionParseError::Diagnostic(
+                        names_declarations::invalid_struct_default_value(diagnostic.primary_span()),
+                    )
+                }
+                error => match error
+                    .at_boundary_without_numeric_retention("the module environment type resolution")
+                {
+                    Ok(diagnostic) => ExpressionParseError::Diagnostic(diagnostic),
+                    Err(error) => error,
+                },
             })?;
-            // Live parser state stays on the canonical source owner. The transient
-            // cursor spans the full canonical source so nested default ranges stay
-            // inside its bounds for this member-shell parse only. `from_source_tokens`
-            // retains the canonical owner for later bounded expression handoffs.
-            let full = owner_tokens.full_range().map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "member-bearing header source range could not be constructed: {error:?}"
-                    ),
-                )
-            })?;
-            let source_owner =
-                AstCursor::from_source_tokens(&owner_tokens, full).map_err(|error| {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "member-bearing header source range is outside its source owner: {error:?}"
-                    ))
-                })?;
-            let mut compatibility_cache = TypeCompatibilityCache::new();
-            let mut type_interner =
-                AstTypeInterner::new(&mut self.type_environment, &mut compatibility_cache);
+            if field.default.is_some() {
+                declaration.value = DeclarationValue::PendingDefault;
+            }
+            declarations.push(declaration);
+        }
+        Ok(declarations)
+    }
 
-            let validate_payload = matches!(
-                &header.kind,
-                HeaderKind::Choice { generic_parameters, .. } if generic_parameters.is_empty()
-            );
-            let mut declarations = Vec::with_capacity(fields.len());
-            for field in fields {
-                let declaration = signature_member_to_declaration(
+    /// Type authored defaults once, only after their member types and callable shapes exist.
+    fn prepare_custom_field_defaults(
+        &mut self,
+        fields: &[SignatureMemberSyntax],
+        declarations: &mut [Declaration],
+        source: &AstCursor,
+        scope: &ScopeContext,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let mut cache = TypeCompatibilityCache::new();
+        let mut types = AstTypeInterner::new(&mut self.type_environment, &mut cache);
+        for (field, declaration) in fields.iter().zip(declarations) {
+            if field.default.is_none() || matches!(field.kind, SignatureMemberKind::Inline(_)) {
+                continue;
+            }
+            if !matches!(declaration.value, DeclarationValue::PendingDefault) {
+                continue;
+            }
+            let expression = {
+                let mut authored_scope = scope.to_owned();
+                authored_scope.retain_declaration_calls();
+                parse_signature_default_expression(
                     field,
-                    &source_owner,
-                    &field_context,
-                    &mut type_interner,
+                    source,
+                    declaration.type_id,
+                    Some(TypeMismatchContext::StructFieldDefault),
+                    &authored_scope,
+                    &mut types,
                     &mut self.context.expression_builder,
                     &mut self.context.const_values,
-                    string_table,
-                    fallback_policy,
-                    default_mode,
+                    strings,
                     self.path_fork,
-                    match member_context {
-                        MemberShellSemanticContext::StructField => {
-                            TypeMismatchContext::StructFieldDefault
-                        }
-                        MemberShellSemanticContext::ChoicePayloadField => {
-                            TypeMismatchContext::Declaration
-                        }
-                    },
                 )
                 .map_err(|error| match error {
                     ExpressionParseError::NonConstantReferenceInConstant(diagnostic) => {
-                        let diagnostic = match member_context {
-                            MemberShellSemanticContext::StructField => {
-                                names_declarations::invalid_struct_default_value(
-                                    diagnostic.primary_span(),
-                                )
-                            }
-                            MemberShellSemanticContext::ChoicePayloadField => diagnostic,
-                        };
-                        ExpressionParseError::Diagnostic(diagnostic)
+                        names_declarations::invalid_struct_default_value(diagnostic.primary_span())
+                            .into()
                     }
-                    error => match error.at_boundary_without_numeric_retention(
-                        "the module environment type resolution",
-                    ) {
-                        Ok(diagnostic) => ExpressionParseError::Diagnostic(diagnostic),
-                        Err(error) => error,
-                    },
-                })?;
-                // Resolve and check each payload before a later member can report its failure.
-                if validate_payload {
-                    validate_no_non_generic_payload_self_reference(
-                        &header.declaration_path,
-                        declaration.type_id,
-                        type_interner.environment(),
-                        declaration.binding_span,
-                    )?;
-                }
-                declarations.push(declaration);
-            }
-
-            Ok(declarations)
-        })();
-
-        let declarations = conversion_result?;
-
-        if emit_warnings {
-            for warning in field_context.take_emitted_warnings() {
-                self.warnings.push(warning);
-            }
-        }
-
-        Ok((declarations, field_context))
-    }
-
-    /// Convert parsed choice variant syntax into `ChoiceVariant` shells with unresolved payloads.
-    ///
-    /// WHAT: builds `ChoiceVariant` values from header-parsed syntax, keeping payload
-    /// field types as unresolved `Declaration` shells.
-    /// WHY: choice variants must record their shape early so constructor parsing can
-    /// check tag names and arity, while payload type resolution happens later.
-    fn unresolved_choice_variants_for_header(
-        &mut self,
-        header: &Header,
-        variants: &[ChoiceVariantSyntax],
-        string_table: &mut StringTable,
-        fallback_policy: SignatureTypeFallbackPolicy,
-        default_mode: SignatureDefaultMode,
-        emit_warnings: bool,
-    ) -> Result<(Vec<ChoiceVariant>, Option<ScopeContext>), ExpressionParseError> {
-        let mut resolved_variants = Vec::with_capacity(variants.len());
-        let mut type_resolution_scope = None;
-
-        for variant in variants {
-            let payload = match &variant.payload {
-                ChoiceVariantPayloadSyntax::Unit => ChoiceVariantPayload::Unit,
-
-                ChoiceVariantPayloadSyntax::Record { fields } => {
-                    let (declarations, field_context) = self
-                        .unresolved_member_syntax_to_declarations(
-                            header,
-                            fields,
-                            MemberShellSemanticContext::ChoicePayloadField,
-                            string_table,
-                            fallback_policy,
-                            default_mode,
-                            emit_warnings,
-                        )
-                        .map_err(|error| self.label_choice_payload_failure(error, variant.span))?;
-                    if type_resolution_scope.is_none() {
-                        type_resolution_scope = Some(field_context);
-                    }
-                    ChoiceVariantPayload::Record {
-                        fields: declarations,
-                    }
-                }
+                    error => signature_member_error_with_span(error, field),
+                })?
             };
-
-            resolved_variants.push(ChoiceVariant {
-                id: variant.id,
-                payload,
-                span: variant.span,
-            });
+            declaration.value = DeclarationValue::Initializer(expression.id());
         }
-
-        Ok((resolved_variants, type_resolution_scope))
+        Ok(())
     }
 
     /// Label one choice payload failure at its variant span.

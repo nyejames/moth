@@ -1,5 +1,6 @@
-Label = |
+Label = (
     text String,
-|
+)
 label = Label("ok")
-~[:text=[label.text]]
+$runtime
+[:text=[label.text]]

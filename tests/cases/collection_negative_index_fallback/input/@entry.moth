@@ -6,4 +6,5 @@ render_negative {  -> String:
     return [:collection_negative_index_fallback result=[result]]
 }
 
-~[:[render_negative()]]
+$runtime
+[:[render_negative()]]

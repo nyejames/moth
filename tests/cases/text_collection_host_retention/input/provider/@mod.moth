@@ -1,4 +1,4 @@
-Cell = |text String|
+Cell = (text String)
 
 $export
 preserve_text {text String -> String:

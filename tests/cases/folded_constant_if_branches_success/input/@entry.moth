@@ -16,4 +16,5 @@ probe {value I32  -> I32:
     return chosen
 }
 
-~[: [probe(2)]]
+$runtime
+[: [probe(2)]]

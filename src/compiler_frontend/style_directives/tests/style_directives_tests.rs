@@ -36,7 +36,7 @@ fn diagnostic_suggestions_are_limited_to_the_occurrence() {
 
     assert_eq!(
         registry.supported_directives_for_diagnostic(DirectiveOccurrence::Source),
-        "'$export', '$config', '$doc', '$todo', '$fast_math', '$safe_math', '$infallible'",
+        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math', '$safe_math', '$infallible'",
         "a source position must not suggest template-only directives"
     );
     assert!(

@@ -1,5 +1,5 @@
-Status :: Ready, Busy, Offline;
-Phase :: Start, Run, End;
+Status = (: Ready, Busy, Offline)
+Phase = (: Start, Run, End)
 
 status Status = Status::Busy
 phase Phase = Phase::Run
@@ -18,4 +18,5 @@ if phase {
     case End: ~result = [:[result]-end]
 }
 
-~[:choice_nested_match_flow result=[result]]
+$runtime
+[:choice_nested_match_flow result=[result]]

@@ -596,11 +596,6 @@ pub(crate) fn invalid_receiver_call_message(
         InvalidReceiverCallReason::MustUseParentheses => {
             format!("{method_text} is a receiver method and must be called with parentheses.")
         }
-        InvalidReceiverCallReason::ConstRecordNoRuntimeCalls => {
-            format!(
-                "Const records are data-only and do not support runtime method calls like {method_text}."
-            )
-        }
         InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => {
             format!("Const method {method_text} has a signature whose compile-time dependencies are still unresolved.")
         }
@@ -840,6 +835,12 @@ pub(crate) fn invalid_copy_target_message(reason: InvalidCopyTargetReason) -> St
         InvalidCopyTargetReason::MutableMarkerNotAllowed => {
             "`copy` does not take `~`. Copy the existing binding or field projection without the access marker.".to_string()
         }
+        InvalidCopyTargetReason::GenericCopyNotGuaranteed => {
+            "`copy` requires a copyable type. The type parameter does not guarantee that every permitted value can be copied. Copy an eligible concrete value before passing it to the function.".to_string()
+        }
+        InvalidCopyTargetReason::NonCopyableType => {
+            "This value's type is not copyable. Every common field and every possible variant payload must be copyable, including inactive variants. Copy an eligible field instead.".to_string()
+        }
     }
 }
 
@@ -876,10 +877,10 @@ pub(crate) fn invalid_field_access_message(
             )
         }
         InvalidFieldAccessReason::ChoicePayloadMutation => {
-            "Choice payload fields are immutable. Mutation is not supported.".to_string()
+            "Payload fields cannot be written through a dot. Match the variant and use a mutable capture on an eligible mutable place.".to_string()
         }
-        InvalidFieldAccessReason::ChoicePayloadDeferred => {
-            "Choice payload field access is deferred. Use pattern matching to extract payload fields."
+        InvalidFieldAccessReason::ChoicePayloadProjection => {
+            "Payload fields cannot be read through a dot. Match the variant and capture the field instead."
                 .to_string()
         }
         InvalidFieldAccessReason::UnknownExternalMember => match receiver_text {

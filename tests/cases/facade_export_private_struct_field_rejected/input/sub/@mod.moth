@@ -1,8 +1,8 @@
-PrivateData = |
+PrivateData = (
     value String,
-|
+)
 
 $export
-PublicData = |
+PublicData = (
     private_data PrivateData,
-|
+)

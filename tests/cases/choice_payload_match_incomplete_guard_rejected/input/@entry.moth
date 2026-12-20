@@ -1,0 +1,13 @@
+Response = (:
+    Success,
+    Err = (
+        message String,
+    ),
+)
+
+r = Response::Err("bad")
+
+if r {
+    case Err |message| if message is not "": io.line([: [message]])
+    case Success: io.line("ok")
+}

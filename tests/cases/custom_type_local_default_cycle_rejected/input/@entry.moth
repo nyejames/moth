@@ -1,0 +1,6 @@
+Box = (value I32 = observed)
+observed #I32 = make_value()
+make_value #{ -> I32:
+    snapshot #= Box()
+    return snapshot.value
+}

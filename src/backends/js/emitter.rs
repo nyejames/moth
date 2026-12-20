@@ -553,11 +553,7 @@ impl<'hir> JsEmitter<'hir> {
 
             HirTerminator::Match { scrutinee, arms } => {
                 self.expression_uses_maps(*scrutinee)
-                    || arms.iter().any(|arm| {
-                        arm.guard
-                            .is_some_and(|guard| self.expression_uses_maps(guard))
-                            || self.pattern_uses_maps(&arm.pattern)
-                    })
+                    || arms.iter().any(|arm| self.pattern_uses_maps(&arm.pattern))
             }
 
             HirTerminator::Return(values) => self
@@ -718,9 +714,6 @@ fn collect_terminator_cast_policies(
         HirTerminator::Match { scrutinee, arms } => {
             collect_expression_cast_policies(hir, *scrutinee, policies);
             for arm in arms {
-                if let Some(guard) = arm.guard {
-                    collect_expression_cast_policies(hir, guard, policies);
-                }
                 collect_pattern_cast_policies(hir, &arm.pattern, policies);
             }
         }

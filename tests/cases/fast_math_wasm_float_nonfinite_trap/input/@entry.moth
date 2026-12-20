@@ -7,4 +7,5 @@ multiply_f32 {left F32, right F32  -> F32:
 huge F32 = 3.4028235e38
 two F32 = 2.0
 value = multiply_f32(huge, two)
-~[:value=[value]]
+$runtime
+[:value=[value]]

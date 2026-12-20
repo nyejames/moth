@@ -7,7 +7,7 @@
 code_snippet #= [$code "moth":
 -- module documentation
 @core/io print, line, debug
-@core/math sin, cos, tan, PI, TAU, E
+@core/math sin, cos, tan, pi, tau, e
 @core/text length, contains, prefix, suffix
 @builder/web/canvas Canvas, draw_rect, fill_circle, stroke_line
 @project config, version, build_number
@@ -408,14 +408,14 @@ projection = object.field
 method_call = object.render()
 chain = object.transform().render()
 
--- ALL_CAPS constants stay plain outside contract context
-PI #= 3.14159
-TAU #= 6.28318
-E #= 2.71828
-MAX_SIZE #= 1024
-MIN_DELAY #= 0.05
-DEFAULT_COLOR #= "blue"
-CONFIG_PATH #= "@project/config"
+-- Ordinary value constants stay plain outside contract context
+pi #= 3.14159
+tau #= 6.28318
+e #= 2.71828
+max_size #= 1024
+min_delay #= 0.05
+default_color #= "blue"
+config_path #= "@project/config"
 
 -- trait requirements
 SHAPE = {
@@ -1004,9 +1004,9 @@ io.error
 math.sin
 math.cos
 math.tan
-math.PI
-math.TAU
-math.E
+math.pi
+math.tau
+math.e
 text.length
 text.contains
 text.prefix
@@ -1046,7 +1046,7 @@ local_io = io
 -- Plain identifiers must stay unwrapped so ordinary code does not drown in low-value spans.
 -- Compound operators should remain one visual token instead of a chain of separate characters.
 -- Contextual roles only appear when bounded lexical evidence supports them without semantic claims.
--- ALL_CAPS constants such as PI TAU and E stay plain unless a real contract list surrounds them.
+-- Value constants such as pi, tau and e stay plain.
 -- Unicode identifiers and strings must survive escaping without splitting surrogate pairs.
 
 -- declaration volume for scanner pressure
@@ -1517,4 +1517,5 @@ render {  -> String:
     return [:[code_snippet]]
 }
 
-~[:[render()]]
+$runtime
+[:[render()]]

@@ -1,3 +1,4 @@
 card #= [:<h1>[from title = "Untitled"]</h1><section>[from]</section>]
 page #= [:[card:Intro]<main>[from]</main>]
-~[page: [in title:Outer]Body]
+$runtime
+[page: [in title:Outer]Body]

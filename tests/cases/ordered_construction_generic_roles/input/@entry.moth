@@ -28,4 +28,5 @@ nested_row = nested.get(0) catch then []
 nested_length = nested_row.length()
 wrapped_text = wrap("kept")
 text = wrapped_text.get(0) catch then "missing"
-~[:inferred=[inferred_length] method=[method_length]/[method_count] combined=[combined_count] last=[last_value] wrapped=[wrapped_count]:[wrapped_first],[wrapped_second] control=[present_length]/[absent_count] nested=[nested_length] wrapped_text=[text] described=[describe(true, value)]]
+$runtime
+[:inferred=[inferred_length] method=[method_length]/[method_count] combined=[combined_count] last=[last_value] wrapped=[wrapped_count]:[wrapped_first],[wrapped_second] control=[present_length]/[absent_count] nested=[nested_length] wrapped_text=[text] described=[describe(true, value)]]

@@ -15,7 +15,7 @@ use super::support::{
 
 fn map_source(map_literal: &str, key_type: &str, value_type: &str) -> String {
     format!(
-        "MapHolder = | items [{key_type} = {value_type}] |\n\
+        "MapHolder = ( items [{key_type} = {value_type}] )\n\
          data = MapHolder(items = {map_literal})\n"
     )
 }
@@ -53,7 +53,7 @@ fn schema_rejected_map_fixture(
     key_type: SchemaType,
     map_value: &str,
 ) -> ParityFixture {
-    let declarations = format!("MapHolder = | items [{key_type_name} = I32] |\n");
+    let declarations = format!("MapHolder = ( items [{key_type_name} = I32] )\n");
     fixture(
         name,
         format!("items = {map_value}"),
@@ -75,17 +75,17 @@ fn schema_rejected_map_fixture(
             path: vec![PathSegment::Field("items".into())],
         },
     )
-    .with_source_override(map_source("[1.0 = 2]", key_type_name, "I32"))
+    .with_source_override(map_source(map_value, key_type_name, "I32"))
 }
 
 fn map_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
 
-    let nested_map = r#"{"alpha" = {1, 2}, "beta" = {3}}"#;
+    let nested_map = r#"["alpha" = [1, 2], "beta" = [3]]"#;
     fixtures.push(map_fixture(
         "typed_string_map_with_nested_collections",
         nested_map.to_owned(),
-        map_source(r#"["alpha" = [1, 2], "beta" = [3]]"#, "String", "[I32]"),
+        map_source(nested_map, "String", "[I32]"),
         SchemaType::String,
         SchemaType::Collection {
             element: Box::new(SchemaType::I32),
@@ -106,11 +106,12 @@ fn map_fixtures() -> Vec<ParityFixture> {
         )])),
     ));
 
-    let fixed_map = "{5 = 10, 255 = 20}";
-    let fixed_source = "MapHolder = | items [U8 = I32] |\n\
-entries [U8 = I32] = [5 = 10, 255 = 20]\n\
+    let fixed_map = "[5 = 10, 255 = 20]";
+    let fixed_source = format!(
+        "MapHolder = ( items [U8 = I32] )\n\
+entries [U8 = I32] = {fixed_map}\n\
 data = MapHolder(items = entries)\n"
-        .to_owned();
+    );
     fixtures.push(map_fixture(
         "fixed_u8_map_keys_keep_their_declared_identity",
         fixed_map.into(),
@@ -127,8 +128,8 @@ data = MapHolder(items = entries)\n"
         )])),
     ));
 
-    let numeric_map = "{10 = 1, 1_0 = 2}";
-    let numeric_source = map_source("[10 = 1, 1_0 = 2]", "I32", "I32");
+    let numeric_map = "[10 = 1, 1_0 = 2]";
+    let numeric_source = map_source(numeric_map, "I32", "I32");
     let numeric_root = format!("items = {numeric_map}");
     fixtures.push(map_fixture(
         "numeric_separator_equivalent_keys_are_duplicate",
@@ -152,8 +153,8 @@ data = MapHolder(items = entries)\n"
     ));
 
     let tab_key = "a\t";
-    let escaped_map = format!(r#"{{"a\t" = 1, "{tab_key}" = 2}}"#);
-    let escaped_source = map_source(&format!(r#"["a\t" = 1, "{tab_key}" = 2]"#), "String", "I32");
+    let escaped_map = format!(r#"["a\t" = 1, "{tab_key}" = 2]"#);
+    let escaped_source = map_source(&escaped_map, "String", "I32");
     let escaped_root = format!("items = {escaped_map}");
     let second_spelling = format!("\"{tab_key}\"");
     fixtures.push(map_fixture(
@@ -181,19 +182,20 @@ data = MapHolder(items = entries)\n"
         "binary_float_map_key_schema_is_rejected",
         "F32",
         SchemaType::F32,
-        "{1.0 = 2}",
+        "[1.0 = 2]",
     ));
     fixtures.push(schema_rejected_map_fixture(
         "decimal_map_key_schema_is_rejected",
         "Dec2",
         SchemaType::Decimal { scale: 2 },
-        "{1.0 = 2}",
+        "[1.0 = 2]",
     ));
 
+    let empty = "[=]";
     fixtures.push(
         fixture(
             "explicit_empty_map_spelling",
-            "scores = {=}",
+            format!("scores = {empty}"),
             "",
             Schema::record(vec![Field::required(
                 "scores",
@@ -208,11 +210,7 @@ data = MapHolder(items = entries)\n"
                 Value::Map(Vec::new()),
             )])),
         )
-        .with_source_override(concat!(
-            "MapHolder = | scores [String = I32] |\n",
-            "scores [String = I32] = [=]\n",
-            "data = MapHolder(scores = scores)\n",
-        ))
+        .with_source_override(format!("MapHolder = ( scores [String = I32] )\nscores [String = I32] = {empty}\ndata = MapHolder(scores = scores)\n"))
         .with_source_nominal_type("", "MapHolder"),
     );
     fixtures
@@ -220,8 +218,9 @@ data = MapHolder(items = entries)\n"
 
 fn collection_fixtures() -> Vec<ParityFixture> {
     let cells = SchemaType::Collection {
-        element: Box::new(SchemaType::Struct {
-            name: "Cell".into(),
+        element: Box::new(SchemaType::Custom {
+            name: Some("Cell".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("value", SchemaType::I32)],
         }),
     };
@@ -231,12 +230,16 @@ fn collection_fixtures() -> Vec<ParityFixture> {
         }),
     };
 
-    let source = "Cell = | value I32 |\n\
-         CollectionHolder = | scalars [I32], cells [Cell], nested [[I32]] |\n\
-         data = CollectionHolder(scalars = [1, -2, 3], cells = [Cell(value = 4), Cell(value = 5)], nested = [[1, 2], [3]])\n";
+    let literal =
+        "scalars = [1, -2, 3], cells = [Cell(value = 4), Cell(value = 5)], nested = [[1, 2], [3]]";
+    let source = format!(
+        "Cell = ( value I32 )\n\
+         CollectionHolder = ( scalars [I32], cells [Cell], nested [[I32]] )\n\
+         data = CollectionHolder({literal})\n"
+    );
     let fixture = fixture(
         "scalar_record_and_nested_collections",
-        "scalars = {1, -2, 3}, cells = {Cell(value = 4), Cell(value = 5)}, nested = {{1, 2}, {3}}",
+        literal,
         "",
         Schema::record(vec![
             Field::required(

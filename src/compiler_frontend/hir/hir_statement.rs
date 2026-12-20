@@ -44,6 +44,18 @@ mod never_call;
 mod returns;
 mod value_blocks;
 
+#[derive(Clone, Copy)]
+pub(super) enum CapturePhase {
+    Guard,
+    Body,
+}
+
+impl CapturePhase {
+    fn allows_mutation(self, requested: bool) -> bool {
+        requested && matches!(self, Self::Body)
+    }
+}
+
 impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Top-Level Lowering

@@ -14,4 +14,5 @@ if echoed {
     case Busy: ~label = "busy"
 }
 
-~[:choice_dependency_visibility_exported label=[label]]
+$runtime
+[:choice_dependency_visibility_exported label=[label]]

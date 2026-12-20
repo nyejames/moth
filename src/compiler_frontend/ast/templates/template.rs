@@ -10,7 +10,7 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterInput, FormatterOutput,
+    FormatterAnchorId, FormatterInput, FormatterOutput,
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::tir::{
@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use std::sync::Arc;
 
@@ -170,6 +170,21 @@ pub(crate) trait TemplateFormatter: Send + Sync {
     /// that pass so diagnostics keep exact source locations.
     fn requires_authored_text_spans(&self) -> bool {
         false
+    }
+
+    /// Whether unresolved slots can remain opaque within one formatting run.
+    fn accepts_slot_anchors(&self) -> bool {
+        false
+    }
+
+    /// Return the unchanged IDs of `SlotBoundary` anchors that join their run.
+    /// These are neither input positions nor the dense IDs of final formatting.
+    fn inline_slot_anchors(
+        &self,
+        _input: FormatterInput,
+        _string_table: &StringTable,
+    ) -> Result<Vec<FormatterAnchorId>, TemplateError> {
+        Ok(Vec::new())
     }
 
     fn format(

@@ -1,2 +1,3 @@
 cells #String = [loop from rows [4 String] |row|:[row]]
-~[:[cells:]]
+$runtime
+[:[cells:]]

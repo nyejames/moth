@@ -476,13 +476,13 @@ fn extra_string_ids_remap_to_destination_ids() {
 
     // Missing variant names live in the extra record, not in the fact words.
     let mut remapped = non_exhaustive_match(
-        NonExhaustiveMatchReason::MissingVariants,
+        NonExhaustiveMatchReason::Variants,
         vec![alpha, beta],
         Some(exact_span(6, 4)),
     );
     remapped.remap_string_ids(&domain.string_remap);
     let direct = non_exhaustive_match(
-        NonExhaustiveMatchReason::MissingVariants,
+        NonExhaustiveMatchReason::Variants,
         vec![dest_alpha, dest_beta],
         Some(exact_span(6, 4)),
     );

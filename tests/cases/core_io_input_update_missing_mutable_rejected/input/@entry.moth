@@ -8,4 +8,5 @@ bad_update {   -> String, Error!:
 result = bad_update() catch {
     then "error"
 }
-~[:result [result]]
+$runtime
+[:result [result]]

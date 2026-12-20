@@ -1735,6 +1735,30 @@ fn formatter_nested_wrapper_composition_keeps_formatted_reference() {
 
 #[test]
 fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
+    assert_formatted_named_insert(
+        "[$md:title[from title]body[from]]",
+        "[$md, in title:Heading]",
+        "[wrapper, heading:Body]",
+        "<p>title</p><p>Heading</p><p>body</p>Body",
+    );
+}
+
+#[test]
+fn markdown_inline_code_preserves_stored_empty_named_insert() {
+    assert_formatted_named_insert(
+        "[$md:Use `a[from label = \"fallback\"]b` here.]",
+        "[in label:]",
+        "[wrapper:[heading]]",
+        "<p>Use <code>ab</code> here.</p>",
+    );
+}
+
+fn assert_formatted_named_insert(
+    wrapper_source: &str,
+    insert_source: &str,
+    application_source: &str,
+    expected: &str,
+) {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -1746,7 +1770,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         .expect("test path fits");
 
     let wrapper_file_tokens = template_tokens_from_source(
-        "[$md:title[from title]body[from]]",
+        wrapper_source,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1782,7 +1806,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
     );
 
     let insert_file_tokens = template_tokens_from_source(
-        "[$md, in title:Heading]",
+        insert_source,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1843,7 +1867,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
     ];
 
     let parent_file_tokens = template_tokens_from_source(
-        "[wrapper, heading:Body]",
+        application_source,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1880,7 +1904,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
     );
     assert_eq!(
         string_table.resolve(folded),
-        "<p>title</p><p>Heading</p><p>body</p>Body",
+        expected,
         "named insert routing should preserve the formatter output"
     );
 }

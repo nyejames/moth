@@ -1,13 +1,13 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 response = Response::Err("bad")
 
 if response {
-    case Err(message as 1): io.line("bad")
+    case Err |message as 1|: io.line("bad")
     case Success: io.line("ok")
 }

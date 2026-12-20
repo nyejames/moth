@@ -1,4 +1,4 @@
-Box = |items [I32]|
+Box = (items [I32])
 
 make {  -> Box, Box:
     shared = [1]
@@ -11,4 +11,5 @@ probe {  -> I32:
     return first.items.length() * 10 + second.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

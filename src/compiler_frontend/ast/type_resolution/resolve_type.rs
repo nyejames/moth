@@ -341,26 +341,12 @@ fn resolve_applied_type(
         argument_type_ids.push(type_id);
     }
 
-    if let Some(kind) = context
-        .generic_declarations_by_path
-        .and_then(|declarations| declarations.get(&base_path))
-        && let Some(type_id) = instantiate_generic_nominal(
-            &base_path,
-            kind,
-            &mut argument_type_ids,
-            Some(*name),
-            span,
-            context,
-        )?
-    {
-        return Ok(Some(type_id));
-    }
-
-    let Some(nominal_id) = context.type_environment.nominal_id_for_path(&base_path) else {
-        return Ok(None);
-    };
-    Ok(Some(context.type_environment.intern_generic_instance(
-        nominal_id,
+    instantiate_generic_nominal(
+        &base_path,
         argument_type_ids.into_boxed_slice(),
-    )))
+        *name,
+        span,
+        context,
+    )
+    .map(Some)
 }

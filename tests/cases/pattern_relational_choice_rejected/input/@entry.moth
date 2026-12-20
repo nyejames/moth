@@ -1,6 +1,6 @@
 -- Relational pattern on choice should fail
 
-Status :: Ready, Loading;
+Status = (: Ready, Loading)
 
 value ~= Status::Ready
 result ~= ""
@@ -10,4 +10,5 @@ if value {
     else: ~result = "fallback"
 }
 
-~[:should_not_reach=[result]]
+$runtime
+[:should_not_reach=[result]]

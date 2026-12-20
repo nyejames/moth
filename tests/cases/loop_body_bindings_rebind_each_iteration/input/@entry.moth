@@ -1,7 +1,7 @@
 -- Every loop iteration creates new body bindings. A binder or body-local alias must bind
 -- the current iteration's value, never write through an alias bound by an earlier one.
 
-Unit = | id I32, team I32 |
+Unit = ( id I32, team I32 )
 
 numbers = [1, 2, 3]
 number_sum ~= 0
@@ -56,8 +56,13 @@ loop numbers |number| {
     ~running = running + number
 }
 
-~[:numbers seen=[number_seen] sum=[number_sum] first=[first_number] last=[last_number]]
-~[:units seen=[unit_seen] first=[first_unit.id] last=[last_unit.id]]
-~[:nested [nested_seen]]
-~[:range [range_seen] while [while_seen]]
-~[:total [total]]
+$runtime
+[:numbers seen=[number_seen] sum=[number_sum] first=[first_number] last=[last_number]]
+$runtime
+[:units seen=[unit_seen] first=[first_unit.id] last=[last_unit.id]]
+$runtime
+[:nested [nested_seen]]
+$runtime
+[:range [range_seen] while [while_seen]]
+$runtime
+[:total [total]]

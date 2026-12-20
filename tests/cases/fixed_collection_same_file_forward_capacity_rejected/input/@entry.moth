@@ -4,4 +4,5 @@ render_forward {  -> String:
     return ""
 }
 
-~[:[render_forward()]]
+$runtime
+[:[render_forward()]]

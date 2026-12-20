@@ -581,33 +581,76 @@ fn statement_entry_state_reflects_last_use_reborrow_window() {
     let sink = symbol("sink", &mut path_fork, &mut string_table);
     let second_ref = symbol("second_ref", &mut path_fork, &mut string_table);
 
-    let start_fn = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(data, i32_expression(&mut expression_builder, &mut const_values, 7, test_source_location(1), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(1),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(first_ref, expression_builder.reference_with_type_id(data, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(2), ValueMode::MutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(2),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(
-                sink,
-                immutable_reference_expr(
-                    &mut expression_builder,
-                    first_ref,
-                    builtin_type_ids::fixed_scalar(FixedScalar::I32),
-                    test_source_location(3),
-                ),
-                &expression_builder,
+    let start_fn = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
             )),
-            test_source_location(3),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(second_ref, expression_builder.reference_with_type_id(data, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(4), ValueMode::MutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(4),
-        ),
-    ]);
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    data,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        7,
+                        test_source_location(1),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(1),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    first_ref,
+                    expression_builder
+                        .reference_with_type_id(
+                            data,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(2),
+                            ValueMode::MutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(2),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sink,
+                    immutable_reference_expr(
+                        &mut expression_builder,
+                        first_ref,
+                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                        test_source_location(3),
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(3),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    second_ref,
+                    expression_builder
+                        .reference_with_type_id(
+                            data,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(4),
+                            ValueMode::MutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(4),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(vec![start_fn], expression_builder, const_values, types),
@@ -653,20 +696,61 @@ fn optional_assignment_transfer_keeps_source_state_and_records_advisory_fact() {
     let target = symbol("target", &mut path_fork, &mut string_table);
     let sentinel = symbol("sentinel", &mut path_fork, &mut string_table);
 
-    let start_fn = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(source, i32_expression(&mut expression_builder, &mut const_values, 7, test_source_location(10), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(target, expression_builder.reference_with_type_id(source, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(11), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(11),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(sentinel, i32_expression(&mut expression_builder, &mut const_values, 0, test_source_location(12), ValueMode::ImmutableOwned), &expression_builder)),
-            test_source_location(12),
-        ),
-    ]);
+    let start_fn = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
+            )),
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    source,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        7,
+                        test_source_location(10),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    target,
+                    expression_builder
+                        .reference_with_type_id(
+                            source,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(11),
+                            ValueMode::MutableOwned,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(11),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sentinel,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        0,
+                        test_source_location(12),
+                        ValueMode::ImmutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(12),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(vec![start_fn], expression_builder, const_values, types),
@@ -790,7 +874,8 @@ score = scores.get("k")!
 observed = {capture}
 ~{receiver}.set("different", 11) catch {{
 }}
-~[:[observed]]
+$runtime
+[:[observed]]
 "#
         )
     };
@@ -804,7 +889,7 @@ fn collection_lookup_value_keeps_receiver_live_until_its_last_use() {
     let lookup = "items ~= [1, 2]\nitem = items.get(0)!\n";
     let write = "~items.push(3)\n";
     let read = "seen = item + 0\n";
-    let render = "~[:[seen]]\n";
+    let render = "$runtime\n[:[seen]]\n";
     assert_lookup_conflict(&format!("{lookup}{write}{read}{render}"), "~items.push");
     check_place_access_source(&format!("{lookup}{read}{write}{render}"))
         .expect("the last lookup use precedes the edit");
@@ -826,7 +911,7 @@ fn map_get_and_collection_get_failure_do_not_acquire_lookup_dependencies() {
                  {change}\n\
                  then 0\n\
              }}\n\
-             ~[:[value]]\n"
+             $runtime\n[:[value]]\n"
         );
         check_place_access_source(&source).expect("only the success edge acquires a dependency");
     }
@@ -846,7 +931,8 @@ probe {{flag Bool  -> I32, Error!:
     {refill}
     return dst.get("k")!
 }}
-~[:[probe(true)!],[probe(false)!]]
+$runtime
+[:[probe(true)!],[probe(false)!]]
 "#
         )
     };
@@ -868,7 +954,8 @@ dst ~[String = I32] = ["k" = score]
 forwarded = {member}
 seen = forwarded + 0
 {after}
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
             )
         };
@@ -888,7 +975,8 @@ score = src.get("k")!
 dst ~[String = I32] = ["k" = score]
 removed = ~dst.remove("k")!
 ~{receiver}.clear()
-~[:[removed]]
+$runtime
+[:[removed]]
 "#
         )
     };
@@ -924,14 +1012,14 @@ fn invoke_remove_checks_live_lookup_dependencies_only_on_success() {
 fn same_call_projected_arguments_reserve_cells_not_holder_names() {
     let fixture = |parameter, first, second| {
         format!(
-            "Pair = |left I32, right I32|\n\
+            "Pair = (left I32, right I32)\n\
              combine {{first {parameter}, second ~I32  -> I32:\n\
                  ~second = 7\n\
                  return first + second\n\
              }}\n\
              pair ~= Pair(1, 2)\n\
              result = combine({first}, {second})\n\
-             ~[:[result]]\n"
+             $runtime\n[:[result]]\n"
         )
     };
 
@@ -968,8 +1056,8 @@ fn same_call_lazy_sibling_overlap_matches_staged_and_immediate_reservations() {
             ),
         ] {
             let source = format!(
-                r#"Leaf = |value I32|
-Pair = |left Leaf, right Leaf|
+                r#"Leaf = (value I32)
+Pair = (left Leaf, right Leaf)
 
 marker {{  -> I32:
     return 0
@@ -1008,7 +1096,7 @@ fn only_a_must_derived_child_can_use_a_live_parent_loan() {
                  child ~= parent\n\
                  {body}\n\
              }}\n\
-             ~[:[probe()]]\n"
+             $runtime\n[:[probe()]]\n"
         )
     };
     check_place_access_source(&source("~child = 2\nreturn parent"))
@@ -1034,7 +1122,7 @@ fn only_a_must_derived_child_can_use_a_live_parent_loan() {
              ~child = 4\n\
              return parent\n\
          }\n\
-         ~[:[probe(true)]]\n",
+         $runtime\n[:[probe(true)]]\n",
     )
     .expect_err("derivation on only one incoming path does not authorise the joined child");
     assert_invalid_mutable_access_reason(
@@ -2037,7 +2125,7 @@ fn struct_direct_load_keeps_optional_transfer_not_attempted() {
     // WHY: traversing struct fields must not apply map and collection ownership semantics.
     for later_use in ["sentinel = 0", "label = value"] {
         let source = format!(
-            "Point = |\nf String,\n|\nvalue ~= \"hello\"\npoint = Point(value)\n{later_use}\n"
+            "Point = (\nf String,\n)\nvalue ~= \"hello\"\npoint = Point(value)\n{later_use}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let external_package_registry = default_external_package_registry(&mut string_table);
@@ -2073,7 +2161,7 @@ fn variant_direct_load_keeps_optional_transfer_not_attempted() {
     // WHY: traversing variants must preserve the same no-transfer behaviour as struct fields.
     for later_use in ["sentinel = 0", "label = value"] {
         let source = format!(
-            "Opt ::\nEmpty,\nSome | item String |,\n;\nvalue ~= \"hello\"\nopt = Opt::Some(value)\n{later_use}\n"
+            "Opt = (:\nEmpty,\nSome = ( item String ),\n)\nvalue ~= \"hello\"\nopt = Opt::Some(value)\n{later_use}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let external_package_registry = default_external_package_registry(&mut string_table);
@@ -2713,9 +2801,9 @@ fn transparent_fallible_success_projection_preserves_retained_alias_root() {
     //      borrows or receives optional transfer responsibility; treating the unwrap as an aggregate
     //      creates a self-conflict and
     //      can lose the root needed by the retained-result state.
-    let source = r#"User = |
+    let source = r#"User = (
 score I32,
-|
+)
 
 identity {value User  -> User:
 return value
@@ -3350,9 +3438,6 @@ fn collect_terminator_values(
             for arm in arms {
                 if let Some(value) = arm.pattern.value() {
                     collect_expression_values(expressions, value, out);
-                }
-                if let Some(guard) = arm.guard {
-                    collect_expression_values(expressions, guard, out);
                 }
             }
         }

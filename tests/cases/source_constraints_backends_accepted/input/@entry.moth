@@ -16,4 +16,5 @@ safe_wrapper {value I32  -> I32:
 a = identity(10)
 b = wrap_u32(1, 2)
 c = safe_wrapper(8)
-~[:a=[a] b=[b] c=[c]]
+$runtime
+[:a=[a] b=[b] c=[c]]

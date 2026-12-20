@@ -1,14 +1,14 @@
 -- Validate struct/collection semantics through rendered values.
 
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
-Person = |
+Person = (
     name String,
     age I32,
-|
+)
 
 render_structs_and_collections {  -> String:
     p1 = Point(10, 20)
@@ -33,4 +33,5 @@ render_structs_and_collections {  -> String:
     return [:structs_and_collections p1=[p1.x]-[p1.y] person=[person.name]-[person.age] p2=[p2.x]-[p2.y] lens=[empty_len]-[numbers_len]-[matrix_rows] first_name=[first_name]]
 }
 
-~[:[render_structs_and_collections()]]
+$runtime
+[:[render_structs_and_collections()]]

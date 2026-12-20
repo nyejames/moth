@@ -19,4 +19,5 @@ rendered_skipped_conditional = [if identity(skip_condition) < 2:<b>conditional-n
 rendered_loop = [loop 0 to identity(loop_limit) |loop_item|:<i>loop-[loop_item]</i>]
 rendered_empty_loop = [loop 0 to identity(empty_limit) |empty_loop_item|:<i>loop-no-output</i>]
 
-~[:[rendered_range][rendered_empty_range][rendered_conditional][rendered_skipped_conditional][rendered_loop][rendered_empty_loop]]
+$runtime
+[:[rendered_range][rendered_empty_range][rendered_conditional][rendered_skipped_conditional][rendered_loop][rendered_empty_loop]]

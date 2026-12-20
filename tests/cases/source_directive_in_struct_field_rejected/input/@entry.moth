@@ -1,4 +1,4 @@
-Box = |
+Box = (
     $doc [:Field docs.]
     label String,
-|
+)

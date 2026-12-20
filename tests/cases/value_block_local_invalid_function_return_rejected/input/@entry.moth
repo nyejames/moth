@@ -1,4 +1,4 @@
-Summary = | label String |
+Summary = ( label String )
 
 -- A return inside a local's value block exits the function, so it is checked
 -- against Summary rather than the local's String annotation.

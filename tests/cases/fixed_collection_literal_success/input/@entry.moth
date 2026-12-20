@@ -6,11 +6,12 @@ render_literal {  -> String:
     return [:fixed_collection_literal_success value=[value]]
 }
 
-~[:[render_literal()]]
+$runtime
+[:[render_literal()]]
 
 capacity #I32 = 4
 repeater #= [:[from]•[from]]
-BufferBox = |label [2 Char]|
+BufferBox = (label [2 Char])
 
 take_label {label [2 Char] -> I32: return label.length()}
 update {value ~I32 -> I32:
@@ -55,4 +56,5 @@ collect {
 }
 
 prefix [3 I32] = [1, 2]
-~[:[collect(prefix, '🙂')]]
+$runtime
+[:[collect(prefix, '🙂')]]

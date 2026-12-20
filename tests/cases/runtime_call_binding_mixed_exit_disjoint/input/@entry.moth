@@ -1,5 +1,5 @@
-Box = |items [I32]|
-Holder = |boxes [Box]|
+Box = (items [I32])
+Holder = (boxes [Box])
 
 seed {dest ~[Box], source ~[Box] :
     ~dest = source
@@ -32,4 +32,5 @@ probe {skip Bool  -> I32:
 }
 
 result = probe(false)
-~[:[result]]
+$runtime
+[:[result]]

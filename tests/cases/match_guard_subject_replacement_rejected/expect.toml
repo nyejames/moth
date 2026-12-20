@@ -4,7 +4,7 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 message_contains = ["Cannot mutably access `current` while a guard is testing `alias`.", "Move the mutation into the selected arm"]
-diagnostic_codes = ["MOTH-BORROW-0003", "MOTH-BORROW-0003", "MOTH-BORROW-0003"]
+diagnostic_codes = ["MOTH-BORROW-0003", "MOTH-BORROW-0003", "MOTH-BORROW-0003", "MOTH-BORROW-0003", "MOTH-BORROW-0003"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-BORROW-0003"

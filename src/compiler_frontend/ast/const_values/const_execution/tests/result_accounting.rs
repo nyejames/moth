@@ -19,7 +19,6 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 #[test]
 fn const_range_reads_a_frame_bound_without_publishing_an_expression() {
     use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeEndKind, RangeLoopSpec};
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 
     let mut builder = AstExpressionBuilder::new().expect("builder");
@@ -39,13 +38,7 @@ fn const_range_reads_a_frame_bound_without_publishing_an_expression() {
     });
     let path = PathId::try_from_index(1).expect("bound path");
     let end_ref = builder
-        .reference_with_type_id(
-            path,
-            ty,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(path, ty, None, ValueMode::ImmutableOwned)
         .expect("range bound reference")
         .id();
     let return_value = |value| ConstInstruction {
@@ -195,6 +188,221 @@ fn refused_frame_growth_does_not_allocate_a_writable_binding() {
     assert_eq!(budget.retained_memory_bytes(), 0);
     assert_eq!(meter.borrow().retained_values, 0);
     assert_eq!(meter.borrow().retained_memory_bytes, 0);
+}
+
+#[test]
+fn template_pattern_capture_budget_is_retained_and_refused_at_limit() {
+    let constants = ConstValueStore::default();
+    let meter = constants.execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "source-config",
+        "enabled",
+    ));
+    let charge = reserve_live_binding_charge(&mut budget, 2, &provenance, None)
+        .expect("capture budget")
+        .expect("nonempty capture charge");
+    let charged = budget.retained_memory_bytes();
+    assert!(charged > 2 * provenance.owned_allocation_bytes());
+    let retained = Rc::clone(&charge);
+    drop(charge);
+    assert_eq!(budget.retained_memory_bytes(), charged);
+    meter.borrow_mut().limits.max_attempt_memory_bytes = charged;
+    assert!(reserve_live_binding_charge(&mut budget, 1, &provenance, None).is_err());
+    assert_eq!(budget.retained_memory_bytes(), charged);
+    drop(retained);
+    assert_eq!(budget.retained_memory_bytes(), 0);
+}
+
+#[test]
+fn restored_template_bindings_retain_their_backing_charge_until_fold_exit() {
+    use crate::compiler_frontend::ast::templates::template_folding::TirFoldContext;
+    let mut constants = ConstValueStore::default();
+    let meter = constants.execution_meter();
+    let budget = ExecutionBudget::new(meter.clone());
+    let mut strings = StringTable::new();
+    let mut expressions = AstExpressionBuilder::new().expect("builder");
+    let mut fold = TirFoldContext::new(&mut strings, &mut expressions, &mut constants, None, 8);
+    fold.template_work = Some(budget.template_work(None));
+    let binding = TemplateFoldBinding {
+        path: PathId::ROOT,
+        value: TemplateBindingValue::LoopItem { level: 0 },
+    };
+    let outer = fold
+        .push_bindings(vec![binding.clone(); 8])
+        .expect("initial charge");
+    fold.restore_bindings(outer);
+    let held = fold.bindings.capacity() * size_of::<TemplateFoldBinding>();
+    assert_eq!(budget.retained_memory_bytes(), held);
+    meter.borrow_mut().limits.max_attempt_memory_bytes = held;
+    fold.push_bindings(vec![binding.clone(); 8])
+        .expect("reuse charged capacity");
+    assert!(fold.push_bindings(vec![binding]).is_err());
+    assert_eq!(fold.bindings.len(), 8);
+    drop(fold);
+    assert_eq!(budget.retained_memory_bytes(), 0);
+}
+
+#[test]
+fn template_pattern_mutable_capture_writes_through_and_restores_frame_scope() {
+    use crate::compiler_frontend::ast::const_values::const_execution::storage::AccessSite;
+
+    let mut builder = AstExpressionBuilder::new().expect("builder");
+    let mut constants = ConstValueStore::default();
+    let false_value = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(false), None)
+        .expect("false");
+    let true_value = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .expect("true");
+    let option = constants
+        .insert_resolved(
+            builtin_type_ids::BOOL,
+            ConstValuePayload::OptionSome(false_value),
+            None,
+        )
+        .expect("option shape");
+    let mut strings = StringTable::new();
+    let scope = empty_module_scope();
+    let types = TypeEnvironment::default();
+    let paths = PathInternerFork::empty();
+    let executables = FxHashMap::default();
+    let mut state = ExecutionState::default();
+    let mut bindings = FrameBindings::default();
+    let mut budget = ExecutionBudget::new(constants.execution_meter());
+    let site = AccessSite::default();
+    let root_path = PathId::try_from_index(1).expect("root path");
+    let capture_path = PathId::try_from_index(2).expect("capture path");
+    let root_value = state
+        .storage
+        .allocate(
+            option,
+            [LiveValue::leaf(false_value, Permission::Writable)].into_iter(),
+            &mut budget,
+        )
+        .expect("option storage");
+    let root = state
+        .storage
+        .bind_slot(root_value, Permission::Writable, site, &mut budget)
+        .expect("root binding");
+    bindings
+        .prepare(root_path, &mut budget)
+        .expect("root entry")
+        .install(root);
+    let original = state
+        .storage
+        .bind_slot(
+            LiveValue::leaf(false_value, Permission::ReadOnly),
+            Permission::ReadOnly,
+            site,
+            &mut budget,
+        )
+        .expect("existing binding");
+    bindings
+        .prepare(capture_path, &mut budget)
+        .expect("capture entry")
+        .install(original);
+    let expression = builder
+        .reference_with_type_id(
+            root_path,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("subject reference")
+        .id();
+    let pattern = MatchPattern::OptionPresentCapture {
+        binding_path: capture_path,
+        inner_type_id: builtin_type_ids::BOOL,
+        mutable: true,
+        span: None,
+        binding_span: None,
+    };
+    let mut rewriter = ExecutorSiteRewriter {
+        executables: &executables,
+        types: &types,
+        path_fork: &paths,
+        budget: &mut budget,
+        state: &mut state,
+        live_bindings: &mut bindings,
+    };
+    let (selected, _) = rewriter
+        .capture_pattern(
+            expression,
+            &pattern,
+            &SyntheticInterfaceProvenance::default(),
+            TirSiteInputs {
+                expression_builder: &mut builder,
+                const_values: &mut constants,
+                string_table: &mut strings,
+                source_scope: Some(&scope),
+                bindings: &[],
+            },
+        )
+        .expect("pattern selection")
+        .expect("no transfer");
+    let selected = selected.expect("matching option");
+    // Selection must not install its temporary readonly view in the frame.
+    assert!(
+        rewriter
+            .live_bindings
+            .get(&capture_path)
+            .expect("prior binding")
+            .place()
+            == original.place()
+    );
+    rewriter
+        .with_bindings(
+            TirSiteInputs {
+                expression_builder: &mut builder,
+                const_values: &mut constants,
+                string_table: &mut strings,
+                source_scope: Some(&scope),
+                bindings: &selected,
+            },
+            |interpreter, frame| {
+                let capture = frame.get(&capture_path).expect("selected capture").place();
+                assert!(matches!(
+                    interpreter.state.storage.replace(
+                        capture,
+                        LiveValue::leaf(true_value, Permission::Writable),
+                        site,
+                        interpreter.budget,
+                    ),
+                    Ok(true)
+                ));
+                Ok(())
+            },
+        )
+        .expect("selected body");
+    assert!(
+        rewriter
+            .live_bindings
+            .get(&capture_path)
+            .expect("restored binding")
+            .place()
+            == original.place()
+    );
+    let value = rewriter
+        .state
+        .storage
+        .read(root.place(), site, rewriter.budget)
+        .ok()
+        .expect("root value");
+    let field = rewriter
+        .state
+        .storage
+        .project(value, 0)
+        .expect("projection")
+        .expect("field");
+    let field = rewriter
+        .state
+        .storage
+        .read(field, site, rewriter.budget)
+        .ok()
+        .expect("field value");
+    assert_eq!(field.shape, true_value);
 }
 
 #[test]

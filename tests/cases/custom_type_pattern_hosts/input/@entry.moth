@@ -1,0 +1,45 @@
+Event = (serial I32 : Message = (text String), Stop)
+next_event {calls ~I32 -> Event:
+    ~calls += 1
+    if calls > 2 { return Event::Stop(copy calls) }
+    return Event::Message(copy calls, "yes")
+}
+next_number {calls ~I32, limit I32 -> I32?:
+    ~calls += 1
+    if calls > limit { return none }
+    return copy calls
+}
+read_all {limit I32 -> I32:
+    calls ~= 0
+    total ~= 0
+    loop next_number(~calls, limit) is |number| {
+        if number is 2 { continue }
+        loop { ~total += number
+            break }
+    }
+    return total * 10 + calls
+}
+render {event Event -> String:
+    return [:[if event is Message |text, serial|:[text][serial]][if event is Stop:stop]]
+}
+static_label #String = [:[if Event::Message(5, "fixed") is Message |text|:[text]]]
+run { -> String:
+    item ~I32? = 3
+    if item is |~amount| { ~amount += 4 }
+    value I32 = if item is |observed| then observed else 0
+    log ~= 0
+    if {
+        case next_event(~log) is Message |serial| if serial is 1: ~log += 1
+        case next_event(~log) is Stop: ~log = 99
+        else: ~log = 98
+    }
+    calls ~= 0
+    result ~= 0
+    loop next_event(~calls) is Message |serial, text| {
+        if serial is 1 { continue }
+        if text is "yes" { ~result += serial }
+    }
+    return [:[value]/[log]/[calls]/[result]/[read_all(0)]/[read_all(3)]/[render(Event::Message(8, "ok"))]/[render(Event::Stop(9))]/[static_label]]
+}
+$runtime
+[:[run()]]

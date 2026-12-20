@@ -13,10 +13,8 @@ pub(super) enum HeaderFileItem {
     Symbol(StringId),
     BuiltinTypeConformanceTarget(&'static str),
     Dependency,
-    /// A bare direct entry fragment. AST checks its bracket syntax and text contract.
+    /// A direct entry bracket. Its attached run selects runtime output or const metadata.
     DirectBracketFragment,
-    /// A `~`-marked direct entry fragment in the runtime lane.
-    RuntimeBracketFragment,
     ReservedTraitSyntax,
     /// A registered `$name` directive token at a top-level statement boundary.
     StyleDirective(StringId),
@@ -55,13 +53,6 @@ pub(super) fn classify_tagged_item(
 
     if current_tag == TokenTag::PATH && at_statement_boundary {
         return HeaderFileItem::Dependency;
-    }
-
-    if current_tag == TokenTag::MUTABLE
-        && at_statement_boundary
-        && follower_tag == Some(TokenTag::TEMPLATE_HEAD)
-    {
-        return HeaderFileItem::RuntimeBracketFragment;
     }
 
     if current_tag == TokenTag::TEMPLATE_HEAD {
@@ -134,16 +125,14 @@ fn statement_boundary_at_source(canonical: &SourceTokens, current: TokenRef<'_>)
 ///      second hard-coded token list in the dependency parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SymbolStatementStart {
-    /// `name = ...` or `name = |...|` (struct).
+    /// `name = ...` with a value initializer.
     ValueBinding,
     /// `name #= ...` or `name #Type = ...`.
     CompileTimeBinding,
     /// A named callable with `{`, `#{` or a `type` generic clause.
     Function,
-    /// `name = |...|`.
-    Struct,
-    /// `name :: ...`.
-    Choice,
+    /// `Name = (fields : variants)`.
+    Custom,
     /// `name as ...`.
     TypeAlias,
     /// `NAME = { ... }`.
@@ -184,10 +173,11 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
         TokenTag::OPEN_CURLY | TokenTag::TYPE => SymbolStatementStart::Function,
         TokenTag::ASSIGN => match tokens.get(follower_index + 1).map(|token| token.tag) {
             Some(TokenTag::OPEN_CURLY) => SymbolStatementStart::Trait,
-            Some(TokenTag::TYPE_PARAMETER_BRACKET) => SymbolStatementStart::Struct,
+            Some(TokenTag::OPEN_PARENTHESIS) if starts_custom_type(tokens, follower_index + 2) => {
+                SymbolStatementStart::Custom
+            }
             _ => SymbolStatementStart::ValueBinding,
         },
-        TokenTag::DOUBLE_COLON => SymbolStatementStart::Choice,
         TokenTag::AS => SymbolStatementStart::TypeAlias,
         TokenTag::HASH
             if tokens
@@ -209,6 +199,51 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
     }
 }
 
+/// At module scope, empty members, a variant colon or a declared field identify a type.
+/// Grouped value expressions and ordinary named-entry literals remain initializers.
+fn starts_custom_type(tokens: TokenFactView<'_>, first: usize) -> bool {
+    starts_custom_members(
+        (first..tokens.len()).filter_map(|index| tokens.get(index).map(|token| token.tag)),
+        true,
+    )
+}
+
+/// Empty parentheses at any depth indicate a declaration only at module scope.
+pub(crate) fn starts_custom_members(
+    tags: impl Iterator<Item = TokenTag>,
+    module_scope: bool,
+) -> bool {
+    use crate::compiler_frontend::declaration_syntax::type_syntax::token_can_start_type_specification;
+    let mut tags = tags.filter(|tag| *tag != TokenTag::NEWLINE);
+    loop {
+        return match tags.next() {
+            Some(TokenTag::CLOSE_PARENTHESIS) if module_scope => true,
+            Some(TokenTag::COLON | TokenTag::STYLE_DIRECTIVE) => true,
+            Some(TokenTag::THIS) => tags.next().is_some_and(token_can_start_type_specification),
+            Some(TokenTag::SYMBOL) => match tags.next() {
+                Some(TokenTag::OPEN_CURLY | TokenTag::BANG) => true,
+                Some(TokenTag::ASSIGN) if tags.next() == Some(TokenTag::OPEN_PARENTHESIS) => {
+                    continue;
+                }
+                Some(tag) => token_can_start_type_specification(tag),
+                None => false,
+            },
+            Some(TokenTag::BANG) => {
+                // Invalid punctuation may precede a field. Require an actual following field
+                // shape rather than treating an arbitrary grouped expression as a declaration.
+                let next = tags.find(|tag| *tag != TokenTag::BANG);
+                match next {
+                    Some(TokenTag::SYMBOL) => {
+                        tags.next().is_some_and(token_can_start_type_specification)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+    }
+}
+
 impl SymbolStatementStart {
     /// A comma-continued dependency name that starts any following statement.
     pub(crate) fn starts_statement_after_dependency_selection(self) -> bool {
@@ -221,8 +256,7 @@ impl SymbolStatementStart {
             self,
             Self::CompileTimeBinding
                 | Self::Function
-                | Self::Struct
-                | Self::Choice
+                | Self::Custom
                 | Self::TypeAlias
                 | Self::Trait
                 | Self::TraitRelation

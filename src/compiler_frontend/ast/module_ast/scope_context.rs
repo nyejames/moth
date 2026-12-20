@@ -32,6 +32,7 @@
 use crate::compiler_frontend::ast::AstConstraintBoundary;
 use crate::compiler_frontend::ast::AstDocFragment;
 use crate::compiler_frontend::ast::AstFastOperationWitness;
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, Declaration};
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -42,7 +43,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericRequestSlot, GenericRequestTicket,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
-    AstModuleLookups, DeclarationSemanticKind, ResolvedConstantSet, TopLevelDeclarationTable,
+    AstModuleLookups, ResolvedConstantSet, TopLevelDeclarationTable,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     NumericBindingId, NumericClassId, NumericConstructionState, NumericContinuation,
@@ -66,15 +67,14 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::ReceiverKey;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::ActiveGenericTypeContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant;
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
 };
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::instrumentation::{
@@ -375,6 +375,16 @@ fn validate_frozen_reference(
     }
 }
 
+/// Stable owner available when a local literal must cross the module boundary.
+#[derive(Clone)]
+pub(crate) enum LiteralDomain {
+    Source {
+        origins: Arc<crate::compiler_frontend::source_module_origin::SourceModuleOriginTable>,
+        public_paths: Arc<FxHashSet<PathId>>,
+    },
+    Generated(Rc<crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity>),
+}
+
 /// Shared Stage 0 and module-resource services used by AST value semantics.
 #[derive(Clone)]
 pub(crate) struct FileValueResolutionServices {
@@ -389,6 +399,7 @@ pub(crate) struct FileValueResolutionServices {
     pub(crate) qualified_reference_targets:
         Arc<crate::compiler_frontend::headers::binding_environment::QualifiedReferenceTargets>,
     pub(crate) module_origin: Option<StableModuleOriginIdentity>,
+    pub(crate) literal_domain: Option<LiteralDomain>,
     /// Public trait declarations that own a stable source-derived origin in this module.
     ///
     /// Shared helper traits are registered with their defining `Shared` origin rather than the
@@ -418,6 +429,7 @@ impl FileValueResolutionServices {
             module_resources: Rc::clone(&self.module_resources),
             qualified_reference_targets: Arc::clone(&self.qualified_reference_targets),
             module_origin: self.module_origin.clone(),
+            literal_domain: self.literal_domain.clone(),
             public_source_trait_origins: std::sync::Arc::clone(&self.public_source_trait_origins),
             frozen_identity_handle: self.frozen_identity_handle.clone(),
         })
@@ -451,7 +463,7 @@ pub(crate) struct ConstSignaturePreparation {
 
 /// The ordered declaration prerequisites and active chain of the current preparation pass.
 pub(crate) struct ConstSignatureDependencyContext {
-    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<PathId>>>,
+    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<RequiredDependency>>>,
     pub(crate) active: Vec<(PathId, Option<SourceSpan>)>,
 }
 
@@ -681,6 +693,8 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     required_calls: RequiredCalls,
     /// Lexical scope outside a body-local constant's declaration-owned initializer.
     const_initializer_scope: Option<ScopeFrameId>,
+    /// Typed calls folded while preparing this body, retained for provider replay only.
+    pub(crate) declaration_const_callees: Option<Rc<RefCell<Vec<PathId>>>>,
 
     // Control flow state.
     pub loop_depth: usize,
@@ -715,6 +729,25 @@ impl ScopeContext {
             self.required_calls,
             RequiredCalls::Scheduled | RequiredCalls::ScheduledInitializerBody
         )
+    }
+
+    pub(crate) fn has_active_declaration_schedule(&self) -> bool {
+        self.shared
+            .early_const_function_signatures
+            .as_ref()
+            .is_some_and(|early| early.borrow().declaration_schedule.is_some())
+    }
+
+    /// An independent declaration's handler locals must finish before the
+    /// enclosing body. Nested handlers join that same interpreted body.
+    pub(crate) fn enter_initializer_handler(&mut self, independent_body: bool) {
+        if self.is_local_const_initializer() && !self.in_const_initializer_body() {
+            self.open_const_initializer_body();
+            if independent_body {
+                self.numeric_construction = Rc::new(RefCell::new(NumericConstructionState::new()));
+                self.numeric_body_root = true;
+            }
+        }
     }
 
     pub(crate) fn open_const_initializer_body(&mut self) {
@@ -761,18 +794,39 @@ impl ScopeContext {
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
         let ordinary = !self.in_required_declaration();
         let interpreted = self.in_const_initializer_body();
-        (ordinary || interpreted || self.in_discarded_payload()).then(|| {
-            let mut scope = self.new_expression_policy_context();
-            scope.numeric_policy.get_mut().discarded = false;
-            scope.numeric_policy.get_mut().staging_operands = false;
-            if interpreted {
-                scope.close_const_initializer_body();
-                scope.mark_local_const_initializer(self);
-            } else if ordinary {
-                scope.retain_declaration_calls();
-            }
-            scope
-        })
+        let static_const_body = self.is_const_body();
+        (ordinary
+            || interpreted
+            || static_const_body
+            || self.in_discarded_payload()
+            || self.enclosing_callable.is_some()
+            || self.loop_depth > 0)
+            .then(|| {
+                let mut scope = self.new_expression_policy_context();
+                scope.numeric_policy.get_mut().discarded = false;
+                scope.numeric_policy.get_mut().staging_operands = false;
+                // This value executes independently of its enclosing callable or loop.
+                scope.enclosing_callable = None;
+                scope.loop_depth = 0;
+                scope.active_value_target = None;
+                scope.loop_blocks_value_target = false;
+                if interpreted {
+                    scope.close_const_initializer_body();
+                    scope.mark_local_const_initializer(self);
+                } else if ordinary {
+                    scope.retain_declaration_calls();
+                }
+                if static_const_body {
+                    scope.mark_local_const_initializer(self);
+                    if self.has_active_declaration_schedule() {
+                        scope.schedule_declaration_calls();
+                    } else {
+                        // Donor replay has a completed registry and no declaration driver.
+                        scope.retain_declaration_calls();
+                    }
+                }
+                scope
+            })
     }
 
     pub(crate) fn presence_only_scope(&self) -> Option<Self> {
@@ -837,6 +891,7 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
             ordered_depth: self.ordered_depth,
         }
@@ -939,10 +994,6 @@ impl ContextKind {
             self,
             ContextKind::Constant | ContextKind::ConstantHeader | ContextKind::ConstTemplate
         )
-    }
-
-    pub fn allows_const_record_coercion(&self) -> bool {
-        self.is_constant_context()
     }
 }
 
@@ -1144,6 +1195,7 @@ impl ScopeContext {
     pub(crate) fn with_const_body(mut self, declaration_span: Option<SourceSpan>) -> Self {
         let shared = Rc::make_mut(&mut self.shared);
         shared.const_body = true;
+        shared.has_const_functions = true;
         shared.const_declaration_span = declaration_span;
         self
     }
@@ -1203,6 +1255,23 @@ impl ScopeContext {
                 Some((LocalDeclarationSlot::Pending { .. }, _))
             )
         })
+    }
+
+    /// Whether an initializer statement roots at a ready or pending local of its enclosing body.
+    ///
+    /// `reference` is the target's resolved place, including `this`.
+    /// WHY: ordinary lookup hides a pending binding owned by another numeric domain, so the
+    /// pending check reads the initializer's own enclosing scope instead.
+    pub(crate) fn names_enclosing_initializer_local(
+        &self,
+        name: StringId,
+        reference: Option<&ScopeDeclarationRef<'_>>,
+    ) -> bool {
+        self.const_initializer_scope.is_some()
+            && (self.is_pending_initializer_local(name)
+                || reference
+                    .and_then(ScopeDeclarationRef::ready_declaration)
+                    .is_some_and(|declaration| self.rejects_const_initializer_operand(declaration)))
     }
 
     pub(crate) fn rejects_const_initializer_operand(&self, declaration: &Declaration) -> bool {
@@ -1282,6 +1351,9 @@ impl ScopeContext {
         let arena = Rc::new(RefCell::new(ScopeArena::with_capacity(
             scope_frame_capacity,
         )));
+        if kind == ContextKind::ConstantHeader {
+            arena.borrow_mut().constant_owner = Some(scope);
+        }
         let root_frame_id = arena.borrow_mut().alloc_root_frame_with_capacity(0);
         record_scope_frame_depth(0);
 
@@ -1314,6 +1386,7 @@ impl ScopeContext {
             numeric_policy: Cell::default(),
             required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
+            declaration_const_callees: None,
             loop_depth: 0,
             ordered_depth: 0,
         }
@@ -1399,6 +1472,7 @@ impl ScopeContext {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth,
             ordered_depth: self.ordered_depth,
         })
@@ -1438,6 +1512,7 @@ impl ScopeContext {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
             ordered_depth: self.ordered_depth,
         }
@@ -1517,56 +1592,9 @@ impl ScopeContext {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
             ordered_depth: self.ordered_depth,
-        }
-    }
-
-    /// Builds a constant child context that preserves project-aware folding/path state.
-    ///
-    /// WHAT: shares the parent visibility/declaration environment and forces
-    ///       resolver + source file scope propagation into constant parsing paths.
-    /// WHY: resolver-less constant contexts are invalid for template folding and
-    ///      template-head path coercion.
-    ///
-    pub fn new_constant(scope: PathId, parent: &ScopeContext) -> ScopeContext {
-        increment_ast_counter(AstCounter::ScopeContextsCreated);
-
-        let child_frame_id = parent
-            .arena
-            .borrow_mut()
-            .alloc_child_frame(parent.current_frame_id);
-        record_scope_frame_depth(parent.arena.borrow().frame(child_frame_id).depth());
-
-        ScopeContext {
-            kind: ContextKind::Constant,
-            in_statement_match_arm: false,
-            defer_typed_error_validation: false,
-            scope,
-            shared: Rc::clone(&parent.shared),
-            arena: Rc::clone(&parent.arena),
-            template_ir_store: Rc::clone(&parent.template_ir_store),
-            current_frame_id: child_frame_id,
-            unavailable_assignment_targets: parent.unavailable_assignment_targets.clone(),
-            pending_catch_assignment_targets: parent.pending_catch_assignment_targets.clone(),
-            visible_declaration_ids: parent.visible_declaration_ids.clone(),
-            expected_result_type_ids: Vec::new(),
-            enclosing_callable: parent.enclosing_callable.clone(),
-            active_value_target: None,
-            loop_blocks_value_target: parent.loop_blocks_value_target,
-            active_generic_type_context: parent.active_generic_type_context.clone(),
-            generic_template_validation: parent.generic_template_validation,
-            generic_construction: parent.generic_construction.clone(),
-            generic_function_instantiation_stack: parent
-                .generic_function_instantiation_stack
-                .clone(),
-            numeric_construction: Rc::clone(&parent.numeric_construction),
-            numeric_body_root: false,
-            numeric_policy: parent.numeric_policy.clone(),
-            required_calls: parent.required_calls,
-            const_initializer_scope: parent.const_initializer_scope,
-            loop_depth: parent.loop_depth,
-            ordered_depth: parent.ordered_depth,
         }
     }
 }

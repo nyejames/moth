@@ -4,7 +4,8 @@ render {show_details Bool  -> String:
     ]
 }
 
-~[:
+$runtime
+[:
     template_if_bool_runtime
     [render(true)]
     [render(false)]

@@ -260,6 +260,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             &mut self.context.expression_builder,
             &mut self.context.const_values,
             self.path_fork,
+            string_table,
         )
         .map_err(|error| {
             self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)

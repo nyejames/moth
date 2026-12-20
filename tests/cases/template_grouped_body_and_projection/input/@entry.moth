@@ -18,4 +18,5 @@ imported_bare { -> String: return imported_holder.done }
 imported_grouped { -> String: return ((imported_holder)).done }
 namespace_grouped { -> String: return ((imported.holder)).done }
 
-~[:[inserts]|[wrappers]|[local_bare()]/[local_grouped()]/[imported_bare()]/[imported_grouped()]/[namespace_grouped()]]
+$runtime
+[:[inserts]|[wrappers]|[local_bare()]/[local_grouped()]/[imported_bare()]/[imported_grouped()]/[namespace_grouped()]]

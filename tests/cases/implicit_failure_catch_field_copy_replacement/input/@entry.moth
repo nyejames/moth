@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 
 load_builtin {  -> String, Error!:
     return! Error("unavailable", 41)
@@ -24,4 +24,5 @@ custom = load_custom() catch |err| {
     then [:[before_msg]/[msg]/[err.message]]
 }
 
-~[: builtin=[builtin] custom=[custom]]
+$runtime
+[: builtin=[builtin] custom=[custom]]

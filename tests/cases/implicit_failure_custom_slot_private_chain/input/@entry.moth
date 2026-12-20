@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 
 multiply {left I32, right I32  -> I32:
     return left * right

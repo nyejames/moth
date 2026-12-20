@@ -1,6 +1,6 @@
-Cell = |n I32|
-Leaf = |c Cell|
-Pair = |left Leaf, right Leaf|
+Cell = (n I32)
+Leaf = (c Cell)
+Pair = (left Leaf, right Leaf)
 f {p ~Pair, v Cell :
     ~p.left.c = v
     ~p.right.c.n = 5

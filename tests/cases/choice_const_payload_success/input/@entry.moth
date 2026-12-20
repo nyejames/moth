@@ -1,8 +1,8 @@
-Response :: Success, Err | message String |;
+Response = (: Success, Err = ( message String ))
 
 err #= Response::Err("bad")
 
 if err {
     case Success: io.line("choice_const_payload_success variant=Success")
-    case Err(message): io.line([:choice_const_payload_success variant=Err message=[message]])
+    case Err |message|: io.line([:choice_const_payload_success variant=Err message=[message]])
 }

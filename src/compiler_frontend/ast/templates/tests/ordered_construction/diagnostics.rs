@@ -27,6 +27,26 @@ fn nested_colon_after_a_head_offers_a_collection_preserving_repair() {
 }
 
 #[test]
+fn ordinary_empty_body_is_not_text_even_with_a_receiver() {
+    for source in [
+        "take {text String:}\ntake([:])\n",
+        "give {-> String: return [:]}\n",
+        "Label = (text String)\nlabel = Label([:])\n",
+        "card #String = [:[from 1]]\nlabel = [card, [:]:]\n",
+        "[:]\n",
+        "$runtime\n[:]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.empty_body"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, ":]", 1);
+    }
+}
+
+#[test]
 fn empty_nested_ordered_colon_suggests_an_empty_collection() {
     let failure = parse_single_file_ast_diagnostic("rows #[[I32]] = [:[:]]\n");
     assert_ast_diagnostic(

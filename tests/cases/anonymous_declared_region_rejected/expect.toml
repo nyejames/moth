@@ -1,10 +1,10 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0030"]
+diagnostic_codes = ["MOTH-SYNTAX-0021"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0030"
-reason = "invalid_statement_position.anonymous_declared_region"
+code = "MOTH-SYNTAX-0021"
+reason = "invalid_template_directive.invalid_argument"
 path = "input/@entry.moth"
 line = 1

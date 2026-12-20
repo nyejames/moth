@@ -224,29 +224,23 @@ pub(crate) fn compile_time_evaluation_error_message(
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
             format!("Const function execution does not support {operation_text}.")
         }
-        CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
-            format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
-        }
-        CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
-            format!("A slot default inside a const function cannot yet call {operation_text}.")
-        }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => match limit {
             Some(limit) => {
-                format!("Const function execution exhausted `const_work_limit` at {limit} steps.")
+                format!("Compile-time evaluation exhausted `const_work_limit` at {limit} steps.")
             }
-            None => "Const function execution exhausted `const_work_limit`.".to_owned(),
+            None => "Compile-time evaluation exhausted `const_work_limit`.".to_owned(),
         },
         CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => match limit {
             Some(limit) => format!(
-                "Const function execution exhausted `const_memory_limit_mb` at {} MiB.",
+                "Compile-time evaluation exhausted `const_memory_limit_mb` at {} MiB.",
                 limit / (1024 * 1024)
             ),
-            None => "Const function execution exhausted `const_memory_limit_mb`.".to_owned(),
+            None => "Compile-time evaluation exhausted `const_memory_limit_mb`.".to_owned(),
         },
         CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded => {
             // The typed `limit` fact carries the fixed bound, but the family has no fact word for
             // its unit, so a bare count here would not tell the reader what was exhausted.
-            "Const function execution reached a fixed compiler safety limit.".to_owned()
+            "Compile-time evaluation reached a fixed compiler safety limit.".to_owned()
         }
         CompileTimeEvaluationErrorReason::ConstAssertionFailed => {
             "A compile-time assert in this const function failed.".to_owned()
@@ -321,7 +315,7 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
             "Bind the compile-time constant before using it in this constant initializer."
         }
         CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant => {
-            "Only reference constants in constant declarations and const templates. Add `#` to the binding declaration to make it a compile-time constant."
+            "Only reference constants in constant declarations and const templates. If the value changes at runtime, move the expression to a runtime context."
         }
         CompileTimeEvaluationErrorReason::ConstCallRequiresConstantArguments => {
             "Pass a literal, a compile-time constant or the result of another const function."
@@ -332,17 +326,11 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
             "Move this work into an ordinary function, or build the value outside the const function and pass it in."
         }
-        CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
-            "Move the constant outside the function, or use an ordinary local binding to evaluate the call when the function runs."
-        }
-        CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
-            "Use a literal or a completed constant declared outside the function as the directive operand."
-        }
         CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded => {
-            "Raise `const_work_limit` or reduce the call's compile-time work."
+            "Raise `const_work_limit` or reduce the compile-time work."
         }
         CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded => {
-            "Raise `const_memory_limit_mb` or reduce the call's retained values."
+            "Raise `const_memory_limit_mb` or reduce the retained values."
         }
         CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded => {
             "Reduce call depth or the size of the folded value; this fixed safety limit cannot be raised."
@@ -504,7 +492,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         // Template delimiters, nesting and direct child structure.
         InvalidTemplateStructureReason::EmptyBody { entry_fragment } => {
             if entry_fragment {
-                "A template colon must introduce content. Replace the brackets with `[:[\"\"]]` for an empty entry fragment, keeping any `~` prefix.".to_owned()
+                "A template colon must introduce content. Replace the brackets with `[:[\"\"]]` for an empty entry fragment, keeping any preceding `$runtime` directive.".to_owned()
             } else {
                 "A template colon must introduce content. Use `\"\"` for empty text.".to_owned()
             }
@@ -514,7 +502,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             let advice = match repair {
                 RedundantTemplateBodyRepair::InterpolateText => "Remove the colon from a single text child, as in `[f()]` instead of `[f():]`. To make a text body, use `[:[1]]`.",
                 RedundantTemplateBodyRepair::ComposeText => "Compose the values as separate text children, as in `[:[1][2]]`.",
-                RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any `~` prefix.",
+                RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any preceding `$runtime` directive.",
                 RedundantTemplateBodyRepair::SupplyContent => "Keep the colon and supply body content.",
                 RedundantTemplateBodyRepair::PreserveCollection => "Keep the collection by writing `[[1]]` instead of `[1:]`, or `[[..page]]` instead of `[..page:]`.",
                 RedundantTemplateBodyRepair::RemoveCollectionColon => "Remove the colon, as in `[1]` instead of `[1:]` or `[..page]` instead of `[..page:]`.",
@@ -622,7 +610,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "Unexpected token after template control-flow suffix.".to_string()
         }
         InvalidTemplateStructureReason::TemplateMatchStyleControlFlowUnsupported => {
-            "Template `if` heads support Bool conditions and option-present capture only. Use ordinary statement/value `if value { ... }` blocks for pattern matching outside templates.".to_string()
+            "A template `if` accepts a Bool condition or one pattern predicate. Use an ordinary `if value { ... }` block for multiple arms.".to_string()
         }
 
         // Const-required selectors and loop contents.
@@ -632,8 +620,8 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::TemplateIfBranchNotConst => {
             "This template must be fully evaluated at compile time, so its `if` body must be a compile-time value even when it is not selected.".to_string()
         }
-        InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred => {
-            "This template must be fully evaluated at compile time, but the optional value's presence cannot be determined at compile time.".to_string()
+        InvalidTemplateStructureReason::TemplatePatternSubjectNotConst => {
+            "This template must be fully evaluated at compile time, but the pattern subject cannot be evaluated at compile time.".to_string()
         }
         InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst => {
             "This template must be fully evaluated at compile time, so its range-loop bounds must fold to numeric values.".to_string()

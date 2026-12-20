@@ -1805,6 +1805,10 @@ impl CapturedPost {
                     retirement.remap_id(state, &mut id);
                     id
                 });
+                super::super::state::remap_dependency_cells(
+                    &mut reach.sources.dependencies,
+                    |cell| cell.remap(|slot| retirement.remap_wrapper(slot), |id| id),
+                );
                 reach.remap_derivation(retirement);
                 if let Some((_, address)) = reach.location_mut() {
                     address.remap_allocations(state, retirement);

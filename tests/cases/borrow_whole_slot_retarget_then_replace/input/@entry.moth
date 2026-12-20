@@ -3,4 +3,5 @@ source ~= 3
 writer ~= copy slot
 ~writer = source
 ~writer = 9
-~[:[slot],[source]]
+$runtime
+[:[slot],[source]]

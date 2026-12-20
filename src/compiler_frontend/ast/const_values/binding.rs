@@ -82,11 +82,11 @@ pub(crate) struct ProjectedConstTemplateValue {
 ///      only the constant. A body-local constant or record field in a const body would otherwise
 ///      construct a value, such as a map, that the body cannot construct directly. Ingestion
 ///      never executes a builtin call, which a const-call argument classifier can still admit.
-fn collect_expression_templates(
+pub(in crate::compiler_frontend::ast) fn visit_ingestion_operands(
     root: ExprId,
     builder: &AstExpressionBuilder,
     const_body: bool,
-    templates: &mut Vec<Template>,
+    mut template_found: impl FnMut(&Template),
     strings: &mut StringTable,
 ) -> Result<Option<DiagnosticDraft>, InfrastructureFailure> {
     let mut visited = FxHashSet::default();
@@ -120,7 +120,7 @@ fn collect_expression_templates(
             )));
         }
         if let ExpressionOperationView::Template(template) = view.operation() {
-            templates.push(template.clone());
+            template_found(template);
         }
         let children = pending.len();
         view.visit_child_ids(&mut |child| pending.push(child))?;
@@ -153,11 +153,11 @@ pub(crate) fn resolve_const_expression_content(
     strings: &mut StringTable,
 ) -> Result<ConstValueId, ConstValueStoreError> {
     let mut templates = Vec::new();
-    if let Some(refusal) = collect_expression_templates(
+    if let Some(refusal) = visit_ingestion_operands(
         root,
         builder,
         scope.is_const_body(),
-        &mut templates,
+        |template| templates.push(template.clone()),
         strings,
     )? {
         return Err(refusal.into());
@@ -793,10 +793,17 @@ fn assemble_const_template_pattern(
         None => std::rc::Rc::new(collect_tir_slot_schema(view.store(), view.root_ref())?),
     };
     let receivers = schema.ordered_receivers(fold_context.string_table);
-    let declaration = template.declaration_site.unwrap_or(TemplateSite {
+    let mut declaration = template.declaration_site.unwrap_or(TemplateSite {
         span: template.span,
         owner: None,
     });
+    // A stored insert's useful declaration is its authored keyword, not the opening bracket.
+    // Rebuilt imports have no local keyword site and retain their original donor instead.
+    if matches!(kind, TemplatePatternKind::SlotInsert(_))
+        && let Some(span) = view.store().slot_insert_directive_span(view.root_ref())
+    {
+        declaration.span = Some(span);
+    }
     let site_owners = view.store().site_owners();
     // Each receiver keeps its own owner, so composing a local declaration with an imported
     // wrapper still labels the imported slot in downstream diagnostics.

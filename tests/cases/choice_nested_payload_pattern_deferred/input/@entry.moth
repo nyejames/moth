@@ -1,6 +1,6 @@
-Response :: Success, Err | message String |;
+Response = (: Success, Err = ( message String ))
 
 e = Response::Err("bad")
 if e {
-    case Err(message(x)): io.line([: [x]])
+    case Err |message(x)|: io.line([: [x]])
 }

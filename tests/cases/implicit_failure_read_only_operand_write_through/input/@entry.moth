@@ -1,6 +1,6 @@
-Pair = | left I32, right I32 |
-Holder = | value ~I32 |
-Failure = | value I32 |
+Pair = ( left I32, right I32 )
+Holder = ( value I32 )
+Failure = ( value I32 )
 
 load {  -> I32, Failure!:
     return! Failure(11)
@@ -17,4 +17,5 @@ recovered = load() catch |err| {
     then 0
 }
 
-~[: source=[pair.left] alias=[slot] field=[holder.value]]
+$runtime
+[: source=[pair.left] alias=[slot] field=[holder.value]]

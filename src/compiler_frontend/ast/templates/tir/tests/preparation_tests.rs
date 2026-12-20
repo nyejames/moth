@@ -23,7 +23,6 @@ use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression::CollectionExpressionType;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
@@ -411,6 +410,37 @@ fn preparation_mode_controls_const_required_conditional_validation() {
     assert_structure_reason(
         diagnostic,
         InvalidTemplateStructureCode::TemplateIfConditionNotConst,
+    );
+}
+
+#[test]
+fn const_required_custom_pattern_rejects_a_runtime_subject() {
+    let result = prepare_root(
+        TemplateType::StringFunction,
+        |builder, table, expressions, _| {
+            let body =
+                builder.push_text_node(table.intern("body"), 4, TemplateSegmentOrigin::Body, None);
+            builder.push_conditional_node(
+                TemplateBranchSelector::Pattern {
+                    scrutinee: runtime_expression(expressions, table),
+                    pattern: Box::new(MatchPattern::Custom {
+                        tag: Some(0),
+                        captures: vec![],
+                        span: None,
+                    }),
+                },
+                body,
+                None,
+            )
+        },
+        TemplatePreparationMode::ConstRequired,
+    );
+    let Err(TemplateError::Diagnostic(diagnostic)) = result else {
+        panic!("expected a non-constant pattern subject")
+    };
+    assert_structure_reason(
+        diagnostic,
+        InvalidTemplateStructureCode::TemplatePatternSubjectNotConst,
     );
 }
 
@@ -890,6 +920,128 @@ fn preparation_rejects_mismatched_runtime_slot_site_identity() {
 }
 
 #[test]
+fn projected_pattern_subject_uses_enclosing_loop_binding() {
+    use crate::compiler_frontend::tests::ast_fixture_support::make_test_variable;
+
+    let mut store = TemplateIrStore::new();
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let item_path = paths
+        .try_intern_portable_path("item", &mut strings)
+        .expect("path");
+    let field = strings.intern("event");
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let mut types = TypeEnvironment::new();
+    let item = expressions
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("item")
+        .id();
+    let iterable = expressions
+        .collection_with_type_id(
+            vec![expressions.own(item)],
+            CollectionExpressionType {
+                element_type_id: builtin_type_ids::BOOL,
+                fixed_capacity: None,
+                collection_type_id: None,
+            },
+            &mut types,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("collection")
+        .id();
+    let reference = expressions
+        .reference_with_type_id(
+            item_path,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("reference");
+    let subject = expressions
+        .field_access(
+            reference,
+            field,
+            0,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("projection")
+        .id();
+    let binding = make_test_variable(item_path, item, &expressions);
+    let (root, template) = {
+        let mut builder = TemplateIrBuilder::new(&mut store);
+        let text = strings.intern("selected");
+        let body = builder.push_text_node(text, 8, TemplateSegmentOrigin::Body, None);
+        let conditional = builder.push_conditional_node(
+            TemplateBranchSelector::Pattern {
+                scrutinee: subject,
+                pattern: Box::new(MatchPattern::Custom {
+                    tag: Some(0),
+                    captures: vec![],
+                    span: None,
+                }),
+            },
+            body,
+            None,
+        );
+        let root = builder.push_loop_node(
+            TemplateLoopHeader::Collection {
+                bindings: Box::new(LoopBindings {
+                    item: Some(binding),
+                    index: None,
+                }),
+                iterable,
+                step: None,
+            },
+            conditional,
+            None,
+            None,
+        );
+        let template = builder.finish_template(
+            root,
+            Style::default(),
+            TemplateType::StringFunction,
+            TemplateIrSummary::default(),
+            None,
+        );
+        (root, template)
+    };
+    assert!(
+        crate::compiler_frontend::ast::templates::tir::tir_node_is_const_evaluable_value(
+            &store,
+            &expressions,
+            &constants,
+            root,
+            false,
+            None,
+        )
+        .expect("structural classification")
+    );
+    let view = TirView::new(
+        &store,
+        template,
+        TemplateTirPhase::Composed,
+        TemplateViewContext::default(),
+    )
+    .expect("view");
+    let preparation = prepare_tir_view(
+        &view,
+        &expressions,
+        &constants,
+        TemplatePreparationMode::ConstRequired,
+        None,
+    )
+    .expect("projected bound subject is const");
+    assert!(matches!(
+        preparation.outcome,
+        TemplatePreparationOutcome::Foldable
+    ));
+}
+
+#[test]
 fn runtime_contribution_constness_propagates_option_capture_bindings() {
     let mut store = TemplateIrStore::new();
     let mut string_table = StringTable::new();
@@ -898,7 +1050,6 @@ fn runtime_contribution_constness_propagates_option_capture_bindings() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let string_type_id = type_environment.builtins().string;
-    let capture_name = string_table.intern("value");
     let capture_path = path_fork
         .try_intern_portable_path("main.moth/#value", &mut string_table)
         .expect("test path fits");
@@ -917,7 +1068,6 @@ fn runtime_contribution_constness_propagates_option_capture_bindings() {
             string_type_id,
             None,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("test capture reference should construct")
         .id();
@@ -929,12 +1079,12 @@ fn runtime_contribution_constness_propagates_option_capture_bindings() {
             None,
         );
         let body = builder.push_sequence_node(vec![body_expression], None);
-        let selector = TemplateBranchSelector::OptionPresentCapture {
+        let selector = TemplateBranchSelector::Pattern {
             scrutinee,
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: capture_name,
                 binding_path: capture_path,
                 inner_type_id: string_type_id,
+                mutable: false,
                 span: None,
                 binding_span: None,
             }),

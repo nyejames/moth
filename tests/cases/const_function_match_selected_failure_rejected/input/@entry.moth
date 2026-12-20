@@ -11,4 +11,5 @@ grow #{value I32  -> I32:
 
 result #I32 = grow(2)
 
-~[:unreachable]
+$runtime
+[:unreachable]

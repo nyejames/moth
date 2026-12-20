@@ -1,11 +1,14 @@
-Label = |
+Label = (
     text String,
-|
+)
 
-rename_label {source Label  -> String:
-    label ~= copy source
+rename_label { -> String:
+    label ~= initial_label()
     ~label.text = "changed"
     return label.text
 }
 
-~[:write [rename_label(Label("ok"))]]
+initial_label { -> Label: return Label("ok")}
+renamed = rename_label()
+$runtime
+[:write [renamed]]

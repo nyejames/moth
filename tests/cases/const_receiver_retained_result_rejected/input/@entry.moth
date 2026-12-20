@@ -1,4 +1,4 @@
-Box = |values [I32]|
+Box = (values [I32])
 
 parts #{this Box  -> [I32], I32:
     return this.values, this.values.length()
@@ -12,4 +12,5 @@ observe #{  -> I32:
 }
 
 result #I32 = observe()
-~[:result=[result]]
+$runtime
+[:result=[result]]

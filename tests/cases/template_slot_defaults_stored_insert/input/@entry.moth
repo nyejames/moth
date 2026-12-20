@@ -1,4 +1,5 @@
 card #= [:title=[from title = "Stored fallback"]|body=[from = "Stored body fallback"]]
 stored_title #= [in title:Stored title]
 rendered #= [card:[stored_title]]
-~[:rendered=[rendered]]
+$runtime
+[:rendered=[rendered]]

@@ -1,7 +1,7 @@
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 describe {this Point  -> String:
     return [: receiver-point=([this.x], [this.y])]

@@ -16,4 +16,5 @@ wrapper #{  -> I32:
     return combine(second = second_failure(), first = first_failure())
 }
 
-~[:[wrapper()]]
+$runtime
+[:[wrapper()]]

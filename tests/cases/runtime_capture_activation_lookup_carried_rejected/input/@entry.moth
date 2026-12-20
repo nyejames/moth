@@ -4,4 +4,5 @@ identity {row [I32]  -> [I32]:
 
 bucket ~= ["k" = [1]]
 ~bucket.set("k", identity(bucket.get("k")!))!
-~[:[bucket.get("k")!.length()]]
+$runtime
+[:[bucket.get("k")!.length()]]

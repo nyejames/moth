@@ -14,9 +14,10 @@ use crate::compiler_frontend::style_directives::compatibility::{
 };
 use crate::compiler_frontend::style_directives::specs::{
     CONFIG_DIRECTIVE_NAME, CoreStyleDirectiveKind, DOC_DIRECTIVE_NAME, EXPORT_DIRECTIVE_NAME,
-    FAST_MATH_DIRECTIVE_NAME, INFALLIBLE_DIRECTIVE_NAME, SAFE_MATH_DIRECTIVE_NAME,
-    SourceDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,
-    StyleDirectiveHandlerSpec, StyleDirectiveSpec, TODO_DIRECTIVE_NAME, TemplateOutputRequirement,
+    FAST_MATH_DIRECTIVE_NAME, INFALLIBLE_DIRECTIVE_NAME, REGION_DIRECTIVE_NAME,
+    RUNTIME_DIRECTIVE_NAME, SAFE_MATH_DIRECTIVE_NAME, SourceDirectiveKind, SourceModifierOperand,
+    StyleDirectiveArgumentType, StyleDirectiveHandlerSpec, StyleDirectiveSpec, TODO_DIRECTIVE_NAME,
+    TemplateOutputRequirement,
 };
 use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 
@@ -123,6 +124,16 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
             TODO_DIRECTIVE_NAME,
             SourceDirectiveKind::Todo,
             SourceModifierOperand::RequiredSingleString,
+        ),
+        StyleDirectiveSpec::source_modifier(
+            REGION_DIRECTIVE_NAME,
+            SourceDirectiveKind::Region,
+            SourceModifierOperand::RequiredLabel,
+        ),
+        StyleDirectiveSpec::source_modifier(
+            RUNTIME_DIRECTIVE_NAME,
+            SourceDirectiveKind::Runtime,
+            SourceModifierOperand::None,
         ),
         StyleDirectiveSpec::source_modifier(
             FAST_MATH_DIRECTIVE_NAME,

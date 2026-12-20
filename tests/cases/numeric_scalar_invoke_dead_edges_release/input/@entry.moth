@@ -57,4 +57,5 @@ overflow_failed = overflowing_chain(32767) catch |overflow_error| {
     then 0
 }
 
-~[:dead edges ok=[ok_result] failed=[failed_result] code=[fail_code] calls=[calls] seeded=[seeded_positive]/[seeded_negative] overflow=[overflow_ok]/[overflow_failed] overflow-code=[overflow_code]]
+$runtime
+[:dead edges ok=[ok_result] failed=[failed_result] code=[fail_code] calls=[calls] seeded=[seeded_positive]/[seeded_negative] overflow=[overflow_ok]/[overflow_failed] overflow-code=[overflow_code]]

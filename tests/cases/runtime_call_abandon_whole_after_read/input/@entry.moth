@@ -19,4 +19,5 @@ probe {fail Bool  -> I32:
     return slot
 }
 
-~[:[probe(false)],[probe(true)]]
+$runtime
+[:[probe(false)],[probe(true)]]

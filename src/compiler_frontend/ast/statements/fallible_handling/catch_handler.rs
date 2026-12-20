@@ -212,7 +212,6 @@ pub(crate) struct CatchFallibleHandlerSite<'a> {
     /// binding is declared as a pending row over its shape.
     pub(crate) error_return: GenericErrorReturn,
     pub(crate) value_required: bool,
-    pub(crate) compilation_stage: &'a str,
     pub(crate) value_required_span: Option<SourceSpan>,
 }
 
@@ -222,6 +221,30 @@ pub(crate) enum ParsedCatchHandler {
     Ready(CatchFallibleHandler),
     /// The handler body retained numeric continuations that only the body root can resolve.
     Retained(Box<RetainedCatchHandler>),
+}
+
+/// Catch-owned work surrounding a suspended numeric replay.
+pub(crate) enum NumericCatchFrame {
+    Protected {
+        ready_site: Option<ReadyCatchSite>,
+        catch_span: Option<SourceSpan>,
+        handler: RetainedCatchHandler,
+    },
+    Body {
+        handled_expression: OwnedExpr,
+        error_return_type_id: TypeId,
+        success_result_type_ids: Vec<TypeId>,
+        error: Option<CatchErrorBinding>,
+        progress: NumericCatchBodyProgress,
+    },
+}
+
+pub(crate) enum NumericCatchBodyProgress {
+    PendingThen(NumericContinuationId),
+    Draft {
+        value_required: bool,
+        value_required_span: Option<SourceSpan>,
+    },
 }
 
 /// Rebuilds one retained catch recovery at the enclosing numeric body root.
@@ -243,10 +266,6 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
         handler,
     } = handler;
 
-    // A handler body that parsed without an established site was validated against a provisional
-    // contract; its fallthrough requirement must be revalidated against the resolved one below.
-    let provisional_site = ready_site.is_none();
-
     // A raw literal protected value opened its numeric shape when its catch was retained, and its
     // fallbacks already joined that class. Its literal leaves take the class's merged receiver
     // here, before any language default types them. A generic call has no such literal leaves.
@@ -258,7 +277,87 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
     // below is exactly the recovery that consumes them, and the recovered expression is
     // validated at the enclosing position. Closing the protected value here would report the
     // authored catch as unhandled before it exists.
-    let handled_expression = completion.resolve_protected_statement_expression(handled)?;
+    let handled_expression = match completion.resolve_protected_statement_expression(handled) {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames.push(DirectiveFrame::NumericCatch(Box::new(
+                NumericCatchFrame::Protected {
+                    ready_site,
+                    catch_span,
+                    handler,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    };
+    finish_deferred_catch_protected(
+        handled_expression,
+        ready_site,
+        catch_span,
+        handler,
+        completion,
+    )
+}
+
+/// Resume the catch stage that yielded to a declaration dependency.
+pub(crate) fn resume_deferred_catch_handler<'env>(
+    frame: NumericCatchFrame,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    match frame {
+        NumericCatchFrame::Protected {
+            ready_site,
+            catch_span,
+            handler,
+        } => {
+            let handled_expression = match completion.resume_protected_statement_expression() {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericCatch(Box::new(
+                        NumericCatchFrame::Protected {
+                            ready_site,
+                            catch_span,
+                            handler,
+                        },
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                result => result?,
+            };
+            finish_deferred_catch_protected(
+                handled_expression,
+                ready_site,
+                catch_span,
+                handler,
+                completion,
+            )
+        }
+        NumericCatchFrame::Body {
+            handled_expression,
+            error_return_type_id,
+            success_result_type_ids,
+            error,
+            progress,
+        } => finish_deferred_catch_body(
+            handled_expression,
+            error_return_type_id,
+            success_result_type_ids,
+            error,
+            None,
+            Some(progress),
+            completion,
+        ),
+    }
+}
+
+fn finish_deferred_catch_protected<'env>(
+    handled_expression: OwnedExpr,
+    ready_site: Option<ReadyCatchSite>,
+    catch_span: Option<SourceSpan>,
+    handler: RetainedCatchHandler,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    // A body parsed without an established site needs its resolved contract checked below.
+    let provisional_site = ready_site.is_none();
 
     // A protected value that was built where it was authored carries that site's facts. A value
     // that resolved here derives the same facts its completed-expression parse derives.
@@ -281,10 +380,29 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
         }
     };
 
-    // A body that already completed where it was parsed was validated there; a retained body is
-    // validated exactly once here, against the site the protected value resolved to.
-    let body = match handler.body {
-        CatchHandlerBody::Ready(mut nodes) => {
+    finish_deferred_catch_body(
+        handled_expression,
+        error_return_type_id,
+        success_result_type_ids,
+        handler.error,
+        Some((handler.body, provisional_site)),
+        None,
+        completion,
+    )
+}
+
+fn finish_deferred_catch_body<'env>(
+    handled_expression: OwnedExpr,
+    error_return_type_id: TypeId,
+    success_result_type_ids: Vec<TypeId>,
+    error: Option<CatchErrorBinding>,
+    body: Option<(CatchHandlerBody, bool)>,
+    progress: Option<NumericCatchBodyProgress>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    // Retained bodies are validated against the resolved protected site exactly once.
+    let body = match (body, progress) {
+        (Some((CatchHandlerBody::Ready(mut nodes), provisional_site)), None) => {
             // A body parsed before the fragment's contract existed was checked against a
             // provisional site. Under the resolved slots it must satisfy the ordinary receiving
             // boundary: the fallthrough requirement, the exact arity, and a per-slot coercion so
@@ -324,21 +442,59 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
             )?;
             nodes
         }
-        CatchHandlerBody::PendingThen { continuation } => {
-            // The fallback values materialise at the resolved slots inside the continuation's own
-            // resolution; the authored `then` node is the handler body.
-            completion.resolve_continuation_nodes(continuation, &success_result_type_ids)?
+        (Some((CatchHandlerBody::PendingThen { continuation }, _)), None) => {
+            let result =
+                completion.resolve_continuation_nodes(continuation, &success_result_type_ids);
+            match result {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericCatch(Box::new(
+                        NumericCatchFrame::Body {
+                            handled_expression,
+                            error_return_type_id,
+                            success_result_type_ids,
+                            error,
+                            progress: NumericCatchBodyProgress::PendingThen(continuation),
+                        },
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                result => result?,
+            }
         }
-        CatchHandlerBody::Draft {
-            body,
-            value_required,
-            value_required_span,
-        } => {
+        (
+            Some((
+                CatchHandlerBody::Draft {
+                    body,
+                    value_required,
+                    value_required_span,
+                },
+                _,
+            )),
+            None,
+        ) => {
             // The retained fallback values parsed against a provisional contract materialise at
             // the resolved success slots, which stay visible to value-production completion for
             // exactly this body.
-            let mut nodes = completion
-                .resolve_deferred_body_with_expectations(body, Some(&success_result_type_ids))?;
+            let result = completion
+                .resolve_deferred_body_with_expectations(body, Some(&success_result_type_ids));
+            let mut nodes = match result {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericCatch(Box::new(
+                        NumericCatchFrame::Body {
+                            handled_expression,
+                            error_return_type_id,
+                            success_result_type_ids,
+                            error,
+                            progress: NumericCatchBodyProgress::Draft {
+                                value_required,
+                                value_required_span,
+                            },
+                        },
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                result => result?,
+            };
             let services = completion.session_services();
             validate_catch_fallible_handler_value_requirement(
                 value_required,
@@ -360,16 +516,60 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
             )?;
             nodes
         }
+        (None, Some(progress)) => {
+            let result = match &progress {
+                NumericCatchBodyProgress::PendingThen(continuation) => {
+                    completion.resume_continuation_nodes(*continuation, &success_result_type_ids)
+                }
+                NumericCatchBodyProgress::Draft { .. } => completion
+                    .resume_deferred_body_with_expectations(Some(&success_result_type_ids)),
+            };
+            let mut nodes = match result {
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericCatch(Box::new(
+                        NumericCatchFrame::Body {
+                            handled_expression,
+                            error_return_type_id,
+                            success_result_type_ids,
+                            error,
+                            progress,
+                        },
+                    )));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                result => result?,
+            };
+            if let NumericCatchBodyProgress::Draft {
+                value_required,
+                value_required_span,
+            } = progress
+            {
+                let services = completion.session_services();
+                validate_catch_fallible_handler_value_requirement(
+                    value_required,
+                    Some(&success_result_type_ids),
+                    &nodes,
+                    services.expression_builder,
+                    services.const_values,
+                    value_required_span,
+                )?;
+                let mut services = completion.session_services();
+                validate_completed_handler_then_values(
+                    &mut nodes,
+                    &success_result_type_ids,
+                    &mut services,
+                )?;
+            }
+            nodes
+        }
+        _ => unreachable!("a catch body is either starting or resuming"),
     };
 
     let services = completion.session_services();
     let mut recovered = wrap_catch_expression(
         services.expression_builder,
         handled_expression,
-        FallibleHandling::Handler {
-            error: handler.error,
-            body,
-        },
+        FallibleHandling::Handler { error, body },
         success_result_type_ids,
     )?;
 
@@ -1002,8 +1202,6 @@ pub(super) fn parse_catch_handler(
         Some(parse_catch_error_binding(
             token_stream,
             &context,
-            &site,
-            warnings,
             string_table,
         )?)
     } else {
@@ -1062,8 +1260,6 @@ pub(super) fn parse_catch_handler(
 fn parse_catch_error_binding(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
-    site: &CatchFallibleHandlerSite<'_>,
-    warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
 ) -> Result<ParsedCatchErrorBinding, ExpressionParseError> {
     token_stream.advance();
@@ -1093,13 +1289,7 @@ fn parse_catch_error_binding(
     };
 
     let handler_name_span = Some(token_stream.current_span());
-    validate_catch_fallible_handler_binding(
-        handler_name,
-        handler_name_span,
-        site.compilation_stage,
-        warnings,
-        string_table,
-    )?;
+    validate_catch_fallible_handler_binding(handler_name, handler_name_span, string_table)?;
 
     validate_catch_fallible_handler_conflict(
         context,
@@ -1211,6 +1401,10 @@ fn parse_catch_fallible_handler_body(
 
     let mut handler_context =
         context.new_child_control_flow(ContextKind::CatchHandler, string_table, path_fork)?;
+    handler_context.enter_initializer_handler(
+        site.success_contract.known().is_some()
+            && matches!(site.error_return, GenericErrorReturn::Concrete(_)),
+    );
     // Even an error-only catch owns its zero success slots. A `then` must diagnose that
     // contract rather than target an enclosing value block or report a crossed boundary. A
     // pending contract parses against its declared arity of inferred slots, and an unresolved
@@ -1390,6 +1584,7 @@ fn parse_inline_catch_handler_body(
 
     let mut handler_context =
         context.new_child_control_flow(ContextKind::CatchHandler, string_table, path_fork)?;
+    handler_context.enter_initializer_handler(false);
     handler_context.active_value_target = Some(site.success_contract.handler_target());
 
     let error = error

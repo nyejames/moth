@@ -19,4 +19,5 @@ loop outer |o, oi| {
     }
 }
 
-~[:dispatcher_nested_loops_multi_break total=[total]]
+$runtime
+[:dispatcher_nested_loops_multi_break total=[total]]

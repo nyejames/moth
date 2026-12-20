@@ -1,4 +1,4 @@
-Bucket = |scores [String = [I32]]|
+Bucket = (scores [String = [I32]])
 
 bucket ~= Bucket(["k" = [1]])
 dest ~= [0]
@@ -7,4 +7,5 @@ score = bucket.scores.get("k")!
 ~writer = score
 scores ~= bucket.scores
 ~scores.clear()
-~[:[writer.length()]]
+$runtime
+[:[writer.length()]]

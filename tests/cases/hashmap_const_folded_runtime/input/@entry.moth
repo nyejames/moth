@@ -7,7 +7,7 @@ key_name #= "Huw"
 named #[String = I32] = [key_name = 4, "Emmy" = 9]
 tables #[[String = I32]] = [["a" = 1], ["b" = 2, "c" = 3]]
 
-Board = |totals [String = I32] = ["Priya" = 7, "Rob" = 1]|
+Board = (totals [String = I32] = ["Priya" = 7, "Rob" = 1])
 
 count_entries {table [String = I32] = ["Rob" = 1, "Emmy" = 2] -> I32:
     return table.length
@@ -74,4 +74,5 @@ fresh = Board()
 second = doubled.get(1) catch {
     then [=]
 }
-~[:folded empty=[empty_board.length] scores=[scores.length] same=[same_scores.length] bonus=[emmy_bonus.length()] named=[named.length] tables=[tables.length()] board=[board.totals.length]/[edited.totals.length]/[fresh.totals.length] doubled=[doubled.length()]/[second.length] default=[count_entries()] local=[local_lookup("Huw")]/[local_lookup("Rob")] [replay()] passed=[passed.length] rekey=[rekey()]]
+$runtime
+[:folded empty=[empty_board.length] scores=[scores.length] same=[same_scores.length] bonus=[emmy_bonus.length()] named=[named.length] tables=[tables.length()] board=[board.totals.length]/[edited.totals.length]/[fresh.totals.length] doubled=[doubled.length()]/[second.length] default=[count_entries()] local=[local_lookup("Huw")]/[local_lookup("Rob")] [replay()] passed=[passed.length] rekey=[rekey()]]

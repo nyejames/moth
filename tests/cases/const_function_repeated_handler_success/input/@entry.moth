@@ -100,4 +100,5 @@ f = runtime_rewritten_get()
 g = const_rewritten_index()
 h = runtime_rewritten_index()
 i = const_distinct_handlers()
-~[: a=[a] b=[b] c=[c] d=[d] e=[e] f=[f] g=[g] h=[h] distinct=[i]]
+$runtime
+[: a=[a] b=[b] c=[c] d=[d] e=[e] f=[f] g=[g] h=[h] distinct=[i]]

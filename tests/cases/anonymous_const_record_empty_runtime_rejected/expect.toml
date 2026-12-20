@@ -1,5 +1,4 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0023"]
-message_contains = ["outside the initial runtime surface"]
+diagnostic_codes = ["MOTH-TYPE-0006"]

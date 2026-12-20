@@ -4,7 +4,9 @@
 //!       changes, then snapshots the completed capability intervals.
 //! WHY: a runtime conflict must be replayable without consulting the static solver.
 
-use super::state::{RuntimeAccessTarget, RuntimeCapability, RuntimeCapabilityId};
+use super::state::{
+    DynamicOriginId, OracleState, RuntimeAccessTarget, RuntimeCapability, RuntimeCapabilityId,
+};
 use crate::compiler_frontend::analysis::borrow_checker::problem::{
     AccessKind, BlockId, EventId, PlaceId, PointId,
 };
@@ -15,6 +17,7 @@ pub(crate) struct TraceAccess {
     pub(crate) place: PlaceId,
     pub(crate) kind: AccessKind,
     pub(crate) target: RuntimeAccessTarget,
+    pub(crate) ancestor_nodes: Box<[DynamicOriginId]>,
     pub(crate) definition: bool,
     pub(crate) reservation: bool,
     pub(crate) exercised: Box<[RuntimeCapabilityId]>,
@@ -29,6 +32,7 @@ pub(crate) struct TraceEntry {
     pub(crate) access: Option<TraceAccess>,
     pub(crate) issued_capabilities: Box<[RuntimeCapabilityId]>,
     pub(crate) activations: Box<[RuntimeCapabilityId]>,
+    pub(crate) activation_ancestors: BTreeMap<RuntimeCapabilityId, Box<[DynamicOriginId]>>,
     pub(crate) ended_capabilities: Box<[RuntimeCapabilityId]>,
 }
 
@@ -43,6 +47,7 @@ impl TraceEntry {
             issued_capabilities: Box::new([]),
             ended_capabilities: Box::new([]),
             activations: Box::new([]),
+            activation_ancestors: BTreeMap::new(),
         }
     }
 }
@@ -99,12 +104,9 @@ impl TraceBuilder {
         index
     }
 
-    pub(crate) fn activate_call_reservations(
-        &mut self,
-        index: usize,
-        capabilities: &BTreeMap<RuntimeCapabilityId, RuntimeCapability>,
-    ) {
-        self.entries[index].activations = capabilities
+    pub(crate) fn activate_call_reservations(&mut self, index: usize, state: &OracleState) {
+        self.entries[index].activations = state
+            .capabilities
             .iter()
             .filter(|(_, capability)| {
                 matches!(
@@ -114,6 +116,14 @@ impl TraceBuilder {
                     && capability.interval_end() >= index
             })
             .map(|(&id, _)| id)
+            .collect();
+        self.entries[index].activation_ancestors = self.entries[index]
+            .activations
+            .iter()
+            .map(|id| {
+                let target = state.capabilities[id].target;
+                (*id, state.ancestor_nodes(target).into_iter().collect())
+            })
             .collect();
     }
 

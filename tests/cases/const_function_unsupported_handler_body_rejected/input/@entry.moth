@@ -10,5 +10,6 @@ unsupported_handler #{  -> I32:
 }
 
 result = unsupported_handler()
-~[: result=[result]]
+$runtime
+[: result=[result]]
 entry = "."

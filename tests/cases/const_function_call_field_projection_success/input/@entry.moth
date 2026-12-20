@@ -1,9 +1,9 @@
 -- A field projection completes after the required call beneath it folds to a constant record.
 
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 make #{value I32  -> Point:
     return Point(x = value, y = value + 1)

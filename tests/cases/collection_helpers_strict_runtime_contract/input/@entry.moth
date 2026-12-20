@@ -15,4 +15,5 @@ render_strict_contract {  -> String:
     return [:strict_contract first=[first] removed=[removed] len=[len]]
 }
 
-~[:[render_strict_contract()]]
+$runtime
+[:[render_strict_contract()]]

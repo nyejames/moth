@@ -17,4 +17,5 @@ negative ~I64 = -7
 $fast_math
 ~negative /= two
 
-~[:wrap=[wrapped] round=[rounded] big=[big] negative=[negative]]
+$runtime
+[:wrap=[wrapped] round=[rounded] big=[big] negative=[negative]]

@@ -1,7 +1,7 @@
-AlertLevel ::
+AlertLevel = (:
     Ok,
     Watch,
-;
+)
 
 format_level {level AlertLevel  -> String:
     if level {
@@ -11,4 +11,5 @@ format_level {level AlertLevel  -> String:
 }
 
 message = format_level(AlertLevel::Watch)
-~[:match_message=[message]]
+$runtime
+[:match_message=[message]]

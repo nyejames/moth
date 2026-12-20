@@ -1,4 +1,4 @@
-Duo = |first [I32], second [I32]|
+Duo = (first [I32], second [I32])
 
 make #{  -> Duo:
     items [I32] = [1]
@@ -20,4 +20,5 @@ copy_graph {  -> I32:
     return detached.second.length() * 10 + graph.second.length()
 }
 
-~[:[copy_field()]/[copy_graph()]]
+$runtime
+[:[copy_field()]/[copy_graph()]]

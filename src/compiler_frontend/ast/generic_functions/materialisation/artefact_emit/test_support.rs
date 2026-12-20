@@ -78,7 +78,7 @@ impl ModuleMaterialisationContext {
                 visibility: StableFileVisibility::default(),
                 declarations: Box::new([]),
                 local_declarations: Box::new([]),
-                const_receiver_rows: Box::new([]),
+                const_callable_rows: Box::new([]),
                 callables: Box::new([]),
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),
@@ -112,6 +112,7 @@ impl ModuleMaterialisationContext {
             .map(|origin| ConstFunctionArtefact {
                 origin,
                 function_path: PathId::ROOT,
+                preparation_order: 0,
                 has_receiver: false,
                 body: empty_body_for_test(&frozen_identity_handle),
                 signature: StableFunctionSignature {

@@ -16,4 +16,5 @@ aliased {  -> String:
     return alias
 }
 
-~[:static body]
+$runtime
+[:static body]

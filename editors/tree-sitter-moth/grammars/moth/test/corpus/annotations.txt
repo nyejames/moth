@@ -86,7 +86,7 @@ $config
 required #[Char]
 
 $config
-optional #[ Char ]?
+optional #[ Char ] ?
 ---
 
 (source_file

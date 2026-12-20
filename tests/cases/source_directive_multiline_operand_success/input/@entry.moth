@@ -2,4 +2,5 @@ $doc [:hello
 ]
 greeting #= "Hello"
 
-~[: [greeting]]
+$runtime
+[: [greeting]]

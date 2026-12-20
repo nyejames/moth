@@ -266,10 +266,7 @@ pub(crate) fn file_prepare_failure_from_discovery(
 ) -> FileFrontendPrepareFailure {
     match error {
         SourceDiscoveryError::Diagnostic(diagnostic) => {
-            FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                warnings: DiagnosticBag::new(),
-                diagnostic,
-            })
+            FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError { diagnostic })
         }
         SourceDiscoveryError::Infrastructure(error) => {
             FileFrontendPrepareFailure::Infrastructure(error)

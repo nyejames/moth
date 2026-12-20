@@ -12,4 +12,5 @@ render_generic {  -> String:
     return [:fixed_collection_generic_identity_success value=[first] length=[len]]
 }
 
-~[:[render_generic()]]
+$runtime
+[:[render_generic()]]

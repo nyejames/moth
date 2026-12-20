@@ -49,9 +49,9 @@ use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 /// canonical [`CanonicalTypeIdentity`], and the recursively owned folded value. The name
 /// derives from the declaration path's last component while the donor-local string table is
 /// available, so the field survives after donor-local `StringId` and `PathId`
-/// identities are unavailable. The type identity lets import materialize nested values
-/// without donor field declarations: a nested anonymous const record projects to
-/// `AnonymousConstRecord` and a nested named struct to its source nominal identity.
+/// identities are unavailable. The type identity lets import materialise nested values
+/// without donor field declarations. Anonymous and named Custom Types retain their canonical
+/// nominal identities, independently of the folded value's physical carrier.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PublicFoldedField {
     pub(crate) name: String,
@@ -211,8 +211,8 @@ pub(crate) enum PublicFoldedValue {
     /// A const record: ordered owned field names with recursively owned field values.
     Record(Vec<PublicFoldedField>),
     /// A choice variant with a stable variant name, the boxed choice type identity and
-    /// ordered owned payload fields. The type identity is boxed to keep the recursive value
-    /// enum small.
+    /// ordered common fields followed by the selected variant's payload fields. The type identity
+    /// is boxed to keep the recursive value enum small.
     Choice {
         type_identity: Box<CanonicalTypeIdentity>,
         variant_name: String,
@@ -626,7 +626,7 @@ fn project_folded_value(
                     })
                     .collect::<Result<Vec<_>, InfrastructureFailure>>()?,
             )),
-            ConstValueVisit::Choice { tag, fields, .. } => {
+            ConstValueVisit::Choice { tag, fields } => {
                 let type_identity = project_type_id_to_canonical_identity(
                     metadata.type_id,
                     type_environment,

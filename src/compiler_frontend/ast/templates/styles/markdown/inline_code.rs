@@ -10,9 +10,9 @@ use crate::compiler_frontend::ast::templates::formatter_contract::FormatterOpaqu
 
 /// A successfully parsed inline code span with its content atoms and total
 /// consumed atom count (including both delimiters).
-#[derive(Debug, Clone)]
-pub(super) struct ParsedInlineCodeSpan {
-    pub(super) content: Vec<MarkdownInlineAtom>,
+#[derive(Debug)]
+pub(super) struct ParsedInlineCodeSpan<'a> {
+    pub(super) content: &'a [MarkdownInlineAtom],
     pub(super) consumed_atoms: usize,
 }
 
@@ -27,7 +27,8 @@ pub(super) struct ParsedInlineCodeSpan {
 /// - Accepts only an isolated single backtick as the closing delimiter.
 ///   Isolation for the closing delimiter means it is not immediately preceded
 ///   or followed by another backtick.
-/// - Rejects spans that contain a `ChildTemplate` opaque anchor.
+/// - Rejects spans that contain a `ChildTemplate` opaque anchor. Dynamic
+///   expressions and slot occurrences remain opaque within the span.
 /// - Rejects empty spans (no content atoms between delimiters).
 ///
 /// WHY:
@@ -36,7 +37,7 @@ pub(super) struct ParsedInlineCodeSpan {
 pub(super) fn try_parse_inline_code_span_at_atoms(
     atoms: &[MarkdownInlineAtom],
     start_index: usize,
-) -> Option<ParsedInlineCodeSpan> {
+) -> Option<ParsedInlineCodeSpan<'_>> {
     // Opening delimiter must be a single, isolated backtick.
     if atom_char(atoms, start_index) != Some('`') {
         return None;
@@ -49,7 +50,6 @@ pub(super) fn try_parse_inline_code_span_at_atoms(
     }
 
     let mut cursor = start_index + 1;
-    let mut content = Vec::new();
 
     while let Some(atom) = atoms.get(cursor) {
         match atom {
@@ -63,17 +63,16 @@ pub(super) fn try_parse_inline_code_span_at_atoms(
                 let next_is_backtick = atom_char(atoms, cursor + 1) == Some('`');
 
                 if previous_is_backtick || next_is_backtick {
-                    content.push(*atom);
                     cursor += 1;
                     continue;
                 }
 
-                if content.is_empty() {
+                if cursor == start_index + 1 {
                     return None;
                 }
 
                 return Some(ParsedInlineCodeSpan {
-                    content,
+                    content: &atoms[start_index + 1..cursor],
                     consumed_atoms: cursor + 1 - start_index,
                 });
             }
@@ -81,11 +80,9 @@ pub(super) fn try_parse_inline_code_span_at_atoms(
                 if anchor.kind == FormatterOpaqueKind::ChildTemplate {
                     return None;
                 }
-                content.push(*atom);
                 cursor += 1;
             }
-            other => {
-                content.push(*other);
+            _ => {
                 cursor += 1;
             }
         }

@@ -1,5 +1,5 @@
 $export
-Wrapper type T = |
+Wrapper type T = (
     value T,
     label String = "default",
-|
+)

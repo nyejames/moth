@@ -1538,9 +1538,27 @@ fn core_numeric_package_signatures_use_exact_fixed_scalars() {
     assert_eq!(sin.parameters[0].language_type, fixed_f64);
     assert_eq!(ordinary_returns(sin).success[0].value_type, fixed_f64);
     let (_, pi) = registry
-        .resolve_package_constant("@core/math", "PI")
+        .resolve_package_constant("@core/math", "pi")
         .expect("core math constant should be registered");
     assert_eq!(pi.data_type, fixed_f64);
+    for (name, old_name) in [
+        ("pi", "PI"),
+        ("tau", "TAU"),
+        ("e", "E"),
+        ("sqrt_2", "SQRT_2"),
+        ("ln_2", "LN_2"),
+        ("ln_10", "LN_10"),
+    ] {
+        let (_, constant) = registry
+            .resolve_package_constant("@core/math", name)
+            .expect("core math constant should be registered");
+        assert_eq!(constant.data_type, fixed_f64);
+        assert!(
+            registry
+                .resolve_package_constant("@core/math", old_name)
+                .is_none()
+        );
+    }
 
     let (_, random_int) = registry
         .resolve_package_function("@core/random", "random_int")

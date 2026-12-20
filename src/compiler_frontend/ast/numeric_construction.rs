@@ -556,6 +556,33 @@ pub(crate) enum TypedErrorFact {
     },
 }
 
+/// The earliest postfix occurrence in catch-classification order.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RetainedPostfix {
+    /// A call's authored propagation was validated when its suffix was parsed.
+    Validated(Option<SourceSpan>),
+    /// A completed expression owns its exact exit kind and source site.
+    Ready(ExprId),
+    /// A deferred suffix must validate its operand before it can become an exit.
+    Pending,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RetainedFailures {
+    pub(crate) first: Option<TypedErrorFact>,
+    pub(crate) conflicting: Option<TypedErrorFact>,
+    pub(crate) postfix: Option<RetainedPostfix>,
+}
+
+impl RetainedFailures {
+    pub(crate) fn record_suffix(&mut self, suffix: DeferredExpressionSuffix) {
+        // Even an earlier validated exit must wait for mandatory operand checks.
+        if !matches!(suffix, DeferredExpressionSuffix::None) {
+            self.postfix = Some(RetainedPostfix::Pending);
+        }
+    }
+}
+
 /// One call argument: completed, or retained until numeric resolution.
 #[derive(Debug, Clone)]
 // `Ready` moves a completed argument into its retained argument list once. Boxing it would add
@@ -573,7 +600,7 @@ pub(crate) enum DeferredCallArgument<E = ExprId> {
         producer: ForwardProducerId,
         /// The fragment's first and conflicting typed-error producers, captured at registration
         /// because its items do not travel with the argument.
-        typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
+        typed_errors: RetainedFailures,
     },
 }
 
@@ -728,30 +755,23 @@ pub(crate) enum DeferredCall {
     ///      identity and argument routing, and completion resumes the ordinary host constructor
     ///      exactly once.
     External(Box<crate::compiler_frontend::ast::expressions::function_calls::DeferredExternalCall>),
-    /// A struct constructor whose numeric-dependent field arguments need resolution.
-    ///
-    /// WHY: the constructed nominal type is the call's single success value while an argument that
-    ///      references a pending numeric origin has no value yet; the producer owns the constructor
-    ///      and resumes it exactly once at the body root.
-    Struct(Box<crate::compiler_frontend::ast::expressions::struct_instance::DeferredStructCall>),
-    /// A choice-variant constructor whose numeric-dependent arguments need resolution.
-    ///
-    /// WHY: the choice type is the call's single success value while an argument that references a
-    ///      pending numeric origin has no value yet; the producer re-derives the variant fields at
-    ///      completion and resumes the ordinary constructor exactly once.
-    Choice(Box<crate::compiler_frontend::ast::expressions::choice_constructor::DeferredChoiceCall>),
+    /// A concrete Custom Type constructor with retained arguments in authored order.
+    Custom(
+        Box<
+            crate::compiler_frontend::ast::expressions::custom_type_constructor::DeferredCustomCall,
+        >,
+    ),
     /// A generic free-function call retained until its numeric-dependent arguments resolve.
     ///
     /// WHY: the concrete signature is selected only after the linked origins resolve; the producer
     ///      keeps the template, argument routing and reserved ticket, and completion runs the
     ///      shared generic resolver exactly once.
     Generic(Box<DeferredGenericCall>),
-    /// A generic struct or choice constructor whose numeric-dependent arguments need resolution.
+    /// A generic Custom Type constructor retained for numeric or inherited receiver resolution.
     ///
-    /// WHY: the instance is selected only after its linked origins resolve, so the producer keeps
-    ///      the declared self shape, the seeded bindings and the authored fields or variant;
-    ///      completion infers and finishes the instance exactly once. It carries no call count,
-    ///      error slot or bang semantics, so it is not a `Struct` or `Choice` call.
+    /// WHY: the producer keeps the declared self shape, seeded bindings and selected fields.
+    ///      Completion binds inherited receiver and instance edges before resolving arguments,
+    ///      then infers and finishes the instance exactly once.
     GenericNominal(Box<DeferredGenericNominalCall>),
 }
 
@@ -775,9 +795,7 @@ impl DeferredCall {
                     CallCompletion::Value
                 }
             }
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                CallCompletion::Value
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => CallCompletion::Value,
         }
     }
 
@@ -806,9 +824,7 @@ impl DeferredCall {
             DeferredCall::Receiver(deferred) => Some(deferred.method_name),
             DeferredCall::External(deferred) => Some(deferred.callee_name),
             DeferredCall::Generic(deferred) => path_fork.component(deferred.template.function_path),
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                None
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
         }
         .unwrap_or_else(|| {
             crate::compiler_bug!(
@@ -845,8 +861,7 @@ impl DeferredCall {
                 .ordinary()
                 .map(CallableReturnShape::success)?,
             DeferredCall::External(deferred) => &deferred.result_type_ids,
-            DeferredCall::Struct(deferred) => std::slice::from_ref(&deferred.type_id),
-            DeferredCall::Choice(deferred) => std::slice::from_ref(&deferred.choice_type_id),
+            DeferredCall::Custom(deferred) => std::slice::from_ref(&deferred.type_id),
             DeferredCall::Generic(_) | DeferredCall::GenericNominal(_) => return None,
         })
     }
@@ -866,9 +881,7 @@ impl DeferredCall {
                 .ordinary()
                 .map_or(0, |shape| shape.success().len()),
             DeferredCall::External(deferred) => deferred.result_type_ids.len(),
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                1
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => 1,
             DeferredCall::Generic(deferred) => deferred
                 .template
                 .signature
@@ -918,8 +931,7 @@ impl DeferredCall {
                 [type_id] => Some(*type_id),
                 _ => None,
             },
-            DeferredCall::Struct(deferred) => Some(deferred.type_id),
-            DeferredCall::Choice(deferred) => Some(deferred.choice_type_id),
+            DeferredCall::Custom(deferred) => Some(deferred.type_id),
             DeferredCall::Generic(_) | DeferredCall::GenericNominal(_) => None,
         }
     }
@@ -972,9 +984,7 @@ impl DeferredCall {
                 .map(GenericErrorReturn::Concrete),
             // A constructor's own construction is infallible; a retained argument's typed error
             // still reaches the fragment's handler contract through its own failure facts.
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                None
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
             DeferredCall::Generic(deferred) => deferred.error_return,
         }
     }
@@ -985,8 +995,7 @@ impl DeferredCall {
             DeferredCall::Source(deferred) => deferred.call_span,
             DeferredCall::Receiver(deferred) => deferred.call_span,
             DeferredCall::External(deferred) => deferred.call_span,
-            DeferredCall::Struct(deferred) => deferred.call_span,
-            DeferredCall::Choice(deferred) => deferred.call_span,
+            DeferredCall::Custom(deferred) => deferred.span,
             DeferredCall::Generic(deferred) => deferred.call_span,
             DeferredCall::GenericNominal(deferred) => deferred.call_span,
         }
@@ -1047,7 +1056,10 @@ pub(crate) enum DeferredLiteralValue {
         forward: bool,
     },
     /// A forward numeric fragment joined to its side; the forward-producer registry holds it.
-    Forward(ForwardProducerId),
+    Forward {
+        producer: ForwardProducerId,
+        typed_errors: RetainedFailures,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1147,6 +1159,7 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
     ) -> Result<Option<TypeId>, ExpressionParseError>;
 
     /// Splice one retained nested body in authored order, resuming any continuation on demand.
+    fn resume_deferred_body(&mut self) -> Result<Vec<AstNode>, ExpressionParseError>;
     fn resolve_deferred_body(
         &mut self,
         body: DeferredBody,
@@ -1190,6 +1203,9 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         policy: NumericPolicy,
     ) -> Result<OwnedExpr, ExpressionParseError>;
 
+    /// Continue the already claimed operand under its captured policy.
+    fn resume_template_operand(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+
     /// Install the remaining numeric intake positions before a deferred template becomes a value.
     fn resolve_template_intake_positions(
         &mut self,
@@ -1214,6 +1230,26 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         &mut self,
         expression: StatementExpression,
     ) -> Result<OwnedExpr, ExpressionParseError>;
+
+    /// Resume the interrupted child of a retained constructor. No original
+    /// operands are accepted here: their owners already consumed them.
+    fn resume_continuation_nodes(
+        &mut self,
+        id: NumericContinuationId,
+        expectations: &[TypeId],
+    ) -> Result<Vec<AstNode>, ExpressionParseError>;
+    fn resume_deferred_body_with_expectations(
+        &mut self,
+        expectations: Option<&[TypeId]>,
+    ) -> Result<Vec<AstNode>, ExpressionParseError>;
+    fn resume_fragment(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_forward_producer(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_protected_statement_expression(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_call_argument(&mut self) -> Result<CallArgument<OwnedExpr>, ExpressionParseError>;
+    fn resume_settle_forward_producers(
+        &mut self,
+        shape: KnownShapeId,
+    ) -> Result<(), ExpressionParseError>;
 
     /// Complete one retained ordered fragment against its authored expectation.
     fn resolve_fragment(
@@ -1346,27 +1382,20 @@ pub(crate) enum DeferredArmPattern {
     PendingOption(PendingOptionPattern),
 }
 
-/// A pending choice arm pattern: variant identity is known at parse time.
-///
-/// WHAT: names the declared choice variant by tag and records its captures; each capture's field
-///       type is read from the subject's resolved owner when the arm is finished.
-/// WHY: a generic subject's variants come from its declaration, but a payload field's type is only
-///      meaningful through the instance's bindings, which are final only at body completion.
-/// MUST NOT: carry a field type here; `finish_pending_choice_pattern` reads it from the owner.
+/// The declaration fixes selectors and any tag. Only body completion knows the instance
+/// whose substitutions determine the common and payload field types.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoicePattern {
-    pub(crate) nominal_path: PathId,
-    pub(crate) tag: usize,
+    pub(crate) tag: Option<usize>,
     pub(crate) captures: Vec<PendingChoiceCapture>,
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// One payload capture of a pending choice arm, before its field type is resolved.
-///
-/// WHAT: a record field index and the arm-local binding name that receives it.
+/// A common or payload selector and its arm-local binding, before field type resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoiceCapture {
-    pub(crate) field_index: usize,
+    pub(crate) selector: crate::compiler_frontend::ast::statements::match_patterns::CaptureSelector,
+    pub(crate) mutable: bool,
     pub(crate) binding_path: PathId,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
@@ -1397,8 +1426,8 @@ pub(crate) enum PendingOptionPattern {
 ///       shape, materialised at body completion.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingOptionCapture {
-    pub(crate) name: StringId,
     pub(crate) binding_path: PathId,
+    pub(crate) mutable: bool,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
 }
@@ -1642,6 +1671,8 @@ pub(crate) struct ReturnContinuation {
 ///      source signature captured at retention.
 #[derive(Debug)]
 pub(crate) enum DeferredMultiBindValue {
+    /// A completed producer whose targets still require numeric resolution.
+    Ready(ExprId),
     /// A bare call or terminal const method chain; its signature supplies the ordered result slots.
     Call(Box<DeferredNumericExpression>),
     /// A retained catch-protected source call, rebuilt by the ordinary handler completion.

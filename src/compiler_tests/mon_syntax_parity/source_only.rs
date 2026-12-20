@@ -69,19 +69,20 @@ fn source_expressions_and_nominal_construction_are_not_mon_calls() {
             )])),
             MonExpectation::Reject {
                 code: MonErrorCode::UnexpectedToken,
-                span: mon_span(template, "[", 1),
-                path: vec![PathSegment::Field("result".into())],
+                span: mon_span(template, ":", 1),
+                path: vec![PathSegment::Field("result".into()), PathSegment::Index(0)],
             },
         )
         .with_outcome_difference("literal-data-versus-source-syntax"),
         fixture(
             "qualified_nominal_constructor_is_record_data",
             "point = Point(x = 1)",
-            "Point = | x I32 |\n",
+            "Point = ( x I32 )\n",
             Schema::record(vec![Field::required(
                 "point",
-                SchemaType::Struct {
-                    name: "Point".into(),
+                SchemaType::Custom {
+                    name: Some("Point".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("x", SchemaType::I32)],
                 },
             )]),

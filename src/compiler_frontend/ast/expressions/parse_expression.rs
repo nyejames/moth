@@ -11,6 +11,7 @@ use super::eval_expression::{
 };
 use super::expression_rpn::{ExpressionRpnItem, single_operand};
 use super::expression_store::{AstExpressionBuilder, ExprId, ExpressionView, OwnedExpr};
+use super::failure_classification::explicit_propagation_catch_diagnostic;
 use super::failure_facts::{ExpressionFailureFacts, FailureDisposition, TypedErrorProducer};
 use super::parse_expression_dispatch::{
     ExpressionDispatchState, ExpressionTokenStep, GroupFrame, close_innermost_group,
@@ -32,13 +33,16 @@ use crate::compiler_frontend::ast::field_access::{
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::numeric_construction::{
     ConstructionResult, DeferredCall, DeferredCallArgument, DeferredCallHandling,
-    DeferredExpression, DeferredExpressionSuffix, DeferredNumericExpression, TypedErrorFact,
+    DeferredExpression, DeferredExpressionSuffix, DeferredLiteralValue, DeferredNumericExpression,
+    IncompleteBracketEntries, RetainedFailures, RetainedPostfix, TypedErrorFact,
     deferred_numeric_expression, register_direct_reference_witness, retained_known_shape,
     single_direct_pending_reference,
 };
-use crate::compiler_frontend::ast::numeric_known_shape::{KnownShapeId, register_shape_witness};
+use crate::compiler_frontend::ast::numeric_known_shape::{
+    KnownShapeId, exact_shape_type, register_shape_witness,
+};
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    EXPRESSION_STAGE, FallibleSuccessContract, constrain_protected_by_fallbacks,
+    FallibleSuccessContract, constrain_protected_by_fallbacks, incompatible_catch_producers,
     parse_completed_expression_catch, parse_fallible_handling_suffix_for_expression,
     parse_fragment_handling_suffix, raw_protected_result_shape, resume_catch_expression,
     retain_pending_catch_handler, token_stream_starts_typed_propagation_suffix,
@@ -46,9 +50,11 @@ use crate::compiler_frontend::ast::statements::fallible_handling::{
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::DiagnosticToken;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, token_lexical,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{DiagnosticToken, InvalidFallibleHandlingReason};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
@@ -654,19 +660,64 @@ fn receiver_operand_shape(
 /// WHAT: parses the handler through the shared fallible-handling suffix entry, pairs it with the
 ///       fragment as the protected value, and raises the deferral whose single item is the catch
 ///       attachment rebuilt at the body root.
-/// WHY: the fragment's value does not exist where the catch is authored, so the handler cannot
-///      attach yet; it rebuilds through the existing catch constructor, using the same site facts
-///      the completed path derives — the trailing fallible pending call's signature when there is
-///      one, and the builtin Error boundary the completed path synthesises for a value that is
-///      infallible by authored shape otherwise.
+/// WHY: the terminal shape supplies the success slots, but even a collection can
+///      contain a typed error producer. The first such producer in evaluation
+///      order supplies the handler binding independently of the success shape.
 fn retain_pending_fragment_catch(
     input: &mut ExpressionParseInput<'_, '_, '_>,
     items: Vec<ExpressionRpnItem>,
 ) -> Result<NumericDeferral, ExpressionParseError> {
     let catch_span = Some(input.token_stream.current_span());
     let fragment_span = extract_expression_span(input.expression_builder, &items)?;
-    let (fragment_success, error_return) =
-        fragment_fallible_site(input.expression_builder, &items, input.scope_context)?;
+    let RetainedFailures {
+        first,
+        conflicting,
+        postfix,
+    } = fragment_typed_error_summary(input.expression_builder, &items)?;
+    // A validated exit wins before handler typing; an unresolved suffix must first
+    // validate its operand during completion.
+    match postfix {
+        Some(RetainedPostfix::Validated(span)) => {
+            return Err(choices_control_flow::invalid_fallible_handling(
+                InvalidFallibleHandlingReason::ExplicitPropagationCatchConflict,
+                span,
+            )
+            .into());
+        }
+        Some(RetainedPostfix::Ready(expression)) => {
+            if let Some(diagnostic) = explicit_propagation_catch_diagnostic(
+                input.expression_builder.view(expression)?,
+                &input.scope_context.template_ir_store.borrow(),
+                &*input.expression_builder,
+            )? {
+                return Err(diagnostic.into());
+            }
+        }
+        Some(RetainedPostfix::Pending) | None => {}
+    }
+    if postfix.is_none()
+        && let (Some(TypedErrorFact::Completed(first)), Some(TypedErrorFact::Completed(second))) =
+            (first, conflicting)
+    {
+        return Err(incompatible_catch_producers(first, second, catch_span).into());
+    }
+    let mut fragment_success = fragment_success_contract(&items, input.scope_context);
+    let error_return = first.map(|fact| match fact {
+        TypedErrorFact::Completed(producer) => GenericErrorReturn::Concrete(producer.error_type_id),
+        TypedErrorFact::Pending { error_return, .. } => GenericErrorReturn::Retained(error_return),
+    });
+    if matches!(fragment_success, FragmentSuccess::Unresolved)
+        && let Some(shape) = retained_known_shape(&items)
+    {
+        let mut state = input.scope_context.numeric_state_mut();
+        if let Some(type_id) = exact_shape_type(
+            &mut state,
+            input.type_interner.environment_mut_for_derived_types(),
+            shape,
+        )? {
+            fragment_success = FragmentSuccess::Single(type_id);
+        }
+    }
     let fragment = RetainedCatchExpressionFrame {
         position: input.token_stream.position(),
         items,
@@ -730,7 +781,6 @@ fn finish_retained_fragment_catch(
         true,
         true,
         fragment_span.or(catch_span),
-        EXPRESSION_STAGE,
         input.trailing_policy.allow_boundary_catch,
         None,
         input.string_table,
@@ -796,6 +846,17 @@ fn finish_retained_fragment_catch(
     })
 }
 
+/// The authored handling of a retained call, separate from its arguments' failures.
+fn call_handling(call: &DeferredCall) -> Option<DeferredCallHandling> {
+    match call {
+        DeferredCall::Source(call) => Some(call.authored_handling),
+        DeferredCall::Receiver(call) => Some(call.authored_handling),
+        DeferredCall::External(call) => Some(call.authored_handling),
+        DeferredCall::Generic(call) => Some(call.authored_handling),
+        DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
+    }
+}
+
 /// The owned success contract of a retained fragment, read back through `contract` for the
 /// suffix parse.
 enum FragmentSuccess {
@@ -827,7 +888,7 @@ impl FragmentSuccess {
     }
 }
 
-/// The fallible contract the shared handler parser needs for one retained fragment.
+/// The success contract the shared handler parser needs for one retained fragment.
 ///
 /// WHAT: when the fragment is exactly one retained terminal call (groups transparent), that
 ///       call's own signature supplies the success contract: `Known` for a concrete signature
@@ -835,26 +896,22 @@ impl FragmentSuccess {
 ///       all are concrete, `Pending` while all resolve at completion, `Partial` when some are
 ///       concrete. A chained method call is a
 ///       call too, once its operand and suffix are valid. Any other retained fragment has no
-///       resolved contract yet (`Unresolved`, never zero success values). The error type is the
-///       fragment's first typed producer in authored order, whether or not the terminal call
-///       declares one; `None` leaves the builtin Error boundary to the shared parser.
+///       resolved contract yet (`Unresolved`, never zero success values).
 /// WHY: the fragment is still infix at this boundary, so its result slots only exist after
 ///      evaluation; a trailing-operand read would give `f(pending) + 10` an empty contract and
 ///      `1 / f(pending)` the call's I32 instead of the fragment's F64 result. Success arity is
 ///      independent of the typed error, so an error-free `pair(1 + 2)` keeps its declared slots.
-fn fragment_fallible_site(
-    expression_builder: &AstExpressionBuilder,
+fn fragment_success_contract(
     items: &[ExpressionRpnItem],
     scope_context: &ScopeContext,
-) -> Result<(FragmentSuccess, Option<GenericErrorReturn>), InfrastructureFailure> {
-    let success = match single_operand(items) {
+) -> FragmentSuccess {
+    match single_operand(items) {
         Some(item) => match retained_terminal_call(item) {
             Some(terminal) => terminal_call_success(terminal, scope_context),
             None => FragmentSuccess::Unresolved,
         },
         None => FragmentSuccess::Unresolved,
-    };
-    Ok((success, fragment_error_site(expression_builder, items)?))
+    }
 }
 
 /// The success contract of one retained terminal call, from its resolved or declared facts.
@@ -888,44 +945,17 @@ fn terminal_call_success(
     }
 }
 
-/// The error slot of a larger retained fragment, from its own fallible calls.
-///
-/// WHAT: the first typed producer's error return in authored order, taken from the fragment's own
-///       retained call slots and retained child syntax plus the already-built failure summaries of
-///       Ready arguments and Ready receivers; `None` when the fragment carries no typed producer, so
-///       the shared parser's boundary error stays the owner of that synthesis. A numeric-dependent
-///       producer stays `Retained` until its shape completes. A second disagreeing producer keeps
-///       the first here and is diagnosed by the ordinary compatibility owner at completion.
-/// WHY: a Ready argument's `failure_facts` already carry its typed producer, and the completed
-///      call constructor merges exactly those summaries; reading them keeps the parse-time
-///      contract identical to the completed one, so `outer(g(), pending) catch |err| ...` binds
-///      g's custom error instead of a fabricated boundary type.
-fn fragment_error_site(
-    expression_builder: &AstExpressionBuilder,
-    items: &[ExpressionRpnItem],
-) -> Result<Option<GenericErrorReturn>, InfrastructureFailure> {
-    Ok(fragment_typed_error_summary(expression_builder, items)?
-        .0
-        .map(|fact| match fact {
-            TypedErrorFact::Completed(producer) => {
-                GenericErrorReturn::Concrete(producer.error_type_id)
-            }
-            TypedErrorFact::Pending { error_return, .. } => {
-                GenericErrorReturn::Retained(error_return)
-            }
-        }))
-}
-
 /// The first and first-disagreeing typed producers of one retained fragment.
 ///
-/// WHAT: the ordered walk `fragment_error_site` reads, returning both producers instead of only the
-///       first error. A numeric-dependent producer is `Pending` with its error shape.
+/// WHAT: typed producers follow evaluation order (arguments before the call).
+///       Postfix exits follow enclosing-expression order instead.
+///       A numeric-dependent producer is `Pending` with its error shape.
 /// WHY: a deferred call argument stores this summary when it registers as a forward producer, so
 ///      its enclosing call replays the summary without the fragment's items.
 pub(crate) fn fragment_typed_error_summary(
     expression_builder: &AstExpressionBuilder,
     items: &[ExpressionRpnItem],
-) -> Result<(Option<TypedErrorFact>, Option<TypedErrorFact>), InfrastructureFailure> {
+) -> Result<RetainedFailures, InfrastructureFailure> {
     typed_error_summary_from_operands(expression_builder, |visit| visit(items))
 }
 
@@ -934,7 +964,7 @@ pub(crate) fn typed_error_summary_from_operands(
     walk: impl FnOnce(
         &mut dyn FnMut(&[ExpressionRpnItem]) -> Result<(), InfrastructureFailure>,
     ) -> Result<(), InfrastructureFailure>,
-) -> Result<(Option<TypedErrorFact>, Option<TypedErrorFact>), InfrastructureFailure> {
+) -> Result<RetainedFailures, InfrastructureFailure> {
     /// Two producers share one error only when both are concrete and equal, or both retain the
     /// same shape. Any other pair stays a disagreement: a pending producer's type is not known
     /// until its shape completes, and the completion owner decides whether it really conflicts.
@@ -956,45 +986,67 @@ pub(crate) fn typed_error_summary_from_operands(
         }
     }
 
-    fn record(
-        fact: TypedErrorFact,
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
-    ) {
-        match first {
-            None => *first = Some(fact),
-            Some(existing) if !known_same_error(*existing, fact) && conflicting.is_none() => {
-                *conflicting = Some(fact);
+    fn record(fact: TypedErrorFact, failures: &mut RetainedFailures) {
+        match failures.first {
+            None => failures.first = Some(fact),
+            Some(existing)
+                if !known_same_error(existing, fact) && failures.conflicting.is_none() =>
+            {
+                failures.conflicting = Some(fact);
             }
             _ => {}
         }
     }
 
-    /// Merge one already-built expression's pending producers; a handled child contributes none.
-    fn collect_facts(
-        facts: &ExpressionFailureFacts,
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+    fn merge(failures: &mut RetainedFailures, other: RetainedFailures) {
+        if failures.postfix.is_none() || matches!(other.postfix, Some(RetainedPostfix::Pending)) {
+            failures.postfix = other.postfix;
+        }
+        for fact in [other.first, other.conflicting].into_iter().flatten() {
+            record(fact, failures);
+        }
+    }
+
+    fn record_handling(
+        handling: DeferredCallHandling,
+        error_return: Option<GenericErrorReturn>,
+        precedes_inner_exit: bool,
+        failures: &mut RetainedFailures,
     ) {
+        if let DeferredCallHandling::Propagate { span } = handling {
+            if matches!(error_return, Some(GenericErrorReturn::Retained(_))) {
+                failures.postfix = Some(RetainedPostfix::Pending);
+            } else if precedes_inner_exit
+                && !matches!(failures.postfix, Some(RetainedPostfix::Pending))
+            {
+                failures.postfix = Some(RetainedPostfix::Validated(span));
+            }
+        }
+    }
+
+    /// Merge one already-built expression's pending producers; a handled child contributes none.
+    fn collect_facts(facts: &ExpressionFailureFacts, failures: &mut RetainedFailures) {
         if facts.disposition != FailureDisposition::Pending {
             return;
         }
         if let Some(producer) = facts.summary.first_typed {
-            record(TypedErrorFact::Completed(producer), first, conflicting);
+            record(TypedErrorFact::Completed(producer), failures);
         }
         if let Some(producer) = facts.summary.conflicting_typed {
-            record(TypedErrorFact::Completed(producer), first, conflicting);
+            record(TypedErrorFact::Completed(producer), failures);
         }
     }
 
     fn collect_expression_facts(
         expression_builder: &AstExpressionBuilder,
         expression: ExprId,
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+        failures: &mut RetainedFailures,
     ) -> Result<(), InfrastructureFailure> {
         if let Some(facts) = expression_builder.view(expression)?.failure_facts() {
-            collect_facts(facts, first, conflicting);
+            if facts.postfix_exit_span.is_some() && failures.postfix.is_none() {
+                failures.postfix = Some(RetainedPostfix::Ready(expression));
+            }
+            collect_facts(facts, failures);
         }
         Ok(())
     }
@@ -1002,24 +1054,23 @@ pub(crate) fn typed_error_summary_from_operands(
     fn collect(
         expression_builder: &AstExpressionBuilder,
         items: &[ExpressionRpnItem],
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+        failures: &mut RetainedFailures,
     ) -> Result<(), InfrastructureFailure> {
         for item in items {
             match item {
                 ExpressionRpnItem::PendingNumericCall { call, .. } => {
-                    collect_call(expression_builder, call, first, conflicting)?;
+                    collect_call(expression_builder, call, failures)?;
                 }
                 // A completed sibling operand already carries the failure summary the completed
                 // call constructor merges, so an already-built typed producer must reach the
                 // fragment's handler contract; a handled one contributes none.
                 ExpressionRpnItem::Operand(expression) => {
-                    collect_expression_facts(expression_builder, *expression, first, conflicting)?;
+                    collect_expression_facts(expression_builder, *expression, failures)?;
                 }
                 // A retained cast carries its own source fragment, so a fallible call inside the
                 // cast supplies its error to the enclosing fragment's handler contract.
                 ExpressionRpnItem::PendingNumericCast { source, .. } => {
-                    collect(expression_builder, source, first, conflicting)?;
+                    collect(expression_builder, source, failures)?;
                 }
                 // A retained operand continuation keeps its operand and postfix steps, so a
                 // pending method or builtin producer reaches the handler contract as the completed
@@ -1030,14 +1081,21 @@ pub(crate) fn typed_error_summary_from_operands(
                             collect_operand_continuation(
                                 expression_builder,
                                 continuation,
-                                first,
-                                conflicting,
+                                failures,
                             )?
                         }
                         DeferredExpression::Template(template) => {
-                            let (primary, secondary) = template.typed_errors;
-                            for fact in [primary, secondary].into_iter().flatten() {
-                                record(fact, first, conflicting);
+                            merge(failures, template.typed_errors);
+                        }
+                        DeferredExpression::Collection(collection) => {
+                            for value in &collection.elements {
+                                collect_literal_value(expression_builder, value, failures)?;
+                            }
+                        }
+                        DeferredExpression::Map(map) => {
+                            for entry in &map.entries {
+                                collect_literal_value(expression_builder, &entry.key, failures)?;
+                                collect_literal_value(expression_builder, &entry.value, failures)?;
                             }
                         }
                         _ => {}
@@ -1045,6 +1103,40 @@ pub(crate) fn typed_error_summary_from_operands(
                 }
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    fn collect_literal_value(
+        expression_builder: &AstExpressionBuilder,
+        value: &DeferredLiteralValue,
+        failures: &mut RetainedFailures,
+    ) -> Result<(), InfrastructureFailure> {
+        match value {
+            DeferredLiteralValue::Ready(expression) => {
+                collect_expression_facts(expression_builder, *expression, failures)?;
+            }
+            DeferredLiteralValue::Fragment(fragment)
+            | DeferredLiteralValue::Joined { fragment, .. } => {
+                failures.record_suffix(fragment.suffix);
+                collect(expression_builder, &fragment.items, failures)?;
+            }
+            DeferredLiteralValue::Forward { typed_errors, .. } => {
+                merge(failures, *typed_errors);
+            }
+            DeferredLiteralValue::Incomplete(literal) => match &literal.entries {
+                IncompleteBracketEntries::Collection { elements, .. } => {
+                    for element in elements {
+                        collect_literal_value(expression_builder, element, failures)?;
+                    }
+                }
+                IncompleteBracketEntries::Map { entries, .. } => {
+                    for entry in entries {
+                        collect_literal_value(expression_builder, &entry.key, failures)?;
+                        collect_literal_value(expression_builder, &entry.value, failures)?;
+                    }
+                }
+            },
         }
         Ok(())
     }
@@ -1057,58 +1149,54 @@ pub(crate) fn typed_error_summary_from_operands(
     fn collect_operand_continuation(
         expression_builder: &AstExpressionBuilder,
         continuation: &RetainedOperandContinuation,
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+        failures: &mut RetainedFailures,
     ) -> Result<(), InfrastructureFailure> {
-        collect(
-            expression_builder,
-            &continuation.operand,
-            first,
-            conflicting,
-        )?;
+        // Exit classification sees the outermost postfix first. Typed producers
+        // still follow evaluation order, and pending validation wins over both.
+        let prior = failures.postfix;
+        failures.record_suffix(continuation.suffix);
+        collect(expression_builder, &continuation.operand, failures)?;
         for step in &continuation.steps {
             match step {
                 // The chained receiver is the preceding step's completed value, so only the
                 // call's arguments and its own producer are new facts here.
                 RetainedPostfixStep::Method(call) => {
-                    collect_deferred_arguments(
-                        expression_builder,
-                        &call.arguments,
-                        first,
-                        conflicting,
-                    )?;
+                    record_handling(
+                        call.authored_handling,
+                        call.error_return(),
+                        prior.is_none(),
+                        failures,
+                    );
+                    collect_deferred_arguments(expression_builder, &call.arguments, failures)?;
                     if matches!(call.authored_handling, DeferredCallHandling::Unhandled) {
-                        collect_error_return(
-                            call.error_return(),
-                            call.call_span,
-                            first,
-                            conflicting,
-                        );
+                        collect_error_return(call.error_return(), call.call_span, failures);
                     }
                 }
                 RetainedPostfixStep::Builtin(builtin) => {
+                    record_handling(
+                        builtin.authored_handling,
+                        builtin
+                            .error_return_type_id
+                            .map(GenericErrorReturn::Concrete),
+                        prior.is_none(),
+                        failures,
+                    );
                     match &builtin.arguments {
                         ParsedCallArguments::Ready(arguments) => {
                             for argument in arguments {
                                 collect_expression_facts(
                                     expression_builder,
                                     argument.value,
-                                    first,
-                                    conflicting,
+                                    failures,
                                 )?;
                             }
                         }
                         ParsedCallArguments::Retained(arguments) => {
-                            collect_deferred_arguments(
-                                expression_builder,
-                                arguments,
-                                first,
-                                conflicting,
-                            )?;
+                            collect_deferred_arguments(expression_builder, arguments, failures)?;
                         }
                     }
-                    if let Some(error_type_id) = builtin.error_return_type_id
-                        && matches!(builtin.authored_handling, DeferredCallHandling::Unhandled)
+                    if matches!(builtin.authored_handling, DeferredCallHandling::Unhandled)
+                        && let Some(error_type_id) = builtin.error_return_type_id
                     {
                         record(
                             TypedErrorFact::Completed(TypedErrorProducer {
@@ -1116,8 +1204,7 @@ pub(crate) fn typed_error_summary_from_operands(
                                 error_type_id,
                                 builtin_name: Some(builtin.member_name),
                             }),
-                            first,
-                            conflicting,
+                            failures,
                         );
                     }
                 }
@@ -1132,8 +1219,7 @@ pub(crate) fn typed_error_summary_from_operands(
     fn collect_error_return(
         error_return: Option<GenericErrorReturn>,
         span: Option<SourceSpan>,
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+        failures: &mut RetainedFailures,
     ) {
         if let Some(error_return) = error_return {
             let fact = match error_return {
@@ -1148,7 +1234,7 @@ pub(crate) fn typed_error_summary_from_operands(
                     TypedErrorFact::Pending { span, error_return }
                 }
             };
-            record(fact, first, conflicting);
+            record(fact, failures);
         }
     }
 
@@ -1157,23 +1243,21 @@ pub(crate) fn typed_error_summary_from_operands(
     fn collect_deferred_arguments(
         expression_builder: &AstExpressionBuilder,
         arguments: &[DeferredCallArgument],
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+        failures: &mut RetainedFailures,
     ) -> Result<(), InfrastructureFailure> {
         for argument in arguments {
             match argument {
                 DeferredCallArgument::Ready(ready) => {
-                    collect_expression_facts(expression_builder, ready.value, first, conflicting)?;
+                    collect_expression_facts(expression_builder, ready.value, failures)?;
                 }
                 DeferredCallArgument::Retained { expression, .. } => {
-                    collect(expression_builder, &expression.items, first, conflicting)?;
+                    failures.record_suffix(expression.suffix);
+                    collect(expression_builder, &expression.items, failures)?;
                 }
                 // A registered forward argument keeps its fragment items in the registry, so its
                 // call replays the summary the fragment computed at registration.
                 DeferredCallArgument::Forward { typed_errors, .. } => {
-                    for fact in [typed_errors.0, typed_errors.1].into_iter().flatten() {
-                        record(fact, first, conflicting);
-                    }
+                    merge(failures, *typed_errors);
                 }
             }
         }
@@ -1183,20 +1267,24 @@ pub(crate) fn typed_error_summary_from_operands(
     fn collect_call(
         expression_builder: &AstExpressionBuilder,
         call: &DeferredCall,
-        first: &mut Option<TypedErrorFact>,
-        conflicting: &mut Option<TypedErrorFact>,
+        failures: &mut RetainedFailures,
     ) -> Result<(), InfrastructureFailure> {
-        collect_error_return(call.error_return(), call.call_span(), first, conflicting);
-        collect_deferred_arguments(
-            expression_builder,
-            deferred_call_arguments(call),
-            first,
-            conflicting,
-        )?;
+        if let Some(handling) = call_handling(call) {
+            record_handling(
+                handling,
+                call.error_return(),
+                failures.postfix.is_none(),
+                failures,
+            );
+        }
         if let DeferredCall::Receiver(deferred) = call
             && let DeferredCallReceiver::Ready(receiver) = &deferred.receiver
         {
-            collect_expression_facts(expression_builder, *receiver, first, conflicting)?;
+            collect_expression_facts(expression_builder, *receiver, failures)?;
+        }
+        collect_deferred_arguments(expression_builder, deferred_call_arguments(call), failures)?;
+        if matches!(call_handling(call), Some(DeferredCallHandling::Unhandled)) {
+            collect_error_return(call.error_return(), call.call_span(), failures);
         }
         Ok(())
     }
@@ -1206,17 +1294,15 @@ pub(crate) fn typed_error_summary_from_operands(
             DeferredCall::Source(deferred) => &deferred.arguments,
             DeferredCall::Receiver(deferred) => &deferred.arguments,
             DeferredCall::External(deferred) => &deferred.arguments,
-            DeferredCall::Struct(deferred) => &deferred.arguments,
-            DeferredCall::Choice(deferred) => &deferred.arguments,
+            DeferredCall::Custom(deferred) => &deferred.arguments,
             DeferredCall::Generic(deferred) => &deferred.arguments,
             DeferredCall::GenericNominal(deferred) => &deferred.arguments,
         }
     }
 
-    let mut first = None;
-    let mut conflicting = None;
-    walk(&mut |items| collect(expression_builder, items, &mut first, &mut conflicting))?;
-    Ok((first, conflicting))
+    let mut failures = RetainedFailures::default();
+    walk(&mut |items| collect(expression_builder, items, &mut failures))?;
+    Ok(failures)
 }
 
 /// Consume the trailing handling that a deferred expression can carry.
@@ -1424,8 +1510,9 @@ fn collect_expression_fragment_into(
                 || in_group,
             expression,
             next_number_negative: &mut next_number_negative,
-            retain_pending_numeric_fragment: input.numeric_retention
-                == NumericFragmentRetention::AllPending,
+            // The nested literal must join its own entries before the enclosing
+            // expression decides whether the result is a literal recipe.
+            numeric_retention: input.numeric_retention,
             stored_template_use,
             mismatch_context: input.mismatch_context,
             stop_at_adjacent_operand: input.stop_at_adjacent_operand && !in_group,

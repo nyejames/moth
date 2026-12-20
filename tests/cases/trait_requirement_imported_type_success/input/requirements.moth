@@ -4,9 +4,9 @@ DESCRIBE = {
     describe {This, tag Label -> String}
 }
 
-Badge = |
+Badge = (
     id I32,
-|
+)
 
 describe {this Badge, tag Label  -> String:
     return tag.text

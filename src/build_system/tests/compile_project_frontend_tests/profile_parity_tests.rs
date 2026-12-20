@@ -276,7 +276,7 @@ const ACCEPTED_ENTRY: &str = r#"@core/text length
 @helpers scaled, show_value
 @builder/test/parity from_package
 
-LIMIT #= 4
+limit #= 4
 
 doubled #{value I32  -> I32:
     return value * 2
@@ -299,8 +299,8 @@ guarded {value I32  -> I32:
     return q
 }
 
-folded #= doubled(LIMIT)
-[: limit=[LIMIT] folded=[folded]]
+folded #= doubled(limit)
+[: limit=[limit] folded=[folded]]
 x ~= scaled(3)
 if folded is 8 {
     ~x = x + 1
@@ -313,7 +313,8 @@ message String = show_value(divisor())
 count = random_int(1, 3)
 size = length(message)
 package_value = from_package(divisor())
-~[:folded=[folded] x=[x] count=[count] size=[size] half=[literal_half(10)] guarded=[guarded(6)] message=[message] package=[package_value]]
+$runtime
+[:folded=[folded] x=[x] count=[count] size=[size] half=[literal_half(10)] guarded=[guarded(6)] message=[message] package=[package_value]]
 "#;
 
 const HELPERS: &str = r#"$export
@@ -359,7 +360,8 @@ probe_direct {value I32  -> I32:
     return value // divisor()
 }
 
-~[:[probe_local(4)] [probe_direct(6)]]
+$runtime
+[:[probe_local(4)] [probe_direct(6)]]
 "#;
 
 fn built_snapshot(root: &Path, flags: &[Flag], package: &Path) -> String {
@@ -570,7 +572,8 @@ probe {  -> I32:
     return items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#;
 
 const VALID_CAPACITY: &str = "capacity #{  -> I32:\n    return 2\n}\n";
@@ -625,7 +628,7 @@ fn required_capacity_initializer_and_default_report_the_same_stale_donor() {
     for consumer in [
         NAMED_CAPACITY_USE,
         "\nfolded #I32 = capacity()\n[:[folded]]\n",
-        "\nprobe {value I32 = capacity()  -> I32:\n    return value\n}\n~[:[probe()]]\n",
+        "\nprobe {value I32 = capacity()  -> I32:\n    return value\n}\n$runtime\n[:[probe()]]\n",
     ] {
         let dev = assert_diagnostic_parity(&format!("{STALE_CAPACITY}{consumer}"));
         let lines = dev.lines().collect::<Vec<_>>();
@@ -662,7 +665,7 @@ fn required_capacity_initializer_and_default_report_the_same_stale_donor() {
 #[test]
 fn direct_const_call_in_collection_capacity_keeps_the_existing_grammar() {
     let source = format!(
-        "{VALID_CAPACITY}\nprobe {{  -> I32:\n    items [capacity() I32] = []\n    return items.length()\n}}\n~[:[probe()]]\n"
+        "{VALID_CAPACITY}\nprobe {{  -> I32:\n    items [capacity() I32] = []\n    return items.length()\n}}\n$runtime\n[:[probe()]]\n"
     );
     let reports = assert_diagnostic_parity(&source);
     let lines = reports.lines().collect::<Vec<_>>();
@@ -718,7 +721,8 @@ distinct_count #= observe(package_graph(false))
 local_value = local_graph()
 called_value = package_graph(true)
 imported_value = packaged
-~[:[runtime_length(local_value)]/[runtime_length(called_value)]/[runtime_length(imported_value)]]
+$runtime
+[:[runtime_length(local_value)]/[runtime_length(called_value)]/[runtime_length(imported_value)]]
 "#;
 
 const GRAPH_PACKAGE: &str = r#"private_graph #{shared Bool  -> [[I32]]:
@@ -735,7 +739,7 @@ package_graph #{shared Bool  -> [[I32]]:
 }
 
 $export
-GraphSource = |shared Bool|
+GraphSource = (shared Bool)
 
 graph #{this GraphSource  -> [[I32]]:
     return private_graph(this.shared)
@@ -879,7 +883,7 @@ relay #{value String  -> String:
     return value
 }
 
-Caption = |text String|
+Caption = (text String)
 
 render #{this Caption  -> String:
     return relay(this.text)
@@ -890,7 +894,8 @@ caption {  -> String:
 }
 
 [:[Caption([:[@assets/logo.svg][@/]]).render()]]
-~[:[caption()]]
+$runtime
+[:[caption()]]
 "#;
 
 #[test]

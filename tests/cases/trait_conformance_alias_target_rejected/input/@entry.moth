@@ -1,6 +1,6 @@
-Label = |
+Label = (
     text String,
-|
+)
 
 LabelAlias as Label
 

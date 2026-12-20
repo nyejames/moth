@@ -674,24 +674,24 @@ compile_card_e #= [card, compile_e_head, compile_e_foot:
     ]
 ]
 
-BenchmarkBlock = |
+BenchmarkBlock = (
     title String,
     body String,
     seed I32,
     group String,
-|
+)
 
-RuntimeMetric = |
+RuntimeMetric = (
     label String,
     base I32,
     stride I32,
-|
+)
 
-MatrixSpec = |
+MatrixSpec = (
     width I32,
     height I32,
     offset I32,
-|
+)
 
 compute_score {this BenchmarkBlock, index I32  -> I32:
     return (this.seed * (index + 3)) + (index * index) + 17
@@ -1097,7 +1097,8 @@ runtime_pair_foot #= [in foot:
     one helper function returns two values which are unpacked in a loop
 ]
 
-~[page_shell, global_styles:
+$runtime
+[page_shell, global_styles:
     [page_title]
 
     [in body:
@@ -1142,6 +1143,8 @@ runtime_pair_foot #= [in foot:
 
 [: random comptile time top level template]
 [: random comptile time top level template 2]
-~[: random runtime time top level template in the middle]
+$runtime
+[: random runtime time top level template in the middle]
 [:random compile time top level template 3]
-~[: random runtime time top level template 2]
+$runtime
+[: random runtime time top level template 2]

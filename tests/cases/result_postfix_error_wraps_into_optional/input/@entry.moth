@@ -1,6 +1,6 @@
-SmallError = |
+SmallError = (
     message String,
-|
+)
 
 inner {fail Bool  -> I32, SmallError!:
     if fail {
@@ -25,4 +25,5 @@ fallback = outer(true) catch |err| {
     then -1
 }
 
-~[:ok=[ok] fallback=[fallback]]
+$runtime
+[:ok=[ok] fallback=[fallback]]

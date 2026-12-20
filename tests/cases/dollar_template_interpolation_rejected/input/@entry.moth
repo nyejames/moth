@@ -1,2 +1,3 @@
 count = 1
-~[:value [$(count)]]
+$runtime
+[:value [$(count)]]

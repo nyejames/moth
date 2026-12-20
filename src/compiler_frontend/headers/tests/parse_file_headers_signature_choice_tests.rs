@@ -25,23 +25,26 @@ fn braced_signature_after_a_parameter_comma_rejects_parenthesized_parameters() {
 
 #[test]
 fn function_signature_reports_missing_arrow_before_return_type() {
-    let result = parse_single_file_headers_with_entry(
+    for source in [
         "f{x I32  I32:\n}\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    assert!(
-        matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "missing arrow before return type must fail"
-    );
-    let errors = expect_header_error(result, "expected parse errors");
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<generics_traits_api::InvalidFunctionSignatureView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_function_signature.missing_arrow_or_colon")
-    }));
+        "f {x I32 String:}\n",
+        "Label as [Char]\nf {x I32 Label:}\n",
+        "Label as [Char]\nf {x I32 Label\n:}\n",
+        "Label as [Char]\nf {x I32 Label -- result\n:}\n",
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "expected missing return arrow");
+        assert!(
+            errors.diagnostics.views().any(|diagnostic| {
+                diagnostic.reason_key() == Some("invalid_function_signature.missing_arrow_or_colon")
+                    && (!source.contains("Label")
+                        || diagnostic_primary_span(diagnostic)
+                            == Some(source_span_for(source, "Label", 1)))
+            }),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -193,8 +196,28 @@ fn duplicate_top_level_function_names_error_during_header_parsing() {
 }
 
 #[test]
+fn empty_wrong_case_shell_keeps_type_name_span() {
+    let source = "marker = ()\n";
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(result, "wrong-case type must fail");
+    let diagnostic = errors
+        .diagnostics
+        .views()
+        .find(|diagnostic| {
+            diagnostic
+                .family_view::<names_declarations::IdentifierNamingConventionView>()
+                .is_some()
+        })
+        .expect("naming diagnostic");
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "marker", 0))
+    );
+}
+
+#[test]
 fn duplicate_header_detection_ignores_qualified_match_arms() {
-    let source = "Status :: Ready, Busy;\nif status {\n    case Status::Ready: update()\n    case Status::Busy: report()\n}\nnext {:}\n";
+    let source = "Status = (: Ready, Busy)\nif status {\n    case Status::Ready: update()\n    case Status::Busy: report()\n}\nnext {:}\n";
     let (headers, strings) = parse_single_file_headers_with_table(source);
     assert_eq!(
         declared_header_names(&headers, &strings),
@@ -205,16 +228,17 @@ fn duplicate_header_detection_ignores_qualified_match_arms() {
 #[test]
 fn choice_headers_parse_unit_variants_in_declaration_order() {
     let (headers, string_table) =
-        parse_single_file_headers_with_table("Status :: Ready,\nBusy,\nIdle,\n;\n");
+        parse_single_file_headers_with_table("Status = (: Ready,\nBusy,\nIdle,\n)\n");
     let choice_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Choice { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty()))
         .expect("expected choice header");
 
-    let HeaderKind::Choice { variants, .. } = &choice_header.kind else {
-        panic!("expected choice metadata");
+    let HeaderKind::Custom { members, .. } = &choice_header.kind else {
+        panic!("expected custom metadata");
     };
+    let variants = &members.variants;
 
     assert_eq!(variants.len(), 3, "expected three parsed variants");
     assert_eq!(string_table.resolve(variants[0].id), "Ready");
@@ -225,7 +249,7 @@ fn choice_headers_parse_unit_variants_in_declaration_order() {
 #[test]
 fn choice_headers_reject_duplicate_variants() {
     let result = parse_single_file_headers_with_entry(
-        "Status :: Ready, Ready;\n",
+        "Status = (: Ready, Ready)\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -243,83 +267,36 @@ fn choice_headers_reject_duplicate_variants() {
 }
 
 #[test]
-fn choice_headers_reject_invalid_payload_forms() {
-    // Shorthand payload is invalid by design (not deferred).
-    let payload_shorthand_result = parse_single_file_headers_with_entry(
-        "Status :: Ready String;\n",
+fn choice_headers_reject_empty_payloads() {
+    let result = parse_single_file_headers_with_entry(
+        "Status = (: Ready = ())\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
-    assert!(
-        matches!(&payload_shorthand_result, HeaderTestOutcome::Diagnostics(_)),
-        "shorthand payload variants must be rejected"
-    );
-    let payload_errors =
-        expect_header_error(payload_shorthand_result, "expected payload parse errors");
-    assert!(payload_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<choices_control_flow::InvalidChoiceVariantView>()
-            .is_some_and(|_| {
-                diagnostic.reason_key()
-                    == Some("invalid_choice_variant.payload_shorthand_not_supported")
-            })
-    }));
-
-    // Constructor-style declarations are invalid by design.
-    let payload_paren_result = parse_single_file_headers_with_entry(
-        "Status :: Ready(String);\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    assert!(
-        matches!(&payload_paren_result, HeaderTestOutcome::Diagnostics(_)),
-        "constructor-style payload variants must be rejected"
-    );
-    let payload_paren_errors = expect_header_error(
-        payload_paren_result,
-        "expected constructor-style payload parse errors",
-    );
-    assert!(payload_paren_errors.diagnostics.views().any(|diagnostic| {
+    let errors = expect_header_error(result, "empty payload must be rejected");
+    assert!(errors.diagnostics.views().any(|diagnostic| {
         diagnostic
             .family_view::<choices_control_flow::InvalidChoiceVariantView>()
             .is_some()
-            && diagnostic.reason_key()
-                == Some("invalid_choice_variant.constructor_style_not_supported")
-    }));
-    // Default values remain deferred.
-    let defaults_result = parse_single_file_headers_with_entry(
-        "Status :: Ready = true;\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    assert!(
-        matches!(&defaults_result, HeaderTestOutcome::Diagnostics(_)),
-        "choice variant defaults must fail"
-    );
-    let default_errors = expect_header_error(defaults_result, "expected default parse errors");
-    assert!(default_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::DeferredFeatureView>()
-            .is_some_and(|facts| {
-                facts.code == names_declarations::DeferredFeatureCode::ChoiceVariantDefaultValue
-            })
     }));
 }
 
 #[test]
 fn choice_headers_accept_record_payload_variants() {
-    let (headers, string_table) =
-        parse_single_file_headers_with_table("Status :: Pending |\n    RetryCount I32,\n|\n;\n");
+    let (headers, string_table) = parse_single_file_headers_with_table(
+        "Status = (: Pending = (\n    retry_count I32,\n)\n)\n",
+    );
 
     let choice_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Choice { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty()))
         .expect("expected choice header");
 
-    let HeaderKind::Choice { variants, .. } = &choice_header.kind else {
-        panic!("expected choice metadata");
+    let HeaderKind::Custom { members, .. } = &choice_header.kind else {
+        panic!("expected custom metadata");
     };
+    let variants = &members.variants;
 
     assert_eq!(variants.len(), 1, "expected one parsed variant");
     assert_eq!(
@@ -327,42 +304,47 @@ fn choice_headers_accept_record_payload_variants() {
         "Pending",
         "expected Pending variant"
     );
-    match &variants[0].payload {
-        ChoiceVariantPayloadSyntax::Record { fields } => {
-            assert_eq!(fields.len(), 1, "expected one payload field");
-            assert_ne!(
-                fields[0].id,
-                PathId::ROOT,
-                "expected RetryCount field to have a non-root path"
-            );
-        }
-        other => panic!("expected Record payload, got {other:?}"),
-    }
+    let fields = &variants[0].fields;
+    assert_eq!(fields.len(), 1, "expected one payload field");
+    assert_ne!(
+        fields[0].id,
+        PathId::ROOT,
+        "expected payload field to have a non-root path"
+    );
 }
 
 #[test]
-fn header_parsing_emits_naming_warnings_for_non_camel_type_like_symbols() {
-    let (headers, warnings) = parse_single_file_headers_with_warnings(
-        "SITE_TITLE #= \"Moth\"\nStatus_type :: bad_variant;\n",
-    );
-
-    assert!(
-        headers
-            .headers
-            .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Choice { .. })),
-        "fixture should still parse a choice header"
-    );
-    assert_eq!(
-        warnings.len(),
-        2,
-        "expected warnings for choice name and variant only; uppercase constant should be allowed"
-    );
-    assert!(warnings.views().all(|warning| {
-        warning
-            .family_view::<names_declarations::IdentifierNamingConventionView>()
-            .is_some()
-    }),);
+fn header_parsing_rejects_wrong_case_in_each_declaration_category() {
+    for (source, name) in [
+        ("SITE_TITLE #= \"Moth\"\n", "SITE_TITLE"),
+        ("Status_type = (: Ready)\n", "Status_type"),
+        ("Status = (: bad_variant)\n", "bad_variant"),
+        ("Status = (Wrong I32: Ready)\n", "Wrong"),
+        ("Wrong {:}\n", "Wrong"),
+        ("run {Wrong I32:}\n", "Wrong"),
+        ("DISPLAY = {Wrong {This}}\n", "Wrong"),
+        ("Display = {}\n", "Display"),
+        ("run type wrong {:}\n", "wrong"),
+        ("wrong as I32\n", "wrong"),
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "wrong-case declaration must fail");
+        let diagnostic = errors
+            .diagnostics
+            .views()
+            .find(|diagnostic| {
+                diagnostic
+                    .family_view::<names_declarations::IdentifierNamingConventionView>()
+                    .is_some()
+            })
+            .expect("naming diagnostic");
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, name, 0)),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -405,17 +387,14 @@ fn generic_type_aliases_are_rejected_during_header_parsing() {
     }));
 }
 
-/// Retained Alpha choice shells accept inline or standalone semicolon closers.
-///
-/// WHAT: an inline choice and a multiline choice with a standalone closer stay legal.
-/// WHY: the choice shell owns its own `;`, so a regression here would never reach AST.
+/// The enclosing parentheses allow inline and multiline variants.
 #[test]
 fn choice_scope_layout_accepts_inline_and_standalone_closers() {
     let cases = [
-        ("inline choice", "Status :: Ready, Waiting;\n"),
+        ("inline choice", "Status = (: Ready, Waiting)\n"),
         (
             "standalone closer",
-            "Status ::\n    Ready,\n    Waiting\n;\n",
+            "Status = (:\n    Ready,\n    Waiting\n)\n",
         ),
     ];
 
@@ -427,48 +406,32 @@ fn choice_scope_layout_accepts_inline_and_standalone_closers() {
 }
 
 #[test]
-fn multiline_choice_closer_after_code_reports_the_closer_and_double_colon() {
-    let source = "Status ::\n    Ready,\n    Waiting;\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "multiline choice closer after code",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, "::", 0),
-        )],
+fn multiline_choice_closer_after_code_preserves_following_header() {
+    let source = "Status = (:\n    Ready,\n    Waiting)\nnext {:}\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    assert_eq!(
+        declared_header_names(&headers, &strings),
+        ["Status", "next"]
     );
 }
 
 #[test]
 fn choice_closer_trailing_code_reports_the_first_trailing_token() {
-    for (source, trailing) in [
-        ("Status :: Ready; io.line(\"x\")\n", "io"),
-        ("Status :: Ready;}\n", "}"),
-    ] {
-        let outcome =
-            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    let source = "Status = (: Ready) io.line(\"x\")\n";
+    let outcome = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
 
-        assert_scope_layout_diagnostic(
-            outcome,
-            "choice closer trailing code",
-            "invalid_scope_layout.content_after_closer",
-            source_span_for(source, trailing, 0),
-            &[(
-                ExpectedScopeLayoutLabel::EarlierCloser,
-                source_span_for(source, ";", 0),
-            )],
-        );
-    }
+    assert_scope_layout_diagnostic(
+        outcome,
+        "choice closer trailing code",
+        "invalid_scope_layout.content_after_closer",
+        source_span_for(source, "io", 0),
+        source_span_for(source, ")", 0),
+    );
 }
 
 #[test]
 fn second_choice_on_a_closer_line_reports_the_first_trailing_token() {
-    let source = "A :: X; B :: Y;\n";
+    let source = "A = (: X) B = (: Y)\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
@@ -477,27 +440,6 @@ fn second_choice_on_a_closer_line_reports_the_first_trailing_token() {
         "second choice after a closer",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "B", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
-}
-
-#[test]
-fn stacked_choice_closers_report_the_second_closer() {
-    let source = "Status :: Ready;;\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "stacked choice closers",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
+        source_span_for(source, ")", 0),
     );
 }

@@ -8,4 +8,5 @@ if value {
 }
 
 result = picked + 5
-~[:match_value_merge_flow result=[result]]
+$runtime
+[:match_value_merge_flow result=[result]]

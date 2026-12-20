@@ -1,4 +1,4 @@
-Pair = |flags [Bool]|
+Pair = (flags [Bool])
 
 edit {item ~Pair  -> String:
     ~item.flags = [true]
@@ -50,4 +50,5 @@ from_consumed_map = consumed_map() catch then "missing"
 from_empty_collection = empty_collection() catch then "missing"
 from_consumed_collection = consumed_collection() catch then "missing"
 from_populated_map = populated_map() catch then "missing"
-~[:map=[from_empty_map],[from_cleared_map],[from_consumed_map] collection=[from_empty_collection],[from_consumed_collection] populated=[from_populated_map]]
+$runtime
+[:map=[from_empty_map],[from_cleared_map],[from_consumed_map] collection=[from_empty_collection],[from_consumed_collection] populated=[from_populated_map]]

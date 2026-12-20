@@ -1,4 +1,4 @@
-@core/math pi
+@core/math pii
 
 foo {  -> I32:
     return 1

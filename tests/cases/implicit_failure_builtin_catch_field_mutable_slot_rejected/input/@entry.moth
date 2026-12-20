@@ -7,4 +7,5 @@ recovered = product(50000, 50000) catch |err| {
     ~code = err.code
     then 0
 }
-~[: code=[code] recovered=[recovered]]
+$runtime
+[: code=[code] recovered=[recovered]]

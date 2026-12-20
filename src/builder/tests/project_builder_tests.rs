@@ -58,7 +58,8 @@ if value {
     else: ~result = "other"
 }
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 "#;
 
 const INVALID_DEFINITION_MESSAGE: &str = "The test definition is invalid.";

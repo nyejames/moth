@@ -1,6 +1,7 @@
 wrapper #String = [$html:
 <ul>
-~[from]
+$runtime
+[from]
 </ul>
 ]
 
@@ -17,8 +18,12 @@ raw_block #= [$raw:
 ]
 
 [wrapper:
-~[md]
-~[code_block]
-~[raw_block]
-~[:<fresh-item/>]
+$runtime
+[md]
+$runtime
+[code_block]
+$runtime
+[raw_block]
+$runtime
+[:<fresh-item/>]
 ]

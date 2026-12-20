@@ -1,9 +1,9 @@
 -- Prove write-through alias semantics: struct field mutation is observable through
 -- an alias created after the write, demonstrating __moth_write, __moth_alias_binding, and __moth_read.
 
-Counter = |
+Counter = (
     value I32,
-|
+)
 
 render_write_through {  -> String:
     c ~= Counter(10)
@@ -13,4 +13,5 @@ render_write_through {  -> String:
     return [:write_through value=[c.value] alias_value=[alias.value]]
 }
 
-~[:[render_write_through()]]
+$runtime
+[:[render_write_through()]]

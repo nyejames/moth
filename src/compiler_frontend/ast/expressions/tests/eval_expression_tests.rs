@@ -458,10 +458,10 @@ fn scalar_type_called_as_function_is_rejected() {
 #[test]
 fn generic_choice_application_in_value_position_uses_variant_guidance() {
     let source = r#"
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
 value = Maybe of I32
 "#;
@@ -481,9 +481,9 @@ value = Maybe of I32
 #[test]
 fn non_generic_type_followed_by_of_keeps_ordinary_type_as_value_wording() {
     let source = r#"
-Point = |
+Point = (
     x I32,
-|
+)
 
 value = Point of I32
 "#;

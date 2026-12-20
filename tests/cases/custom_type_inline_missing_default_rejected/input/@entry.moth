@@ -1,0 +1,2 @@
+Panel = (settings = (bounds = (width I32, height I32 = 1)))
+panel = Panel()

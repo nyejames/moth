@@ -750,7 +750,7 @@ fn expand_template_branch_selector<'a>(
             push_expression(*condition, context, out);
             Ok(())
         }
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
+        TemplateBranchSelector::Pattern { scrutinee, pattern } => {
             push_expression(*scrutinee, context, out);
             expand_match_pattern(pattern, context, out)
         }
@@ -814,7 +814,7 @@ fn expand_match_pattern<'a>(
                 }
             }
         }
-        MatchPattern::ChoiceVariant { captures, .. } => {
+        MatchPattern::Custom { captures, .. } => {
             for capture in captures {
                 validate_type_id(capture.type_id, context)?;
             }

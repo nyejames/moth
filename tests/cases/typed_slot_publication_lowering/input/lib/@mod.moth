@@ -1,7 +1,7 @@
 origin #= Point(4)
 
 $export
-Point = |x I32|
+Point = (x I32)
 $export
 points #[Point] = [:[from 1 = [origin]][Point(2)]]
 $export

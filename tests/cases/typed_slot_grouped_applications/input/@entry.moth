@@ -3,7 +3,8 @@ wide #[8 Char] = [:<[from]>]
 alias #= wide
 pair #[8 Char] = [:<[from 1]>[from 2]]
 partial #[8 Char] = [pair:X[from]]
-~[:[[small:a]]|[[alias:Hi]]|[[partial:Y]]]
+$runtime
+[:[[small:a]]|[[alias:Hi]]|[[partial:Y]]]
 
 frame #[4 Char] = [:[from]]
 angle #String = [:<[from]>]
@@ -15,7 +16,8 @@ count #I32 = 1
 constant_loop #String = [text_outer:[[frame:[loop 0 to count |i|:X]]]]
 parenthesized_fold #String = [text_outer:[([frame:[if false:X]])]]
 parenthesized_run {flag Bool -> String: return [text_outer:[([frame:[if flag:X]])]]}
-~[:[empty_text()]|[empty_fixed()]|[constant_loop]|[parenthesized_fold]|[parenthesized_run(false)]/[parenthesized_run(true)]]
+$runtime
+[:[empty_text()]|[empty_fixed()]|[constant_loop]|[parenthesized_fold]|[parenthesized_run(false)]/[parenthesized_run(true)]]
 
 words #[String] = [:[from]]
 ints #[I32] = [:[from]]
@@ -23,7 +25,8 @@ const_words #[4 String] = [:[[words:["W"]]]]
 const_ints #[4 I32] = [:[[ints:[7]]]]
 fixed_words {word String -> [4 String]: return [:[[words:[word]]]]}
 fixed_ints {number I32 -> [4 I32]: return [:[[ints:[number]]]]}
-~[:[loop const_words |s|:([s])]|[loop fixed_words("Y") |s|:([s])]|[loop const_ints |n|:([n])]|[loop fixed_ints(9) |n|:([n])]]
+$runtime
+[:[loop const_words |s|:([s])]|[loop fixed_words("Y") |s|:([s])]|[loop const_ints |n|:([n])]|[loop fixed_ints(9) |n|:([n])]]
 
 text_frame #String = [:[from]]
 named_text #String = [:[angle, loop 0 to 1:[from key = "D"]][if from key:<Y>]]
@@ -40,6 +43,9 @@ runtime_fixed {flag Bool -> String:
     held = [frame:[if flag:X]]
     return [:[named_fixed:[in key:[[frame:[if flag:X]]]]]|[named_fixed:[in key:[held]]]|[named_fixed:[in key:[if flag:[""]]]]]
 }
-~[:[text_controls]/[fixed_controls]]
-~[:[runtime_text(false)]/[runtime_text(true)]]
-~[:[runtime_fixed(false)]/[runtime_fixed(true)]]
+$runtime
+[:[text_controls]/[fixed_controls]]
+$runtime
+[:[runtime_text(false)]/[runtime_text(true)]]
+$runtime
+[:[runtime_fixed(false)]/[runtime_fixed(true)]]

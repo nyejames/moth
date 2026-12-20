@@ -1,12 +1,12 @@
-Pair ::
-    Pair |
+Pair = (:
+    Pair = (
         left I32,
         right I32,
-    |,
-;
+    ),
+)
 
 p = Pair::Pair(1, 2)
 
 if p {
-    case Pair(left as value, right as value): io.line("ok")
+    case Pair |left as value, right as value|: io.line("ok")
 }

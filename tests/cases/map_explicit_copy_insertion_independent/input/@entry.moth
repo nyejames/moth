@@ -11,4 +11,5 @@ length = scores.length
 stored = scores.get(key) catch {
     then ""
 }
-~[:map_explicit_copy_insertion_independent key=[key] value=[value] stored=[stored] length=[length]]
+$runtime
+[:map_explicit_copy_insertion_independent key=[key] value=[value] stored=[stored] length=[length]]

@@ -6,4 +6,5 @@ add_dec {left Dec2, right Dec2  -> Dec2:
 }
 
 value = add_dec(1.25, 2.5)
-~[:value=[value]]
+$runtime
+[:value=[value]]

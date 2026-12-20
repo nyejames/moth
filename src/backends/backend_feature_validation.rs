@@ -1399,13 +1399,22 @@ fn search_expression(
             }
             HirExpressionKind::StructConstruct { .. }
             | HirExpressionKind::Range { .. }
-            | HirExpressionKind::VariantPayloadGet { .. } => {
+            | HirExpressionKind::OptionPayloadGet { .. } => {
                 search.record(
                     UnsupportedBackendFeatureReason::StructRangeVariantPayloadExpressions,
                     expression.span,
                 );
             }
             HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) => {
+                if matches!(expression.kind, HirExpressionKind::Copy(_))
+                    && expressions.projections(place.projections).is_empty()
+                    && is_custom_aggregate(expression.ty, type_environment)
+                {
+                    search.record(
+                        UnsupportedBackendFeatureReason::CustomTypeCopy,
+                        expression.span,
+                    );
+                }
                 if !expressions.projections(place.projections).is_empty()
                     && super::wasm::support::text_scalar_projection(hir, *place).is_none()
                 {
@@ -1416,6 +1425,15 @@ fn search_expression(
                 }
             }
             HirExpressionKind::BinOp { left, op, right } => {
+                if matches!(op, HirBinOp::Eq | HirBinOp::Ne)
+                    && (is_custom_aggregate(expressions.expression(*left).ty, type_environment)
+                        || is_custom_aggregate(expressions.expression(*right).ty, type_environment))
+                {
+                    search.record(
+                        UnsupportedBackendFeatureReason::CustomTypeEquality,
+                        expression.span,
+                    );
+                }
                 if let HirBinOp::StringAppend = op {
                     for chunk_id in [*left, *right] {
                         let chunk = expressions.expression(chunk_id);
@@ -1439,6 +1457,17 @@ fn search_expression(
         }
         next = expressions.push_child_values_in_source_order(current, &mut pending, |child| child);
     }
+}
+
+/// Wasm's handle operations cannot implement nominal value equality or graph copy.
+fn is_custom_aggregate(mut type_id: TypeId, type_environment: &TypeEnvironment) -> bool {
+    while let Some(inner) = type_environment.option_inner_type(type_id) {
+        type_id = inner;
+    }
+    matches!(
+        type_environment.get(type_id),
+        Some(TypeDefinition::Custom(_) | TypeDefinition::GenericInstance(_))
+    )
 }
 
 /// Whether a template chunk is a value that Wasm string lowering cannot render.
@@ -1841,13 +1870,7 @@ where
         HirTerminator::Match { scrutinee, arms } => {
             first_unsupported_expression_occurrence(*scrutinee, module, search).or_else(|| {
                 arms.iter().find_map(|arm| {
-                    first_unsupported_pattern_occurrence(&arm.pattern, module, search).or_else(
-                        || {
-                            arm.guard.and_then(|guard| {
-                                first_unsupported_expression_occurrence(guard, module, search)
-                            })
-                        },
-                    )
+                    first_unsupported_pattern_occurrence(&arm.pattern, module, search)
                 })
             })
         }
@@ -1870,7 +1893,7 @@ where
 /// Finds the first unsupported pattern value in a match arm.
 ///
 /// WHY: a pattern's literal, option payload or relational value is a lowered expression with its
-///      own semantic type, so it is scanned with the same predicate as an arm guard.
+///      own semantic type, so it is scanned like other expressions.
 fn first_unsupported_pattern_occurrence<IsUnsupported>(
     pattern: &HirPattern,
     module: &HirModule,
@@ -2054,9 +2077,7 @@ impl<'environment> BackendTypeFacts<'environment> {
                     visit.merge(self.visit(base_type_id));
                 }
             }
-            TypeDefinition::External(_)
-            | TypeDefinition::GenericParameter(_)
-            | TypeDefinition::AnonymousConstRecordMarker => {}
+            TypeDefinition::External(_) | TypeDefinition::GenericParameter(_) => {}
         }
 
         visit

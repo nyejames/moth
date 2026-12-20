@@ -72,7 +72,7 @@ fn check_rejection_at(
 fn call_wide_lookup_conflicts_require_the_carried_receiver() {
     for (source, lookup, access) in [
         (
-            r#"Wrap type T = |value T|
+            r#"Wrap type T = (value T)
 wrap {value I32  -> Wrap of I32:
     return Wrap(value)
 }
@@ -90,7 +90,7 @@ probe {  -> I32, Error!:
             "peek(~scores",
         ),
         (
-            r#"Bucket = |scores [String = I32]|
+            r#"Bucket = (scores [String = I32])
 change {scores ~[String = I32]  -> I32:
     ~scores.clear()
     return 0
@@ -124,7 +124,7 @@ probe {flag Bool  -> I32, Error!:
 #[test]
 fn readonly_scalar_projection_can_supply_a_value_but_not_a_writable_link() {
     let acquire = "\
-Pair = |left I32, right I32|\n\
+Pair = (left I32, right I32)\n\
 probe {  -> I32:\n\
     pair = Pair(1, 2)\n\
     code ~= 0\n\
@@ -138,7 +138,7 @@ probe {  -> I32:\n\
     );
 
     let write_through = "\
-Pair = |left I32, right I32|\n\
+Pair = (left I32, right I32)\n\
 probe {  -> I32:\n\
     pair = Pair(1, 2)\n\
     slot ~= 0\n\
@@ -158,7 +158,7 @@ score = scores.get(\"Priya\") catch {
 }
 ";
     let edit = "~scores.set(\"Rob\", 7) catch {\n}\n";
-    let observation = "~[:[score]]\n";
+    let observation = "$runtime\n[:[score]]\n";
     check_source(&format!("{lookup}{observation}{edit}"))
         .expect("the last lookup use precedes the map edit");
     check_rejection(
@@ -179,7 +179,8 @@ scores ~[String = I32] = [\"k\" = 1]
 score ~= scores.get(\"k\")!
 replace(~score)
 ~scores.clear()
-~[:[score]]
+$runtime
+[:[score]]
 ",
         "scores.clear",
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
@@ -190,7 +191,7 @@ replace(~score)
 fn scalar_map_lookup_stability_ends_after_a_call_replaces_a_fresh_field() {
     check_source(
         "\
-Saved = |item I32|
+Saved = (item I32)
 replace {saved ~Saved :
     ~saved.item = 0
 }
@@ -199,7 +200,8 @@ value = scores.get(\"k\")!
 saved ~= Saved(value)
 replace(~saved)
 ~scores.clear()
-~[:[saved.item]]
+$runtime
+[:[saved.item]]
 ",
     )
     .expect("replacing the fresh aggregate's field ends its old payload's lookup loan");
@@ -208,14 +210,14 @@ replace(~saved)
 #[test]
 fn nested_lookup_stability_ends_at_last_use() {
     let lookup = "\
-Bucket = |rows [[I32]]|
+Bucket = (rows [[I32]])
 bucket ~= Bucket([[1, 2]])
 row = bucket.rows.get(0)!
 item = row.get(0)!
 ";
     let edit = "~bucket.rows.push([3])\n";
     let observation = "observed = item + 0\n";
-    let result = "~[:[observed]]\n";
+    let result = "$runtime\n[:[observed]]\n";
     check_source(&format!("{lookup}{observation}{edit}{result}"))
         .expect("a computed result doesn't extend the nested lookup loan");
     check_rejection(
@@ -232,7 +234,7 @@ fn retained_rhs_before_whole_binding_replacement() {
         ("writer ~= holder", "~writer = Holder(writer.items)"),
     ] {
         let source = format!(
-            "Holder = |items [I32]|\n\
+            "Holder = (items [I32])\n\
              probe {{  -> I32:\n\
                  shared ~= [1]\n\
                  holder ~= Holder(shared)\n\
@@ -253,7 +255,7 @@ fn retained_rhs_before_whole_binding_replacement() {
 #[test]
 fn retained_rhs_rebases_a_lazy_child_of_the_retired_slot() {
     let prefix = "\
-Holder = |items [I32]|\n\
+Holder = (items [I32])\n\
 probe {  -> I32:\n\
     holder ~= Holder([1])\n\
     observer = Holder(holder.items)\n";
@@ -273,8 +275,8 @@ probe {  -> I32:\n\
 #[test]
 fn retained_rhs_before_projected_cell_replacement() {
     let source = "\
-Holder = |items [I32]|\n\
-Outer = |holder Holder|\n\
+Holder = (items [I32])\n\
+Outer = (holder Holder)\n\
 probe {  -> I32:\n\
     shared ~= [1]\n\
     outer ~= Outer(Holder(shared))\n\
@@ -293,7 +295,7 @@ probe {  -> I32:\n\
 #[test]
 fn retained_rhs_does_not_launder_an_immutable_allocation() {
     let prefix = "\
-Holder = |items [I32]|\n\
+Holder = (items [I32])\n\
 identity {value [I32]  -> [I32]:\n\
     return value\n\
 }\n\
@@ -316,7 +318,7 @@ probe {input [I32]  -> I32:\n\
 #[test]
 fn retained_rhs_keeps_a_retired_writable_allocation_writable() {
     let source = "\
-Holder = |items [I32]|\n\
+Holder = (items [I32])\n\
 probe {  -> I32:\n\
     shared ~= [1]\n\
     holder ~= Holder(shared)\n\
@@ -329,13 +331,14 @@ probe {  -> I32:\n\
 
 #[test]
 fn retained_projection_write_conflicts_with_a_live_reborrow() {
-    let source = r"Pair = |first I32, second I32|
+    let source = r"Pair = (first I32, second I32)
 holder ~= Pair(1, 0)
 writer ~= holder.first
 ~holder = Pair(2, 3)
 view = writer
 ~writer = 4
-~[:[view]]
+$runtime
+[:[view]]
 ";
     check_rejection(
         source,
@@ -346,7 +349,7 @@ view = writer
 
 #[test]
 fn retained_projection_derivation_lets_child_use_parent_but_not_the_reverse() {
-    let source = r"Pair = |first I32, second I32|
+    let source = r"Pair = (first I32, second I32)
 probe {  -> I32:
     holder ~= Pair(1, 0)
     writer ~= holder.first
@@ -384,7 +387,8 @@ fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
     ~writer = 9
     return view
 }
-~[:[probe(true)]]
+$runtime
+[:[probe(true)]]
 ";
     check_rejection(
         source,
@@ -395,7 +399,7 @@ fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
 
 #[test]
 fn partial_slot_write_does_not_pollute_an_unrelated_field() {
-    let source = r"Box = |items [Bool]|
+    let source = r"Box = (items [Bool])
 identity {value [I32]  -> [I32]:
     return value
 }
@@ -413,13 +417,14 @@ probe {flag Bool, input [I32]  -> I32:
     ~unrelated.items.push(false)
     return unrelated.items.length()
 }
-~[:[probe(true, [3])]]
+$runtime
+[:[probe(true, [3])]]
 ";
     check_source(source).expect("a partial slot write cannot reach the unrelated field");
 }
 
 const DISJOINT_SELECT: &str = "\
-Pair = |left [I32], right [I32]|\n\
+Pair = (left [I32], right [I32])\n\
 select {flag Bool, a [I32], b [I32]  -> Pair:\n\
     if flag {\n\
         return Pair(a, [2])\n\
@@ -431,7 +436,7 @@ select {flag Bool, a [I32], b [I32]  -> Pair:\n\
 fn a_repeated_call_does_not_export_same_iteration_disjointness() {
     let source = format!(
         "{DISJOINT_SELECT}\
-         Box = |items [I32]|\n\
+         Box = (items [I32])\n\
          probe {{  -> I32:\n\
              items = [1]\n\
              saved_left ~= Box([0])\n\
@@ -462,8 +467,8 @@ fn a_repeated_call_does_not_export_same_iteration_disjointness() {
 fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
     let source = format!(
         "{DISJOINT_SELECT}\
-         Box = |items [I32]|\n\
-         Both = |left Box, right Box|\n\
+         Box = (items [I32])\n\
+         Both = (left Box, right Box)\n\
          wrap {{items [I32]  -> Box:\n\
              return Box(items)\n\
          }}\n\
@@ -485,7 +490,7 @@ fn fresh_call_wrappers_keep_inherited_disjoint_child_occurrences() {
 #[test]
 fn projected_return_retains_the_writer_exemption_without_adding_a_coarse_root() {
     let source = "\
-Box = |items [I32]|\n\
+Box = (items [I32])\n\
 extract {box Box  -> [I32]:\n\
     return box.items\n\
 }\n\
@@ -517,7 +522,7 @@ probe {  -> String:\n\
 #[test]
 fn only_direct_sharing_pairs_conflict_with_a_live_observer_after_copy() {
     let prefix = "\
-Triple = |a [I32], b [I32], c [I32]|\n\
+Triple = (a [I32], b [I32], c [I32])\n\
 select {flag Bool, left [I32], right [I32]  -> Triple:\n\
     if flag {\n\
         return Triple(left, left, [2])\n\
@@ -547,7 +552,7 @@ probe {flag Bool  -> I32:\n\
 #[test]
 fn a_projected_call_actual_is_captured_before_replacing_its_holder() {
     let prefix = "\
-Box = |items [I32]|\n\
+Box = (items [I32])\n\
 wrap {value [I32]  -> Box:\n\
     return Box(value)\n\
 }\n\
@@ -573,7 +578,7 @@ probe {  -> I32:\n\
 fn escaping_scalar_link_is_shared_by_whole_actuals_but_not_projected_destinations() {
     let source = |left, right, rhs, extra_local, init| {
         format!(
-            r"Cell = |item I32|
+            r"Cell = (item I32)
 mark {{  -> I32:
     return 0
 }}
@@ -587,7 +592,8 @@ seed {{first ~I32, second ~I32, marker I32 :
 seed(~{left}, ~{right}, mark())
 observed = {right}
 ~{left} = 9
-~[:[observed]]
+$runtime
+[:[observed]]
 "
         )
     };
@@ -612,7 +618,7 @@ observed = {right}
 #[test]
 fn distinct_mutable_parameters_can_forward_projected_cells() {
     check_source(
-        "Cell = |item I32|\n\
+        "Cell = (item I32)\n\
          seed {first ~I32, second ~I32, marker I32 :\n\
              local ~= 2\n\
              ~first = local\n\
@@ -624,7 +630,7 @@ fn distinct_mutable_parameters_can_forward_projected_cells() {
          left ~= Cell(0)\n\
          right ~= Cell(1)\n\
          probe(~left, ~right)\n\
-         ~[:[left.item]:[right.item]]",
+         $runtime\n[:[left.item]:[right.item]]",
     )
     .expect("distinct mutable input aggregates may forward their projected cells");
 }
@@ -634,8 +640,8 @@ fn nested_mutable_actuals_cannot_reach_the_same_storage() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::MultipleMutableBorrowsView;
 
     let source = "\
-Cell = |item I32|
-Wrap = |one Cell, two Cell|
+Cell = (item I32)
+Wrap = (one Cell, two Cell)
 seed {first ~I32, second ~I32 :
     local ~= 2
     ~first = local
@@ -647,7 +653,8 @@ probe {pair ~Wrap :
 left ~= Cell(0)
 pair ~= Wrap(left, left)
 probe(~pair)
-~[:[pair.one.item]:[pair.two.item]]
+$runtime
+[:[pair.one.item]:[pair.two.item]]
 ";
     let draft = check_source(source)
         .expect_err("both arguments can reach the same storage")
@@ -677,7 +684,7 @@ fn escaping_scalar_call_writes_both_projected_cells() {
     };
 
     let fixture = PreparedHirFixture::new(
-        "Cell = |item I32|\n\
+        "Cell = (item I32)\n\
          seed {first ~I32, second ~I32, marker I32 :\n\
              local ~= 2\n\
              ~first = local\n\
@@ -739,7 +746,7 @@ fn escaping_scalar_call_writes_both_projected_cells() {
     for (cell, source) in cells.into_iter().zip(&indices[2..]) {
         let old = ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: SmallSet::One(state.local_alloc_ids(*source).0[0]),
                 coverage: Coverage::Complete,
             }],
@@ -785,8 +792,8 @@ fn imported_nested_call_sibling_conflicts_only_while_live() {
     ] {
         let source = format!(
             "\
-Inner = |items [I32]|\n\
-Box = |inner Inner|\n\
+Inner = (items [I32])\n\
+Box = (inner Inner)\n\
 pair {{  -> Box, Box:\n\
     shared = [1]\n\
     return Box(Inner(shared)), Box(Inner(shared))\n\
@@ -857,7 +864,7 @@ probe {{  -> I32:\n\
 #[test]
 fn returned_optional_payload_conflicts_only_while_its_observer_is_live() {
     let prefix = "\
-Link = |items [I32]|\n\
+Link = (items [I32])\n\
 take_payload {maybe [I32]?, retain Bool  -> [I32]:\n\
     if retain {\n\
         if maybe is |present| {\n\
@@ -883,7 +890,7 @@ probe {retain Bool  -> I32:\n\
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
     );
     let shared = r#"
-Link = |items [I32]|
+Link = (items [I32])
 wrap {maybe [I32]?  -> Link:
     if maybe is |present| {
         return Link(present)
@@ -906,7 +913,7 @@ result ~= wrap(source)
 #[test]
 fn a_call_can_return_owned_storage_from_a_lexically_immutable_local() {
     let source = "\
-Box = |items [I32]|\n\
+Box = (items [I32])\n\
 make {  -> Box:\n\
     shared = [1]\n\
     return Box(shared)\n\
@@ -924,7 +931,7 @@ fn copying_a_collapsed_construction_selector_preserves_plain_and_tracked_childre
     let source = |children, other| {
         format!(
             "{DISJOINT_SELECT}\
-         Together = |rows [[I32]], other [I32]|\n\
+         Together = (rows [[I32]], other [I32])\n\
          probe {{flag Bool  -> I32:\n\
              items = [1]\n\
              selected = select(flag, items, items)\n\
@@ -954,8 +961,8 @@ fn call_return_and_store_can_share_one_fresh_allocation() {
     let source = |returned| {
         format!(
             "\
-Link = |items [I32]|\n\
-Outer = |link Link|\n\
+Link = (items [I32])\n\
+Outer = (link Link)\n\
 replace {{outer ~Outer  -> Link:\n\
     fresh ~= Link([1])\n\
     ~outer.link = fresh\n\
@@ -987,7 +994,7 @@ fn imported_selector_resolves_without_a_consumer_hir_struct_layout() {
     };
 
     let source = "\
-Box = |items [I32]|\n\
+Box = (items [I32])\n\
 make {  -> Box:\n\
     return Box([1])\n\
 }\n\
@@ -1067,4 +1074,133 @@ probe {  -> I32:\n\
     );
     run_borrow_checker_with_types(&module, &types, &packages, &paths, &strings)
         .expect("the consumer only transports Box across the calls, using its ordinal selector");
+}
+
+#[test]
+fn selection_survives_subject_alias_scope_until_last_use() {
+    let source = |use_before_replace: bool| {
+        let before = if use_before_replace {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if use_before_replace {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+probe {{ -> I32:
+    event ~= Event::Open(Cell(4))
+    held ~= Box(Cell(0))
+    {{
+        view = event
+        ~held = if view {{
+            case Open |saved|: then Box(saved)
+            case Closed: then Box(Cell(1))
+        }}
+    }}
+    {before}
+    ~event = Event::Closed
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true))
+        .expect("replacement is valid after the retained capture's last use");
+}
+
+#[test]
+fn selection_of_projected_alias_retains_holder_prefix() {
+    let source = |snapshot: bool| {
+        let before = if snapshot {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if snapshot {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event)
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)))
+    held ~= Box(Cell(0))
+    {{
+        view = holder.event
+        ~held = if view {{
+            case Open |saved|: then Box(saved)
+            case Closed: then Box(Cell(1))
+        }}
+    }}
+    {before}
+    ~holder = Holder(Event::Closed)
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~holder = Holder(Event::Closed)",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true)).expect("the copied snapshot ends the capture's use");
+}
+
+#[test]
+fn selection_dependencies_follow_only_retained_aggregate_fields() {
+    let disjoint = r#"
+Cell = (n I32)
+Pair = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+probe { -> I32:
+    event ~= Event::Open(Cell(4))
+    held = if event {
+        case Open |saved|: then Pair(saved, Cell(7))
+        case Closed: then Pair(Cell(0), Cell(1))
+    }
+    other = held.other
+    ~event = Event::Closed
+    return other.n
+}
+"#;
+    check_source(disjoint).expect("an independent sibling must not retain the capture");
+
+    let forwarded = r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+wrap {value Cell -> Box: return Box(value)}
+probe { -> I32:
+    event ~= Event::Open(Cell(4))
+    held = if event {
+        case Open |saved|: then wrap(saved)
+        case Closed: then Box(Cell(1))
+    }
+    ~event = Event::Closed
+    return held.saved.n
+}
+"#;
+    check_rejection(
+        forwarded,
+        "~event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
 }

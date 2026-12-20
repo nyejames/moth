@@ -5,7 +5,7 @@ use crate::compiler_frontend::analysis::borrow_checker::types::BorrowCheckReport
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowChecker,
     state::{
-        BorrowState, Coverage as StateCoverage, ValueKind,
+        BorrowState, Coverage as StateCoverage, ReceiverDependency, ValueKind,
         allocation_layer::identity::{AllocId, CellId, FieldKey},
         layout::OrderKey,
     },
@@ -182,8 +182,8 @@ fn fresh_store_boracle_refuses_the_store_and_preserves_scalar_result_provenance(
     };
 
     let fixture = ResultFixture::new(
-        r#"Box = |tag I32|
-Holder = |f Box|
+        r#"Box = (tag I32)
+Holder = (f Box)
 with_result {priya ~Holder, rob ~Holder  -> I32:
     ~priya.f = Box(1)
     ~rob.f = Box(2)
@@ -251,13 +251,13 @@ fn fresh_store_qualification_and_refused_receivers() {
     use crate::compiler_frontend::analysis::borrow_checker::metadata::BorrowMetadataCache;
 
     let mut source = String::from(
-        r#"Box = |tag I32|
-Holder = |f Box|
-Pair = |left Holder, right Holder|
-PrefixView = |before Box, after Box|
-Disjoint = |f Box, g Box|
-Other = |f Box|
-Both = |left Holder, right Holder, spare Other|
+        r#"Box = (tag I32)
+Holder = (f Box)
+Pair = (left Holder, right Holder)
+PrefixView = (before Box, after Box)
+Disjoint = (f Box, g Box)
+Other = (f Box)
+Both = (left Holder, right Holder, spare Other)
 make {  -> Box:
     return Box(19)
 }
@@ -470,10 +470,10 @@ fn fresh_store_and_snapshot_sibling_share_actual_holder() {
     use std::sync::Arc;
 
     let mut fixture = ResultFixture::new(
-        r#"Tag = |tag I32|
-Box = |tag I32|
-Holder = |f Box, marker I32|
-Pair = |left Holder, right Holder, tail Holder|
+        r#"Tag = (tag I32)
+Box = (tag I32)
+Holder = (f Box, marker I32)
+Pair = (left Holder, right Holder, tail Holder)
 gate {a Tag, b Tag :
     return
 }
@@ -555,15 +555,15 @@ fn fresh_store_two_hop_stable_publication_preserves_mapped_operations() {
     use crate::compiler_frontend::tests::hir_fixture_support::ImportedCallFixture;
 
     let source = r#"$export
-Box = |tag I32|
+Box = (tag I32)
 $export
-FlagBox = |tag Bool|
+FlagBox = (tag Bool)
 $export
-Holder = |f Box, flag FlagBox, saved Box|
+Holder = (f Box, flag FlagBox, saved Box)
 $export
-Pair = |left Holder, right Holder|
+Pair = (left Holder, right Holder)
 $export
-Spare = |tag I32|
+Spare = (tag I32)
 sentinel { :
     return
 }
@@ -577,7 +577,7 @@ writer {pair ~Pair, other ~Spare :
 "#;
     let mut relay = String::from(
         r#"@donor Box, FlagBox, Holder, Pair, Spare, writer
-ReceiptView = |first Box, second Box, first_flag FlagBox, second_flag FlagBox, saved Box|
+ReceiptView = (first Box, second Box, first_flag FlagBox, second_flag FlagBox, saved Box)
 outer {other ~Spare, pair ~Pair :
     forward(~other, ~pair)
 }
@@ -703,12 +703,15 @@ probe {  -> I32:
                     let [dependency] = saved.deps.as_slice() else {
                         panic!("{name}: the surviving carrier keeps exactly its lookup dependency");
                     };
+                    let ReceiverDependency::Lookup { entries, coverage } = dependency else {
+                        panic!("{name}: expected a lookup dependency");
+                    };
                     assert!(
-                        matches!(dependency.entries.as_slice(), [_]),
+                        matches!(entries.as_slice(), [_]),
                         "{name}: the surviving lookup names one real receiver"
                     );
                     assert_eq!(
-                        dependency.coverage,
+                        *coverage,
                         StateCoverage::Complete,
                         "{name}: the lookup has one exact receiver"
                     );
@@ -762,7 +765,7 @@ probe {  -> I32:
                     let logical = (
                         (pair, [left_field, box_field]),
                         (pair, [left_field, saved_field]),
-                        dependency.coverage,
+                        *coverage,
                     );
                     let receipt = (carrier, logical);
                     let mut receipts = receipts.borrow_mut();
@@ -940,10 +943,10 @@ probe {  -> I32:
 
 #[test]
 fn fresh_store_same_winner_keeps_store_and_loan_alternatives() {
-    let source = r#"Box = |tag I32|
-Holder = |f Box, items [I32]|
-Pair = |left Holder, right Holder|
-StoreView = |earlier Box, later Box, winner I32|
+    let source = r#"Box = (tag I32)
+Holder = (f Box, items [I32])
+Pair = (left Holder, right Holder)
+StoreView = (earlier Box, later Box, winner I32)
 stores {pair ~Pair  -> I32:
     ~pair.left.f = Box(17)
     ~pair.right.f = Box(23)
@@ -1165,10 +1168,10 @@ probe {  -> I32:
 #[test]
 fn fresh_store_failed_prefix_keeps_graph_and_executed_retention() {
     let fixture = ResultFixture::new(
-        r#"Box = |tag I32|
-Holder = |f Box|
-Pair = |left Holder, right Holder|
-Saved = |items [I32]|
+        r#"Box = (tag I32)
+Holder = (f Box)
+Pair = (left Holder, right Holder)
+Saved = (items [I32])
 replace {pair ~Pair :
     ~pair.right.f = Box(17)
     ~pair.left.f = Box(23)
@@ -1241,8 +1244,8 @@ fn forwarded_fresh_validation_omits_only_unobserved_readonly_preimages() {
     use crate::compiler_frontend::public_call_summary::typed::guard::IdentityKind;
     use std::cell::Cell;
 
-    let source = r#"Box = |tag I32|
-Holder = |f Box|
+    let source = r#"Box = (tag I32)
+Holder = (f Box)
 writer {first ~Holder, second ~Holder :
     ~first.f = Box(1)
     ~second.f = Box(2)
@@ -1408,7 +1411,7 @@ mod work {
         let observers = ["observe_writer", "observe_forward", "observe_outer"];
         for width in [2, 4, 6] {
             let mut source = String::from(
-                "Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\nBox = |tag I32|\nHolder = |f Box|\n",
+                "Tag = (tag I32)\ngate {a Tag, b Tag :\n    return\n}\nBox = (tag I32)\nHolder = (f Box)\n",
             );
             let mut formals = String::from("a Tag, b Tag");
             let mut actuals = String::from("a, b");
@@ -1583,12 +1586,12 @@ mod work {
         let _lock = lock_counter_test();
         let _capture = capture_counters_for_test();
         let fixture = ResultFixture::new(
-            r#"Holder = |n I32|
-Pair = |left Holder, right Holder|
-Marker = |tag I32|
-Box = |tag I32|
-Bucket = |f Box|
-Buckets = |left Bucket, right Bucket|
+            r#"Holder = (n I32)
+Pair = (left Holder, right Holder)
+Marker = (tag I32)
+Box = (tag I32)
+Bucket = (f Box)
+Buckets = (left Bucket, right Bucket)
 no_candidate {pair ~Buckets  -> I32:
     return pair.left.f.tag
 }

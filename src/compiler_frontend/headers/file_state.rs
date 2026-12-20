@@ -7,7 +7,6 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::declaration_syntax::signature_members::PendingSignatureDefault;
 use crate::compiler_frontend::headers::types::{
@@ -17,6 +16,7 @@ use crate::compiler_frontend::headers::types::{
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::style_directives::PreparedEntryRun;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
@@ -34,7 +34,6 @@ use std::sync::Arc;
 /// WHY: these values are consumed together when building the per-file output, and keeping them
 /// together makes branch handlers explicit about which state they mutate.
 pub(super) struct HeaderFileParseState {
-    pub(super) warnings: DiagnosticBag,
     pub(super) headers: Vec<Header>,
     pub(super) pending_defaults: Vec<(usize, Vec<PendingSignatureDefault>)>,
     pub(super) encountered_symbols: HashMap<StringId, SourceSpan>,
@@ -51,6 +50,7 @@ pub(super) struct HeaderFileParseState {
     pub(super) start_body_binding_spans: FxHashMap<StringId, SourceSpan>,
     /// Source-local token runs retained for the active root's implicit `start` body.
     pub(super) start_body_ranges: Vec<TokenRange>,
+    pub(super) entry_runs: Vec<PreparedEntryRun>,
     has_non_trivial_start_body: bool,
     first_executable_start_body_span: Option<SourceSpan>,
     pub(super) file_dependency_clauses: Vec<RetainedDependencyClause>,
@@ -69,7 +69,6 @@ pub(super) struct HeaderFileParseState {
 impl HeaderFileParseState {
     pub(super) fn new(token_count: usize) -> Self {
         Self {
-            warnings: DiagnosticBag::new(),
             headers: Vec::with_capacity(token_count / TOKEN_TO_HEADER_RATIO),
             pending_defaults: Vec::new(),
             encountered_symbols: HashMap::with_capacity(
@@ -78,6 +77,7 @@ impl HeaderFileParseState {
             start_body_symbols: HashSet::new(),
             start_body_binding_spans: FxHashMap::default(),
             start_body_ranges: Vec::new(),
+            entry_runs: Vec::new(),
             has_non_trivial_start_body: false,
             first_executable_start_body_span: None,
             file_dependency_clauses: Vec::new(),
@@ -227,7 +227,6 @@ impl HeaderFileParseState {
             const_template_count: self.const_template_count,
             runtime_fragment_count: self.runtime_fragment_count,
             start_body_binding_spans: self.start_body_binding_spans,
-            warnings: self.warnings,
         }
     }
 
@@ -250,7 +249,9 @@ impl HeaderFileParseState {
             .expect("equal token indexes always form a valid empty range");
 
         self.headers.push(Header {
-            kind: HeaderKind::StartFunction,
+            kind: HeaderKind::StartFunction {
+                runs: self.entry_runs,
+            },
             file_role,
             export_mode: HeaderExportMode::Private,
             local_ordering_hints: HashSet::new(),
@@ -283,14 +284,10 @@ impl HeaderFileParseState {
             const_template_count: self.const_template_count,
             runtime_fragment_count: self.runtime_fragment_count,
             start_body_binding_spans: self.start_body_binding_spans,
-            warnings: self.warnings,
         })
     }
 
     pub(super) fn into_error(self, diagnostic: DiagnosticDraft) -> FileFrontendPrepareError {
-        FileFrontendPrepareError {
-            warnings: self.warnings,
-            diagnostic,
-        }
+        FileFrontendPrepareError { diagnostic }
     }
 }

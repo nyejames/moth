@@ -32,7 +32,7 @@ use crate::compiler_frontend::hir::functions::{
 };
 use crate::compiler_frontend::hir::hir_builder::{CatchHandlerRecord, CatchProtectedCall};
 use crate::compiler_frontend::hir::hir_side_table::HirSideTable;
-use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
+use crate::compiler_frontend::hir::ids::{BlockId, FieldId, FunctionId};
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::structs::HirStruct;
 use crate::compiler_frontend::hir::utils::for_each_terminator_target_mut;
@@ -62,7 +62,16 @@ pub struct HirChoice {
     ///      still map back to canonical frontend type identity.
     pub frontend_type_id: TypeId,
 
+    /// Fields present in every variant, with the same identities used by place projections.
+    pub common_fields: Vec<HirChoiceCommonField>,
     pub variants: Vec<HirChoiceVariant>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HirChoiceCommonField {
+    pub id: FieldId,
+    pub name: StringId,
+    pub ty: TypeId,
 }
 
 #[derive(Debug, Clone)]
@@ -489,6 +498,9 @@ impl HirModule {
         self.expressions.remap_string_ids(remap);
 
         for choice in &mut self.choices {
+            for field in &mut choice.common_fields {
+                field.name = remap.get(field.name);
+            }
             for variant in &mut choice.variants {
                 variant.name = remap.get(variant.name);
                 for field in &mut variant.fields {
@@ -496,8 +508,6 @@ impl HirModule {
                 }
             }
         }
-
-        self.side_table.remap_string_ids(remap);
     }
 
     pub(crate) fn require_start_function(

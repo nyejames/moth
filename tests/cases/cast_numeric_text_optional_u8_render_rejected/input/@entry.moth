@@ -1,3 +1,4 @@
 maybe U8? = 200
 
-~[:optional value=[maybe]]
+$runtime
+[:optional value=[maybe]]

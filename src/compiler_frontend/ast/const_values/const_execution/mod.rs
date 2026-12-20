@@ -82,7 +82,7 @@ mod state;
 mod storage;
 mod values;
 
-pub(crate) use budget::EagerOrderedPublication;
+pub(crate) use budget::{EagerOrderedPublication, MAX_PROJECTION_DEPTH};
 pub(crate) use eligibility::{
     ConstExpressionSafety, classify_const_expression, const_body_rejection_diagnostic,
 };
@@ -101,9 +101,7 @@ pub(crate) fn standalone_template_budget(
     )
 }
 
-pub(super) fn occurrence_payload_bytes(payload: &ConstValuePayload) -> usize {
-    budget::occurrence_payload_allocation(payload).0
-}
+pub(super) use budget::occurrence_payload_allocation;
 
 /// Grow geometrically under the retained-memory meter, then append without any
 /// implicit growth. The tracked capacity moves with the published payload.
@@ -111,25 +109,39 @@ pub(crate) fn reserve_ordered_members(
     destination: &mut FoldedOrderedMembers,
     additional: usize,
 ) -> Result<(), TemplateError> {
-    let values = &mut destination.values;
+    reserve_fold_capacity(
+        &mut destination.values,
+        additional,
+        destination.work.as_ref(),
+        &mut destination.charge,
+    )
+}
+
+/// The charge follows the backing allocation, not the number of active entries.
+pub(crate) fn reserve_fold_capacity<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    work: Option<&TemplateWorkBudget>,
+    held: &mut Option<ConstMemoryCharge>,
+) -> Result<(), TemplateError> {
     let required = values.len().saturating_add(additional);
     let old = values.capacity();
     if required <= old {
         return Ok(());
     }
     let capacity = required.max(old.saturating_mul(2)).max(4);
-    if let Some(work) = &destination.work {
-        let bytes = (capacity - old).saturating_mul(std::mem::size_of::<ConstValueId>());
+    if let Some(work) = work {
+        let bytes = (capacity - old).saturating_mul(std::mem::size_of::<T>());
         budget::ExecutionBudget::retain_attempt_memory(
             &work.meter,
             &work.attempt,
             bytes,
             work.span,
         )?;
-        if let Some(charge) = &mut destination.charge {
+        if let Some(charge) = held {
             charge.set_bytes(charge.bytes() + bytes);
         } else {
-            destination.charge = Some(ConstMemoryCharge::new(&work.meter, &work.attempt, bytes));
+            *held = Some(ConstMemoryCharge::new(&work.meter, &work.attempt, bytes));
         }
     }
     values.reserve_exact(capacity - values.len());
@@ -211,6 +223,7 @@ pub(crate) fn publish_eager_ordered_string(
     publication.publish(constants, metadata, ConstValuePayload::String(value))
 }
 
+use crate::compiler_frontend::headers::RequiredDependency;
 use eligibility::{ConstBodyKind, validate_const_body_expressions};
 use instructions::{ConstInstruction, compile_body, compile_initializer};
 
@@ -241,6 +254,12 @@ pub(crate) enum ConstBodyPreparationError {
 pub(crate) struct ConstFunctionExecutable {
     /// Resolved source const callees in declaration traversal order, including unexecuted paths.
     pub(crate) callees: Vec<PathId>,
+    /// Calls folded during body preparation, distinct from executable recursion edges.
+    pub(crate) declaration_callees: Vec<PathId>,
+    /// Actual donor preparation order, used when replaying declaration-time calls.
+    pub(crate) preparation_order: usize,
+    /// Transient required edges retain their authored sites and omitted slots.
+    pub(crate) pending_dependencies: Vec<RequiredDependency>,
     parameters: Vec<(PathId, Option<ConstValueId>)>,
     return_slots: Vec<TypeId>,
     instructions: Rc<[ConstInstruction]>,
@@ -255,6 +274,11 @@ pub(crate) struct ConstFunctionExecutable {
 }
 
 impl ConstFunctionExecutable {
+    /// Keep an already prepared body aligned with a newly published default.
+    pub(crate) fn set_parameter_default(&mut self, index: usize, default: ConstValueId) {
+        self.parameters[index].1 = Some(default);
+    }
+
     /// Mark this executable's body as owned by a foreign declaring domain.
     pub(crate) fn set_donor_identity(&mut self, donor_identity: FrozenIdentityHandle) {
         self.donor_identity = Some(donor_identity);
@@ -339,6 +363,9 @@ pub(crate) fn prepare_const_value_block(
         .span();
     let mut executable = ConstFunctionExecutable {
         callees: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![expected_type],
         instructions: compile_initializer(root, span, expressions)
@@ -346,12 +373,12 @@ pub(crate) fn prepare_const_value_block(
         handler_bodies: Rc::new(FxHashMap::default()),
         donor_identity: None,
     };
-    validate_const_body_expressions(
-        &mut executable,
-        expressions,
-        references,
-        ConstBodyKind::Initializer,
-    )?;
+    let kind = if references.scope.is_const_body() {
+        ConstBodyKind::Function
+    } else {
+        ConstBodyKind::Initializer
+    };
+    validate_const_body_expressions(&mut executable, expressions, references, kind)?;
     Ok(executable)
 }
 
@@ -400,6 +427,9 @@ fn executable_for_body(
         })?;
     Ok(ConstFunctionExecutable {
         callees: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: signature
             .parameters
             .iter()

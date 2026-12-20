@@ -12,4 +12,5 @@ if value {
     else: ~match_result = "other"
 }
 
-~[:literal_match_negative_literal_arm_boundary result=[match_result]]
+$runtime
+[:literal_match_negative_literal_arm_boundary result=[match_result]]

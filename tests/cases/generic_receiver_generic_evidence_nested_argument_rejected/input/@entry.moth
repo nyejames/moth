@@ -1,9 +1,10 @@
 @provider Box
 
-Plain = |
+Plain = (
     text String,
-|
+)
 
 bad = Box(Plain("no evidence"))
 
-~[: [bad.value.text]]
+$runtime
+[: [bad.value.text]]

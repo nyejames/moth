@@ -129,6 +129,16 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
     validate_dense_ids(uses, "use", |use_row| use_row.id.raw())?;
     validate_dense_ids(calls, "call", |call| call.id.raw())?;
     validate_dense_ids(events, "event", |event| event.id.raw())?;
+    for binding in bindings {
+        if let Some(subject) = binding.pattern_capture_subject {
+            require_index(
+                || subject.index(),
+                places.len(),
+                "capture subject place",
+                subject.raw(),
+            )?;
+        }
+    }
 
     let entry = require_index(
         || flow.entry.index(),
@@ -488,7 +498,10 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
             "loan place",
             loan.place.raw(),
         )?;
-        validate_origin_set(&loan.origins, origins.len(), "loan origins")?;
+        // An empty set requests origin recovery from the loan place at its issue event.
+        if !loan.origins.is_empty() {
+            validate_origin_set(&loan.origins, origins.len(), "loan origins")?;
+        }
         if loan.holders.is_empty() {
             return Err(internal_failure(format!(
                 "loan {:?} must have at least one holder",

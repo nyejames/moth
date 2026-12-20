@@ -32,7 +32,7 @@ pub(super) const MAX_LOOP_ITERATIONS: usize = 1_000_000;
 pub(super) const MAX_CALL_DEPTH: usize = 64;
 pub(super) const MAX_EXPRESSION_DEPTH: usize = 256;
 pub(super) const MAX_HANDLER_DEPTH: usize = 64;
-pub(super) const MAX_PROJECTION_DEPTH: usize = 256;
+pub(crate) const MAX_PROJECTION_DEPTH: usize = 256;
 pub(super) const MAX_RETAINED_VALUES: usize = 1_000_000;
 pub(super) const MAX_TOTAL_RETAINED_VALUES: usize = MAX_RETAINED_VALUES * 8;
 
@@ -64,6 +64,8 @@ pub(super) struct ExecutionBudget {
 pub(crate) struct EagerOrderedPublication {
     execution: ExecutionBudget,
     scratch: usize,
+    // The caller keeps its prior slots. Only this transaction's reservations roll back.
+    initial_slots: usize,
 }
 
 impl EagerOrderedPublication {
@@ -81,7 +83,22 @@ impl EagerOrderedPublication {
         Self {
             execution,
             scratch: 0,
+            initial_slots: 0,
         }
+    }
+
+    pub(super) fn within_attempt(execution: &ExecutionBudget, span: Option<SourceSpan>) -> Self {
+        let mut transaction = Self::new(&execution.template_work(span), span);
+        transaction.initial_slots = execution.retained_values;
+        transaction.execution.retained_values = execution.retained_values;
+        transaction
+    }
+
+    /// Default staging promotes every cloned row, including edges to reused children.
+    pub(crate) fn reserve_default_slots(&mut self, edges: usize) -> Result<(), TemplateError> {
+        Ok(self
+            .execution
+            .retain_values(edges.saturating_add(1), self.execution.span)?)
     }
 
     pub(crate) fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), TemplateError> {
@@ -97,7 +114,7 @@ impl EagerOrderedPublication {
         Ok(())
     }
 
-    pub(in crate::compiler_frontend::ast::const_values) fn reserve_map<K: Eq + Hash, V>(
+    pub(crate) fn reserve_map<K: Eq + Hash, V>(
         &mut self,
         table: &mut FxHashMap<K, V>,
         held: &mut usize,
@@ -138,16 +155,20 @@ impl EagerOrderedPublication {
         Ok(value)
     }
 
-    pub(crate) fn commit(mut self) {
+    pub(crate) fn commit(mut self) -> usize {
         // The staging walk has released its row backing and traversal scratch.
-        // The remaining charge belongs to the promoted payloads.
+        // The remaining charges belong to the promoted payloads.
         self.scratch = 0;
+        self.initial_slots = self.execution.retained_values;
+        self.initial_slots
     }
 }
 
 impl Drop for EagerOrderedPublication {
     fn drop(&mut self) {
         self.execution.release_memory_bytes(self.scratch);
+        self.execution
+            .release_values(self.execution.retained_values - self.initial_slots);
     }
 }
 
@@ -961,7 +982,9 @@ fn template_sites_allocation(sites: &LocalTemplateSites) -> usize {
 }
 
 /// Cloning an occurrence reuses interned text and inline child links but retains structural slots.
-pub(super) fn occurrence_payload_allocation(payload: &ConstValuePayload) -> (usize, usize) {
+pub(in crate::compiler_frontend::ast::const_values) fn occurrence_payload_allocation(
+    payload: &ConstValuePayload,
+) -> (usize, usize) {
     fn folded_pieces(string: &ConstStringValue) -> (usize, usize) {
         let pieces = string_pieces(string);
         (pieces * std::mem::size_of::<ConstStringPiece>(), pieces)

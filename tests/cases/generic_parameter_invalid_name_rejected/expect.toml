@@ -1,12 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0043"]
-message_contains = ["Invalid generic parameter name 'item'"]
+diagnostic_codes = ["MOTH-RULE-0021"]
+message_contains = ["Identifier 'item' must use PascalCase"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-RULE-0043"
-reason = "invalid_declaration.invalid_generic_parameter_name"
+code = "MOTH-RULE-0021"
+column = 10
 path = "input/@entry.moth"
 line = 1
 count = 1

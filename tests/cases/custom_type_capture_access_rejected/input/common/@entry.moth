@@ -1,0 +1,3 @@
+Event = (serial I32 : Open = (id I32))
+value = Event::Open(1, 2)
+if value is |id| { io.line([:[id]]) }

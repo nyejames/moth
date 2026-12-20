@@ -1,4 +1,4 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 current ~= Status::Ready
 ~current = Status::Busy
@@ -7,4 +7,5 @@ if current {
     case Ready: ~label = "ready"
     case Busy: ~label = "busy"
 }
-~[:choice_assignment_flow result=[label]]
+$runtime
+[:choice_assignment_flow result=[label]]

@@ -7,9 +7,7 @@ use super::call_argument::{CallAccessMode, CallArgument};
 use super::expression_kind::Operator;
 use super::expression_rpn::{ResolvedOperation, ResolvedOperationKind};
 use super::expression_store::*;
-pub use super::expression_types::{
-    ConstRecordState, ConstValueKind, FallibleExpressionHandling, FallibleHandling,
-};
+pub use super::expression_types::{ConstValueKind, FallibleExpressionHandling, FallibleHandling};
 use super::failure_facts::{
     ExpressionFailureFacts, ImplicitFailureContributor, ImplicitFailureSource, TypedErrorProducer,
 };
@@ -87,18 +85,21 @@ impl AstExpressionBuilder {
         &mut self,
         base: OwnedExpr,
         field: StringId,
+        common_index: u32,
         type_id: TypeId,
         span: Option<SourceSpan>,
         value_mode: ValueMode,
-        const_record_state: ConstRecordState,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
-        let mut input = self.completed_input(
-            ExpressionOp::FieldAccess { base, field },
+        let input = self.completed_input(
+            ExpressionOp::FieldAccess {
+                base,
+                field,
+                common_index,
+            },
             SuccessShape::One(type_id),
             span,
             value_mode,
         )?;
-        input.classification.const_record_state = const_record_state;
         self.append_completed(input)
     }
 
@@ -141,7 +142,6 @@ impl AstExpressionBuilder {
         let failure =
             ExpressionFailureFacts::from_operation(self.operation_view(raw_operation)?, span);
         let mut classification = ExpressionClassification {
-            const_record_state: ConstRecordState::RuntimeValue,
             contains_regular_division: false,
         };
         let mut provenance = SyntheticInterfaceProvenance::empty();
@@ -311,15 +311,13 @@ impl AstExpressionBuilder {
         type_id: TypeId,
         span: Option<SourceSpan>,
         mode: ValueMode,
-        state: ConstRecordState,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
-        let mut input = self.completed_input(
+        let input = self.completed_input(
             ExpressionOp::Reference(path),
             SuccessShape::One(type_id),
             span,
             mode,
         )?;
-        input.classification.const_record_state = state;
         self.append_completed(input)
     }
 
@@ -706,8 +704,7 @@ impl AstExpressionBuilder {
         let child = self.view_owned(value)?;
         let span = child.span();
         let mode = child.value_mode();
-        let state = child.classification().const_record_state;
-        let mut input = self.completed_input(
+        let input = self.completed_input(
             ExpressionOp::Coerce {
                 value,
                 operation: CoercionOperation::ToType(to_type),
@@ -716,7 +713,6 @@ impl AstExpressionBuilder {
             span,
             mode,
         )?;
-        input.classification.const_record_state = state;
         self.append_completed(input)
     }
 
@@ -795,18 +791,14 @@ impl AstExpressionBuilder {
         type_id: TypeId,
         span: Option<SourceSpan>,
         mode: ValueMode,
-        const_record: bool,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let fields = self.append_constructor_fields(fields, span)?;
-        let mut input = self.completed_input(
+        let input = self.completed_input(
             ExpressionOp::Struct { fields },
             SuccessShape::One(type_id),
             span,
             mode,
         )?;
-        if const_record {
-            input.classification.const_record_state = ConstRecordState::ConstRecord;
-        }
         self.append_completed(input)
     }
 
@@ -1074,7 +1066,6 @@ impl AstExpressionBuilder {
         let authored = self.view_owned(authored)?;
         input.span = authored.span();
         input.value_mode = authored.value_mode();
-        input.classification.const_record_state = authored.classification().const_record_state;
         input.classification.contains_regular_division |=
             authored.classification().contains_regular_division;
         input.failure = authored.failure_facts().cloned();
@@ -1155,10 +1146,6 @@ impl AstExpressionBuilder {
 }
 
 impl ExpressionView<'_> {
-    pub(crate) fn is_const_record_value(self) -> bool {
-        self.classification().const_record_state == ConstRecordState::ConstRecord
-    }
-
     pub(crate) fn propagation_span(self) -> Option<SourceSpan> {
         match self.operation() {
             ExpressionOperationView::HandleFallible { handling, .. } => handling.propagation_span,
@@ -1206,10 +1193,9 @@ impl ExpressionView<'_> {
             }
             V::Collection(values) => {
                 for value in values.iter() {
-                    if value.is_const_record_value()
-                        || !value
-                            .const_value_kind_with_template_classifier(constants, classify)?
-                            .is_compile_time_value()
+                    if !value
+                        .const_value_kind_with_template_classifier(constants, classify)?
+                        .is_compile_time_value()
                     {
                         return Ok(ConstValueKind::NonConst);
                     }
@@ -1218,10 +1204,9 @@ impl ExpressionView<'_> {
             }
             V::Map(entries) => {
                 for value in entries.keys_and_values() {
-                    if value.is_const_record_value()
-                        || !value
-                            .const_value_kind_with_template_classifier(constants, classify)?
-                            .is_compile_time_value()
+                    if !value
+                        .const_value_kind_with_template_classifier(constants, classify)?
+                        .is_compile_time_value()
                     {
                         return Ok(ConstValueKind::NonConst);
                     }
@@ -1256,7 +1241,10 @@ impl ExpressionView<'_> {
                 TemplateConstValueKind::SlotInsertHelper => ConstValueKind::SlotInsertTemplate,
                 TemplateConstValueKind::NonConst => ConstValueKind::NonConst,
             },
-            V::Reference(_) if self.is_const_record_value() => ConstValueKind::Composite,
+            V::Reference(path) => constants
+                .value_for_path(&path)
+                .and_then(|id| constants.metadata(id))
+                .map_or(ConstValueKind::NonConst, |metadata| metadata.value_kind),
             V::Coerce { value, .. } => {
                 value.const_value_kind_with_template_classifier(constants, classify)?
             }

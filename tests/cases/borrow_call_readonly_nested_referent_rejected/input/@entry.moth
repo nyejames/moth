@@ -1,5 +1,5 @@
-Box = |items [I32]|
-Outer = |inner Box|
+Box = (items [I32])
+Outer = (inner Box)
 f {o ~Outer :
     ~o.inner.items.push(1)
 }

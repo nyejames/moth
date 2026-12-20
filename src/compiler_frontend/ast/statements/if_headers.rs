@@ -23,7 +23,9 @@ use crate::compiler_frontend::ast::statements::condition_validation::ensure_if_s
 use crate::compiler_frontend::ast::statements::match_headers::{
     parse_match_arm_header, parse_scrutinee_until_is, retained_match_subject,
 };
-use crate::compiler_frontend::ast::statements::match_patterns::MatchSubject;
+use crate::compiler_frontend::ast::statements::match_patterns::{
+    MatchSubject, visible_qualifier_nominal_id,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -33,7 +35,6 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidControlFlowStatementReason, InvalidFallibleHandlingReason, InvalidMatchPatternReason,
     InvalidTemplateStructureReason, SourceScopeConstruct, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -269,6 +270,11 @@ pub(crate) fn parse_predicate(
             _ => false,
         };
         let environment = type_interner.environment();
+        let custom = match &subject {
+            MatchSubject::Known(type_id) => environment.custom_type_for(*type_id).is_some(),
+            MatchSubject::PendingChoice(_) => true,
+            _ => false,
+        };
         let choice = match &subject {
             MatchSubject::Known(type_id)
                 if environment
@@ -316,7 +322,7 @@ pub(crate) fn parse_predicate(
             )
             .into());
         }
-        if pipe && !optional && choice.is_none() {
+        if pipe && !optional && !custom {
             return Err(choices_control_flow::invalid_match_pattern(
                 InvalidMatchPatternReason::OptionalPresentCaptureOnNonOptional,
                 None,
@@ -341,13 +347,12 @@ pub(crate) fn parse_predicate(
                 context,
                 environment,
                 string_table,
-                path_fork,
             )?
         } else {
             false
         };
         if pattern_index == token_stream.position() + 1
-            && (choice_pattern || (optional && pipe) || optional_guarded_pattern)
+            && (choice_pattern || ((optional || custom) && pipe) || optional_guarded_pattern)
         {
             token_stream.advance(); // `is` belongs to the pattern, not equality.
             let arm_context =
@@ -395,7 +400,6 @@ fn is_choice_predicate_pattern(
     context: &ScopeContext,
     environment: &TypeEnvironment,
     string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
 ) -> Result<bool, ExpressionParseError> {
     let mut rhs = token_stream.subcursor_window(pattern_index, token_stream.length())?;
     if rhs.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
@@ -417,24 +421,13 @@ fn is_choice_predicate_pattern(
         if name.is_some_and(|name| context.get_reference(&name).is_some()) {
             return Ok(false);
         }
-        if rhs.current_tag() == TokenTag::OPEN_PARENTHESIS {
-            return Ok(environment
-                .variants_for(choice_type)
-                .is_some_and(|variants| {
-                    variants.iter().any(|variant| Some(variant.name) == name)
-                }));
-        }
         return Ok(is_choice_predicate_end(rhs.current_tag()));
     }
 
     rhs.advance(); // `::`
-    let variant = if rhs.current_tag() == TokenTag::SYMBOL {
-        let variant = rhs.current_string_id_in(string_table)?;
+    if rhs.current_tag() == TokenTag::SYMBOL {
         rhs.advance();
-        variant
-    } else {
-        None
-    };
+    }
     if matches!(
         rhs.current_tag(),
         TokenTag::IF | TokenTag::TYPE_PARAMETER_BRACKET
@@ -446,28 +439,14 @@ fn is_choice_predicate_pattern(
     if matches!(receiver, PredicateReceiver::Value) && is_choice_predicate_end(rhs.current_tag()) {
         return Ok(true);
     }
-    if let Some(qualifier_path) =
-        name.and_then(|name| context.get_reference(&name))
-            .and_then(|reference| {
-                reference
-                    .ready_declaration()
-                    .map(|declaration| declaration.id)
-            })
-        && environment.nominal_path(choice_type) != Some(&qualifier_path)
+    if let Some(name) = name
+        && context.get_reference(&name).is_some()
+        && visible_qualifier_nominal_id(context, environment, name)
+            != environment
+                .custom_type_for(choice_type)
+                .map(|definition| definition.id)
     {
         return Ok(false);
-    }
-    if rhs.current_tag() == TokenTag::OPEN_PARENTHESIS {
-        let payload = environment
-            .variants_for(choice_type)
-            .and_then(|variants| variants.iter().find(|entry| Some(entry.name) == variant))
-            .map(|variant| variant.payload.as_ref());
-        return match payload {
-            Some(payload) if !payload.is_empty() => {
-                is_qualified_payload_capture(&mut rhs, context, payload, string_table, path_fork)
-            }
-            _ => Ok(false),
-        };
     }
     Ok(is_choice_predicate_end(rhs.current_tag()))
 }
@@ -484,41 +463,6 @@ fn is_choice_predicate_end(tag: TokenTag) -> bool {
             | TokenTag::COMMA
             | TokenTag::EOF
     )
-}
-
-/// Until the unified capture grammar replaces parenthesised captures, a qualified
-/// `Variant(field)` still binds a matching unbound payload name. Literals, named
-/// arguments and visible value names instead belong to the constructor expression.
-fn is_qualified_payload_capture(
-    rhs: &mut AstCursor,
-    context: &ScopeContext,
-    payload: &[FieldDefinition],
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-) -> Result<bool, ExpressionParseError> {
-    rhs.advance(); // `(`
-    rhs.skip_newlines();
-    let mut captures_only = rhs.current_tag() != TokenTag::CLOSE_PARENTHESIS;
-    while rhs.current_tag() == TokenTag::SYMBOL {
-        let field = rhs.current_string_id_in(string_table)?;
-        rhs.advance();
-        if rhs.current_tag() == TokenTag::AS {
-            return Ok(true);
-        }
-        captures_only &= field.is_some_and(|field| {
-            context.get_reference(&field).is_none()
-                && payload
-                    .iter()
-                    .any(|candidate| path_fork.component(candidate.name) == Some(field))
-        });
-        rhs.skip_newlines();
-        if rhs.current_tag() != TokenTag::COMMA {
-            break;
-        }
-        rhs.advance();
-        rhs.skip_newlines();
-    }
-    Ok(captures_only && rhs.current_tag() == TokenTag::CLOSE_PARENTHESIS)
 }
 
 fn pattern_predicate_start(
@@ -594,6 +538,7 @@ fn finish_pattern_predicate(
     let subject = predicate_subject(&scrutinee, context, type_interner, expression_builder)?;
     let parsed = match parse_match_arm_header(
         &subject,
+        &scrutinee,
         token_stream,
         context,
         type_interner,

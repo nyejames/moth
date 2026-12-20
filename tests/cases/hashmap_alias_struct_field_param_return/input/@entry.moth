@@ -2,10 +2,10 @@
 
 Scores as [String = I32]
 
-Person = |
+Person = (
     name String,
     scores [String = I32],
-|
+)
 
 get_score {p Person, key String  -> I32:
     return p.scores.get(key) catch {
@@ -24,4 +24,5 @@ linus_score = get_score(p, "Linus")
 p2 = Person("Bo", scores)
 bo_score = get_score(p2, "Linus")
 
-~[:alias_struct_param priya=[priya_score] linus=[linus_score] bo=[bo_score]]
+$runtime
+[:alias_struct_param priya=[priya_score] linus=[linus_score] bo=[bo_score]]

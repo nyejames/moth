@@ -4,4 +4,5 @@ loop scores |entry| {
     io.line([: [entry]])
 }
 
-~[:test]
+$runtime
+[:test]

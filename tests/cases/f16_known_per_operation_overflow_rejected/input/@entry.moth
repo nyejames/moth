@@ -1,3 +1,4 @@
 largest #F16 = 65504
 overflow #F16 = largest + largest
-~[:Rejected]
+$runtime
+[:Rejected]

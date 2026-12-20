@@ -29,7 +29,7 @@ read_private #{shared Bool  -> [[I32]]:
     return selected_distinct
 }
 
-TextBox = |text String|
+TextBox = (text String)
 text_holder #TextBox = TextBox("a")
 $export
 text_projected #[String] = [text_holder.text, text_holder.text]

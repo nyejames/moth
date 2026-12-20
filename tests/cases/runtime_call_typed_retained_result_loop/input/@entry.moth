@@ -1,5 +1,5 @@
-Link = |items [I32]|
-Holder = |link Link|
+Link = (items [I32])
+Holder = (link Link)
 
 wrap {items [I32]  -> Link:
     return Link(items)
@@ -28,4 +28,5 @@ walk {input Link, use_opaque Bool, retain Bool  -> I32:
     return cursor.items.length()
 }
 
-~[:[walk(Link([1]), false, true)] / [walk(Link([1]), true, true)] / [walk(Link([1]), true, false)]]
+$runtime
+[:[walk(Link([1]), false, true)] / [walk(Link([1]), true, true)] / [walk(Link([1]), true, false)]]

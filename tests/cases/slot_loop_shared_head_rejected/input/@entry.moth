@@ -1,2 +1,3 @@
 cells #String = [.."P", loop from [String] |item|:[item]]
-~[:[cells:]]
+$runtime
+[:[cells:]]

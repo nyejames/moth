@@ -1,11 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0023"]
-message_contains = ["Expected an operator before this expression."]
+diagnostic_codes = ["MOTH-RULE-0043"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0023"
+code = "MOTH-RULE-0043"
+reason = "invalid_declaration.declaration_requires_module_top_level"
 path = "input/@entry.moth"
-line = 5
-column = 14
+line = 2
+column = 5
+count = 1

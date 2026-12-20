@@ -224,7 +224,7 @@ fn i7_partial_block_remap_preserves_relay_schema_with_indexed_recursive_helper()
     use crate::compiler_frontend::public_call_summary::typed::guard::IdentityKind;
 
     let mut fixture = PreparedHirFixture::new(
-        r#"Holder = |tag I32|
+        r#"Holder = (tag I32)
 helper {choose Bool  -> I32:
     if choose {
         return 7
@@ -492,8 +492,8 @@ fn dependency_ready_exact_work_extracts_acyclic_bodies_once_and_revisits_a_cycle
 #[test]
 fn generated_result_delivery_keeps_the_solved_caller_schema() {
     let mut fixture = PreparedHirFixture::new(
-        "Inner = |item I32, other I32|\n\
-         Outer = |inner Inner|\n\
+        "Inner = (item I32, other I32)\n\
+         Outer = (inner Inner)\n\
          provider {value Outer  -> I32:\n    return value.inner.item\n}\n\
          relay {value Outer, fallback Bool  -> I32:\n\
              if fallback {\n        return 0\n    }\n    return provider(value)\n}\n\
@@ -953,7 +953,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
         let propagate = if invoke { "!" } else { "" };
         let probe_error = if invoke { ", I32!" } else { "" };
         let fixture = PreparedHirFixture::new(&format!(
-            "Holder = |item I32|\n\
+            "Holder = (item I32)\n\
              marker {{  -> I32:\n    return 5\n}}\n\
              gate {{slot ~I32, left Holder, right Holder, stamp I32 {gate_result}:\n{gate_body}    return\n}}\n\
              probe {{slot ~I32, left Holder, right Holder, written ~Holder, rhs I32  -> I32{probe_error}:\n\
@@ -1188,7 +1188,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                 stored
                     .iter()
                     .flat_map(|value| &value.deps)
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .any(|&id| state.entry_scalar_source(id) == Some(source))
             );
             let HirTerminator::Return(values) = return_block.terminator else {
@@ -1210,7 +1210,7 @@ fn i7_resultless_guarded_gate_weakens_structural_reach() {
                     .alternatives
                     .iter()
                     .flat_map(|value| &value.deps)
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .any(|&id| state.entry_scalar_source(id) == Some(source)),
                 "the downstream result must read the store: {output:?}"
             );
@@ -1379,7 +1379,7 @@ fn i7_rvalue_terminal_does_not_remove_a_returning_presentation() {
                 .alternatives
                 .iter()
                 .flat_map(|v| &v.deps)
-                .flat_map(|dep| dep.entries.as_slice())
+                .flat_map(|dep| dep.entries())
                 .any(|&id| state.entry_scalar_source(id) == Some(37))
         );
     }
@@ -1398,7 +1398,7 @@ fn i7_uniform_reach_widening_preserves_exact_downstream_replacements() {
     use std::rc::Rc;
 
     let fixture = PreparedHirFixture::new(
-        "Holder = |tag I32|\nSlot = |item Holder|\n\
+        "Holder = (tag I32)\nSlot = (item Holder)\n\
          gate {p Holder, q Holder :\n    return\n}\n\
          probe {p Holder, a Holder, b Holder, out ~Slot  -> Holder:\n\
              gate(p, a)\n    ~out.item = p\n    return out.item\n}\n",
@@ -1896,14 +1896,14 @@ fn i7_opaque_result_routes_keep_their_nested_sources_through_a_relay() {
 
     for (pack, build_left, build_right, read_first, read_second) in [
         (
-            "|item String|",
+            "(item String)",
             "Pack(left)",
             "Pack(right)",
             "first.item",
             "second.item",
         ),
         (
-            "|items [String]|",
+            "(items [String])",
             "Pack([left])",
             "Pack([right])",
             "first.items.get(0) catch then \"fallback\"",
@@ -2097,7 +2097,7 @@ forwarded {{{parameters}  -> String, String:
 fn i7_second_varying_store_changes_replay_with_fixed_schema() {
     assert_store_replay_orders(
         r#"
-Holder = |item I32|
+Holder = (item I32)
 provider {left ~Holder, right ~Holder, a I32, b I32 :
     return
 }
@@ -2114,7 +2114,7 @@ relay {left ~Holder, right ~Holder, a I32, b I32  -> I32, I32:
 fn i7_second_varying_store_changes_replay_with_fixed_schema_on_invoke() {
     assert_store_replay_orders(
         r#"
-Holder = |item I32|
+Holder = (item I32)
 provider {left ~Holder, right ~Holder, a I32, b I32  -> I32!:
     if a is 0 {
         return! a
@@ -2820,9 +2820,9 @@ recover {dest ~[I32] :
 #[test]
 fn field_updates_with_and_without_a_loop_have_no_role_demand() {
     for source in [
-        "Leaf = |item I32|\nf {metric ~Leaf :\n    ~metric.item = metric.item + 1\n}\n",
-        "Box = |items [I32]|\nf {metric ~Box :\n    ~metric.items = [1]\n}\n",
-        "Leaf = |item I32|\nf {metric ~Leaf, limit I32 :\n\
+        "Leaf = (item I32)\nf {metric ~Leaf :\n    ~metric.item = metric.item + 1\n}\n",
+        "Box = (items [I32])\nf {metric ~Box :\n    ~metric.items = [1]\n}\n",
+        "Leaf = (item I32)\nf {metric ~Leaf, limit I32 :\n\
              loop metric.item < limit {\n        ~metric.item = metric.item + 1\n    }\n}\n",
     ] {
         let (fixture, report) = stabilized(source);
@@ -3068,11 +3068,11 @@ fn i7_nested_resultless_store_routes_survive_a_relay_and_caller() {
     // Extract the instance's contract from its body rather than seeding a store row.
     for (item, allocation) in [("I32", false), ("Leaf", true)] {
         let mut fixture = PreparedHirFixture::new(&format!(
-            r#"Leaf = |seed I32|
-Inner = |tag Bool, item {item}|
-Source = |inner Inner|
-Saved = |item {item}|
-Outer = |link Saved|
+            r#"Leaf = (seed I32)
+Inner = (tag Bool, item {item})
+Source = (inner Inner)
+Saved = (item {item})
+Outer = (link Saved)
 put {{dst ~Saved, src Source :
     ~dst.item = src.inner.item
 }}
@@ -3208,7 +3208,7 @@ fn imported_writable_reach_updates_both_descendants() {
     use std::convert::Infallible;
 
     let fixture = ImportedCallFixture::new(
-        "$export\nPair = |left Bool, right Bool|\n$export\neffect {pair ~Pair :\n    return\n}\n",
+        "$export\nPair = (left Bool, right Bool)\n$export\neffect {pair ~Pair :\n    return\n}\n",
     );
     let effect = function(&fixture.donor, "effect");
     let mut summary = seed(&fixture.donor).analysis.public_call_summaries[&effect].clone();
@@ -3287,7 +3287,7 @@ fn imported_call_keeps_permission_on_the_written_equal_sibling() {
     use std::convert::Infallible;
 
     let fixture = ImportedCallFixture::new(
-        "$export\nItem = |text String|\n$export\nHolder = |item Item, other Item|\n\
+        "$export\nItem = (text String)\n$export\nHolder = (item Item, other Item)\n\
          $export\neffect {holder ~Holder, incoming Item :\n    ~holder.item = incoming\n}\n",
     );
     let effect = function(&fixture.donor, "effect");
@@ -3297,7 +3297,7 @@ fn imported_call_keeps_permission_on_the_written_equal_sibling() {
         donor.analysis.public_call_summaries[&effect].clone(),
         r#"
 @donor Item, Holder, effect
-Outer = |inner Holder|
+Outer = (inner Holder)
 write_below {holder ~Holder, incoming Item, left Item, outer ~Outer, marker String, watch ~Item :
     ~holder.item.text = marker
     effect(~holder, incoming)
@@ -3425,8 +3425,8 @@ fn i7_indexed_guard_only_call_gates_the_downstream_store_and_result() {
         let propagate = if invoke { "!" } else { "" };
         let caller_error = if invoke { ", I32!" } else { "" };
         let mut fixture = PreparedHirFixture::new(&format!(
-            r#"Holder = |tag I32|
-Saved = |item I32|
+            r#"Holder = (tag I32)
+Saved = (item I32)
 marker {{  -> I32:
     return 5
 }}
@@ -3572,11 +3572,11 @@ fn i7_projected_guard_reads_the_preceding_write_through_an_aliased_holder() {
 
     for (stamp, staged) in [("5", false), ("marker()", true)] {
         let mut fixture = PreparedHirFixture::new(&format!(
-            r#"Leaf = |tag I32|
-Holder = |item Leaf|
-Root = |left Holder, right Holder|
-Loan = |flag Bool|
-View = |item Loan|
+            r#"Leaf = (tag I32)
+Holder = (item Leaf)
+Root = (left Holder, right Holder)
+Loan = (flag Bool)
+View = (item Loan)
 marker {{  -> I32:
     return 5
 }}

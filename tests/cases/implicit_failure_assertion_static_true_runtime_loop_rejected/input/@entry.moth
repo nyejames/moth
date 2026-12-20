@@ -3,4 +3,5 @@ check {count I32  -> String:
     return "ok"
 }
 
-~[:[check(2)]]
+$runtime
+[:[check(2)]]

@@ -3365,11 +3365,8 @@ fn capture_post(
                         .flat_map(|cell| state.value_cell(cell))
                         .flat_map(|old| &old.deps)
                         .filter(|dependency| {
-                            dependency
-                                .entries
-                                .as_slice()
-                                .iter()
-                                .any(|&id| state.entry_scalar_source(id).is_none())
+                            matches!(dependency, ReceiverDependency::Lookup { entries, .. }
+                                if entries.as_slice().iter().any(|&id| state.entry_scalar_source(id).is_none()))
                         })
                         .cloned(),
                 );
@@ -3563,6 +3560,55 @@ pub(super) fn capture_dependencies(
 ) -> Result<DependencySet, InfrastructureFailure> {
     let mut lowered = Vec::with_capacity(dependencies.len());
     for dependency in dependencies {
+        if let typed::ReceiverDependency::Selection(port) = dependency {
+            let entry = required(input.entry(*port))?;
+            if let Some(address) = &entry.address {
+                lowered.extend(
+                    address
+                        .cells()
+                        .iter()
+                        .chain(address.selection_prefix())
+                        .copied()
+                        .map(ReceiverDependency::Selection),
+                );
+                lowered.extend(
+                    entry
+                        .selection_traversal
+                        .as_slice()
+                        .iter()
+                        .copied()
+                        .map(ReceiverDependency::Selection),
+                );
+                if address.may_coverage() == Coverage::Partial
+                    || address.selection_prefix_coverage() == Coverage::Partial
+                {
+                    lowered.push(ReceiverDependency::SelectionUnknown);
+                }
+            }
+            if entry.selection_traversal_coverage == Some(Coverage::Partial) {
+                lowered.push(ReceiverDependency::SelectionUnknown);
+            }
+            continue;
+        }
+        if let typed::ReceiverDependency::SelectionRetained(object, selector) = dependency {
+            let (address, _) =
+                resolve_cell(input, &typed::CellPort::Edge(object.clone(), *selector))?;
+            lowered.extend(
+                address
+                    .cells()
+                    .iter()
+                    .copied()
+                    .map(ReceiverDependency::Selection),
+            );
+            if address.may_coverage() == Coverage::Partial {
+                lowered.push(ReceiverDependency::SelectionUnknown);
+            }
+            continue;
+        }
+        if matches!(dependency, typed::ReceiverDependency::SelectionUnknown) {
+            lowered.push(ReceiverDependency::SelectionUnknown);
+            continue;
+        }
         let mut coverage = Coverage::Complete;
         let mut receivers = Vec::new();
         match dependency {
@@ -3581,8 +3627,11 @@ pub(super) fn capture_dependencies(
                     receivers.extend(capture.values.iter().map(|value| value.id));
                 })?;
             }
+            typed::ReceiverDependency::Selection(_)
+            | typed::ReceiverDependency::SelectionRetained(..)
+            | typed::ReceiverDependency::SelectionUnknown => unreachable!(),
         }
-        lowered.push(ReceiverDependency {
+        lowered.push(ReceiverDependency::Lookup {
             entries: SmallSet::from_iter(receivers),
             coverage,
         });

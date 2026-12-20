@@ -14,4 +14,5 @@ assert(
     make_condition(),
     make_message()
 )
-~[:assert_message_lazy_success]
+$runtime
+[:assert_message_lazy_success]

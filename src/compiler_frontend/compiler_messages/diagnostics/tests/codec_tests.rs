@@ -247,6 +247,7 @@ fn capacity_resource_fact_round_trips_every_group() {
         CapacityResource::Hir(HirCapacityResource::ExpressionRows),
         CapacityResource::Ast(AstCapacityResource::ExpressionRows),
         CapacityResource::PathNodes,
+        CapacityResource::CustomTypeNesting,
         CapacityResource::Store(DiagnosticCapacityResource::Records),
         CapacityResource::Store(DiagnosticCapacityResource::FactValue),
         CapacityResource::Store(DiagnosticCapacityResource::TypeDisplays),
@@ -433,6 +434,14 @@ fn every_label_message_maps_to_its_code() {
             LabelMessageCode::PREVIOUS_DECLARATION,
         ),
         (
+            LabelDraftMessage::EarlierSelectedField,
+            LabelMessageCode::EARLIER_SELECTED_FIELD,
+        ),
+        (
+            LabelDraftMessage::EarlierCaptureBinding,
+            LabelMessageCode::EARLIER_CAPTURE_BINDING,
+        ),
+        (
             LabelDraftMessage::ConflictingAccess,
             LabelMessageCode::CONFLICTING_ACCESS,
         ),
@@ -532,10 +541,6 @@ fn every_label_message_maps_to_its_code() {
         (
             LabelDraftMessage::ExternalImportSite,
             LabelMessageCode::EXTERNAL_IMPORT_SITE,
-        ),
-        (
-            LabelDraftMessage::ScopeOpenerStartsHere,
-            LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
         ),
         (
             LabelDraftMessage::ScopeCloserBeforeThis,

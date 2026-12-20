@@ -1,7 +1,7 @@
 run {  -> I32:
-    Local = |
+    Local = (
         n I32 = 1,
-    |
+    )
     v = Local()
     return 1
 }

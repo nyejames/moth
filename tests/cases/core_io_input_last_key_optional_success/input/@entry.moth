@@ -16,4 +16,5 @@ read_last {   -> String, Error!:
 result = read_last() catch {
     then "error"
 }
-~[:core_io_input_last_key_optional_success [result]]
+$runtime
+[:core_io_input_last_key_optional_success [result]]

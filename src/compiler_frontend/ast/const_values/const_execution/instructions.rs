@@ -7,7 +7,7 @@
 //!      together leaves `mod.rs` as the module map and executable-preparation entry point.
 //! MUST NOT: execute instructions, decide eligibility or own expression semantics.
 
-use super::{ConstBodyRejection, labels};
+use super::ConstBodyRejection;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, DeclarationValue, LoopBindings, MultiBindTarget, NodeKind, RangeLoopSpec,
 };
@@ -45,7 +45,7 @@ pub(super) enum ConstInstructionKind {
         then_body: Rc<[ConstInstruction]>,
         else_body: Rc<[ConstInstruction]>,
     },
-    /// `default` is `None` only for a choice or option match the AST proved exhaustive.
+    /// `default` is `None` only when the AST proved coverage without a fallback.
     Match {
         scrutinee: ExprId,
         arms: Rc<[ConstMatchArm]>,
@@ -152,13 +152,11 @@ pub(super) fn compile_initializer(
     span: Option<SourceSpan>,
     expressions: &AstExpressionBuilder,
 ) -> Result<Rc<[ConstInstruction]>, ConstBodyRejection> {
-    let Some(body) = (BodyCompiler { expressions }).value_block_body(expression)? else {
-        return reject(labels::VALUE_EXPRESSION, span);
+    let kind = match (BodyCompiler { expressions }).value_block_body(expression)? {
+        Some(body) => value_block(body, ValueReceiver::Return),
+        None => ConstInstructionKind::Return(vec![expression]),
     };
-    Ok(Rc::from([ConstInstruction {
-        kind: value_block(body, ValueReceiver::Return),
-        span,
-    }]))
+    Ok(Rc::from([ConstInstruction { kind, span }]))
 }
 
 /// Compile one catch handler body, treating its `then` values as the handler result.
@@ -215,10 +213,7 @@ impl BodyCompiler<'_> {
                         value_mode: declaration.value_mode,
                     },
                     DeclarationValue::Absent => continue,
-                    DeclarationValue::StructDefinition(_) => {
-                        return reject("struct definition", node.span);
-                    }
-                    DeclarationValue::PendingConstant => {
+                    DeclarationValue::PendingConstant | DeclarationValue::PendingDefault => {
                         return reject("pending constant", node.span);
                     }
                     DeclarationValue::Shell(_) => {
@@ -378,7 +373,7 @@ impl BodyCompiler<'_> {
         Ok(Some(body))
     }
 
-    /// `default` is `None` only for a choice or option match the AST proved exhaustive.
+    /// `default` is `None` only when the AST proved coverage without a fallback.
     fn match_instruction(
         &self,
         scrutinee: ExprId,

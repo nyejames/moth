@@ -1,11 +1,11 @@
-Inner = |
+Inner = (
     value I32,
-|
+)
 
-Outer = |
+Outer = (
     inner Inner,
     label String,
-|
+)
 
 bump_inner {this ~Outer :
     ~this.inner.value = this.inner.value + 1

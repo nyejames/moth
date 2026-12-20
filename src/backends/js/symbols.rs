@@ -122,24 +122,35 @@ impl<'hir> JsEmitter<'hir> {
         let mut field_specs = Vec::new();
         let release_symbol_names = self.use_release_symbol_names();
 
-        for hir_struct in &self.hir.structs {
-            for field in &hir_struct.fields {
-                let leaf_name = self
-                    .hir
-                    .side_table
-                    .field_name_path(field.id)
-                    .and_then(|path| self.path_table.component(path))
-                    .map(|component| self.string_table.resolve(component))
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::BackendLowering, format!(
+        let field_ids = self
+            .hir
+            .structs
+            .iter()
+            .flat_map(|item| item.fields.iter().map(|field| field.id))
+            .chain(
+                self.hir
+                    .choices
+                    .iter()
+                    .flat_map(|item| item.common_fields.iter().map(|field| field.id)),
+            );
+        for field_id in field_ids {
+            let leaf_name = self
+                .hir
+                .side_table
+                .field_name_path(field_id)
+                .and_then(|path| self.path_table.component(path))
+                .map(|component| self.string_table.resolve(component))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::BackendLowering,
+                        format!(
                             "JavaScript field symbol generation has no source name for FieldId({})",
-                            field.id.0
-                        ))
-                    })?;
-                let raw_name = build_field_symbol_raw(leaf_name, release_symbol_names);
-
-                field_specs.push((field.id, raw_name));
-            }
+                            field_id.0
+                        ),
+                    )
+                })?;
+            let raw_name = build_field_symbol_raw(leaf_name, release_symbol_names);
+            field_specs.push((field_id, raw_name));
         }
 
         field_specs.sort_by_key(|(field_id, _)| field_id.0);

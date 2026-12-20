@@ -23,7 +23,7 @@ use crate::compiler_frontend::ast::expressions::failure_classification::{
     explicit_propagation_catch_diagnostic, pending_body_failure_facts, pending_catch_failure_facts,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::{
-    DeferredCustomCatchCheck, ExpressionFailureFacts, FailureDisposition,
+    DeferredCustomCatchCheck, ExpressionFailureFacts, FailureDisposition, TypedErrorProducer,
 };
 use crate::compiler_frontend::ast::expressions::option_propagation::finish_option_propagation;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
@@ -61,12 +61,12 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
+use super::call_success_is_optional;
 use super::catch_handler::{
     CatchFallibleHandler, CatchFallibleHandlerSite, CatchHandlerBody, DeferredCatchHandler,
     FallibleSuccessContract, ParsedCatchHandler, ReadyCatchSite, RetainedCatchHandler,
     parse_catch_handler,
 };
-use super::{EXPRESSION_STAGE, FUNCTION_CALL_STAGE, call_success_is_optional};
 
 pub(crate) struct HandledFallibleCall {
     pub(crate) name: PathId,
@@ -109,7 +109,6 @@ struct FallibleHandlingSite<'a> {
     error_return: GenericErrorReturn,
     value_required: bool,
     value_required_span: Option<SourceSpan>,
-    compilation_stage: &'a str,
     allow_boundary_catch: bool,
 }
 
@@ -627,7 +626,6 @@ fn finish_catch_expression(
             error_return: GenericErrorReturn::Concrete(frame.site.error_return_type_id),
             value_required: !frame.site.success_result_type_ids.is_empty(),
             value_required_span: frame.value_required_span,
-            compilation_stage: EXPRESSION_STAGE,
             allow_boundary_catch,
         },
         None,
@@ -707,6 +705,34 @@ pub(crate) fn complete_catch_failure_fact(
     Ok(())
 }
 
+/// Report both authored producers before a handler can be typed against either one.
+pub(crate) fn incompatible_catch_producers(
+    first: TypedErrorProducer,
+    second: TypedErrorProducer,
+    catch_span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let mut diagnostic = choices_control_flow::invalid_fallible_handling(
+        InvalidFallibleHandlingReason::IncompatibleCatchErrorTypes {
+            first_error_type_id: first.error_type_id,
+            second_error_type_id: second.error_type_id,
+            first_producer_span: first.span,
+            second_producer_span: second.span,
+        },
+        catch_span,
+    );
+    for producer in [first, second] {
+        if let Some(span) = producer.span {
+            diagnostic = diagnostic.with_label(
+                Some(span),
+                Some(LabelDraftMessage::TypedFailureProducer {
+                    error_type_id: producer.error_type_id,
+                }),
+            );
+        }
+    }
+    diagnostic
+}
+
 pub(crate) fn compatible_expression_error_type(
     expression: &mut OwnedExpr,
     expression_builder: &mut AstExpressionBuilder,
@@ -748,32 +774,7 @@ pub(crate) fn compatible_expression_error_type(
     let first = facts.summary.first_typed;
     if let Some(first) = first {
         if let Some(producer) = facts.summary.conflicting_typed {
-            let mut diagnostic = choices_control_flow::invalid_fallible_handling(
-                InvalidFallibleHandlingReason::IncompatibleCatchErrorTypes {
-                    first_error_type_id: first.error_type_id,
-                    second_error_type_id: producer.error_type_id,
-                    first_producer_span: first.span,
-                    second_producer_span: producer.span,
-                },
-                catch_span,
-            );
-            if let Some(span) = first.span {
-                diagnostic = diagnostic.with_label(
-                    Some(span),
-                    Some(LabelDraftMessage::TypedFailureProducer {
-                        error_type_id: first.error_type_id,
-                    }),
-                );
-            }
-            if let Some(span) = producer.span {
-                diagnostic = diagnostic.with_label(
-                    Some(span),
-                    Some(LabelDraftMessage::TypedFailureProducer {
-                        error_type_id: producer.error_type_id,
-                    }),
-                );
-            }
-            return Err(diagnostic.into());
+            return Err(incompatible_catch_producers(first, producer, catch_span).into());
         }
 
         if facts.summary.first_implicit.is_some() {
@@ -910,7 +911,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_expression(
             error_return: GenericErrorReturn::Concrete(site.error_return_type_id),
             value_required,
             value_required_span: site_span,
-            compilation_stage: EXPRESSION_STAGE,
             allow_boundary_catch,
         },
         None,
@@ -1155,7 +1155,6 @@ fn parse_catch_handling_suffix(
             success_contract: site.success_contract,
             error_return: site.error_return,
             value_required: site.value_required,
-            compilation_stage: site.compilation_stage,
             value_required_span: site.value_required_span,
         },
         warnings,
@@ -1211,7 +1210,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_call_expression(
             error_return: GenericErrorReturn::Concrete(error_return_type_id),
             value_required,
             value_required_span: call.call_span,
-            compilation_stage: FUNCTION_CALL_STAGE,
             allow_boundary_catch,
         },
         warnings,
@@ -1300,7 +1298,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_host_call_expression(
             error_return: GenericErrorReturn::Concrete(call.error_type_id),
             value_required,
             value_required_span: call.call_span,
-            compilation_stage: FUNCTION_CALL_STAGE,
             allow_boundary_catch,
         },
         warnings,
@@ -1464,7 +1461,6 @@ pub(crate) fn parse_fragment_handling_suffix(
     authored_failure_lane: bool,
     value_required: bool,
     value_required_span: Option<SourceSpan>,
-    compilation_stage: &str,
     allow_boundary_catch: bool,
     warnings: Option<&mut DiagnosticBag>,
     string_table: &mut StringTable,
@@ -1526,7 +1522,6 @@ pub(crate) fn parse_fragment_handling_suffix(
                 error_return: GenericErrorReturn::Concrete(error_type_id),
                 value_required,
                 value_required_span,
-                compilation_stage,
                 allow_boundary_catch,
             },
             warnings,
@@ -1546,7 +1541,6 @@ pub(crate) fn parse_fragment_handling_suffix(
             error_return,
             value_required,
             value_required_span,
-            compilation_stage,
             allow_boundary_catch,
         },
         warnings,

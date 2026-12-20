@@ -1,1 +1,1 @@
-Response :: Success, Err | message String |;
+Response = (: Success, Err = ( message String ))

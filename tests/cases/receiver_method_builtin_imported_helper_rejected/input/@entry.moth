@@ -1,4 +1,5 @@
 @extensions
 
 value = 7
-~[:unreachable [value.label()]]
+$runtime
+[:unreachable [value.label()]]

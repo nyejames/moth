@@ -4,4 +4,5 @@ run {-> String:
     captured #String = [text:?]
     return captured
 }
-~[:[run()]]
+$runtime
+[:[run()]]

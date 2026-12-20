@@ -12,12 +12,10 @@
 
 pub(crate) mod binding_mode;
 pub(crate) mod build_config_contract;
-pub(crate) mod choice;
+pub(crate) mod custom_type;
 pub(crate) mod declaration_shell;
 pub(crate) mod generic_parameters;
-pub(crate) mod record_body;
 pub(crate) mod signature_members;
-pub(crate) mod r#struct;
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;

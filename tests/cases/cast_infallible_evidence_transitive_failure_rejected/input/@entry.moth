@@ -1,4 +1,4 @@
-Count = |value U8|
+Count = (value U8)
 
 double {value U8  -> U8:
     return value + value

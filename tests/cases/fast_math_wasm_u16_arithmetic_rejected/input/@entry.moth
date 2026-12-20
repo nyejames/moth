@@ -5,4 +5,5 @@ add_u16 {left U16, right U16  -> U16:
 }
 
 value = add_u16(1, 2)
-~[:value=[value]]
+$runtime
+[:value=[value]]

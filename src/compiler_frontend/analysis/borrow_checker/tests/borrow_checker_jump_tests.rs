@@ -281,7 +281,7 @@ return source_a
     let receiver = state.local_alloc_ids(root_a_index).0[0];
     let alternative = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: [receiver].into_iter().collect(),
             coverage: Coverage::Complete,
         }],
@@ -347,7 +347,8 @@ probe {{flag Bool  -> I32, Error!:
     }}
     return 0
 }}
-~[:[probe(true)!],[probe(false)!]]
+$runtime
+[:[probe(true)!],[probe(false)!]]
 "#
         )
     };
@@ -429,7 +430,7 @@ probe {{flag Bool, nested Bool, saved I32, previous I32  -> I32, Error!:
             CapturedValue {
                 alternatives: vec![ValueAlt {
                     kind: ValueKind::Scalar,
-                    deps: vec![ReceiverDependency {
+                    deps: vec![ReceiverDependency::Lookup {
                         entries: [receiver].into_iter().collect(),
                         coverage: Coverage::Complete,
                     }],
@@ -543,10 +544,7 @@ probe {{flag Bool, nested Bool, saved I32, previous I32  -> I32, Error!:
                         .unwrap()
                         .alternatives
                         .iter()
-                        .any(|alt| alt
-                            .deps
-                            .iter()
-                            .any(|dep| dep.entries.as_slice().contains(&receiver)))
+                        .any(|alt| alt.deps.iter().any(|dep| dep.entries().contains(&receiver)))
                 );
             }
             assert!(

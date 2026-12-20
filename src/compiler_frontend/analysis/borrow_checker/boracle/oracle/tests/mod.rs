@@ -28,6 +28,521 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 
 #[test]
+fn guard_selection_protects_replacement_but_not_a_sibling() {
+    for replacement_before_observation in [false, true] {
+        let mut fixture = Fixture::new(2);
+        let subject = fixture.place(0, []);
+        let tag = fixture.place(0, [ProjectionElem::Discriminant]);
+        let sibling = fixture.place(0, [ProjectionElem::Field(0)]);
+        let holder = fixture.place(1, []);
+        fixture.fresh(subject);
+        fixture.fresh(holder);
+        let loan = fixture.loan_issue(tag, holder, AccessKind::Shared);
+        fixture.parts.loans[loan.index()].origins = Box::new([]);
+        fixture.access(sibling, UseKind::Write, false);
+        if replacement_before_observation {
+            fixture.access(subject, UseKind::Write, true);
+        }
+        let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+        fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+        if !replacement_before_observation {
+            fixture.access(subject, UseKind::Write, true);
+        }
+        let problem = fixture.finish();
+        let report = super::super::BoracleSolver::solve(&problem).unwrap();
+        let outcome = run(problem);
+        if replacement_before_observation {
+            assert!(!report.loans.conflicts().is_empty());
+            assert!(matches!(outcome, OracleOutcome::RuntimeConflict { .. }));
+        } else {
+            assert!(report.loans.conflicts().is_empty());
+            assert!(matches!(outcome, OracleOutcome::CompleteSafe { .. }));
+        }
+    }
+}
+
+#[test]
+fn guard_selection_ends_before_either_outcome() {
+    let mut fixture = Fixture::new(2);
+    let subject = fixture.place(0, []);
+    let traversal = fixture.place(0, [ProjectionElem::Selection]);
+    let holder = fixture.place(1, []);
+    fixture.fresh(subject);
+    fixture.fresh(holder);
+    let loan = fixture.loan_issue(traversal, holder, AccessKind::Shared);
+    fixture.parts.loans[loan.index()].origins = Box::new([]);
+    let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+    fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+    fixture.branch([BlockId::new(1), BlockId::new(2)]);
+    let entry = fixture.take_events();
+
+    fixture.access(subject, UseKind::Write, true);
+    fixture.terminator(TerminatorEventKind::Return);
+    let success = fixture.take_events();
+    fixture.access(subject, UseKind::Write, true);
+    fixture.terminator(TerminatorEventKind::Return);
+    let failure = fixture.take_events();
+    let problem = fixture.finish_cfg(
+        BTreeMap::from([
+            (BlockId::new(0), entry),
+            (BlockId::new(1), success),
+            (BlockId::new(2), failure),
+        ]),
+        vec![
+            CfgEdge::new(BlockId::new(0), BlockId::new(1)),
+            CfgEdge::new(BlockId::new(0), BlockId::new(2)),
+        ],
+        BlockId::new(0),
+        vec![BlockId::new(1), BlockId::new(2)],
+    );
+    assert!(
+        super::super::BoracleSolver::solve(&problem)
+            .unwrap()
+            .loans
+            .conflicts()
+            .is_empty()
+    );
+    assert!(matches!(
+        run(problem),
+        OracleOutcome::CompleteSafe { executions: 2, .. }
+    ));
+}
+
+#[test]
+fn killed_selection_holder_is_fresh_on_loop_reentry() {
+    let mut fixture = Fixture::new(2);
+    let subject = fixture.place(0, []);
+    let selection = fixture.place(0, [ProjectionElem::Selection]);
+    let holder = fixture.place(1, []);
+    fixture.fresh(subject);
+    fixture.jump(BlockId::new(1));
+    let entry = fixture.take_events();
+
+    fixture.fresh(holder);
+    let loan = fixture.loan_issue(selection, holder, AccessKind::Shared);
+    fixture.parts.loans[loan.index()].origins = Box::new([]);
+    let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+    fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+    fixture.loan_kill(loan);
+    fixture.jump(BlockId::new(1));
+    let body = fixture.take_events();
+    fixture.terminator(TerminatorEventKind::Return);
+    let exit = fixture.take_events();
+    let problem = fixture.finish_cfg(
+        BTreeMap::from([
+            (BlockId::new(0), entry),
+            (BlockId::new(1), body),
+            (BlockId::new(2), exit),
+        ]),
+        vec![
+            CfgEdge::new(BlockId::new(0), BlockId::new(1)),
+            CfgEdge::new(BlockId::new(1), BlockId::new(1)),
+        ],
+        BlockId::new(0),
+        vec![BlockId::new(2)],
+    );
+    assert!(matches!(
+        execute_bounded(&problem, OracleBounds::new(8, 100, 2, 100))
+            .expect("re-entered holder must not exercise the killed loan"),
+        OracleOutcome::Inconclusive {
+            reason: OracleLimitReason::BlockEntryBound { .. },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn guard_selection_allows_a_disjoint_sibling_alias() {
+    for shared_child in [false, true] {
+        let mut fixture = Fixture::new(6);
+        let subject = fixture.place(0, []);
+        let traversal = fixture.place(0, [ProjectionElem::Selection]);
+        let tag = fixture.place(0, [ProjectionElem::Discriminant]);
+        let sibling = fixture.place(0, [ProjectionElem::Field(0)]);
+        let selected = fixture.place(0, [ProjectionElem::Field(1)]);
+        let sibling_alias = fixture.place(1, []);
+        let sibling_member = fixture.place(1, [ProjectionElem::Field(0)]);
+        let holder = fixture.place(2, []);
+        let child = fixture.place(3, []);
+        let selected_child = fixture.place(4, []);
+        let member = fixture.place(5, []);
+        fixture.fresh(member);
+        fixture.aggregate(child, [(ProjectionElem::Field(0), member)]);
+        fixture.fresh(selected_child);
+        fixture.aggregate(
+            subject,
+            [
+                (ProjectionElem::Field(0), child),
+                (
+                    ProjectionElem::Field(1),
+                    if shared_child { child } else { selected_child },
+                ),
+            ],
+        );
+        fixture.alias(sibling_alias, sibling, AccessKind::Exclusive);
+        fixture.fresh(holder);
+        let traversal_loan = fixture.loan_issue(traversal, holder, AccessKind::Shared);
+        let tag_loan = fixture.loan_issue(tag, holder, AccessKind::Shared);
+        let capture_loan = fixture.loan_issue(selected, holder, AccessKind::Shared);
+        for loan in [traversal_loan, tag_loan, capture_loan] {
+            fixture.parts.loans[loan.index()].origins = Box::new([]);
+        }
+        fixture.access(sibling_member, UseKind::Write, false);
+        let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+        for loan in [traversal_loan, tag_loan, capture_loan] {
+            fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+        }
+        let problem = fixture.finish();
+
+        let report = super::super::BoracleSolver::solve(&problem).unwrap();
+        let outcome = run(problem);
+        if shared_child {
+            assert!(!report.loans.conflicts().is_empty());
+            assert!(matches!(outcome, OracleOutcome::RuntimeConflict { .. }));
+        } else {
+            assert!(report.loans.conflicts().is_empty());
+            assert!(matches!(outcome, OracleOutcome::CompleteSafe { .. }));
+        }
+    }
+}
+
+#[test]
+fn selected_record_detects_shared_member_through_write_and_activation() {
+    for shared_member in [false, true] {
+        for reserved_call in [false, true] {
+            let mut fixture = Fixture::new(7);
+            let root = fixture.place(0, []);
+            let left = fixture.place(0, [ProjectionElem::Field(0)]);
+            let selected = fixture.place(0, [ProjectionElem::Field(1)]);
+            let left_alias = fixture.place(1, []);
+            let member_access = fixture.place(1, [ProjectionElem::Field(0)]);
+            let holder = fixture.place(2, []);
+            let left_record = fixture.place(3, []);
+            let selected_record = fixture.place(4, []);
+            let first_member = fixture.place(5, []);
+            let second_member = fixture.place(6, []);
+            fixture.fresh(first_member);
+            fixture.fresh(second_member);
+            // Neither record's child projection is interned.
+            fixture.aggregate(left_record, [(ProjectionElem::Field(0), first_member)]);
+            fixture.aggregate(
+                selected_record,
+                [(
+                    ProjectionElem::Field(0),
+                    if shared_member {
+                        first_member
+                    } else {
+                        second_member
+                    },
+                )],
+            );
+            fixture.aggregate(
+                root,
+                [
+                    (ProjectionElem::Field(0), left_record),
+                    (ProjectionElem::Field(1), selected_record),
+                ],
+            );
+            fixture.alias(left_alias, left, AccessKind::Exclusive);
+            fixture.fresh(holder);
+            let loan = fixture.loan_issue(selected, holder, AccessKind::Shared);
+            fixture.parts.loans[loan.index()].origins = Box::new([]);
+            let access = if reserved_call {
+                let call = CallId::new(0);
+                fixture.parts.calls.push(Call {
+                    id: call,
+                    label: "member activation".to_owned(),
+                    opaque_stores: false,
+                });
+                let (_, argument) = fixture.call_argument_with_phase(
+                    call,
+                    0,
+                    member_access,
+                    AccessKind::Exclusive,
+                    true,
+                );
+                fixture.event(EventKind::CallEffect(CallEffect {
+                    call,
+                    arguments: Box::new([argument]),
+                    results: Box::new([]),
+                }))
+            } else {
+                fixture.access_event(member_access, UseKind::Write, false)
+            };
+            let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+            fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+            let problem = fixture.finish();
+            let report = super::super::BoracleSolver::solve(&problem).unwrap();
+            let outcome = run(problem);
+            if shared_member {
+                assert!(
+                    report
+                        .loans
+                        .conflicts()
+                        .iter()
+                        .any(|conflict| conflict.access_event == access)
+                );
+                let trace = conflict_trace(outcome);
+                assert_eq!(trace.conflict.unwrap().access_event, access);
+            } else {
+                assert!(report.loans.conflicts().is_empty());
+                assert!(matches!(outcome, OracleOutcome::CompleteSafe { .. }));
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_selection_observes_shared_child_identity() {
+    for shared_child in [false, true] {
+        let mut fixture = Fixture::new(4);
+        let root = fixture.place(0, []);
+        let _left = fixture.place(0, [ProjectionElem::Field(0)]);
+        let left_tag = fixture.place(0, [ProjectionElem::Field(0), ProjectionElem::Discriminant]);
+        let right = fixture.place(0, [ProjectionElem::Field(1)]);
+        let first = fixture.place(1, []);
+        let second = fixture.place(2, []);
+        let holder = fixture.place(3, []);
+        fixture.fresh(first);
+        fixture.fresh(second);
+        fixture.aggregate(
+            root,
+            [
+                (ProjectionElem::Field(0), first),
+                (
+                    ProjectionElem::Field(1),
+                    if shared_child { first } else { second },
+                ),
+            ],
+        );
+        fixture.fresh(holder);
+        let loan = fixture.loan_issue(left_tag, holder, AccessKind::Shared);
+        fixture.parts.loans[loan.index()].origins = Box::new([]);
+        fixture.access(right, UseKind::Write, false);
+        let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+        fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+        let problem = fixture.finish();
+        let report = super::super::BoracleSolver::solve(&problem).unwrap();
+        let outcome = run(problem);
+        if shared_child {
+            assert!(!report.loans.conflicts().is_empty());
+            assert!(matches!(outcome, OracleOutcome::RuntimeConflict { .. }));
+        } else {
+            assert!(report.loans.conflicts().is_empty());
+            assert!(matches!(outcome, OracleOutcome::CompleteSafe { .. }));
+        }
+    }
+}
+
+#[test]
+fn capture_blocks_subject_replacement_until_last_use() {
+    for derived in [false, true] {
+        for replacement_before_use in [false, true] {
+            let mut fixture = Fixture::new(4);
+            let subject = fixture.place(0, []);
+            let field = fixture.place(0, [ProjectionElem::Field(0)]);
+            let capture = fixture.place(1, []);
+            let first = fixture.place(2, []);
+            let second = fixture.place(3, []);
+            fixture.parts.bindings[1].pattern_capture_subject = Some(subject);
+            fixture.fresh(subject);
+            fixture.alias(capture, field, AccessKind::Shared);
+            let last_holder = if derived {
+                fixture.access(capture, UseKind::Read, false);
+                fixture.alias(first, capture, AccessKind::Shared);
+                fixture.access(first, UseKind::Read, false);
+                fixture.alias(second, first, AccessKind::Shared);
+                fixture.scope_exit([BindingId::new(1), BindingId::new(2)]);
+                second
+            } else {
+                capture
+            };
+            if replacement_before_use {
+                fixture.access(subject, UseKind::Write, true);
+            }
+            fixture.access(last_holder, UseKind::Read, false);
+            if !replacement_before_use {
+                fixture.access(subject, UseKind::Write, true);
+            }
+            let problem = fixture.finish();
+            let report = super::super::BoracleSolver::solve(&problem).unwrap();
+            let outcome = run(problem);
+            if replacement_before_use {
+                assert!(!report.loans.conflicts().is_empty(), "derived={derived}");
+                assert!(
+                    matches!(outcome, OracleOutcome::RuntimeConflict { .. }),
+                    "derived={derived}"
+                );
+            } else {
+                assert!(report.loans.conflicts().is_empty(), "derived={derived}");
+                assert!(
+                    matches!(outcome, OracleOutcome::CompleteSafe { .. }),
+                    "derived={derived}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn call_activation_respects_live_capture_subject() {
+    for capture_live in [false, true] {
+        for via_alias in [false, true] {
+            let mut fixture = Fixture::new(4);
+            let subject = fixture.place(0, []);
+            let field = fixture.place(0, [ProjectionElem::Field(0)]);
+            let capture = fixture.place(1, []);
+            let subject_alias = fixture.place(2, []);
+            fixture.parts.bindings[1].pattern_capture_subject = Some(subject);
+            // A bare fresh root has no distinct payload generation. That would
+            // test same-node conflicts instead of the capture's subject edge.
+            let child = fixture.place(3, []);
+            fixture.fresh(child);
+            fixture.aggregate(subject, [(ProjectionElem::Field(0), child)]);
+            if via_alias && capture_live {
+                fixture.alias(subject_alias, subject, AccessKind::Exclusive);
+            }
+            fixture.alias(capture, field, AccessKind::Shared);
+            if !capture_live {
+                // Complete the read before taking the exclusive alias. Otherwise
+                // that read itself competes with the alias's later call use.
+                fixture.access(capture, UseKind::Read, false);
+                if via_alias {
+                    fixture.alias(subject_alias, subject, AccessKind::Exclusive);
+                }
+            }
+            let call = CallId::new(0);
+            fixture.parts.calls.push(Call {
+                id: call,
+                label: "activation".to_owned(),
+                opaque_stores: false,
+            });
+            let argument_place = if via_alias { subject_alias } else { subject };
+            let (_, argument) = fixture.call_argument_with_phase(
+                call,
+                0,
+                argument_place,
+                AccessKind::Exclusive,
+                true,
+            );
+            let effect = fixture.event(EventKind::CallEffect(CallEffect {
+                call,
+                arguments: Box::new([argument]),
+                results: Box::new([]),
+            }));
+            if capture_live {
+                fixture.access(capture, UseKind::Read, false);
+            }
+            let problem = fixture.finish();
+            let report = super::super::BoracleSolver::solve(&problem).unwrap();
+            let outcome = run(problem);
+            if capture_live {
+                assert!(
+                    report
+                        .loans
+                        .conflicts()
+                        .iter()
+                        .any(|conflict| conflict.access_event == effect)
+                );
+                let trace = conflict_trace(outcome);
+                assert_eq!(trace.conflict.unwrap().access_event, effect);
+            } else {
+                assert!(
+                    report.loans.conflicts().is_empty(),
+                    "via_alias={via_alias}: {:?}",
+                    report.loans.conflicts()
+                );
+                assert!(matches!(outcome, OracleOutcome::CompleteSafe { .. }));
+            }
+        }
+    }
+}
+
+#[test]
+fn derived_capture_survives_join_and_loop_reentry() {
+    let mut fixture = Fixture::new(4);
+    let subject = fixture.place(0, []);
+    let field = fixture.place(0, [ProjectionElem::Field(0)]);
+    let capture = fixture.place(1, []);
+    let derived = fixture.place(2, []);
+    let unrelated = fixture.place(3, []);
+    fixture.parts.bindings[1].pattern_capture_subject = Some(subject);
+    fixture.fresh(subject);
+    fixture.fresh(unrelated);
+    fixture.branch([BlockId::new(1), BlockId::new(2)]);
+    let entry = fixture.take_events();
+
+    fixture.alias(capture, field, AccessKind::Shared);
+    fixture.access(capture, UseKind::Read, false);
+    fixture.alias(derived, capture, AccessKind::Shared);
+    fixture.scope_exit([BindingId::new(1)]);
+    fixture.jump(BlockId::new(3));
+    let captured = fixture.take_events();
+
+    fixture.alias(derived, unrelated, AccessKind::Shared);
+    fixture.jump(BlockId::new(3));
+    let independent = fixture.take_events();
+
+    fixture.branch([BlockId::new(1), BlockId::new(4)]);
+    let join = fixture.take_events();
+
+    fixture.access(subject, UseKind::Write, true);
+    fixture.access(derived, UseKind::Read, false);
+    fixture.terminator(TerminatorEventKind::Return);
+    let exit = fixture.take_events();
+    let problem = fixture.finish_cfg(
+        BTreeMap::from([
+            (BlockId::new(0), entry),
+            (BlockId::new(1), captured),
+            (BlockId::new(2), independent),
+            (BlockId::new(3), join),
+            (BlockId::new(4), exit),
+        ]),
+        vec![
+            CfgEdge::new(BlockId::new(0), BlockId::new(1)),
+            CfgEdge::new(BlockId::new(0), BlockId::new(2)),
+            CfgEdge::new(BlockId::new(1), BlockId::new(3)),
+            CfgEdge::new(BlockId::new(2), BlockId::new(3)),
+            CfgEdge::new(BlockId::new(3), BlockId::new(1)),
+            CfgEdge::new(BlockId::new(3), BlockId::new(4)),
+        ],
+        BlockId::new(0),
+        vec![BlockId::new(4)],
+    );
+    let report = super::super::BoracleSolver::solve(&problem).unwrap();
+    assert!(!report.loans.conflicts().is_empty());
+    assert!(matches!(
+        run(problem),
+        OracleOutcome::RuntimeConflict { .. }
+    ));
+}
+
+#[test]
+fn guard_selection_tracks_subject_replacement_through_an_alias() {
+    let mut fixture = Fixture::new(3);
+    let subject = fixture.place(0, []);
+    let traversal = fixture.place(0, [ProjectionElem::Selection]);
+    let alias = fixture.place(1, []);
+    let holder = fixture.place(2, []);
+    fixture.fresh(subject);
+    fixture.alias(alias, subject, AccessKind::Exclusive);
+    fixture.fresh(holder);
+    let loan = fixture.loan_issue(traversal, holder, AccessKind::Shared);
+    fixture.parts.loans[loan.index()].origins = Box::new([]);
+    fixture.access(alias, UseKind::Write, false);
+    let observation = fixture.access(holder, UseKind::SelectionObservation, false);
+    fixture.parts.loans[loan.index()].uses = vec![observation].into_boxed_slice();
+    let problem = fixture.finish();
+
+    let report = super::super::BoracleSolver::solve(&problem).unwrap();
+    assert!(!report.loans.conflicts().is_empty());
+    assert!(matches!(
+        run(problem),
+        OracleOutcome::RuntimeConflict { .. }
+    ));
+}
+
+#[test]
 fn resultless_call_with_opaque_stores_is_not_safe_evidence() {
     let problem = resultless_opaque_store_problem();
     let call = CallId::new(0);
@@ -3758,12 +4273,14 @@ fn boracle_oracle_call_effect_ceiling_clamps_dragged_call_argument_interval() {
             place: argument_place,
             kind: AccessKind::Shared,
             target: target.clone(),
+            ancestor_nodes: Box::new([]),
             definition: false,
             reservation: false,
             exercised: Box::new([]),
         }),
         issued_capabilities: Box::new([]),
         activations: Box::new([]),
+        activation_ancestors: BTreeMap::new(),
         ended_capabilities: Box::new([]),
     };
     let scan = find_interval_conflict(&problem, &[dragged_entry], &state.capabilities)

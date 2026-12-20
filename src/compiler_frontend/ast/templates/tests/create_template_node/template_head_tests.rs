@@ -187,9 +187,11 @@ fn template_head_expression_preserves_infrastructure_failure() {
         &expression_builder,
     );
     let style_directives = frontend_test_style_directives();
+    // Const head intake resolves the initializer, exercising stale TIR classification
+    // rather than accepting an unrelated runtime reference.
     let context = with_test_path_context(
         ScopeContext::new_for_tests(
-            ContextKind::Template,
+            ContextKind::ConstTemplate,
             scope,
             Rc::new(TopLevelDeclarationTable::new(vec![declaration], &path_fork)),
             Arc::new(ExternalPackageRegistry::default()),
@@ -418,6 +420,7 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
         module_origin: None,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     }))
@@ -516,6 +519,7 @@ fn template_head_extensionless_path_retains_exact_span() {
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
         module_origin: None,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     }))

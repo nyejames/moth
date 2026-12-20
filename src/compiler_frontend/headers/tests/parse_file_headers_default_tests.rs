@@ -102,9 +102,9 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
         // function parameter ending at the return arrow
         ("label {prefix String = -> String:\n}\n", Some(("->", 0))),
         // struct field ending at a comma
-        ("Options = |\n    width I32 =,\n|\n", Some((",", 0))),
-        // struct field ending at the closing pipe
-        ("Options = |\n    width I32 =|\n", Some(("|", 1))),
+        ("Options = (\n    width I32 =,\n)\n", Some((",", 0))),
+        // custom field ending at the closing parenthesis
+        ("Options = (\n    width I32 =)\n", Some((")", 0))),
         // a newline does not end the head; the colon owns the missing value
         ("label {prefix String =\n: }\n", Some((":", 0))),
         // braced head without a body after the authored `=`
@@ -169,18 +169,15 @@ fn special_member_default_reasons_win_over_missing_default_value() {
     }));
 
     let choice = parse_single_file_headers_with_entry(
-        "Response ::\n    Err |\n        message String = |,\n    Success,\n;\n",
+        "Response = (: Err = (message String =), Success)\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
-    let choice_errors =
-        expect_header_error(choice, "choice payload field defaults must be rejected");
+    let choice_errors = expect_header_error(choice, "missing payload default must be rejected");
     assert!(choice_errors.diagnostics.views().any(|diagnostic| {
         diagnostic
             .family_view::<names_declarations::InvalidSignatureMemberView>()
-            .is_some_and(|facts| {
-                facts.reason == InvalidSignatureMemberReason::ChoicePayloadDefaultValue
-            })
+            .is_some_and(|facts| facts.reason == InvalidSignatureMemberReason::MissingDefaultValue)
     }));
 }
 

@@ -5,6 +5,7 @@
 //! WHY: after this phase completes, AST emission can parse bodies against a stable environment
 //! instead of depending on pass-order-specific accumulator fields.
 
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, DeclarationShell, DeclarationValue,
 };
@@ -15,9 +16,9 @@ use crate::compiler_frontend::ast::generic_functions::{
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironment, AstModuleLookups, BuildResolvedPublicTypeRootsInput,
-    DeclarationId, DeclarationSemanticInputs, DeclarationSemanticTable, ResolvedConstantSet,
-    ResolvedPublicTraitRoot, ResolvedPublicTypeRootKind, ResolvedPublicTypeRootTable,
-    TopLevelDeclarationTable, build_resolved_public_trait_roots, build_resolved_public_type_roots,
+    DeclarationId, ResolvedConstantSet, ResolvedPublicTraitRoot, ResolvedPublicTypeRootKind,
+    ResolvedPublicTypeRootTable, TopLevelDeclarationTable, build_resolved_public_trait_roots,
+    build_resolved_public_type_roots,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, ReceiverMethodCatalog,
@@ -37,7 +38,7 @@ use crate::compiler_frontend::builtins::error_type::builtin_error_type_path;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity, GenericDeclarationOrigin, intern_canonical_builtin,
 };
-use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidGenericParameterReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
@@ -54,8 +55,8 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
 };
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, HeaderBindingEnvironment,
 };
@@ -66,9 +67,9 @@ use crate::compiler_frontend::headers::module_symbols::{
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::public_interface::{
-    PublicChoiceSemantics, PublicConstantSemantics, PublicDeclarationSemantics,
+    PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationSemantics,
     PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
-    PublicReceiverMethodCategory, PublicStructSemantics,
+    PublicReceiverMethodCategory,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, OriginDeclarationId, OriginFunctionId, OriginTypeId,
@@ -155,13 +156,12 @@ struct ResolvedPublicSurfaceOutputs {
 /// The lanes contain only stable IDs. Header indexes are one lookup table keyed by those IDs, so
 /// pass order stays explicit without retaining a second set of header vectors.
 pub(crate) struct DeclarationPassLanes {
-    pub(super) const_method_prerequisites: Option<Rc<FxHashMap<PathId, Vec<PathId>>>>,
+    pub(super) const_declaration_prerequisites:
+        Option<Rc<FxHashMap<PathId, Vec<RequiredDependency>>>>,
     header_index_by_id: Vec<Option<usize>>,
     pub(crate) ordered: Vec<DeclarationId>,
     pub(crate) aliases: Vec<DeclarationId>,
     pub(crate) nominals: Vec<DeclarationId>,
-    pub(crate) structs: Vec<DeclarationId>,
-    pub(crate) choices: Vec<DeclarationId>,
     pub(crate) constants: Vec<DeclarationId>,
     pub(crate) traits: Vec<DeclarationId>,
     pub(crate) functions: Vec<DeclarationId>,
@@ -173,13 +173,11 @@ impl DeclarationPassLanes {
         ordered_declarations: &[OrderedSemanticDeclaration],
     ) -> Result<Self, InfrastructureFailure> {
         let mut lanes = Self {
-            const_method_prerequisites: None,
+            const_declaration_prerequisites: None,
             header_index_by_id: vec![None; ordered_declarations.len()],
             ordered: Vec::new(),
             aliases: Vec::new(),
             nominals: Vec::new(),
-            structs: Vec::new(),
-            choices: Vec::new(),
             constants: Vec::new(),
             traits: Vec::new(),
             functions: Vec::new(),
@@ -203,20 +201,7 @@ impl DeclarationPassLanes {
             let declaration_id = ordered.declaration_id;
             let lane = match ordered.kind {
                 OrderedSemanticDeclarationKind::TypeAlias => &mut lanes.aliases,
-                OrderedSemanticDeclarationKind::Struct => {
-                    lanes.nominals.push(declaration_id);
-                    lanes.structs.push(declaration_id);
-                    lanes.ordered.push(declaration_id);
-                    lanes.header_index_by_id[declaration_id.index()] = Some(ordered.header_index);
-                    continue;
-                }
-                OrderedSemanticDeclarationKind::Choice => {
-                    lanes.nominals.push(declaration_id);
-                    lanes.choices.push(declaration_id);
-                    lanes.ordered.push(declaration_id);
-                    lanes.header_index_by_id[declaration_id.index()] = Some(ordered.header_index);
-                    continue;
-                }
+                OrderedSemanticDeclarationKind::Custom => &mut lanes.nominals,
                 OrderedSemanticDeclarationKind::Constant => &mut lanes.constants,
                 OrderedSemanticDeclarationKind::Trait => &mut lanes.traits,
                 OrderedSemanticDeclarationKind::Function => &mut lanes.functions,
@@ -263,11 +248,8 @@ fn header_matches_ordered_kind(
             HeaderKind::TypeAlias { .. },
             OrderedSemanticDeclarationKind::TypeAlias
         ) | (
-            HeaderKind::Struct { .. },
-            OrderedSemanticDeclarationKind::Struct
-        ) | (
-            HeaderKind::Choice { .. },
-            OrderedSemanticDeclarationKind::Choice
+            HeaderKind::Custom { .. },
+            OrderedSemanticDeclarationKind::Custom
         ) | (
             HeaderKind::Constant { .. },
             OrderedSemanticDeclarationKind::Constant
@@ -285,8 +267,7 @@ fn header_is_semantic(header_kind: &HeaderKind) -> bool {
     matches!(
         header_kind,
         HeaderKind::TypeAlias { .. }
-            | HeaderKind::Struct { .. }
-            | HeaderKind::Choice { .. }
+            | HeaderKind::Custom { .. }
             | HeaderKind::Constant { .. }
             | HeaderKind::Trait { .. }
             | HeaderKind::Function { .. }
@@ -371,8 +352,7 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     /// shared map, avoiding a separate copy for each header.
     pub(crate) generic_declarations_by_path: Rc<FxHashMap<PathId, GenericDeclarationKind>>,
 
-    pub(crate) struct_source_by_path: FxHashMap<PathId, PathId>,
-    pub(crate) choice_source_by_path: FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
     pub(crate) resolved_function_signatures_by_path: FxHashMap<PathId, ResolvedFunctionSignature>,
     /// Receiver-carrying signatures resolved so far.
     ///
@@ -403,8 +383,8 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     ///      provider HIR and expression IDs stay module-local. One canonical token owner per
     ///      source means this map adds no token copy.
     pub(crate) const_function_body_tokens: FxHashMap<PathId, GenericFunctionBody>,
-    /// Paths whose const body is already in `prepared_const_function_bodies`.
-    pub(crate) prepared_const_function_paths: FxHashSet<PathId>,
+    /// Index of the retained body whose signature receives each completed default.
+    pub(crate) prepared_const_function_paths: FxHashMap<PathId, usize>,
     /// Whether this module declared any const function, even if no executable was prepared.
     pub(crate) has_const_functions: bool,
     /// Directly executable const bodies shared with the constant-resolution session.
@@ -426,7 +406,9 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     // Canonical TypeId for each nominal struct/choice registered in type_environment.
     // Copy-on-write for the same reason as the side tables above.
     pub(crate) nominal_type_ids_by_path: Rc<FxHashMap<PathId, TypeId>>,
-    imported_type_ids_by_origin: FxHashMap<OriginTypeId, TypeId>,
+    pub(super) imported_type_ids_by_origin: FxHashMap<OriginTypeId, TypeId>,
+    pub(super) imported_nominal_consumer_spans:
+        FxHashMap<OriginTypeId, crate::compiler_frontend::source::SourceSpan>,
     imported_generic_parameter_type_ids: FxHashMap<
         crate::compiler_frontend::canonical_type_identity::ExportedGenericParameterIdentity,
         TypeId,
@@ -467,8 +449,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             choice_variant_shells_by_path: Rc::new(FxHashMap::default()),
             resolved_type_aliases_by_path: Rc::new(FxHashMap::default()),
             generic_declarations_by_path: Rc::new(FxHashMap::default()),
-            struct_source_by_path: FxHashMap::default(),
-            choice_source_by_path: FxHashMap::default(),
+            nominal_source_by_path: FxHashMap::default(),
             resolved_function_signatures_by_path: FxHashMap::default(),
             resolved_receiver_signature_count: 0,
             const_body_receiver_catalog: None,
@@ -478,7 +459,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             const_shapes_waiting_for_type_dependency: FxHashMap::default(),
             prepared_const_function_bodies: Vec::new(),
             const_function_body_tokens: FxHashMap::default(),
-            prepared_const_function_paths: FxHashSet::default(),
+            prepared_const_function_paths: FxHashMap::default(),
             const_function_executables: Rc::new(RefCell::new(FxHashMap::default())),
             materialised_const_provider_origins: FxHashMap::default(),
             materialised_const_function_paths: FxHashSet::default(),
@@ -489,6 +470,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             type_environment: TypeEnvironment::new(),
             nominal_type_ids_by_path: Rc::new(FxHashMap::default()),
             imported_type_ids_by_origin: FxHashMap::default(),
+            imported_nominal_consumer_spans: FxHashMap::default(),
             imported_generic_parameter_type_ids: FxHashMap::default(),
             imported_generic_parameter_registrations: Vec::new(),
             pending_imported_generic_methods: Vec::new(),
@@ -513,7 +495,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             header
                 .kind
                 .visit_member_lists(|members| {
-                    callbacks.extend(deferred_callback_slots(members));
+                    deferred_callback_slots(members, &mut callbacks);
                     Ok::<_, std::convert::Infallible>(())
                 })
                 .unwrap_or_else(|never| match never {});
@@ -529,7 +511,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }};
         }
         let AstEnvironmentInput {
-            declaring_const_methods,
+            declaring_const_callables,
             mut module_symbols,
             binding_environment,
             source_token_owners,
@@ -543,7 +525,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let builtin_struct_ast_nodes = std::mem::take(&mut module_symbols.builtin_struct_ast_nodes);
         let resolved_struct_fields_by_path =
             std::mem::take(&mut module_symbols.resolved_struct_fields_by_path);
-        let struct_source_by_path = std::mem::take(&mut module_symbols.struct_source_by_path);
+        let nominal_source_by_path = std::mem::take(&mut module_symbols.nominal_source_by_path);
         let folded_defaults_by_field_path =
             std::mem::take(&mut module_symbols.folded_defaults_by_field_path);
         // Generic declaration kinds have one owner from here on. Import projection adds imported
@@ -555,14 +537,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         self.module_symbols = module_symbols;
         self.binding_environment = binding_environment;
-        self.warnings = std::mem::take(&mut self.binding_environment.warnings);
         let mut declaration_lanes = prepare!(DeclarationPassLanes::from_stage3_order(
             sorted_headers,
             &ordered_semantic_declarations
         ))?;
-        declaration_lanes.const_method_prerequisites = self
+        declaration_lanes.const_declaration_prerequisites = self
             .module_symbols
-            .const_method_ordering_dependencies
+            .const_declaration_prerequisites
             .take()
             .map(Rc::new);
         let declaration_table = prepare!(TopLevelDeclarationTable::from_stage3_order(
@@ -574,7 +555,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         self.builtin_struct_ast_nodes = builtin_struct_ast_nodes;
         self.resolved_struct_fields_by_path = Rc::new(resolved_struct_fields_by_path);
         self.generic_declarations_by_path = Rc::new(generic_declarations_by_path);
-        self.struct_source_by_path = struct_source_by_path;
+        self.nominal_source_by_path = nominal_source_by_path;
 
         timing_scope_attributed!(
             timing_guard,
@@ -594,8 +575,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         prepare!(self.project_imported_constant_declarations(string_table))?;
         prepare!(self.project_imported_function_declarations(string_table))?;
         prepare!(self.project_imported_receiver_method_declarations(string_table))?;
-        if let Some((declaring, methods)) = declaring_const_methods {
-            prepare!(self.materialise_declaring_const_methods(declaring, methods, string_table))?;
+        if let Some((declaring, callables)) = declaring_const_callables {
+            prepare!(self.materialise_declaring_const_callables(
+                declaring,
+                callables,
+                string_table
+            ))?;
         }
 
         // -------------------------------------
@@ -755,8 +740,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 type_environment: &self.type_environment,
                 binding_environment: &self.binding_environment,
                 nominal_type_ids_by_path: &self.nominal_type_ids_by_path,
-                struct_source_by_path: &self.struct_source_by_path,
-                choice_source_by_path: &self.choice_source_by_path,
+                nominal_source_by_path: &self.nominal_source_by_path,
                 source_paths_by_source_id: &self.module_symbols.source_paths_by_source_id,
                 string_table,
             },
@@ -818,6 +802,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             BuildResolvedPublicTypeRootsInput {
                 sorted_headers,
                 resolved_struct_fields_by_path: &self.resolved_struct_fields_by_path,
+                choice_variant_shells_by_path: &self.choice_variant_shells_by_path,
                 resolved_function_signatures_by_path: &self.resolved_function_signatures_by_path,
                 nominal_type_ids_by_path: &self.nominal_type_ids_by_path,
                 resolved_type_aliases_by_path: &self.resolved_type_aliases_by_path,
@@ -870,6 +855,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     BuildResolvedPublicTypeRootsInput {
                         sorted_headers,
                         resolved_struct_fields_by_path: &self.resolved_struct_fields_by_path,
+                        choice_variant_shells_by_path: &self.choice_variant_shells_by_path,
                         resolved_function_signatures_by_path: &self
                             .resolved_function_signatures_by_path,
                         nominal_type_ids_by_path: &self.nominal_type_ids_by_path,
@@ -897,7 +883,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             _ => (None, None),
         };
 
-        self.finish_environment(
+        Ok(self.finish_environment(
             receiver_methods,
             trait_environment,
             trait_evidence_environment,
@@ -907,8 +893,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 support_type_roots,
                 support_trait_roots,
             },
-            string_table,
-        )
+        ))
     }
 
     /// Assemble the completed immutable environment package consumed by body emission.
@@ -923,28 +908,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         trait_environment: TraitEnvironment,
         trait_evidence_environment: TraitEvidenceEnvironment,
         resolved_public_surface_outputs: ResolvedPublicSurfaceOutputs,
-        string_table: &StringTable,
-    ) -> Result<AstModuleEnvironment, PreparedFailure> {
-        let source_nominal_paths = self
-            .struct_source_by_path
-            .keys()
-            .chain(self.choice_source_by_path.keys())
-            .cloned()
-            .collect();
-        let declaration_semantics = DeclarationSemanticTable::from_environment(
-            self.declaration_table.as_ref(),
-            DeclarationSemanticInputs {
-                resolved_function_signatures_by_path: &self.resolved_function_signatures_by_path,
-                nominal_type_ids_by_path: &self.nominal_type_ids_by_path,
-                type_environment: &self.type_environment,
-                template_ir_store: &self.context.template_ir_store,
-                expression_builder: &self.context.expression_builder,
-                const_values: &self.context.const_values,
-                external_package_registry: Some(self.context.external_package_registry.as_ref()),
-            },
-        )
-        .map_err(|error| self.capture_failure(error, string_table))?;
-
+    ) -> AstModuleEnvironment {
+        let source_nominal_paths = self.nominal_source_by_path.keys().cloned().collect();
         // Reuse the completed public-surface owner, including methods exported with their nominal
         // receiver. Calls need this closed-contract gate before body parsing begins.
         let public_roots = &resolved_public_surface_outputs.type_roots;
@@ -958,7 +923,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             exported_callable_paths.insert(method.function_path);
         }
 
-        Ok(AstModuleEnvironment {
+        AstModuleEnvironment {
             lookups: Rc::new(AstModuleLookups {
                 module_symbols: self.module_symbols,
                 binding_environment: Rc::new(self.binding_environment),
@@ -982,7 +947,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 generic_function_templates_by_path: self.generic_function_templates_by_path,
                 resolved_type_aliases_by_path: self.resolved_type_aliases_by_path,
                 choice_variant_shells_by_path: self.choice_variant_shells_by_path,
-                declaration_semantics: Rc::new(declaration_semantics),
 
                 receiver_methods,
                 trait_environment: Rc::new(trait_environment),
@@ -1000,7 +964,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             support_public_trait_roots: resolved_public_surface_outputs.support_trait_roots,
 
             type_environment: self.type_environment,
-        })
+        }
     }
 
     /// The header-built file visibility package for one header's source file.
@@ -1009,6 +973,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// WHY: every environment pass opens by fetching this, and the fetch is a fallible lookup with
     /// a diagnostic conversion, so spelling it out per pass put five lines of error plumbing in
     /// front of the work each pass actually does.
+    pub(super) fn custom_fields(&self, path: &PathId) -> impl Iterator<Item = &Declaration> {
+        self.resolved_struct_fields_by_path
+            .get(path)
+            .into_iter()
+            .flatten()
+            .chain(
+                self.choice_variant_shells_by_path
+                    .get(path)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(ChoiceVariant::fields),
+            )
+    }
+
     pub(crate) fn header_visibility(
         &self,
         header: &Header,
@@ -1187,7 +1165,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &mut self,
         folded_defaults_by_field_path: &FxHashMap<PathId, PublicFoldedValue>,
         string_table: &mut StringTable,
-    ) -> Result<(), Box<InfrastructureErrors>> {
+    ) -> Result<(), ExpressionParseError> {
         let builtin_paths = [builtin_error_type_path(self.path_fork, string_table)];
 
         for path in &builtin_paths {
@@ -1199,8 +1177,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             // body parsing sees the same `DeclarationValue::Default` as imported struct fields.
             for field in &mut fields {
                 if let Some(folded) = folded_defaults_by_field_path.get(&field.id) {
-                    let default_id =
-                        self.project_imported_folded_value(folded, field.type_id, string_table)?;
+                    let default_id = self.project_imported_folded_value(
+                        folded,
+                        field.type_id,
+                        string_table,
+                        field.binding_span,
+                    )?;
                     field.value = DeclarationValue::Default(default_id);
                 }
             }
@@ -1242,7 +1224,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     type_id: struct_type_id,
                     type_syntax: None,
                     value_mode: ValueMode::ImmutableReference,
-                    value: DeclarationValue::Shell(DeclarationShell::Struct),
+                    value: DeclarationValue::Shell(DeclarationShell::Custom),
                     binding_span: None,
                     config_contract: None,
                 },
@@ -1297,7 +1279,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             visible_type_aliases: Some(&visibility.visible_type_alias_names),
             resolved_type_aliases: Some(&self.resolved_type_aliases_by_path),
             generic_declarations_by_path: Some(&self.generic_declarations_by_path),
-            resolved_struct_fields_by_path: Some(&self.resolved_struct_fields_by_path),
             type_environment: &mut self.type_environment,
             const_values: &self.context.const_values,
             visible_namespace_records: Some(&visibility.visible_namespace_records),

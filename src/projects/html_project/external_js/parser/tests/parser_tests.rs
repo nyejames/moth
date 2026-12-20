@@ -135,6 +135,87 @@ fn assert_no_diagnostics(
     );
 }
 
+#[test]
+fn annotation_parameter_names_use_moth_policy_and_exact_spans() {
+    for (name, reserved) in [("into", true), ("_INTO", true), ("BadName", false)] {
+        let source = format!(
+            "/** @moth.sig identity {{ {name} I32 -> I32}} */\nexport function hostIdentity(value) {{ return value; }}"
+        );
+        let parsed = parse(&source);
+        let expected = if reserved {
+            JsDiagnosticKind::ReservedMothName {
+                name: name.to_owned(),
+            }
+        } else {
+            JsDiagnosticKind::InvalidMothName {
+                name: name.to_owned(),
+                expected: crate::compiler_frontend::compiler_messages::NamingConvention::LowercaseWithUnderscores,
+            }
+        };
+        assert_diagnostic_kinds(&parsed, &[expected]);
+        let start = source.find(name).expect("parameter appears in annotation");
+        assert_eq!(
+            parsed.diagnostics[0].span,
+            JsSourceSpan::range(start, start + name.len())
+        );
+    }
+
+    let source = "/** @moth.sig identity {valid_name I32, 名称 I32 -> I32} */\n\
+                  export function hostIdentity(first, second) { return first; }";
+    let parsed = parse(source);
+    assert_no_diagnostics(&parsed);
+    assert_eq!(parsed.free_functions[0].js_name, "hostIdentity");
+    assert_eq!(
+        parsed.free_functions[0].signature.parameters[1].name,
+        "名称"
+    );
+}
+
+// ------------------------
+#[test]
+fn annotation_value_names_use_moth_policy_and_exact_name_spans() {
+    for (directive, declaration) in [
+        (
+            "sig",
+            "{-> I32} */\nexport function hostName() { return 4; }",
+        ),
+        ("const", "U32 */\nexport const HOST_NAME = 4;"),
+    ] {
+        for (name, reserved) in [
+            ("badName", false),
+            ("VALUE", false),
+            ("_", false),
+            ("_when", true),
+            ("dec01", true),
+        ] {
+            let source = format!("/** @moth.{directive} {name} {declaration}");
+            let parsed = parse(&source);
+            let expected = if reserved {
+                JsDiagnosticKind::ReservedMothName {
+                    name: name.to_string(),
+                }
+            } else {
+                JsDiagnosticKind::InvalidMothName {
+                    expected: crate::compiler_frontend::compiler_messages::NamingConvention::LowercaseWithUnderscores,
+                    name: name.to_string(),
+                }
+            };
+            assert_diagnostic_kinds(&parsed, &[expected]);
+            let span = &parsed.diagnostics[0].span;
+            assert_eq!(&source[span.byte_start..span.byte_end], name);
+        }
+    }
+
+    let source = "/** @moth.sig 名称 {-> I32} */ export function hostName() { return 4; }\n\
+                  /** @moth.const primitive_triangles U32 */ export const TRIANGLES = 4;";
+    let parsed = parse(source);
+    assert_no_diagnostics(&parsed);
+    assert_eq!(parsed.free_functions[0].moth_name, "名称");
+    assert_eq!(parsed.free_functions[0].js_name, "hostName");
+    assert_eq!(parsed.constants[0].moth_name, "primitive_triangles");
+    assert_eq!(parsed.constants[0].js_name, "TRIANGLES");
+}
+
 // ------------------------
 //  Opaque types
 // ------------------------
@@ -965,9 +1046,9 @@ fn annotation_before_an_unsupported_const_initialiser_reports_orphaned() {
             "inc",
         ),
         (
-            "/** @moth.sig dec {a I32 -> I32} */\nconst dec = a => { return a - 1; };",
+            "/** @moth.sig decrement {a I32 -> I32} */\nconst dec = a => { return a - 1; };",
             ExternalJsAnnotationDirective::Sig,
-            "dec",
+            "decrement",
         ),
         (
             "/** @moth.sig f {-> I32} */\nconst f = function () { return 1; };",
@@ -2382,8 +2463,8 @@ fn constant_exports_reject_duplicate_moth_and_js_names_across_symbol_kinds() {
          /** @moth.const same U32 */ export const SECOND = 2;",
         "/** @moth.const same U32 */ export const FIRST = 1;\n\
          /** @moth.sig same {-> U32} */ export function second() { return 2; }",
-        "/** @moth.opaque same */\n\
-         /** @moth.const same U32 */ export const FIRST = 1;",
+        "/** @moth.opaque 同 */\n\
+         /** @moth.const 同 U32 */ export const FIRST = 1;",
     ] {
         let parsed = parse(source);
         assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::DuplicateMothName]);

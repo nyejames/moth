@@ -37,7 +37,10 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalReturnAlias};
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
-use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
+use crate::compiler_frontend::hir::expressions::{
+    HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_FIELD_INDEX,
+    OPTION_SOME_VARIANT_INDEX, ValueKind,
+};
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::{
     CallOperandCallee, CallOperandDispatch, CallOperandSite, CallOperandStage, CallOperandStageKind,
@@ -623,6 +626,10 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             .iter()
             .map(|projection| match projection {
                 HirProjection::Field(field) => self.field_ordinals[field],
+                HirProjection::Payload { variant, field, .. } => payload(*variant, *field),
+                HirProjection::OptionInner => {
+                    payload(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX)
+                }
                 HirProjection::Index(_) => CallField::Elem,
             })
             .chain(tail.iter().copied())
@@ -1250,14 +1257,12 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 source,
                 policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
             } => ValuePredecessor::Selected(source, tail.into()),
-            HirExpressionKind::VariantPayloadGet {
+            HirExpressionKind::OptionPayloadGet { source } => ValuePredecessor::Selected(
                 source,
-                variant_index,
-                field_index,
-                ..
-            } => ValuePredecessor::Selected(
-                source,
-                join_selectors(&[payload(variant_index, field_index)], tail),
+                join_selectors(
+                    &[payload(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX)],
+                    tail,
+                ),
             ),
             ref kind if kind.is_aggregate_construction() => ValuePredecessor::Construction,
             _ => ValuePredecessor::None,
@@ -1619,25 +1624,46 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             }
             (
                 HirExpressionKind::VariantConstruct {
+                    carrier,
                     fields,
                     variant_index,
-                    ..
                 },
                 selected,
             ) => {
                 let fields = expressions.variant_fields(*fields);
-                if let Some(selector @ CallField::Payload { variant, field }) = selected {
-                    if variant as usize == *variant_index
-                        && let Some(field) = fields.get(field as usize)
-                    {
-                        visit(self, selector, field.value);
+                let common = match carrier {
+                    HirVariantCarrier::Choice { choice_id } => {
+                        &self.checker.module.choices[choice_id.0 as usize].common_fields[..]
                     }
-                } else if selected.is_none() {
-                    for (field, child) in fields.iter().enumerate() {
-                        visit(self, payload(*variant_index, field), child.value);
+                    HirVariantCarrier::Option => &[],
+                };
+                match selected {
+                    Some(selector @ CallField::Field(ordinal)) => {
+                        if let Some(child) = common
+                            .get(ordinal as usize)
+                            .and_then(|_| fields.get(ordinal as usize))
+                        {
+                            visit(self, selector, child.value);
+                        }
                     }
-                } else {
-                    return false;
+                    Some(selector @ CallField::Payload { variant, field }) => {
+                        if variant as usize == *variant_index
+                            && let Some(child) = fields.get(common.len() + field as usize)
+                        {
+                            visit(self, selector, child.value);
+                        }
+                    }
+                    None => {
+                        for (index, child) in fields.iter().enumerate() {
+                            let selector = if index < common.len() {
+                                CallField::Field(index as u32)
+                            } else {
+                                payload(*variant_index, index - common.len())
+                            };
+                            visit(self, selector, child.value);
+                        }
+                    }
+                    _ => return false,
                 }
             }
             (HirExpressionKind::Collection(values), None | Some(CallField::Elem)) => {

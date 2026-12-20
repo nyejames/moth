@@ -1,5 +1,5 @@
-Counter = |count I32|
-Container = |counter Counter|
+Counter = (count I32)
+Container = (counter Counter)
 
 score #{this Counter  -> I32:
     sum ~= 0
@@ -47,4 +47,5 @@ suppressed #[I32] = [defaults:[in key:]]
 text #String = [:[from name = tens.echo("ok")]]
 labelled #String = [text:]
 
-~[:[result] [captured] [guard] [argument] [loop filled |v|:[v]]/[loop suppressed |v|:[v]] [labelled]]
+$runtime
+[:[result] [captured] [guard] [argument] [loop filled |v|:[v]]/[loop suppressed |v|:[v]] [labelled]]

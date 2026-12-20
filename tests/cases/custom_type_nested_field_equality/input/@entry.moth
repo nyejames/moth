@@ -1,0 +1,81 @@
+Point = (x I32, y I32)
+Response = (code I32 : Success, Err = (message Point))
+Flag = (same Bool)
+point #= Point(1, 2)
+same_point #= point is Point(1, 2)
+different_point #= Point(2, 1) is not point
+nested_flag #= Flag(point is Point(1, 2))
+assert(same_point)
+assert(different_point)
+assert(nested_flag.same)
+
+check_local_constants {:
+    local_point #= Point(3, 4)
+    local_same #= Point(3, 4) is local_point
+    local_different #= local_point is not Point(4, 3)
+    local_flag #= Flag(local_point is Point(3, 4))
+    assert(local_same)
+    assert(local_different)
+    assert(local_flag.same)
+}
+check_local_constants()
+
+a = Response::Err(1, Point(1, 2))
+b = Response::Err(1, Point(1, 2))
+if a is b {
+    io.line("same payload")
+}
+if a is not Response::Err(1, Point(2, 1)) {
+    io.line("different payload")
+}
+if a is not Response::Err(2, Point(1, 2)) {
+    io.line("different common field")
+}
+
+assert(a is not Response::Success(1))
+Empty = ()
+assert(Empty() is Empty())
+present Point? = Point(1, 2)
+absent Point? = none
+equal = Point(1, 2)
+different = Point(2, 1)
+assert(present is equal)
+assert(equal is present)
+assert(present is not different)
+assert(different is not present)
+assert(absent is not equal)
+assert(equal is not absent)
+assert(present is not absent)
+wrapped #Point? = Point(1, 2)
+missing #Point? = none
+matches_present #= Point(1, 2) is wrapped
+matches_present_reverse #= wrapped is Point(1, 2)
+matches_absent #= missing is Point(1, 2)
+matches_absent_reverse #= Point(1, 2) is missing
+different_present #= wrapped is not Point(2, 1)
+assert(matches_present)
+assert(matches_present_reverse)
+assert(matches_absent is false)
+assert(matches_absent_reverse is false)
+assert(different_present)
+flag #Bool? = true
+empty_flag #Bool? = none
+from_inner #= true is flag
+from_option #= flag is true
+not_present #= true is empty_flag
+not_present_reverse #= empty_flag is true
+assert(from_inner)
+assert(from_option)
+assert(not_present is false)
+assert(not_present_reverse is false)
+Holder = (left Point, right Point)
+shared #= Point(1, 2)
+original #= Holder(shared, shared)
+source ~= original
+detached ~= copy source
+~detached.left.x = 5
+assert(detached.right.x is 5)
+assert(source.left.x is 1)
+~source.right.x = 8
+assert(source.left.x is 8)
+assert(detached.left.x is 5)

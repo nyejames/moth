@@ -17,4 +17,13 @@ fixed #[2 Char] = [:[if from tick:Y]]
 fixed_result #[2 Char] = [fixed:[in tick:[loop 0 to divide(0):X]]]
 fixed_text #String = [:[fixed_result]]
 
-~[:unused=[quiet:[in tick:[probe(false)][divide(0)]]seen]|used=[loud:[in tick:[probe(true)]]]|fixed=[fixed_text]]
+-- Only the selected children receive markup. The middle sibling stays bare.
+row #String = [:<li[if from mark: data-mark]>[from]</li>]
+group #String = [:[if from tick:[row:[in mark:]first]][from][row:third]]
+middle = "middle"
+
+$runtime
+[:unused=[quiet:[in tick:[probe(false)][divide(0)]]seen]|used=[loud:[in tick:[probe(true)]]]|fixed=[fixed_text]]
+
+$runtime
+[:[group:[in tick:[probe(false)]][middle]]|[group:[middle]]]

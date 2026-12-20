@@ -5,4 +5,5 @@ helper {param String  -> I32:
     return value
 }
 
-~[:[helper("moth")]]
+$runtime
+[:[helper("moth")]]

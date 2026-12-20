@@ -1,0 +1,14 @@
+site_title #= "Moth"
+
+render_values {wire I32, route String :
+    local_value = wire
+    io.line([:former parameter names [local_value]/[route]])
+}
+
+PersonRecord = (
+    name String,
+)
+
+StatusValue = (: Ok, NotOk)
+
+render_values(3, "five")

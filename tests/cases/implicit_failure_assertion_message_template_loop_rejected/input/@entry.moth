@@ -5,4 +5,5 @@ check {count I32  -> String:
     return "unreachable"
 }
 
-~[:[check(7)]]
+$runtime
+[:[check(7)]]

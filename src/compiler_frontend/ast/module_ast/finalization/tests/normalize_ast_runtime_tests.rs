@@ -66,7 +66,6 @@ fn conditional_tir_root_normalizes_into_owned_runtime_handoff() {
                 builtin_type_ids::BOOL,
                 location,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -174,7 +173,6 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
                 builtin_type_ids::BOOL,
                 location,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -301,7 +299,6 @@ fn registered_runtime_template(
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference expression")
         .id();
@@ -714,7 +711,6 @@ fn runtime_template_expression_handoff_uses_finalized_expression_overlay_view() 
                 builtin_type_ids::STRING,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -1154,7 +1150,6 @@ fn dynamic_slot_insert_helper_artifact_rejected_after_final_view_traversal() {
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference expression")
         .id();
@@ -1250,6 +1245,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         &mut expressions,
         &mut constants,
         &path_fork,
+        &mut string_table,
     )
     .expect("normalized inactive assertion messages should discard successfully");
 
@@ -1292,6 +1288,87 @@ fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTabl
             None,
         )
         .unwrap()
+}
+
+#[test]
+fn folded_field_selection_skips_unsupported_siblings_and_reports_nested_path() {
+    use crate::compiler_frontend::ast::const_values::store::ConstValueField;
+
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let mut paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let outer = paths
+        .try_intern_portable_path("Settings", &mut strings)
+        .unwrap();
+    let nested_name = strings.intern("nested");
+    let bad_name = strings.intern("helper");
+    let good_name = strings.intern("enabled");
+    let nested_path = paths.try_intern_child(outer, nested_name).unwrap();
+    let bad_path = paths.try_intern_child(nested_path, bad_name).unwrap();
+    let good_path = paths.try_intern_child(outer, good_name).unwrap();
+    let bad = stored_title_insert(&mut constants, &mut strings);
+    let good = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .unwrap();
+    let nested = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Record(vec![ConstValueField {
+                name: bad_path,
+                value: bad,
+            }]),
+            None,
+        )
+        .unwrap();
+    let root = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Record(vec![
+                ConstValueField {
+                    name: nested_path,
+                    value: nested,
+                },
+                ConstValueField {
+                    name: good_path,
+                    value: good,
+                },
+            ]),
+            None,
+        )
+        .unwrap();
+    let aggregate = expressions
+        .constant(
+            root,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .unwrap();
+    let projection = expressions
+        .field_access(
+            aggregate,
+            good_name,
+            0,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .unwrap();
+
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
+    let path = scratch.unsupported_member_path(root, &constants).unwrap();
+    assert_eq!(scratch.string_table.resolve(path), "nested.helper");
+    assert!(
+        scratch
+            .validate_folded_read(expressions.view_owned(projection).unwrap(), &constants)
+            .unwrap()
+    );
+    assert!(
+        scratch
+            .validate_folded_read(expressions.view_owned(aggregate).unwrap(), &constants)
+            .is_err()
+    );
 }
 
 fn discard_fixture_node(kind: NodeKind) -> AstNode {
@@ -1415,7 +1492,7 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
         .unwrap()
         .id();
     let original = outer;
-    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths);
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
     scratch.visited_reads = Some(Vec::new());
 
     discard_nonexecutable_template_artifacts_in_expression(
@@ -1519,7 +1596,7 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
             )
             .unwrap()
             .id();
-        let mut scratch = ArtifactDiscardScratch::new(&constants, &paths);
+        let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
         assert_eq!(
             helper_rejection_primary_span(discard_nonexecutable_template_artifacts_in_expression(
                 &mut expression,
@@ -1617,7 +1694,7 @@ fn signature_parameter<'a>(
 #[test]
 fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature() {
     // Receiver ownership publishes this private method through Counter's public surface.
-    let source = "$export\nCounter = | count I32 = 0 |\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
+    let source = "$export\nCounter = ( count I32 = 0 )\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("an ordinary receiver method with a template default should finalize");
@@ -1742,7 +1819,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
     // signatures are the retained normalization owner. Aligned generic receivers cannot yet
     // author an extra defaulted parameter, so the retained template default rides the
     // supported exported generic free function sharing `synchronize_normalized_public_defaults`.
-    let source = "$export\nCell type T = |\n    value T,\n|\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
+    let source = "$export\nCell type T = (\n    value T,\n)\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("generic receiver and function roots with retained defaults should finalize");
@@ -1767,7 +1844,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
         .roots
         .iter()
         .filter(|root| {
-            matches!(&root.kind, ResolvedPublicTypeRootKind::Struct { .. })
+            matches!(&root.kind, ResolvedPublicTypeRootKind::Custom { .. })
                 && path_display_name(root.path, &path_fork, &string_table).as_deref()
                     == Some("Cell")
         })
@@ -1822,7 +1899,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
 
 #[test]
 fn finalization_keeps_private_receiver_methods_out_of_public_roots_and_fills_call_defaults() {
-    let source = "Counter = | count I32 = 0 |\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
+    let source = "Counter = ( count I32 = 0 )\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth").expect(
             "a private receiver method on a private struct should finalize and stay callable",

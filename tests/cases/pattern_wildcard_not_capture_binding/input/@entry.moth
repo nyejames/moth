@@ -1,7 +1,7 @@
-Result :: Ok, Err | message String |;
+Result = (: Ok, Err = ( message String ))
 
 result = Result::Err("bad")
 if result {
-    case Err(_): io.line("err")
+    case Err |_|: io.line("err")
     else: io.line("other")
 }

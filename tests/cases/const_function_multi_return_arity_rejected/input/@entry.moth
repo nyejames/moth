@@ -11,4 +11,5 @@ first #{value I32  -> I32:
 }
 
 result #I32 = first(1)
-~[:[result]]
+$runtime
+[:[result]]

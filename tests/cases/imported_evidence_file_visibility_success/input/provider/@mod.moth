@@ -4,14 +4,14 @@ DISPLAY_TEXT = {
 }
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
-LabelBox type Item is DISPLAY_TEXT = |
+LabelBox type Item is DISPLAY_TEXT = (
     value Item,
-|
+)
 
 $export
 make_label {text String  -> Label:

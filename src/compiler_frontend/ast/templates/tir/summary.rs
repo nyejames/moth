@@ -76,7 +76,6 @@ impl TemplateIrSummary {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn has_slots(&self) -> bool {
         self.slot_count > 0
     }

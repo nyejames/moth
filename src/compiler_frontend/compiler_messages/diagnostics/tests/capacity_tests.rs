@@ -98,7 +98,7 @@ fn extra_ceiling_rejects_with_extras() {
 fn string_id_ceiling_rejects_with_string_ids() {
     let mut store = limited(|limits| limits.string_ids = 0);
     let draft = non_exhaustive_match(
-        NonExhaustiveMatchReason::MissingVariants,
+        NonExhaustiveMatchReason::Variants,
         vec![StringId::from_index(1)],
         Some(exact_span(0, 2)),
     );

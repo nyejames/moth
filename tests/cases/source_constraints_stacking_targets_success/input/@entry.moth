@@ -4,9 +4,9 @@ identity type T {value T  -> T:
     return value
 }
 
-Point = |
+Point = (
     x I32,
-|
+)
 
 $safe_math
 is_positive {this Point  -> Bool:

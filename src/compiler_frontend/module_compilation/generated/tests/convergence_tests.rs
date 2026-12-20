@@ -2591,7 +2591,8 @@ inspect {{value I32  -> I32:
     return {consumer}
 }}
 
-~[:[inspect(3)]]
+$runtime
+[:[inspect(3)]]
 "
         );
         let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
@@ -2839,7 +2840,8 @@ fn entry_and_routed_catch_metadata_do_not_requeue_allocation_extraction() {
     return! Error("not ready")
 }
 result = sample(true) catch then 0
-~[:[result]]
+$runtime
+[:[result]]
 "#;
     let (frontend, _) = compile_owned_service_fixture(SOURCE, true, &[]);
     let CompilationOutcome::Success {
@@ -2905,7 +2907,7 @@ fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
     const SOURCE: &str = "top {value I32  -> I32:\n    return middle(\"tag\", value)\n}\n\
         middle type T {tag T, value I32  -> I32:\n    return leaf(value)\n}\n\
         leaf {value I32  -> I32:\n    return value\n}\n\
-        ~[:[top(7)]]\n";
+        $runtime\n[:[top(7)]]\n";
     let (outcome, _) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
         value: frontend, ..
@@ -2985,7 +2987,7 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
         outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
         forward type T {marker T, value I32, ready Bool  -> I32:\n\
             return outer(value, ready)\n}\n\
-        Failure = | message String |\n\
+        Failure = ( message String )\n\
         message type T {value T  -> T:\n    return value\n}\n\
         check {value String :\n    assert(true, message(value))\n}\n\
         operand type T {value T  -> T:\n    return value\n}\n\
@@ -2994,7 +2996,7 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
             return load(operand(value)) catch |failure| then 0\n}\n\
         check(\"safe\")\n\
         recovered = recover(1)\n\
-        result = forward(1, recovered, false) catch then 0\n~[: result=[result]]\n";
+        result = forward(1, recovered, false) catch then 0\n$runtime\n[: result=[result]]\n";
 
     for single_file in [false, true] {
         let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, single_file, &[]);
@@ -3338,7 +3340,8 @@ probe type T {value T  -> U8:
     return 200 + 56
 }
 result = probe(1)
-~[: result=[result]]
+$runtime
+[: result=[result]]
 ";
     let (frontend, _) = compile_owned_service_fixture(SOURCE, true, &[]);
     let CompilationOutcome::Success {
@@ -3436,7 +3439,7 @@ fn generated_body_validates_admitted_alias_entries() {
 #[test]
 fn generated_call_keeps_retained_path_authority() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -3484,9 +3487,9 @@ io.line([:[items.length()]])
 fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
     use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = r#"Leaf = |item I32|
-Source = |inner Leaf|
-Target = |item I32|
+    const SOURCE: &str = r#"Leaf = (item I32)
+Source = (inner Leaf)
+Target = (item I32)
 put type T {dst ~Target, src Source, marker T :
     ~dst.item = src.inner.item
 }
@@ -3500,7 +3503,8 @@ top {dst ~Target, src Source  -> I32:
 dst ~= Target(0)
 src = Source(Leaf(17))
 result = top(~dst, src)
-~[:[result]]
+$runtime
+[:[result]]
 "#;
     let (outcome, owner) = compile_owned_service_fixture(SOURCE, false, &[]);
     let frontend = match outcome {
@@ -3563,7 +3567,7 @@ fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites
     let assertion_source = "message type T {marker T, value I32  -> String:\n\
         number = value * 2\n    return \"unused\"\n}\n\
         check {value String :\n    assert(true, message(value, 1))\n}\ncheck(\"safe\")\n";
-    let catch_source = "Failure = | message String |\n\
+    let catch_source = "Failure = ( message String )\n\
         operand type T {marker T, value I32  -> I32:\n    return value * 2\n}\n\
         load {value I32  -> I32, Failure!:\n    return value\n}\n\
         recover {value I32  -> I32:\n\
@@ -3704,7 +3708,8 @@ recover {value I32  -> I32:
     return value
 }
 
-~[: proof:[recover(3)]]
+$runtime
+[: proof:[recover(3)]]
 "#;
     let (frontend, _) = compile_owned_service_fixture(source, false, &[]);
     let CompilationOutcome::Success {
@@ -3797,7 +3802,7 @@ fn active_and_inert_generic_message_share_one_completed_service_identity() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const SOURCE: &str = "message type T {value T  -> T:\n    return value\n}\n\
         check {value String :\n    assert(true, message(value))\n}\n\
-        check(\"safe\")\nactive_message = message(\"live\")\n~[: result=[active_message]]\n";
+        check(\"safe\")\nactive_message = message(\"live\")\n$runtime\n[: result=[active_message]]\n";
     for single_file in [false, true] {
         let (frontend, _) = compile_owned_service_fixture(SOURCE, single_file, &[]);
         let CompilationOutcome::Success {
@@ -3916,7 +3921,7 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
         active_message type T {marker T  -> String:\n    return assertion_message()\n}\n\
         assert(ready(), active_message(\"active assertion\"))\n\
         assert(true, message(\"checked\"))\n\
-        result = execute(\"active\", 2) catch then 0\n~[:[result]]\n";
+        result = execute(\"active\", 2) catch then 0\n$runtime\n[:[result]]\n";
     const LIVE: &str = "/** @moth.sig touch {} */\n\
         export function touch() {}\n\
         /** @moth.sig ready {-> Bool} */\n\
@@ -4177,7 +4182,7 @@ fn rewritten_generated_handler_store_reaches_its_base_caller() {
         relay {rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
             return forward(\"caller\", ~rows, child, value, again)\n}\n\
         rows ~[[I32]] = [[0]]\n\
-        result = relay(~rows, [1], 2, true)\n~[:[result]]\n";
+        result = relay(~rows, [1], 2, true)\n$runtime\n[:[result]]\n";
     let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
         value: frontend, ..
@@ -4295,7 +4300,8 @@ recover {messages ~[String], value I32  -> I32:
 
 messages ~[String] = []
 result = recover(~messages, 2)
-~[:[result]]
+$runtime
+[:[result]]
 "#;
     let (frontend, warning_owner) = compile_owned_service_fixture(SOURCE, false, &[]);
     let CompilationOutcome::Success {
@@ -4360,7 +4366,7 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
             return total\n}\n\
         probe {rows ~[I32], value I32 :\n\
             stop(value)\n    ~rows.push(1)\n}\n\
-        ~[:ok]\n";
+        $runtime\n[:ok]\n";
     let source = SOURCE.replace("TOTAL_EXPRESSION", total);
     let (frontend, _) = compile_owned_service_fixture(&source, false, &[]);
     let CompilationOutcome::Success {
@@ -4484,7 +4490,8 @@ calm {value I32  -> I32:
     return value
 }
 
-~[:ok]
+$runtime
+[:ok]
 "#;
     use crate::compiler_frontend::hir::utils::for_each_terminator_target;
     use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
@@ -4597,7 +4604,7 @@ fn private_lane_handler_widens_result_topology_through_generated_caller() {
     use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
-    const DECLARATIONS: &str = r#"Pair = |left [I32], right [I32]|
+    const DECLARATIONS: &str = r#"Pair = (left [I32], right [I32])
 
 late {value I32  -> I32:
     return value + 2147483647
@@ -4684,7 +4691,7 @@ select {flag Bool, a [I32], b [I32], value I32  -> Pair:
         relay type T {{flag Bool, a [I32], b [I32], value I32, marker T  -> Pair:\n\
             return select(flag, a, b, value)\n}}\n\
         chosen = relay(true, [1], [2], 2, \"generated\")\n\
-        ~[:[chosen.left.length()]]\n"
+        $runtime\n[:[chosen.left.length()]]\n"
     );
     let (frontend, warning_owner) = compile_owned_service_fixture(&source, false, &[]);
     let CompilationOutcome::Success {
@@ -4727,7 +4734,7 @@ select {flag Bool, a [I32], b [I32], value I32  -> Pair:
 
 #[test]
 fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
-    const SOURCE: &str = r#"Holder = |items [I32]|
+    const SOURCE: &str = r#"Holder = (items [I32])
 
 produce {value I32  -> Holder:
     total = value + 2147483647
@@ -4747,7 +4754,8 @@ probe {holder ~Holder, value I32  -> [I32]:
     ~selected.items = [7]
     return selected.items
 }
-~[:ok]
+$runtime
+[:ok]
 "#;
     {
         use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;

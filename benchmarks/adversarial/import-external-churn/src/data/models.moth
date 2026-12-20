@@ -1,10 +1,10 @@
-Metric = |
+Metric = (
     name String,
     value F64,
-|
+)
 
-Status ::
+Status = (:
     Ok,
-    Warning | code I32 |,
-    Error | code I32, message String |,
-;
+    Warning = ( code I32 ),
+    Error = ( code I32, message String ),
+)

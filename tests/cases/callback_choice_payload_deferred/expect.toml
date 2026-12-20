@@ -9,4 +9,4 @@ code = "MOTH-DEFERRED-0001"
 reason = "deferred_feature.callback_slot"
 path = "input/@entry.moth"
 line = 1
-column = 23
+column = 27

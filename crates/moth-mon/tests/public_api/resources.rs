@@ -8,8 +8,9 @@ fn supplied_choice_names_keep_their_completion_budget_and_error_paths() {
         Schema::record(vec![Field::required(
             "f",
             SchemaType::Collection {
-                element: Box::new(SchemaType::Choice {
-                    name: "C".into(),
+                element: Box::new(SchemaType::Custom {
+                    name: Some("C".into()),
+                    fields: vec![],
                     variants: vec![Variant::unit("Long")],
                 }),
             },
@@ -58,7 +59,7 @@ fn map_entry_nodes_are_charged_during_parsing() {
         .expect("map schema fits the node budget")
     };
 
-    let input = "(m = {true = false, false = true})";
+    let input = "(m = [true = false, false = true])";
     let tight = prepared(6);
     for document in [input.to_owned(), format!("{input} tail")] {
         let error = decode_document(&document, &tight).expect_err("second entry exceeds budget");
@@ -77,7 +78,7 @@ fn map_entry_nodes_are_charged_during_parsing() {
         );
     }
 
-    let first_entry = "(m = {{{true = false}}})";
+    let first_entry = "(m = [[[true = false]]])";
     let error = decode_document(first_entry, &prepared(5))
         .expect_err("first entry is charged before its value");
     assert_eq!(error.code, MonErrorCode::NodeBudget);
@@ -101,13 +102,13 @@ fn map_entry_nodes_are_charged_during_parsing() {
 
     for (document, limit, indexes, detail) in [
         (
-            "(m = {{{true = ",
+            "(m = [[[true = ",
             5,
             vec![0, 0, 0],
             "MON map entry is missing its value",
         ),
         (
-            "(m = {true = false, false = ",
+            "(m = [true = false, false = ",
             6,
             vec![1],
             "MON value is missing",
@@ -125,8 +126,8 @@ fn map_entry_nodes_are_charged_during_parsing() {
     }
 
     for (prefix, limit, indexes) in [
-        ("(m = {{{true = ", 6, vec![0, 0, 0]),
-        ("(m = {true = false, false = ", 7, vec![1]),
+        ("(m = [[[true = ", 6, vec![0, 0, 0]),
+        ("(m = [true = false, false = ", 7, vec![1]),
     ] {
         let schema = prepared(limit);
         let mut path = vec![PathSegment::Field("m".into())];
@@ -147,16 +148,16 @@ fn map_entry_nodes_are_charged_during_parsing() {
         }
     }
 
-    for document in ["(m = {{{{=}}}})", "(m = {{{{}}}})"] {
+    for document in ["(m = [[[[=]]]])", "(m = [[[[]]]])"] {
         let error = decode_document(document, &prepared(5))
             .expect_err("nested empty containers reach schema validation at the exact limit");
         assert_eq!(error.code, MonErrorCode::MapKind);
     }
 
-    for document in ["(m = {=})", "(m = {true = false})"] {
+    for document in ["(m = [=])", "(m = [true = false])"] {
         decode_document(document, &tight).expect("empty and one-entry maps fit");
     }
-    let collection = decode_document("(m = {true, false})", &prepared(5))
+    let collection = decode_document("(m = [true, false])", &prepared(5))
         .expect_err("collection remains distinct from a map");
     assert_eq!(collection.code, MonErrorCode::MapKind);
 
@@ -266,7 +267,7 @@ fn retained_numeric_scratch_respects_decoded_byte_budget() {
     // Each number is in i32 range. Input size, depth, node count and the
     // per-literal digit limit remain comfortably within their budgets.
     let numbers = vec!["1234567890"; 256].join(",");
-    let input = format!("n = {{{numbers}}}");
+    let input = format!("n = [{numbers}]");
     let error = decode_document(&input, &schema)
         .expect_err("retained numeric normalization must be budgeted");
     assert_eq!(error.code, MonErrorCode::DecodedBudget);
@@ -376,8 +377,9 @@ fn decimal_scale_errors_project_defaults_without_masking_budgets() {
 
 #[test]
 fn compound_value_errors_project_defaults_and_preserve_supplied_categories() {
-    let choice_type = || SchemaType::Choice {
-        name: "Theme".into(),
+    let choice_type = || SchemaType::Custom {
+        name: Some("Theme".into()),
+        fields: vec![],
         variants: vec![Variant::payload(
             "Custom",
             vec![Field::required("name", SchemaType::String)],
@@ -458,6 +460,10 @@ fn compound_value_errors_project_defaults_and_preserve_supplied_categories() {
         default_path.extend(path);
         assert_eq!(default_error.code, MonErrorCode::InvalidDefault);
         assert_eq!(default_error.path, default_path);
+        if supplied_code == MonErrorCode::QualifierMismatch {
+            assert!(default_error.detail.contains("Theme"));
+            assert!(supplied_error.detail.contains("Theme"));
+        }
         assert_eq!(default_error.span, None);
     }
 }

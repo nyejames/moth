@@ -48,6 +48,35 @@ fn i32_value(value: i64) -> FixedScalarValue {
 }
 
 #[test]
+fn retired_brace_collection_and_map_literals_reject_at_the_opener() {
+    use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+        UnexpectedTokenShape, UnexpectedTokenView,
+    };
+    use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+    for source in [
+        "values [I32] = {1, 2}\n",
+        "scores [String = I32] = {\"a\" = 1}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(matches!(
+            diagnostic.family_view::<UnexpectedTokenView>().unwrap().shape,
+            UnexpectedTokenShape::Token(found)
+                if found == DiagnosticToken::from_static_tag(TokenTag::OPEN_CURLY)
+        ));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("{").span_in(source)),
+            "{source}"
+        );
+    }
+
+    parse_single_file_ast("values [I32] = [1, 2]\nscores [String = I32] = [\"a\" = 1]\n");
+}
+
+#[test]
 fn bracket_operands_continue_entry_expressions_across_newlines() {
     parse_single_file_ast(concat!(
         "measure { offset I32, values [I32] -> I32:\n",
@@ -55,7 +84,7 @@ fn bracket_operands_continue_entry_expressions_across_newlines() {
         "items ~[I32] = [0]\n~items =\n    [1]\n",
         "count = 1 +\n    [2].length()\n",
         "total = measure(count,\n    [3])\n",
-        "[:const fragment]\n~[:[total]]\n",
+        "[:const fragment]\n$runtime\n[:[total]]\n",
     ));
 }
 
@@ -232,7 +261,7 @@ fn parses_collection_literal_items() {
 #[test]
 fn ordinary_bracket_keeps_nested_assignments_at_their_own_depth() {
     let (ast, _, _) = parse_single_file_ast(
-        "Entry = |value I32|\nentries = [Entry(value = 8)]\nmaps = [[\"key\" = 8]]\n",
+        "Entry = (value I32)\nentries = [Entry(value = 8)]\nmaps = [[\"key\" = 8]]\n",
     );
     for node in start_function_body(&ast) {
         let NodeKind::VariableDeclaration(declaration) = &node.kind else {
@@ -574,7 +603,7 @@ fn structural_boundaries_are_not_reinterpreted_by_receivers() {
             "invalid_template_structure.ordinary_entry_fragment",
         ),
         (
-            "~[42]\n",
+            "$runtime\n[42]\n",
             "MOTH-SYNTAX-0022",
             "invalid_template_structure.ordinary_entry_fragment",
         ),
@@ -591,7 +620,7 @@ fn structural_boundaries_are_not_reinterpreted_by_receivers() {
 
 #[test]
 fn empty_root_brackets_report_the_string_contract_and_repair() {
-    for source in ["[]\n", "[=]\n", "~[]\n", "~[=]\n"] {
+    for source in ["[]\n", "[=]\n", "$runtime\n[]\n", "$runtime\n[=]\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
             &failure,
@@ -683,8 +712,8 @@ fn runtime_bracket_owns_its_operand_delimiter_error() {
 
     for (expression, closer, paired) in [
         // List items stop in the bounded scan, which skips complete child brackets.
-        ("~[f(1]", 0, true),
-        ("~[f(1]\n), extra = 2", 0, true),
+        ("$runtime\n[f(1]", 0, true),
+        ("$runtime\n[f(1]\n), extra = 2", 0, true),
         ("v = [([(1]]", 1, true),
         // Map values reach the call parser itself.
         ("v = [1 = f(]", 0, true),
@@ -729,7 +758,7 @@ fn runtime_bracket_owns_its_operand_delimiter_error() {
 #[test]
 fn enclosing_boundaries_leave_delimiter_errors_to_the_child_bracket() {
     for source in [
-        "~[[(1], [2]]\n",
+        "$runtime\n[[(1], [2]]\n",
         "items = [[(1], [2]]\n",
         "items #= [[(1], [2]]\n",
         "build { -> [[I32]]:\n    return [[(1], [2]]\n}\n",
@@ -759,7 +788,7 @@ fn enclosing_boundaries_leave_delimiter_errors_to_the_child_bracket() {
 #[test]
 fn declaration_markers_in_template_heads_are_not_map_evidence() {
     for marker in ["#=", "~="] {
-        let source = format!("~[1 {marker} 1: text]\n");
+        let source = format!("$runtime\n[1 {marker} 1: text]\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = first_ast_error_view(&failure);
         let SiteRef::Local(span) = diagnostic.primary_site() else {
@@ -781,7 +810,7 @@ fn declaration_markers_in_template_heads_are_not_map_evidence() {
 
 #[test]
 fn equality_diagnostic_in_a_bracket_spans_the_whole_run() {
-    let source = "~[1 ==== 1: text]\n";
+    let source = "$runtime\n[1 ==== 1: text]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -806,7 +835,7 @@ fn oversized_equality_run_keeps_its_operator_kind_and_first_token() {
     let operator = "=".repeat(1023);
     for source in [
         format!("value = 1 {operator} 2\n"),
-        format!("~[1 {operator} 2: text]\n"),
+        format!("$runtime\n[1 {operator} 2: text]\n"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -828,7 +857,7 @@ fn oversized_equality_run_keeps_its_operator_kind_and_first_token() {
 
 #[test]
 fn unsupported_bracket_operands_keep_current_grammar_diagnostics() {
-    for source in ["items = {1, 2}\n", "items = #[1]\n"] {
+    for source in ["load {: items = {1, 2}}\n", "load {: items = #[1]}\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     }
@@ -935,7 +964,7 @@ fn assert_spread_operator_diagnostic(source: &str, operator: &str, code: &str, r
 
 #[test]
 fn parses_multiline_inferred_collection_literal_with_constructor_items() {
-    let source = "Entry = |\n    value I32,\n|\n\nrender {  -> String:\n    entries = [\n        Entry(1),\n        Entry(2),\n    ]\n    return [:[entries.length()]]\n}\n";
+    let source = "Entry = (\n    value I32,\n)\n\nrender {  -> String:\n    entries = [\n        Entry(1),\n        Entry(2),\n    ]\n    return [:[entries.length()]]\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "render");
 
@@ -986,7 +1015,7 @@ fn infers_collection_element_type_from_non_empty_literal() {
 #[test]
 fn parses_empty_collection_with_explicit_element_type() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("Reading = |\n    value F64,\n|\n\nreadings ~[Reading] = []\n");
+        parse_single_file_ast("Reading = (\n    value F64,\n)\n\nreadings ~[Reading] = []\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(readings_decl) = &body[0].kind else {
@@ -1044,6 +1073,41 @@ fn rejects_empty_collection_even_when_later_push_would_reveal_type() {
     let diagnostic = parse_single_file_ast_diagnostic("values ~= []\n~values.push(1)\n");
 
     assert_ast_diagnostic(&diagnostic, "MOTH-TYPE-0002", None);
+}
+
+#[test]
+fn empty_literals_suggest_the_spelling_required_by_the_receiver() {
+    for (receiver, literal, correction) in [
+        ("[String = I32]", "[]", "Use `[=]`"),
+        ("[I32]", "[=]", "Use `[]`"),
+    ] {
+        let source = format!("take {{values {receiver}:}}\nf {{: take({literal}) }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("[", 1).span_in(&source))
+        );
+        assert!(ast_first_error_rendered_message(&failure).contains(correction));
+    }
+    for source in [
+        "items [4 I32] = [=]",
+        "items ~[4 I32] = [=]",
+        "Row = (items [4 I32] = [=])",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("[", 1).span_in(source))
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(
+            message.contains("nonempty initializer")
+                && message.contains("`[]` for an empty mutable binding or field default"),
+            "{message}"
+        );
+    }
 }
 
 #[test]

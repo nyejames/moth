@@ -24,7 +24,7 @@ IntAlias as I32\n\
 FloatAlias as F64\n\
 StringAlias as String\n\
 CharAlias as Char\n\
-INFERRED #= 1\n"
+inferred #= 1\n"
     );
     let canonical = PathBuf::from("parsed-type-spans.moth");
     let mut strings = StringTable::new();
@@ -68,10 +68,6 @@ INFERRED #= 1\n"
         &mut spans,
     )
     .expect("parsed type headers should prepare");
-    assert!(
-        prepared.warnings.as_slice().is_empty(),
-        "warning-free preparation must not add diagnostic span rows"
-    );
     assert_eq!(
         spans.len(),
         tokenizer_extended_span_count,
@@ -263,12 +259,12 @@ fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_reb
 render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
     return \"ok\"\n\
 }}\n\
-Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = |\n\
+Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = (\n\
     value {parameter_name},\n\
-|\n\
-State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
-    Ready | value {parameter_name} |,\n\
-;\n"
+)\n\
+State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\n\
+    Ready = (value {parameter_name}),\n\
+)\n"
     );
     let canonical = PathBuf::from("generic-anchor-spans.moth");
     let mut strings = StringTable::new();
@@ -313,10 +309,6 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
         &mut spans,
     )
     .expect("generic headers should prepare");
-    assert!(
-        prepared.warnings.as_slice().is_empty(),
-        "valid generic names should not add warning spans"
-    );
     assert_eq!(
         spans.len(),
         tokenizer_extended_span_count,
@@ -331,12 +323,13 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
                 HeaderKind::Function {
                     generic_parameters, ..
                 } => (0, generic_parameters),
-                HeaderKind::Struct {
-                    generic_parameters, ..
-                } => (1, generic_parameters),
-                HeaderKind::Choice {
-                    generic_parameters, ..
-                } => (2, generic_parameters),
+                HeaderKind::Custom {
+                    generic_parameters,
+                    members,
+                } => (
+                    if members.variants.is_empty() { 1 } else { 2 },
+                    generic_parameters,
+                ),
                 _ => continue,
             };
             if generic_parameters.parameters.is_empty() {

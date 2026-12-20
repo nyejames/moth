@@ -5,4 +5,5 @@ identity {value I32  -> I32:
     return value
 }
 
-~[: eligibility]
+$runtime
+[: eligibility]

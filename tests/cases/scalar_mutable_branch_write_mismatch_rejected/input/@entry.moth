@@ -11,4 +11,5 @@ else:
     ~count = invalid
 }
 received = receive_u64(count)
-~[:unreachable]
+$runtime
+[:unreachable]

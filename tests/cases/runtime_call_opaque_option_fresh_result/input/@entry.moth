@@ -1,4 +1,4 @@
-Link = |items [I32]|
+Link = (items [I32])
 
 fresh_link {seed I32  -> Link:
     return Link([seed])
@@ -23,4 +23,5 @@ probe {retain Bool  -> I32:
     return result.items.length() * 10 + observer.items.length()
 }
 
-~[:[probe(true)] / [probe(false)]]
+$runtime
+[:[probe(true)] / [probe(false)]]

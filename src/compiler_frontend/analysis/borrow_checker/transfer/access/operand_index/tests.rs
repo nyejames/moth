@@ -1,7 +1,7 @@
 use super::super::overlap::{AccessFootprint, Overlap, PlaceUse, overlap};
 use super::OperandAccessIndex;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
-    AllocId, CellId, FieldKey,
+    AllocId, CellId, FieldKey, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
     AddressSet, ResolvedPlace,
@@ -31,6 +31,39 @@ fn projected_replacement(holder: AllocId, field: FieldKey) -> AccessFootprint {
         AddressSet::from_cells([CellId::Projected(holder, field)], Coverage::Complete),
         PlaceUse::Replace,
     )
+}
+
+#[test]
+fn partial_projected_addresses_remain_disjoint_only_from_known_slots() {
+    let (state, [holder]) = parameter_allocations::<1>();
+    let mut holders = ResolvedPlace::from_values(
+        &[StoredValue {
+            id: holder,
+            writable: true,
+        }],
+        Vec::new(),
+    );
+    holders.coverage = Coverage::Partial;
+    let projected = AccessFootprint::cells(
+        state.project_addresses(&holders, FieldKey::Elem),
+        PlaceUse::Read,
+    );
+    let slot = AccessFootprint::cells(
+        AddressSet::from_cells([CellId::Slot(WrapperId::current(0))], Coverage::Complete),
+        PlaceUse::Replace,
+    );
+    let unknown = AccessFootprint::cells(
+        AddressSet::from_cells(
+            [CellId::Projected(holder, FieldKey::Elem)],
+            Coverage::Partial,
+        ),
+        PlaceUse::Read,
+    );
+    let projected_write = projected_replacement(holder, FieldKey::Elem);
+
+    assert_eq!(overlap(&state, &slot, &projected), Overlap::No);
+    assert_eq!(overlap(&state, &slot, &unknown), Overlap::Unknown);
+    assert_eq!(overlap(&state, &projected_write, &projected), Overlap::Yes);
 }
 
 #[test]

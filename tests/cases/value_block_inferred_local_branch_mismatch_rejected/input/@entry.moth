@@ -1,4 +1,4 @@
-Summary = | label String |
+Summary = ( label String )
 
 -- The inferred local takes its expected type from its first produced value,
 -- not from the function's Summary result.

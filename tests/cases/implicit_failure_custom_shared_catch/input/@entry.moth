@@ -1,7 +1,7 @@
-DomainFailure = |
+DomainFailure = (
     detail String,
     marker I32,
-|
+)
 
 left_producer {hit Bool  -> I32, DomainFailure!:
     if hit {
@@ -42,4 +42,5 @@ right_seen ~= ""
 right_value = observe_right(true, ~right_seen)
 right_report = copy right_seen
 ok = pick(left_producer(false), right_producer(false)) catch then 0 - 3
-~[: custom shared left=[left_value] lreport=[left_report] right=[right_value] rreport=[right_report] ok=[ok]]
+$runtime
+[: custom shared left=[left_value] lreport=[left_report] right=[right_value] rreport=[right_report] ok=[ok]]

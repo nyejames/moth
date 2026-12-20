@@ -1,7 +1,7 @@
-Status ::
+Status = (:
     Pending,
     Running,
-;
+)
 
 handle_status {status Status  -> String:
     if status {

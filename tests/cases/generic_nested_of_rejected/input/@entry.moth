@@ -1,10 +1,10 @@
-Pair type Left, Right = |
+Pair type Left, Right = (
     left Left,
     right Right,
-|
+)
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 bad Box of Pair of String, I32 = Box(Pair("count", 3))

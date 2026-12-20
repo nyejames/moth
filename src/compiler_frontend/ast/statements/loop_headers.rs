@@ -53,8 +53,8 @@ use crate::compiler_frontend::datatypes::numeric_operators::range_iteration_doma
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
-    reject_reserved_word_token,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -308,7 +308,6 @@ struct LoopHeaderParser<'a, 'types> {
     type_interner: &'a mut AstTypeInterner<'types>,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
-    warnings: &'a mut Vec<DiagnosticDraft>,
     string_table: &'a mut StringTable,
     path_fork: &'a mut PathInternerFork,
 }
@@ -378,7 +377,6 @@ pub(crate) fn parse_slot_loop_bindings_cursor(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    warnings: &mut Vec<DiagnosticDraft>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> LoopHeaderResult<(Box<LoopBindings>, ScopeContext)> {
@@ -389,7 +387,6 @@ pub(crate) fn parse_slot_loop_bindings_cursor(
         type_interner,
         expression_builder,
         const_values,
-        warnings,
         string_table,
         path_fork,
     };
@@ -408,7 +405,7 @@ pub(crate) fn parse_slot_loop_bindings_cursor(
 /// WHY: this is the only loop-header parser and consumes canonical source-token views.
 #[allow(
     clippy::too_many_arguments,
-    reason = "loop header parsing keeps the cursor, scope, warnings and mutable state as separate inputs"
+    reason = "loop header parsing keeps the cursor, scope and mutable state as separate inputs"
 )]
 pub(crate) fn parse_loop_header_cursor(
     token_stream: &mut AstCursor,
@@ -417,7 +414,6 @@ pub(crate) fn parse_loop_header_cursor(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    warnings: &mut Vec<DiagnosticDraft>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> LoopHeaderResult<(ParsedLoopHeader, ScopeContext)> {
@@ -470,7 +466,6 @@ pub(crate) fn parse_loop_header_cursor(
             type_interner,
             expression_builder,
             const_values,
-            warnings,
             string_table,
             path_fork,
         };
@@ -2587,7 +2582,7 @@ fn declare_loop_bindings(
 /// Apply the ordinary loop-binding name rules to one authored binding name.
 ///
 /// WHAT: applies keyword-shadow rejection, visible-name redeclaration rejection and the
-///       value-like naming warning to one loop binding name.
+///       value-like naming rule to one loop binding name.
 /// WHY: a concrete loop binding and a retained pending counter are the same authored name in the
 ///      same frame, so both declaration paths must enforce exactly these rules.
 fn validate_loop_binding_name(
@@ -2611,14 +2606,12 @@ fn validate_loop_binding_name(
         return Err(diagnostic.into());
     }
 
-    if let Some(warning) = naming_warning_for_identifier(
+    validate_identifier_naming(
         binding_name.id,
         binding_name.span,
         IdentifierNamingKind::ValueLike,
         parser.string_table,
-    ) {
-        parser.warnings.push(warning);
-    }
+    )?;
 
     Ok(())
 }

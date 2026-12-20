@@ -4,7 +4,7 @@ DISPLAY_TEXT = {
 }
 
 $export
-Box = |value String|
+Box = (value String)
 
 $export
 show type T is DISPLAY_TEXT {value T  -> String:

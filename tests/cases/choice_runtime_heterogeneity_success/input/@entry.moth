@@ -1,20 +1,20 @@
-Label = |
+Label = (
     text String,
-|
+)
 
-Button = |
+Button = (
     text String,
-|
+)
 
-Renderable ::
-    LabelItem | value Label |,
-    ButtonItem | value Button |,
-;
+Renderable = (:
+    LabelItem = ( value Label ),
+    ButtonItem = ( value Button ),
+)
 
 render {item Renderable  -> String:
     if item {
-        case LabelItem(value as label): return label.text
-        case ButtonItem(value as button): return button.text
+        case LabelItem |value as label|: return label.text
+        case ButtonItem |value as button|: return button.text
     }
 }
 

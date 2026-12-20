@@ -1,17 +1,17 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-    Pending |
+    ),
+    Pending = (
         retry_count I32,
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Pending(3, message = "waiting")
 if r {
     case Success: io.line("done")
-    case Err(message): io.line([: [message]])
-    case Pending(retry_count, message): io.line([: [retry_count] [message]])
+    case Err |message|: io.line([: [message]])
+    case Pending |retry_count, message|: io.line([: [retry_count] [message]])
 }

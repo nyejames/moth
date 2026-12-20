@@ -1,7 +1,7 @@
 $export
-Maybe type T ::
-    Value | value T |,
-;
+Maybe type T = (:
+    Value = ( value T ),
+)
 
 $export
 make_result type T {value T  -> Maybe of T:
