@@ -26616,6 +26616,13 @@ contract = "language.functions.selected_const_method_signature_capacity_complete
 role = "primary"
 
 [[case]]
+id = "const_receiver_signature_capacity_alias_success"
+path = "const_receiver_signature_capacity_alias_success"
+tags = ["integration", "const", "receivers", "functions"]
+contract = "language.functions.selected_const_method_signature_alias_needs_capacity_and_identity_only"
+role = "primary"
+
+[[case]]
 id = "const_receiver_signature_capacity_cycle_rejected"
 path = "const_receiver_signature_capacity_cycle_rejected"
 tags = ["integration", "const", "receivers", "functions"]

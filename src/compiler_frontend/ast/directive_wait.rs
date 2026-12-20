@@ -35,6 +35,7 @@ pub(crate) enum DirectiveFrame {
         access: super::field_access::PostfixChainAccess,
         usage: super::field_access::StoredTemplateUse,
     },
+    RetainedPostfix(Box<super::field_access::RetainedPostfixFrame>),
     Arguments(Box<ArgumentFrame>),
     Collection(usize, Box<super::statements::collections::CollectionBuild>),
     Map(usize, Box<super::statements::collections::MapBuild>),

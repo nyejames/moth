@@ -1081,6 +1081,36 @@ pub fn parse_field_access(
         return Ok(ParsedPostfixExpression::Value(expression));
     }
 
+    if let Some(DirectiveFrame::RetainedPostfix(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::RetainedPostfix(_)))
+    {
+        let mut expression = Vec::new();
+        super::retained_postfix::resume_retained_operand_member_access(
+            token_stream,
+            &mut expression,
+            *frame,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+        let Some(item) = expression.pop() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a resumed retained postfix chain produced no operand",
+            );
+        };
+        if !expression.is_empty() {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a resumed retained postfix chain produced extra operands",
+            );
+        }
+        return Ok(ParsedPostfixExpression::RetainedOperand(item));
+    }
+
     // Operand errors stay pending until the receiving chain has completed. Assignment targets
     // still leave their operator for the mutation owner instead of entering expression completion.
     let deferred_context = (!context.defer_typed_error_validation)

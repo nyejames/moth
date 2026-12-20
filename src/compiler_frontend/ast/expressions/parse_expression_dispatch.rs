@@ -46,8 +46,9 @@ use crate::compiler_frontend::ast::expressions::expression_types::CastHandling;
 use crate::compiler_frontend::ast::field_access::{
     ParsedPostfixExpression, PostfixChainAccess, ReceiverAccessMode, RetainedOperandInput,
     StoredTemplateUse, grouped_evaluation_expected, parse_postfix_chain_expression,
-    project_explicit_const_record_field, retain_operand_call_propagation,
-    retain_operand_handling_suffix, retain_pending_operand_member_access,
+    project_explicit_const_record_field, resume_retained_operand_member_access,
+    retain_operand_call_propagation, retain_operand_handling_suffix,
+    retain_pending_operand_member_access,
 };
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -650,6 +651,22 @@ pub(super) fn dispatch_expression_token(
     path_fork: &mut PathInternerFork,
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
     use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    if let Some(DirectiveFrame::RetainedPostfix(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::RetainedPostfix(_)))
+    {
+        resume_retained_operand_member_access(
+            token_stream,
+            state.expression,
+            *frame,
+            context,
+            type_interner,
+            state.expression_builder,
+            state.const_values,
+            string_table,
+            path_fork,
+        )?;
+        return Ok(ExpressionTokenStep::Continue);
+    }
     if let Some(DirectiveFrame::Postfix {
         position,
         receiver,

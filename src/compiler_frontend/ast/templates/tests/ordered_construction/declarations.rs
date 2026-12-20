@@ -837,6 +837,43 @@ fn custom_field_default_resumes_selected_signature_wait() {
 }
 
 #[test]
+fn selected_call_stays_independent_of_unused_pending_method_default() {
+    let source = |default: &str| {
+        format!(
+            "Point = (value I32)\n\
+            capacity_a #I32 = calculate()\n\
+            capacity_b #I32 = 2\n\
+            calculate #{{-> I32:\n\
+                items [2 I32] = [1, 2]\n\
+                return Point(1).size_b(items)\n\
+            }}\n\
+            size_b #{{this Point, items [capacity_b I32] -> I32: return items.length()}}\n\
+            unused #{{this Point, items [capacity_a I32], n I32 = {default} -> I32:\n\
+                return n\n\
+            }}\n\
+            result = capacity_a\n"
+        )
+    };
+    let valid = source("1");
+    let (ast, _, _) = parse_single_file_ast(&valid);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{valid}");
+    assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the selected call must wait on its own signature while the unused one stays pending"
+    );
+
+    let invalid = source("\"bad\"");
+    let failure = parse_single_file_ast_diagnostic(&invalid);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    assert_eq!(ast_error_count(&failure), 1, "{invalid}");
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &invalid, "\"bad\"", 5);
+}
+
+#[test]
 fn selected_signature_wait_requirements_follow_authored_call_order() {
     let source = "Point = (value I32)\n\
         read #{-> I32:\n\

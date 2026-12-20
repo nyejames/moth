@@ -201,15 +201,6 @@ impl RetainedReceiverAccess {
     }
 }
 
-/// The receiver a retained member chain resumes from.
-///
-/// WHAT: the completed receiver shape together with the place access the chain root grants.
-/// WHY: both facts describe one receiver, so they travel together into the step walk.
-struct RetainedChainRoot {
-    shape: KnownShapeId,
-    access: RetainedReceiverAccess,
-}
-
 /// Classify one retained chain's root receiver item.
 fn retained_chain_root(mut item: &ExpressionRpnItem) -> RetainedReceiverAccess {
     loop {
@@ -305,22 +296,34 @@ pub(crate) struct RetainedDeclaredFieldStep {
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// The retained steps one authored member chain produced, and the rejected member it ended on.
+/// Partial walk of one retained member chain and the dot where its member suspended.
 ///
-/// WHAT: `steps` is the chain resolved before the first member no receiver type resolves.
-///       `invalid_member` carries that member so completion reports the ordinary diagnostic on the
-///       receiver's independently resolved type.
-/// WHY: a later rejected member must not discard the resolved steps before it, because the
-///      receiver's type is known only at completion and an authored suffix still follows the chain.
-struct RetainedPostfixSteps {
+/// WHAT: owns resolved prefix steps, the current receiver shape and place access, the next
+///       authored member dot, and the rejected member occurrence once the chain stops.
+/// WHY: a selected contract or a child argument can suspend the parser after earlier steps have
+///      already resolved. Keeping one progress record lets the resumed frame continue at that
+///      member without replaying resolved syntax.
+struct RetainedPostfixProgress {
     steps: Vec<RetainedPostfixStep>,
+    current_shape: Option<KnownShapeId>,
+    receiver_access: RetainedReceiverAccess,
+    suspend_position: Option<usize>,
     invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
 }
 
-/// The parsed prefix and authored dot of a member whose selected contract is still pending.
-struct RetainedPendingContract {
+/// Deferred outer retained member chain resumed from its suspended member dot.
+///
+/// WHAT: owns the pending numeric operand, the partial member walk, and the authored chain
+///       access until the parser resumes.
+/// WHY: a selected receiver contract or a child argument inside a retained member can suspend.
+///      The operand was removed from the enclosing expression before parsing, so the frame keeps
+///      it together with every already-resolved step instead of losing the outer receiver.
+pub(crate) struct RetainedPostfixFrame {
     position: usize,
-    steps: Vec<RetainedPostfixStep>,
+    operand: Vec<ExpressionRpnItem>,
+    progress: RetainedPostfixProgress,
+    chain_access: PostfixChainAccess,
+    value_mode: ValueMode,
 }
 
 /// One retained operand whose authored postfix continuation applies before the enclosing
@@ -889,6 +892,29 @@ pub(crate) fn retain_pending_operand_member_access(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
+    if let Some(DirectiveFrame::RetainedPostfix(frame)) = scope_context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::RetainedPostfix(_)))
+    {
+        // Statement-level resumption rebuilds the pending operand before re-entering this
+        // owner. The frame owns the original operand and resolved prefix, so replace only that
+        // trailing rebuilt operand and continue from the saved member dot.
+        if let Some(operand_start) = trailing_operand_start(expression)? {
+            expression.truncate(operand_start);
+        } else {
+            expression.clear();
+        }
+        return resume_retained_operand_member_access(
+            token_stream,
+            expression,
+            *frame,
+            scope_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        );
+    }
     let RetainedOperandInput {
         chain_access,
         value_mode,
@@ -930,7 +956,7 @@ pub(crate) fn retain_pending_operand_member_access(
         // The rejected member's authored syntax goes through the shared member-name and
         // call-argument owners, so a nested call's own parameter expectations still witness the
         // origins they constrain while the member itself has no signature to validate against.
-        let occurrence = consume_invalid_member_access(
+        let occurrence = match consume_invalid_member_access(
             token_stream,
             scope_context,
             type_interner,
@@ -938,7 +964,15 @@ pub(crate) fn retain_pending_operand_member_access(
             const_values,
             string_table,
             path_fork,
-        )?;
+        ) {
+            Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                // The enclosing expression frame resumes at the authored dot with the operand
+                // intact; the rejected-member walk replays only its member-name prefix.
+                expression.extend(operand);
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
+            result => result?,
+        };
         // The occurrence is diagnostic metadata only; the original operand retains the binding
         // identity and cannot contribute a result value or receiver constraint.
         expression.push(invalid_member_operand(
@@ -951,13 +985,15 @@ pub(crate) fn retain_pending_operand_member_access(
         return Ok(());
     };
 
-    let mut pending_contract = None;
+    let mut progress = RetainedPostfixProgress {
+        steps: Vec::new(),
+        current_shape: Some(receiver),
+        receiver_access: retained_chain_root(receiver_item),
+        suspend_position: None,
+        invalid_member: None,
+    };
     let parsed = parse_retained_postfix_steps(
         token_stream,
-        RetainedChainRoot {
-            shape: receiver,
-            access: retained_chain_root(receiver_item),
-        },
         &chain_access,
         scope_context,
         type_interner,
@@ -965,52 +1001,135 @@ pub(crate) fn retain_pending_operand_member_access(
         const_values,
         string_table,
         path_fork,
-        &mut pending_contract,
+        &mut progress,
     );
-    let RetainedPostfixSteps {
-        steps,
-        invalid_member,
-    } = match parsed {
-        Ok(steps) => steps,
-        Err(ExpressionParseError::DirectiveOperand(wait)) => {
-            let Some(pending) = pending_contract else {
-                return Err(ExpressionParseError::DirectiveOperand(wait));
+    finish_retained_postfix_walk(
+        parsed,
+        operand,
+        progress,
+        chain_access,
+        value_mode,
+        expression,
+        expression_builder,
+    )
+}
+
+/// Push the completed retained operand or save the partial walk in one continuation frame.
+///
+/// WHAT: turns a finished member walk into its retained operand item, or attaches the partial
+///       walk and pending operand to a directive wait.
+/// WHY: every suspension inside a retained member chain, whether its own contract or a child
+///      argument, must preserve the operand and resolved prefix through the same frame.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "retained postfix completion keeps the operand, progress, chain access, value mode, expression output and builder as separate parameters"
+)]
+fn finish_retained_postfix_walk(
+    parsed: Result<(), ExpressionParseError>,
+    operand: Vec<ExpressionRpnItem>,
+    progress: RetainedPostfixProgress,
+    chain_access: PostfixChainAccess,
+    value_mode: &ValueMode,
+    expression: &mut Vec<ExpressionRpnItem>,
+    expression_builder: &AstExpressionBuilder,
+) -> Result<(), ExpressionParseError> {
+    match parsed {
+        Ok(()) => {
+            let RetainedPostfixProgress {
+                steps,
+                invalid_member,
+                ..
+            } = progress;
+            expression.push(match invalid_member {
+                Some(occurrence) => invalid_member_operand(
+                    operand,
+                    steps,
+                    occurrence,
+                    value_mode,
+                    expression_builder,
+                )?,
+                None => retained_operand_item(
+                    operand,
+                    steps,
+                    DeferredExpressionSuffix::None,
+                    ExpectedType::Infer,
+                    value_mode,
+                    expression_builder,
+                )?,
+            });
+            Ok(())
+        }
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            let Some(position) = progress.suspend_position else {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "a retained postfix wait had no suspended member dot",
+                );
             };
-            if pending.steps.is_empty() {
-                // A first member that is itself waiting keeps the whole operand in place for
-                // the enclosing expression frame, whose saved token is that member's dot.
-                expression.extend(operand);
-                return Err(ExpressionParseError::DirectiveOperand(wait));
-            }
-            // Steps already resolved ahead of the waiting member stay retained, and the parser
-            // resumes at that member's authored dot without replaying the prefix.
-            expression.push(retained_operand_item(
-                operand,
-                pending.steps,
-                DeferredExpressionSuffix::None,
-                ExpectedType::Infer,
-                value_mode,
-                expression_builder,
-            )?);
-            token_stream.set_position(pending.position)?;
-            return Ok(());
+            wait.frames.push(DirectiveFrame::RetainedPostfix(Box::new(
+                RetainedPostfixFrame {
+                    position,
+                    operand,
+                    progress,
+                    chain_access,
+                    value_mode: *value_mode,
+                },
+            )));
+            Err(ExpressionParseError::DirectiveOperand(wait))
         }
-        Err(error) => return Err(error),
-    };
-    expression.push(match invalid_member {
-        Some(occurrence) => {
-            invalid_member_operand(operand, steps, occurrence, value_mode, expression_builder)?
-        }
-        None => retained_operand_item(
-            operand,
-            steps,
-            DeferredExpressionSuffix::None,
-            ExpectedType::Infer,
-            value_mode,
-            expression_builder,
-        )?,
-    });
-    Ok(())
+        Err(error) => Err(error),
+    }
+}
+
+/// Resume one suspended retained member chain at its saved member dot.
+///
+/// WHAT: restores the cursor to the pending member, continues the same typed member walk with
+///       its resolved prefix, and finalizes or suspends again through the shared walk owner.
+/// WHY: dispatch reaches this frame before reading the enclosing token, so a child argument
+///      wait keeps the outer receiver and authored chain progress across resumption.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "retained postfix resumption keeps the token stream, expression, suspended frame, scope, interner, builder, const store, string table and path fork as separate borrows"
+)]
+pub(crate) fn resume_retained_operand_member_access(
+    token_stream: &mut AstCursor<'_>,
+    expression: &mut Vec<ExpressionRpnItem>,
+    frame: RetainedPostfixFrame,
+    scope_context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<(), ExpressionParseError> {
+    let RetainedPostfixFrame {
+        position,
+        operand,
+        mut progress,
+        chain_access,
+        value_mode,
+    } = frame;
+    token_stream.set_position(position)?;
+    let parsed = parse_retained_postfix_steps(
+        token_stream,
+        &chain_access,
+        scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+        &mut progress,
+    );
+    finish_retained_postfix_walk(
+        parsed,
+        operand,
+        progress,
+        chain_access,
+        &value_mode,
+        expression,
+        expression_builder,
+    )
 }
 
 /// Attach the authored operand `!` to the retained operation this operand ends with.
@@ -2270,7 +2389,6 @@ fn complete_retained_declared_field_step<'env, S: DeferredExpressionCompletion<'
 )]
 fn parse_retained_postfix_steps(
     token_stream: &mut AstCursor<'_>,
-    root: RetainedChainRoot,
     chain_access: &PostfixChainAccess,
     scope_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -2278,20 +2396,13 @@ fn parse_retained_postfix_steps(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    pending_contract: &mut Option<RetainedPendingContract>,
-) -> Result<RetainedPostfixSteps, ExpressionParseError> {
-    let RetainedChainRoot {
-        shape: receiver_shape,
-        access: mut receiver_access,
-    } = root;
-    let mut steps = Vec::new();
-    // `None` once a step yields no single value: a member after it has no receiver to resolve.
-    let mut current_shape = Some(receiver_shape);
-
+    progress: &mut RetainedPostfixProgress,
+) -> Result<(), ExpressionParseError> {
     while token_stream.position() < token_stream.length()
         && token_stream.current_tag() == TokenTag::DOT
     {
         let member_dot_position = token_stream.position();
+        progress.suspend_position = Some(member_dot_position);
         token_stream.advance();
 
         // An access that ends immediately after the authored dot has no member name; the dot is
@@ -2315,7 +2426,7 @@ fn parse_retained_postfix_steps(
         let next_token = token_stream.token_ref_at_offset(1).map(|token| token.tag());
         // A step with no single value leaves no receiver for this member. The member is recorded
         // here and reported by the completed chain once its receiver's type is known.
-        let Some(resolved_shape) = current_shape else {
+        let Some(resolved_shape) = progress.current_shape else {
             return rejected_chain_member(
                 token_stream,
                 scope_context,
@@ -2324,7 +2435,7 @@ fn parse_retained_postfix_steps(
                 const_values,
                 string_table,
                 path_fork,
-                steps,
+                progress,
                 body_symbol::PendingNumericMemberAccess {
                     member_name,
                     member_span,
@@ -2376,8 +2487,8 @@ fn parse_retained_postfix_steps(
                 .into());
             }
             // A declared field never inlines a const value, so it keeps the receiver's place.
-            current_shape = Some(field_shape);
-            steps.push(RetainedPostfixStep::DeclaredField(
+            progress.current_shape = Some(field_shape);
+            progress.steps.push(RetainedPostfixStep::DeclaredField(
                 RetainedDeclaredFieldStep {
                     field_name: member_name,
                     result_shape: field_shape,
@@ -2401,10 +2512,6 @@ fn parse_retained_postfix_steps(
                     .lookup_generic_function_template(&method_entry.function_path)
                     .map(|template| (method_entry, template)),
                 SelectedReceiverMethod::Pending { contract, site } => {
-                    *pending_contract = Some(RetainedPendingContract {
-                        position: member_dot_position,
-                        steps: std::mem::take(&mut steps),
-                    });
                     return Err(pending_selected_receiver(contract, site));
                 }
             }
@@ -2426,7 +2533,7 @@ fn parse_retained_postfix_steps(
                 method_name: member_name,
             };
             validate_retained_step_access(
-                receiver_access,
+                progress.receiver_access,
                 chain_access,
                 method_entry.receiver_mutable,
                 &access_diagnostic,
@@ -2491,7 +2598,7 @@ fn parse_retained_postfix_steps(
             // reserves none.
             let ticket = (!scope_context.generic_template_validation)
                 .then(|| scope_context.reserve_pending_generic_request());
-            steps.push(RetainedPostfixStep::Method(Box::new(
+            progress.steps.push(RetainedPostfixStep::Method(Box::new(
                 DeferredReceiverCall::chained_generic_method(
                     template.clone(),
                     linked,
@@ -2507,8 +2614,8 @@ fn parse_retained_postfix_steps(
             if never {
                 break;
             }
-            current_shape = step_result_shape;
-            receiver_access = RetainedReceiverAccess::temporary();
+            progress.current_shape = step_result_shape;
+            progress.receiver_access = RetainedReceiverAccess::temporary();
             continue;
         }
         let current_type_id = concrete_shape_type(scope_context, resolved_shape);
@@ -2536,14 +2643,16 @@ fn parse_retained_postfix_steps(
                 .into());
             }
             let field_preserves_place =
-                receiver_access.is_place && field.const_inline_value.is_none();
-            current_shape = Some(intern_concrete_shape(scope_context, field.type_id)?);
-            steps.push(RetainedPostfixStep::Field(retained_field_step(
-                field,
-                member_span,
-            )));
+                progress.receiver_access.is_place && field.const_inline_value.is_none();
+            progress.current_shape = Some(intern_concrete_shape(scope_context, field.type_id)?);
+            progress
+                .steps
+                .push(RetainedPostfixStep::Field(retained_field_step(
+                    field,
+                    member_span,
+                )));
             if !field_preserves_place {
-                receiver_access = RetainedReceiverAccess::temporary();
+                progress.receiver_access = RetainedReceiverAccess::temporary();
             }
             continue;
         }
@@ -2571,7 +2680,7 @@ fn parse_retained_postfix_steps(
             token_stream.advance();
 
             validate_retained_step_access(
-                receiver_access,
+                progress.receiver_access,
                 chain_access,
                 member.op.requires_mutable_receiver(),
                 &ReceiverAccessDiagnostic::CollectionBuiltin {
@@ -2635,7 +2744,7 @@ fn parse_retained_postfix_steps(
             // Completion recovers the carrier before that step reads it, so the step is never
             // resolved against a carrier type and the authored member is still reported at its own
             // position.
-            steps.push(RetainedPostfixStep::Builtin(Box::new(
+            progress.steps.push(RetainedPostfixStep::Builtin(Box::new(
                 RetainedBuiltinStep {
                     kind: RetainedBuiltinKind::Collection(member.op),
                     member_name,
@@ -2647,8 +2756,8 @@ fn parse_retained_postfix_steps(
                     authored_handling: DeferredCallHandling::Unhandled,
                 },
             )));
-            current_shape = member.rule.success_shape;
-            receiver_access = RetainedReceiverAccess::temporary();
+            progress.current_shape = member.rule.success_shape;
+            progress.receiver_access = RetainedReceiverAccess::temporary();
             continue;
         }
 
@@ -2677,7 +2786,7 @@ fn parse_retained_postfix_steps(
                 }
 
                 validate_retained_step_access(
-                    receiver_access,
+                    progress.receiver_access,
                     chain_access,
                     member.op.requires_mutable_receiver(),
                     &ReceiverAccessDiagnostic::MapBuiltin {
@@ -2709,7 +2818,7 @@ fn parse_retained_postfix_steps(
                 }
 
                 validate_retained_step_access(
-                    receiver_access,
+                    progress.receiver_access,
                     chain_access,
                     member.op.requires_mutable_receiver(),
                     &ReceiverAccessDiagnostic::MapBuiltin {
@@ -2774,7 +2883,7 @@ fn parse_retained_postfix_steps(
             // A fallible builtin keeps its success slot as the receiver of a further member step,
             // exactly as the collection path does. Completion recovers the carrier before that step
             // reads it.
-            steps.push(RetainedPostfixStep::Builtin(Box::new(
+            progress.steps.push(RetainedPostfixStep::Builtin(Box::new(
                 RetainedBuiltinStep {
                     kind: RetainedBuiltinKind::Map(member.op),
                     member_name,
@@ -2786,8 +2895,8 @@ fn parse_retained_postfix_steps(
                     authored_handling: DeferredCallHandling::Unhandled,
                 },
             )));
-            current_shape = success_shape;
-            receiver_access = RetainedReceiverAccess::temporary();
+            progress.current_shape = success_shape;
+            progress.receiver_access = RetainedReceiverAccess::temporary();
             continue;
         }
 
@@ -2803,10 +2912,6 @@ fn parse_retained_postfix_steps(
             let method_entry = match selected_method {
                 SelectedReceiverMethod::Ready(method_entry) => method_entry,
                 SelectedReceiverMethod::Pending { contract, site } => {
-                    *pending_contract = Some(RetainedPendingContract {
-                        position: member_dot_position,
-                        steps: std::mem::take(&mut steps),
-                    });
                     return Err(pending_selected_receiver(contract, site));
                 }
             };
@@ -2829,7 +2934,7 @@ fn parse_retained_postfix_steps(
                 method_name: member_name,
             };
             validate_retained_step_access(
-                receiver_access,
+                progress.receiver_access,
                 chain_access,
                 method_entry.receiver_mutable,
                 &access_diagnostic,
@@ -2948,7 +3053,7 @@ fn parse_retained_postfix_steps(
                 _ => None,
             };
 
-            steps.push(RetainedPostfixStep::Method(Box::new(
+            progress.steps.push(RetainedPostfixStep::Method(Box::new(
                 DeferredReceiverCall {
                     method_path,
                     method_name: member_name,
@@ -2974,8 +3079,8 @@ fn parse_retained_postfix_steps(
             }
             // A multi-slot call has no single value, so the next member, if any, is rejected at
             // its own step instead of ending the chain with a pending error.
-            current_shape = step_result_shape;
-            receiver_access = RetainedReceiverAccess::temporary();
+            progress.current_shape = step_result_shape;
+            progress.receiver_access = RetainedReceiverAccess::temporary();
             continue;
         }
 
@@ -2990,7 +3095,7 @@ fn parse_retained_postfix_steps(
                 const_values,
                 string_table,
                 path_fork,
-                steps,
+                progress,
                 body_symbol::PendingNumericMemberAccess {
                     member_name,
                     member_span,
@@ -3010,7 +3115,7 @@ fn parse_retained_postfix_steps(
                 const_values,
                 string_table,
                 path_fork,
-                steps,
+                progress,
                 body_symbol::PendingNumericMemberAccess {
                     member_name,
                     member_span,
@@ -3032,10 +3137,7 @@ fn parse_retained_postfix_steps(
         ));
     }
 
-    Ok(RetainedPostfixSteps {
-        steps,
-        invalid_member: None,
-    })
+    Ok(())
 }
 
 /// The ordinary member diagnostic one known receiver type reports for a member it does not carry.
@@ -3225,9 +3327,9 @@ fn rejected_chain_member(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    steps: Vec<RetainedPostfixStep>,
+    progress: &mut RetainedPostfixProgress,
     occurrence: body_symbol::PendingNumericMemberAccess,
-) -> Result<RetainedPostfixSteps, ExpressionParseError> {
+) -> Result<(), ExpressionParseError> {
     consume_rejected_member_steps(
         token_stream,
         scope_context,
@@ -3237,8 +3339,6 @@ fn rejected_chain_member(
         string_table,
         path_fork,
     )?;
-    Ok(RetainedPostfixSteps {
-        steps,
-        invalid_member: Some(occurrence),
-    })
+    progress.invalid_member = Some(occurrence);
+    Ok(())
 }

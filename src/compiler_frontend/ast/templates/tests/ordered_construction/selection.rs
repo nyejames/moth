@@ -228,6 +228,13 @@ fn selected_signature_wait_consumes_receiver_and_operands_once() {
     let (ast, _, _) = parse_single_file_ast(source);
     assert_eq!(folded_result_i32(&ast), i32_value(2), "{source}");
     assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1
+    );
+    assert_eq!(
         ast.const_values.execution_meter().borrow().entered_calls,
         4,
         "calculate, receiver construction, argument construction and the selected method each run once"
@@ -235,20 +242,97 @@ fn selected_signature_wait_consumes_receiver_and_operands_once() {
 }
 
 #[test]
+fn nested_selected_argument_wait_retains_outer_retained_call() {
+    let source = "Point = (value I32)\n\
+        capacity_a #I32 = calculate()\n\
+        capacity_b #I32 = 2\n\
+        calculate #{-> I32:\n\
+            raw = 1\n\
+            items [2 I32] = [1, 2]\n\
+            return Point(raw).add(Point(1).size_b(items))\n\
+        }\n\
+        add #{this Point, n I32 -> I32:\n\
+            return n\n\
+        }\n\
+        size_a #{this Point, items [capacity_a I32] -> I32:\n\
+            return items.length()\n\
+        }\n\
+        size_b #{this Point, items [capacity_b I32] -> I32:\n\
+            return items.length()\n\
+        }\n\
+        result = capacity_a\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{source}");
+    assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the nested selected contract must resume the outer retained receiver once"
+    );
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        3,
+        "calculate, the outer receiver call and the selected method each run once"
+    );
+}
+
+#[test]
+fn ready_receiver_statement_resumes_retained_chain_after_wait() {
+    let source = "Point = (value I32)\n\
+        capacity_a #I32 = calculate(Point(1))\n\
+        capacity_b #I32 = 2\n\
+        with_value #{this Point, n I32 -> Point: return Point(n)}\n\
+        calculate #{base Point -> I32:\n\
+            raw = 1\n\
+            items [2 I32] = [1, 2]\n\
+            base.with_value(raw).size_b(items)\n\
+            return 2\n\
+        }\n\
+        size_a #{this Point, items [capacity_a I32] -> I32:\n\
+            return items.length()\n\
+        }\n\
+        size_b #{this Point, items [capacity_b I32] -> I32:\n\
+            return items.length()\n\
+        }\n\
+        result = capacity_a\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{source}");
+    assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the standalone statement must resume its retained chain after the selected wait"
+    );
+}
+
+#[test]
 fn selected_signature_wait_resumes_nested_owners_once() {
-    let definitions = "Point = (value I32)\n\
+    let setup = "Point = (value I32)\n\
         capacity_b #I32 = 2\n\
         make_point #{-> Point: return Point(1)}\n\
-        make_items #{-> [2 I32]: return [1, 2]}\n\
-        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n";
+        make_items #{-> [2 I32]: return [1, 2]}\n";
+    let size_b = "size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n";
 
     let parameter_default = format!(
-        "{definitions}\
+        "{setup}\
          pick #{{value I32 = make_point().size_b(items = make_items()) -> I32: return value}}\n\
+         {size_b}\
          answer #I32 = pick()\nresult = answer\n"
     );
     let (ast, _, _) = parse_single_file_ast(&parameter_default);
     assert_eq!(folded_result_i32(&ast), i32_value(2), "{parameter_default}");
+    assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the parameter default must suspend on the selected contract"
+    );
     assert_eq!(
         ast.const_values.execution_meter().borrow().entered_calls,
         4,
@@ -256,9 +340,11 @@ fn selected_signature_wait_resumes_nested_owners_once() {
     );
 
     let constructor_argument = format!(
-        "{definitions}\
+        "{setup}\
          Pair = (value I32)\n\
-         answer #I32 = Pair(make_point().size_b(items = make_items())).value\nresult = answer\n"
+         answer #I32 = Pair(make_point().size_b(items = make_items())).value\n\
+         {size_b}\
+         result = answer\n"
     );
     let (ast, _, _) = parse_single_file_ast(&constructor_argument);
     assert_eq!(
@@ -267,18 +353,35 @@ fn selected_signature_wait_resumes_nested_owners_once() {
         "{constructor_argument}"
     );
     assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the constructor argument must suspend on the selected contract"
+    );
+    assert_eq!(
         ast.const_values.execution_meter().borrow().entered_calls,
         3,
         "constructor operand receiver, named argument and selected method each run once"
     );
 
     let template = format!(
-        "{definitions}\
+        "{setup}\
          reader #{{-> String:\n    return [:[make_point().size_b(items = make_items())]]\n}}\n\
+         {size_b}\
          out #String = reader()\nresult = out\n"
     );
     assert_folded_text_result(&template, "2");
     let (ast, _, _) = parse_single_file_ast(&template);
+    assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the template owner must suspend on the selected contract"
+    );
     assert_eq!(
         ast.const_values.execution_meter().borrow().entered_calls,
         4,
@@ -289,14 +392,22 @@ fn selected_signature_wait_resumes_nested_owners_once() {
         capacity_b #I32 = 2\n\
         make_point #{value I32 -> Point: return Point(value)}\n\
         make_items #{-> [2 I32]: return [1, 2]}\n\
-        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n\
         calculate #{-> I32:\n\
             raw = 1\n\
             return make_point(raw).size_b(items = make_items())\n\
         }\n\
+        size_b #{this Point, items [capacity_b I32] -> I32: return items.length()}\n\
         answer #I32 = calculate()\nresult = answer\n";
     let (ast, _, _) = parse_single_file_ast(numeric);
     assert_eq!(folded_result_i32(&ast), i32_value(2), "{numeric}");
+    assert_eq!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions,
+        1,
+        "the numeric-dependent caller must suspend on the selected contract"
+    );
     assert_eq!(
         ast.const_values.execution_meter().borrow().entered_calls,
         4,

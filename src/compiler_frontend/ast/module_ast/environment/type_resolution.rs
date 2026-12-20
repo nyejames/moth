@@ -730,11 +730,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         continue;
                     }
                     if let DeclarationStep::PrepareFields(path) = step {
+                        let directive_resume = directive_waits.remove(&path);
+                        #[cfg(test)]
+                        self.record_directive_parser_reentry(directive_resume.as_deref());
                         let result = self.prepare_scheduled_custom_field(
                             header,
                             schedule.field(path),
                             string_table,
-                            directive_waits.remove(&path),
+                            directive_resume,
                         );
                         match result {
                             Err(ExpressionParseError::DirectiveOperand(wait)) => {
@@ -832,11 +835,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         }
                         DeclarationStep::ResolveParameter(index) => {
                             let path = signature.parameters[index].id;
+                            let directive_resume = directive_waits.remove(&path);
+                            #[cfg(test)]
+                            self.record_directive_parser_reentry(directive_resume.as_deref());
                             let dependencies = match self.prepare_const_parameter_default(
                                 header,
                                 index,
                                 string_table,
-                                directive_waits.remove(&path),
+                                directive_resume,
                             ) {
                                 Err(ExpressionParseError::DirectiveOperand(wait)) => {
                                     schedule.resume_after_wait(
@@ -880,11 +886,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         trait_environment,
                         string_table,
                     )?;
+                    let directive_resume = directive_waits.remove(&header.declaration_path);
+                    #[cfg(test)]
+                    self.record_directive_parser_reentry(directive_resume.as_deref());
                     let dependencies = match self.prepare_const_function_body(
                         header,
                         sorted_headers,
                         string_table,
-                        directive_waits.remove(&header.declaration_path),
+                        directive_resume,
                     ) {
                         Err(ExpressionParseError::DirectiveOperand(wait)) if schedule.enabled() => {
                             schedule.resume_after_wait(declaration_id, step, &wait.requirements)?;
@@ -914,6 +923,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     } else {
                         None
                     };
+                    let directive_resume = directive_waits.remove(&header.declaration_path);
+                    #[cfg(test)]
+                    self.record_directive_parser_reentry(directive_resume.as_deref());
                     let resolved = session.resolve_constant_header(
                         header,
                         ConstantHeaderInput {
@@ -928,7 +940,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             ),
                             receiver_methods,
                             schedule_const_calls: schedule.enabled(),
-                            directive_resume: directive_waits.remove(&header.declaration_path),
+                            directive_resume,
                             file_visibility: &visibility,
                             source_file_scope,
                             type_environment: &mut self.type_environment,
@@ -1086,6 +1098,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn record_directive_parser_reentry(
+        &self,
+        wait: Option<&crate::compiler_frontend::ast::directive_wait::DirectiveWait>,
+    ) {
+        if wait.is_some() {
+            self.context
+                .const_values
+                .execution_meter()
+                .borrow_mut()
+                .declaration_wait_resumptions += 1;
+        }
     }
 
     /// Parse one const function body once, in Stage 3 dependency order.

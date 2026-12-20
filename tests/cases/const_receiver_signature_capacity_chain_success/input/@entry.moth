@@ -6,7 +6,11 @@ capacity_b #I32 = 2
 calculate #{ -> I32:
     raw = 1
     items [2 I32] = [1, 2]
-    return Point(raw).size_b(items)
+    return Point(raw).add(Point(1).size_b(items))
+}
+
+add #{this Point, n I32 -> I32:
+    return n
 }
 
 size_a #{this Point, items [capacity_a I32] -> I32:

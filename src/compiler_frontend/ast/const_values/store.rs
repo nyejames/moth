@@ -583,6 +583,9 @@ pub(crate) struct ConstValueFieldVisit<'a, T> {
 pub(crate) struct ConstExecutionMeter {
     #[cfg(test)]
     pub(crate) entered_calls: usize,
+    /// Parser re-entries that resumed a retained directive frame while preparing this module.
+    #[cfg(test)]
+    pub(crate) declaration_wait_resumptions: usize,
     pub(crate) steps: usize,
     pub(crate) retained_values: usize,
     pub(crate) retained_memory_bytes: usize,

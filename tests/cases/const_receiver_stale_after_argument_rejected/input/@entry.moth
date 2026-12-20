@@ -1,12 +1,14 @@
 Box = (values [I32])
 
-observe #{this Box, removed I32  -> I32:
-    return removed + this.values.length()
-}
+capacity #I32 = 1
 
 probe #{  -> I32:
     box ~= Box([3, 4])
-    return box.observe((~box.values.remove(0))) catch then 0
+    return box.observe([~box.values.remove(0)]) catch then 0
+}
+
+observe #{this Box, removed [capacity I32]  -> I32:
+    return removed.length() + this.values.length()
 }
 
 result #I32 = probe()
