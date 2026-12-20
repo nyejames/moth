@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active within syntax Phase 10 | Phase 5 and backend qualification | None awaiting a decision | Complete phase audits, then join MON in Task 6A. |
+| Active within syntax Phase 11 | Task 6A | None awaiting a decision | Use the Phase 10 schema witnesses for MON preparation, decoding, encoding and source parity. |
 
 ## Global constraints
 
@@ -737,7 +737,7 @@ Declared-region delivery consumes the existing arm boundaries established here. 
 
 #### Task 6C: Qualify Custom Type fixtures in the shared cutover
 
-- [ ] Supply section 14.4's replacements to the coordinator's corpus ledger. CT owns the construction, default, identity, pattern and access assertions. The coordinator owns syntax edits across executable source, foreign annotations and highlighting.
+- [x] Supply section 14.4's replacements to the coordinator's corpus ledger. CT owns the construction, default, identity, pattern and access assertions. The coordinator owns syntax edits across executable source, foreign annotations and highlighting.
 - [ ] Preserve manifest ownership, target expectations and bug intent. A negative twin must still reach its intended semantic stage. Retain unique unrelated controls when replacing obsolete restrictions.
 - [ ] Reuse CT-01/13 producer/tooling evidence and run CT-12 plus the affected semantic families. Join the coordinator's integrated corpus, parity and documentation checks without a second migration sweep.
 

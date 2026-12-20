@@ -1,9 +1,9 @@
 # AUD-0204: Custom Types — Performance
 
-- State: `complete`
+- State: `closed`
 - Kind: `Performance`
 - Area: `frontend.custom_types` - Retained traits and nominal declarations, common and payload members, construction and defaults, constant and public transport, pattern resolution and execution, guards, capture access, receiver replacement, equality, graph copy and affected consumers. Excludes the Phase 11 MON codec and later corpus reconciliation.
-- Coverage: `partial`
+- Coverage: `complete`
 - Reviewed: `2026-12`
 - Baseline: `3ac3178138` against `33a4b41bd5`. `just validate` passed (10,321 Rust, 4,445 project outcomes and docs), as did `just clippy-features`, `just boracle` and `just test-honesty-audit` (338 advisory, no hard or integrity findings). The final JS fixture-only correction passed all six choice tests.
 
@@ -23,7 +23,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0204-F01: Resolve common index and type together
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 - Evidence and cost: `field_member.rs:493–509,654–665` repeats the same name search on non-folded access.
 - Counter-explanation tested: Early exclusion of payloads is needed but both lookups read the same immutable view.
@@ -32,7 +32,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0204-F02: Append selected field views directly
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 - Evidence and cost: `custom_type_constructor.rs:246–254` allocates a temporary payload vector before extension.
 - Counter-explanation tested: Retained slots and parameter expectations are distinct consumers but neither consumes that vector.
@@ -41,7 +41,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0204-F03: Reuse imported member identities
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 - Evidence and cost: `import_projection/nominal.rs:589–649` repeats interning even for no-default fields in RelayParts.
 - Counter-explanation tested: Shape completion must precede defaults, but it already supplied paths and types.
@@ -50,7 +50,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0204-F04: Borrow guard selection rows
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Performance`
 - Evidence and cost: `problem/builder.rs:520–528` clones boxed captures on block and invoke paths.
 - Counter-explanation tested: Only the builder mutates; indexed HIR stays borrowed. Cost is Boracle-only.
@@ -71,3 +71,9 @@ Accepted after comparing the cited producer with its consumer. Limit implementat
 ## Limitations
 
 Structural costs only, not measured regressions. Matched five-observation medians for shared fields, nested defaults, repeated graph, imports and guarded access did not isolate individual owners.
+
+## Resolution and verification
+
+Reuse the common lookup, borrow constructor slots and guard selections, and attach defaults to published identities. The cost findings were structural, not timing claims.
+
+VerifyConstruct, VerifyAccess, VerifyImports and VerifyGuard checked the four work surfaces. Same-host CLI check medians (one warmup, five samples, ms) for shared fields, nested defaults, repeated graph, imports and guarded access were 39.079, 29.927, 32.858, 33.364 and 29.954 against 41.256, 31.342, 34.338, 35.197 and 31.526 at activation. No individual speedup inferred. Supplemental inspection completed the changed handoffs, not unrelated corpus or future codec work. Accepted findings were fixed and independently verified at `d1febb4dd6`. See the [completed audits log](../../completed_audits_log.md) for execution evidence.

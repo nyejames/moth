@@ -1,9 +1,9 @@
 # AUD-0209: Custom Types — Documentation
 
-- State: `complete`
+- State: `closed`
 - Kind: `Documentation`
 - Area: `frontend.custom_types` - Retained traits and nominal declarations, common and payload members, construction and defaults, constant and public transport, pattern resolution and execution, guards, capture access, receiver replacement, equality, graph copy and affected consumers. Excludes the Phase 11 MON codec and later corpus reconciliation.
-- Coverage: `partial`
+- Coverage: `complete`
 - Reviewed: `2026-12`
 - Baseline: `3ac3178138` against `33a4b41bd5`. `just validate` passed (10,321 Rust, 4,445 project outcomes and docs), as did `just clippy-features`, `just boracle` and `just test-honesty-audit` (338 advisory, no hard or integrity findings). The final JS fixture-only correction passed all six choice tests.
 
@@ -23,7 +23,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0209-F01: Limit distinct anonymous identities to unreceived sites
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 - Evidence and cost: Progress:297–301 says all constant sites have separate identities. `parse_expression_dispatch.rs:1694–1724` resolves an established receiver first.
 - Counter-explanation tested: `custom_type_generic_members` supplies that identity inside a constant.
@@ -32,7 +32,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0209-F02: Separate source constructors from future integration
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 - Evidence and cost: Progress:825 and testing.mtf:138 call contextual variants undelivered.
 - Counter-explanation tested: `custom_type_payload_field_defaults` and positive MON parity tests already use them.
@@ -41,7 +41,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0209-F03: Include common capture renames
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 - Evidence and cost: Progress:910 limits `as` to payloads.
 - Counter-explanation tested: `custom_type_state_machine` binds common retries, and `custom_type_backend_layout` updates a common alias.
@@ -59,3 +59,9 @@ The updated index routes to consolidated declaration, constructor, member/defaul
 ## Limitations
 
 Selected examples and owning pages; no generated pages, broader migration or MON internals.
+
+## Resolution and verification
+
+Progress and style guidance distinguish received literals, source contextual variants and common capture renames from MON and Unicode deferrals.
+
+VerifyCases and FinalCTUse checked receiver precedence and renamed fields, including the same-named imported qualifier counterexample. Generated Progress and style guide pages state the corrected contracts. Supplemental inspection completed the changed handoffs, not unrelated corpus or future codec work. Accepted findings were fixed and independently verified at `d1febb4dd6`. See the [completed audits log](../../completed_audits_log.md) for execution evidence.

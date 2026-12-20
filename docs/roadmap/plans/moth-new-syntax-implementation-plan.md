@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on `moth-new-syntax` | Phase 10 | None awaiting a decision. | Audit the integrated Custom Types work, then apply the schema handoff in Phase 11. |
+| Active on `moth-new-syntax` | Phase 11 | None awaiting a decision. | Apply the schema handoff to the standalone MON codec and source parity. |
 
 ## Resume here
 
@@ -178,6 +178,10 @@ Use S4-5 and the [declaration](../../docs/custom-types/custom-type-declarations.
 **Exit.** One type and field model serves local, imported, generic, const and runtime consumers. Supply the common/variant schema cases to Phase 11. Keep the coordinated corpus and retirement checks open through Phases 13-14.
 
 **Schema handoff.** `custom_type_payload_field_defaults` exercises a shared serial and nested detail alongside defaulted variant fields and a bare tag. `custom_type_nested_defaults` compares omission with explicitly supplied nested records. `runtime_named_constructor_operand_order` distinguishes declaration order from authored evaluation order. Reuse these receiving shapes in MON, not the source expression evaluator. Unrestricted generic parameters do not promise `copy`: the retained-link control copies a concrete collection and passes it through a generic link. `generic_function_body_copy_rejected` checks the unused body independently.
+
+**Accepted.** Source and target integration landed at `3ac3178138` with corrections at `d1febb4dd6`. Correctness and AUD-0203–0209 covered changed handoffs. Independent verification included hidden qualifier identity, alias and generic restoration, consumer-owned budget diagnostics, nested resource publication and option-only extraction. The migration ledger retains the selective and omitted capture replacements. MON, broader corpus and final qualification remain separate.
+
+`just validate` passed 10,341 Rust outcomes, 4,452 project outcomes and the docs check. `just clippy-features`, `just boracle` and `just test-honesty-audit` passed (337 advisories, no hard or integrity violations). `target/debug/moth tests --case <id> --terse` covered 186 projects and 218 outcomes; 48 selected projects passed 55 release outcomes. `target/debug/moth build docs --release` produced 95 files; inspected Progress and style guidance.
 
 ## Phase 11. Migrate MON and prove source parity
 

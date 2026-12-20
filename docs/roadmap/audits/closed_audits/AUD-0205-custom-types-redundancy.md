@@ -1,9 +1,9 @@
 # AUD-0205: Custom Types — Redundancy
 
-- State: `complete`
+- State: `closed`
 - Kind: `Redundancy`
 - Area: `frontend.custom_types` - Retained traits and nominal declarations, common and payload members, construction and defaults, constant and public transport, pattern resolution and execution, guards, capture access, receiver replacement, equality, graph copy and affected consumers. Excludes the Phase 11 MON codec and later corpus reconciliation.
-- Coverage: `partial`
+- Coverage: `complete`
 - Reviewed: `2026-12`
 - Baseline: `3ac3178138` against `33a4b41bd5`. `just validate` passed (10,321 Rust, 4,445 project outcomes and docs), as did `just clippy-features`, `just boracle` and `just test-honesty-audit` (338 advisory, no hard or integrity findings). The final JS fixture-only correction passed all six choice tests.
 
@@ -23,7 +23,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0205-F01: Resolve common index and type together
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 - Evidence and cost: `field_member.rs:493–509,654–665` repeats the same name search on non-folded access.
 - Counter-explanation tested: Early exclusion of payloads is needed but both lookups read the same immutable view.
@@ -32,7 +32,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0205-F02: Use borrowed constructor slots
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 - Evidence and cost: `custom_type_constructor.rs:128–142,246–254,330,441–449` merges allocated views then builds expectations.
 - Counter-explanation tested: Deferred calls can need independent metadata; immediate ones need no merged snapshot.
@@ -41,7 +41,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0205-F03: Reuse imported member identities
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 - Evidence and cost: `import_projection/nominal.rs:589–649` repeats interning even for no-default fields in RelayParts.
 - Counter-explanation tested: Shape completion must precede defaults, but it already supplied paths and types.
@@ -50,7 +50,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0205-F04: Restore generated member views once
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 - Evidence and cost: `artefact_emit.rs:759–919,1543–1659` revisits bindings and blueprints with three installation bodies.
 - Counter-explanation tested: Hidden and late signature-only types need restoration, not competing algorithms.
@@ -59,7 +59,7 @@ Compared the audit log, open findings and bug queue with the syntax Phase 10 and
 
 ### AUD-0205-F05: Retire detached choice getters
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Redundancy`
 - Evidence and cost: JS `js_expr.rs:327–334` and HIR validation still support a choice getter only synthetic fixtures construct.
 - Counter-explanation tested: `option_propagation.rs:79–85` still needs option extraction; choice captures use places.
@@ -82,3 +82,9 @@ Accepted after comparing the cited producer with its consumer. Limit implementat
 ## Limitations
 
 No complete solver or all-target audit. AUD-0057-F06 separately tracks residual HIR resolver forwarding.
+
+## Resolution and verification
+
+One field lookup and ordered constructor view, staged imported identity reuse, one blueprint restoration owner and option-only detached extraction. Choice payloads use projected places.
+
+VerifyConstruct, VerifyAccess, VerifyImports, VerifyGenerated and VerifyGetter checked the cutovers. FinalCTData also verified shared const defaults, capacity and hidden resource closure; repeated registrations retain one default. Supplemental inspection completed the changed handoffs, not unrelated corpus or future codec work. Accepted findings were fixed and independently verified at `d1febb4dd6`. See the [completed audits log](../../completed_audits_log.md) for execution evidence.

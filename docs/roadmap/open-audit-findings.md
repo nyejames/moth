@@ -246,8 +246,6 @@ None.
   - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F05: Pure forwarding layers and a constant-argument mapper remain in the lowering dispatch](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f05-pure-forwarding-layers-and-a-constant-argument-mapper-remain-in-the-lowering-dispatch)
   - `Redundancy` | `frontend.hir.lowering`
-- [AUD-0057-F06: Nominal struct and choice ID resolution by type is implemented three times each, and the generic registrars carry unused parameters](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f06-nominal-struct-and-choice-id-resolution-by-type-is-implemented-three-times-each-and-the-generic-registrars-carry-unused-parameters)
-  - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F07: Named-local registration is hand-copied four times and the copies register different side-table facts](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f07-named-local-registration-is-hand-copied-four-times-and-the-copies-register-different-side-table-facts)
   - `Redundancy` | `frontend.hir.lowering`
 
@@ -333,78 +331,7 @@ None.
 
 ## Accepted
 
-- [AUD-0203-F01: Preserve both anonymous nominal origins in mismatch reports](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f01-preserve-both-anonymous-nominal-origins-in-mismatch-reports)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F02: Retain the earlier selected field and capture binding site](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f02-retain-the-earlier-selected-field-and-capture-binding-site)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F03: Diagnose named capture assignment as invalid current syntax](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f03-diagnose-named-capture-assignment-as-invalid-current-syntax)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F04: Avoid option-specific guidance for malformed Custom Type pipes](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f04-avoid-option-specific-guidance-for-malformed-custom-type-pipes)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F05: Explain constructor parentheses using total selected fields](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f05-explain-constructor-parentheses-using-total-selected-fields)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F06: Keep hidden field names out of variant qualifiers](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f06-keep-hidden-field-names-out-of-variant-qualifiers)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F07: Explain payload projection and distinguish unknown fields](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f07-explain-payload-projection-and-distinguish-unknown-fields)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F08: Explain why unrestricted generic values cannot be copied](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f08-explain-why-unrestricted-generic-values-cannot-be-copied)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F09: Name aggregate copy and equality in Wasm refusals](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f09-name-aggregate-copy-and-equality-in-wasm-refusals)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0203-F10: Attribute imported graph budget exhaustion to its consumer](./audits/open_audits/AUD-0203-custom-types-diagnostics.md#aud-0203-f10-attribute-imported-graph-budget-exhaustion-to-its-consumer)
-  - `Diagnostics` | `frontend.custom_types`
-- [AUD-0204-F01: Resolve common index and type together](./audits/open_audits/AUD-0204-custom-types-performance.md#aud-0204-f01-resolve-common-index-and-type-together)
-  - `Performance` | `frontend.custom_types`
-- [AUD-0204-F02: Append selected field views directly](./audits/open_audits/AUD-0204-custom-types-performance.md#aud-0204-f02-append-selected-field-views-directly)
-  - `Performance` | `frontend.custom_types`
-- [AUD-0204-F03: Reuse imported member identities](./audits/open_audits/AUD-0204-custom-types-performance.md#aud-0204-f03-reuse-imported-member-identities)
-  - `Performance` | `frontend.custom_types`
-- [AUD-0204-F04: Borrow guard selection rows](./audits/open_audits/AUD-0204-custom-types-performance.md#aud-0204-f04-borrow-guard-selection-rows)
-  - `Performance` | `frontend.custom_types`
-- [AUD-0205-F01: Resolve common index and type together](./audits/open_audits/AUD-0205-custom-types-redundancy.md#aud-0205-f01-resolve-common-index-and-type-together)
-  - `Redundancy` | `frontend.custom_types`
-- [AUD-0205-F02: Use borrowed constructor slots](./audits/open_audits/AUD-0205-custom-types-redundancy.md#aud-0205-f02-use-borrowed-constructor-slots)
-  - `Redundancy` | `frontend.custom_types`
-- [AUD-0205-F03: Reuse imported member identities](./audits/open_audits/AUD-0205-custom-types-redundancy.md#aud-0205-f03-reuse-imported-member-identities)
-  - `Redundancy` | `frontend.custom_types`
-- [AUD-0205-F04: Restore generated member views once](./audits/open_audits/AUD-0205-custom-types-redundancy.md#aud-0205-f04-restore-generated-member-views-once)
-  - `Redundancy` | `frontend.custom_types`
-- [AUD-0205-F05: Retire detached choice getters](./audits/open_audits/AUD-0205-custom-types-redundancy.md#aud-0205-f05-retire-detached-choice-getters)
-  - `Redundancy` | `frontend.custom_types`
-- [AUD-0206-F01: Protect required inline variant selection](./audits/open_audits/AUD-0206-custom-types-tests.md#aud-0206-f01-protect-required-inline-variant-selection)
-  - `Tests` | `frontend.custom_types`
-- [AUD-0206-F02: Reject cross-specialisation assignments of concrete hidden children](./audits/open_audits/AUD-0206-custom-types-tests.md#aud-0206-f02-reject-cross-specialisation-assignments-of-concrete-hidden-children)
-  - `Tests` | `frontend.custom_types`
-- [AUD-0206-F03: Exercise standalone hidden-type rejection beyond lists](./audits/open_audits/AUD-0206-custom-types-tests.md#aud-0206-f03-exercise-standalone-hidden-type-rejection-beyond-lists)
-  - `Tests` | `frontend.custom_types`
-- [AUD-0206-F04: Distinguish mutable capture refusal from unrelated match failures](./audits/open_audits/AUD-0206-custom-types-tests.md#aud-0206-f04-distinguish-mutable-capture-refusal-from-unrelated-match-failures)
-  - `Tests` | `frontend.custom_types`
-- [AUD-0206-F05: Give the default-cycle boundaries their primary contract](./audits/open_audits/AUD-0206-custom-types-tests.md#aud-0206-f05-give-the-default-cycle-boundaries-their-primary-contract)
-  - `Tests` | `frontend.custom_types`
-- [AUD-0207-F01: Separate mutable subject classification](./audits/open_audits/AUD-0207-custom-types-style.md#aud-0207-f01-separate-mutable-subject-classification)
-  - `Style` | `frontend.custom_types`
-- [AUD-0207-F02: Name capture registration modes](./audits/open_audits/AUD-0207-custom-types-style.md#aud-0207-f02-name-capture-registration-modes)
-  - `Style` | `frontend.custom_types`
-- [AUD-0208-F01: Explain scheduled field-default publication](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f01-explain-scheduled-field-default-publication)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0208-F02: Describe the unified constructor and inherited generic receiver](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f02-describe-the-unified-constructor-and-inherited-generic-receiver)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0208-F03: Correct the retained pattern selector and coverage contract](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f03-correct-the-retained-pattern-selector-and-coverage-contract)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0208-F04: Explain both HIR dispatch shapes and guard validity](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f04-explain-both-hir-dispatch-shapes-and-guard-validity)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0208-F05: Replace option-only descriptions of retained template selectors](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f05-replace-option-only-descriptions-of-retained-template-selectors)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0208-F06: Correct folded nominal identity and member-layout guidance](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f06-correct-folded-nominal-identity-and-member-layout-guidance)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0208-F07: Move the allocation-reference invariant to its decoder](./audits/open_audits/AUD-0208-custom-types-comments.md#aud-0208-f07-move-the-allocation-reference-invariant-to-its-decoder)
-  - `Comments` | `frontend.custom_types`
-- [AUD-0209-F01: Limit distinct anonymous identities to unreceived sites](./audits/open_audits/AUD-0209-custom-types-documentation.md#aud-0209-f01-limit-distinct-anonymous-identities-to-unreceived-sites)
-  - `Documentation` | `frontend.custom_types`
-- [AUD-0209-F02: Separate source constructors from future integration](./audits/open_audits/AUD-0209-custom-types-documentation.md#aud-0209-f02-separate-source-constructors-from-future-integration)
-  - `Documentation` | `frontend.custom_types`
-- [AUD-0209-F03: Include common capture renames](./audits/open_audits/AUD-0209-custom-types-documentation.md#aud-0209-f03-include-common-capture-renames)
-  - `Documentation` | `frontend.custom_types`
+None.
 
 ## In progress
 

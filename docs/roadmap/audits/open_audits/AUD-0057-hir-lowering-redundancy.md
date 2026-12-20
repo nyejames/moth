@@ -274,7 +274,8 @@ Incidental lead: `HirUnaryOp::Neg` itself looks unproduced (see the final messag
 
 ### AUD-0057-F06: Nominal struct and choice ID resolution by type is implemented three times each, and the generic registrars carry unused parameters
 
-- State: `candidate`
+- State: `superseded`
+- Phase 10 resolution at `d1febb4dd6`: `struct_id_for_type` and `choice_id_for_type` own nominal lookup. Removed the remaining const and match forwarders and unused completed-pattern paths. VerifyPatterns traced the cutover; HIR, generic and capture controls passed.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the generic-instance-or-nominal-path resolution is repeated at `hir_expression.rs:614-641`, `772-787`, `declarations.rs:325-373`, `places.rs:463-516` and `match_captures.rs:332-362`, and `resolve_or_register_generic_struct` and `_choice` ignore `_type_id` (and `_span`) at all six call sites.
 
