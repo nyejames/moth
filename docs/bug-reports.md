@@ -6,6 +6,22 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Ordered decisions can exceed the native stack
+
+Phase 9 Correctness at `8978f348b7`. A generated sequence of thousands of `case flag: return 1` arms in `ast/statements/branching.rs` becomes as many recursive false edges. Bound the represented depth before publication, including nested decisions and resumption. Exercise the last accepted case and first excess arm on a bounded stack.
+
+### Continued multi-bind targets lose annotation spans
+
+Phase 9 Correctness at `8978f348b7`. In a module constant branch, `point Record,` followed on the next line by `count I32 = pair()` misclassifies `Record` as a nonconstant value. Keep type references on both declarations and prefixed updates without hiding real capacities in `utilities/token_scan.rs`.
+
+### Readiness sibling bodies expose local names too early
+
+Phase 9 Correctness at `8978f348b7`. In a sibling of `when result = << reader:`, `result I32 = result` sees its own initializer binding, while a collection-loop capture can be invisible inside its body. Check nested arm cuts and guard visibility before reporting the Channels capability.
+
+### Runtime guards reject independent effects
+
+Phase 9 ordered runtime witness at `8978f348b7`. A failed guard that records a digit in independent storage reports `MOTH-RULE-0088` rather than retaining the mutation for the next predicate. Route effectful guards through the pattern-hit CFG edge and protect the chosen tag and capture projections from invalidating mutations on both outcomes. Include a guard calling `flip(~current)` through the selected place and through a mutable alias.
+
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
@@ -68,14 +84,6 @@ Syntax Phase 8 publishes each exported template's declaration and slot sites, so
 ### Private captured wrapper edits may not change a generic interface
 
 Unverified suspicion from Syntax Phase 8. A typed wrapper captured privately by an exported generic function is frozen into its sidecar. The public interface fingerprint did not change when the probe edited that private wrapper, so the evidence came from code reading instead. Check whether the sidecar's implementation fingerprint invalidates consumers that instantiate the generic.
-
-### Required calls lose ordinary loop bindings inside template arguments
-
-`id #{text String -> String: return text}` followed by `words #[String] = ["a"]` and `w #String = [loop words |s|:[id([:x[s]])]]` reports `MOTH-RULE-0053`. Passing `s` directly succeeds. Admitting the nested argument alone leaves the call non-foldable. Trace binding substitution through the nested template in `template_folding.rs` and required-call execution. Keep the independent slot-loop restriction on calls using the item or index.
-
-### Inline literal loop sources can fail constant classification
-
-`out #[I32] = [loop [5,6,7] by 2 |i|:[i]]` reports `MOTH-SYNTAX-0022` at 1:15: the source must fold to a collection. The same loop over `items #[I32] = [5,6,7]` succeeds. Both controls use a literal step without calls or slot declarations. Check collection-expression classification in template loop preparation independently of step evaluation.
 
 ### Read-only iteration can reject rows from repeated splices
 
