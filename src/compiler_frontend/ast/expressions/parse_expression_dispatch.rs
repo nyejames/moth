@@ -1322,7 +1322,7 @@ fn dispatch_non_group_expression_token(
                 receiver_span,
             }) = resumed
             {
-                let parsed = parse_postfix_chain_expression(
+                let parsed = match parse_postfix_chain_expression(
                     token_stream,
                     expression_builder.own(receiver),
                     receiver_span,
@@ -1335,7 +1335,16 @@ fn dispatch_non_group_expression_token(
                     const_values,
                     string_table,
                     path_fork,
-                )?;
+                ) {
+                    Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                        wait.frames.push(DirectiveFrame::CopyPlace {
+                            receiver,
+                            receiver_span,
+                        });
+                        return Err(ExpressionParseError::DirectiveOperand(wait));
+                    }
+                    result => result?,
+                };
                 copied_place_from_chain(parsed, expression_builder)?
             } else {
                 parse_copy_place_expression(

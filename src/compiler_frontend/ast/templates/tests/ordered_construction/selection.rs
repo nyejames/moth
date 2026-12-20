@@ -331,6 +331,27 @@ fn copy_place_resumes_retained_chain_before_copy_validation() {
         Some("invalid_copy_target.non_place"),
     );
     assert_eq!(ast_error_count(&failure), 1);
+
+    let two_waits = "Point = (value I32)\n\
+        with_value #{this Point, n I32 -> Point: return Point(n)}\n\
+        calculate #{base Point -> I32:\n\
+            raw = 1\n\
+            items [2 I32] = [1, 2]\n\
+            other [3 I32] = [1, 2, 3]\n\
+            return copy base.with_value(raw).step_b(items).size_c(other)\n\
+        }\n\
+        capacity_b #I32 = 2\n\
+        capacity_c #I32 = 3\n\
+        step_b #{this Point, items [capacity_b I32] -> Point: return Point(this.value)}\n\
+        size_c #{this Point, items [capacity_c I32] -> I32: return items.length()}\n\
+        result = calculate(Point(1))\n";
+    let two_wait_failure = parse_single_file_ast_diagnostic(two_waits);
+    assert_ast_diagnostic(
+        &two_wait_failure,
+        "MOTH-RULE-0056",
+        Some("invalid_copy_target.non_place"),
+    );
+    assert_eq!(ast_error_count(&two_wait_failure), 1);
 }
 
 #[test]
