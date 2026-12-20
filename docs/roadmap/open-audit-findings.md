@@ -331,7 +331,10 @@ None.
 
 ## Accepted
 
-None.
+- [AUD-0227-F01: Protect literal braces inside quoted MON data](./audits/open_audits/AUD-0227-syntax-corpus-tests.md#aud-0227-f01-protect-literal-braces-inside-quoted-mon-data)
+  - `Tests` | `contract.syntax_corpus`
+- [AUD-0230-F01: Record semantic retirements that change the protected assertion](./audits/open_audits/AUD-0230-syntax-corpus-documentation.md#aud-0230-f01-record-semantic-retirements-that-change-the-protected-assertion)
+  - `Documentation` | `contract.syntax_corpus`
 
 ## In progress
 
