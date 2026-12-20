@@ -456,7 +456,7 @@ pub(crate) type EarlyConstFunctionSignatures = Rc<RefCell<ConstSignaturePreparat
 pub(crate) struct ConstSignaturePreparation {
     pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
     /// An exact nominal method whose signature still needs a declaration to finish.
-    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), (PathId, Option<SourceSpan>)>,
+    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), PathId>,
     pub(crate) declaration_schedule: Option<ConstSignatureDependencyContext>,
     /// Authored defaults are available for argument routing before their syntax is typed.
     /// Typed roots remain here until declaration-time folding publishes their content.
@@ -624,18 +624,13 @@ impl ConstSignatureDependencyContext {
                 }
                 count == reserved.len()
             };
-            let contract_cycle = cycle
-                .iter()
-                .any(|active| matches!(active.fact, RequiredFact::Contract(_)));
-            if contract_cycle {
-                // The omission or receiver site that closed a signature demand must stay in
-                // the witness even when contract labels otherwise exhaust the participant budget.
-                reserve(selected);
-                for active in cycle {
-                    if matches!(active.fact, RequiredFact::Contract(_)) {
-                        reserve(active.declaration);
-                        reserve(active.site);
-                    }
+            // The omission or receiver site that closed a signature demand must stay in
+            // the witness even when contract labels otherwise exhaust the participant budget.
+            reserve(selected);
+            for active in cycle {
+                if matches!(active.fact, RequiredFact::Contract(_)) {
+                    reserve(active.declaration);
+                    reserve(active.site);
                 }
             }
             for active in cycle {
@@ -651,9 +646,6 @@ impl ConstSignatureDependencyContext {
                 if reserve(active.site) {
                     break;
                 }
-            }
-            if !contract_cycle {
-                reserve(selected);
             }
         }
         for site in reserved[..count].iter().copied() {

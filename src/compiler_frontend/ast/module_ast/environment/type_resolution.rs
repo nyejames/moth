@@ -1059,6 +1059,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 string_table,
             ) {
                 Ok(()) => {}
+                // The early scan cannot retain a suspended default. Drop its directive frames
+                // and leave the row for the ordinary signature pass after the full walk.
+                Err(ExpressionParseError::DirectiveOperand(_)) => {
+                    still_deferred.push(declaration_id)
+                }
                 Err(ExpressionParseError::Diagnostic(_)) => still_deferred.push(declaration_id),
                 Err(error) => {
                     self.deferred_receiver_methods = still_deferred;

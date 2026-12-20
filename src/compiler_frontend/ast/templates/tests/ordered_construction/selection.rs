@@ -491,6 +491,64 @@ fn selected_signature_wait_resumes_nested_owners_once() {
 }
 
 #[test]
+fn runtime_receiver_default_folds_after_selected_contract_prerequisites() {
+    for (source, expected) in [
+        (
+            "Point = (value I32)\n\
+             warmup #{-> I32: return 0}\n\
+             width #I32 = 2\n\
+             show {this Point, n I32 = Point(1).size([1, 2]) -> I32: return n}\n\
+             size #{this Point, items [width I32] -> I32: return items.length()}\n\
+             answer = Point(1).show()\n",
+            2,
+        ),
+        (
+            "Point = (value I32)\n\
+             warmup #{-> I32: return 0}\n\
+             show {this Point, n I32 = later.value -> I32: return n}\n\
+             later #= Point(7)\n\
+             answer = Point(1).show()\n",
+            7,
+        ),
+    ] {
+        let (ast, paths, strings) = parse_single_file_ast(source);
+        let show = ast
+            .nodes
+            .iter()
+            .find_map(|node| match &node.kind {
+                NodeKind::Function(path, signature, _)
+                    if paths.component(*path).map(|id| strings.resolve(id)) == Some("show") =>
+                {
+                    Some(signature)
+                }
+                _ => None,
+            })
+            .expect("runtime receiver method should be present");
+        let default = show.parameters[1]
+            .default
+            .expect("runtime receiver default should be retained in the signature");
+        assert!(
+            matches!(
+                ast.const_values.payload(default),
+                Some(ConstValuePayload::FixedScalar(value)) if *value == i32_value(expected)
+            ),
+            "the default must fold to {expected} after its late signature prerequisites"
+        );
+    }
+}
+
+#[test]
+fn runtime_receiver_default_rejects_forward_constant_type_mismatch() {
+    let source = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        show {this Point, n I32 = later -> I32: return n}\n\
+        later #Bool = true\n\
+        answer = Point(1).show()\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+}
+
+#[test]
 fn module_constant_value_blocks_execute_only_selected_paths() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         for (initializer, expected, calls) in [

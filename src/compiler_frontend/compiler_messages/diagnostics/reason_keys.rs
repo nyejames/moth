@@ -844,7 +844,6 @@ define_stable_reason_keys! {
     &InvalidReceiverCallReason::UnneededMutableAccessMarker => "invalid_receiver_call.unneeded_mutable_access_marker",
     &InvalidReceiverCallReason::MutableMarkerOnNonReceiverCall => "invalid_receiver_call.mutable_marker_on_non_receiver_call",
     &InvalidReceiverCallReason::AmbiguousGenericBoundMethod => "invalid_receiver_call.ambiguous_generic_bound_method",
-    &InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => "invalid_receiver_call.const_signature_dependency_unresolved",
     },
 
     InvalidCopyTargetReason => {

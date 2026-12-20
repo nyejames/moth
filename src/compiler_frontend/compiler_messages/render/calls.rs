@@ -596,9 +596,6 @@ pub(crate) fn invalid_receiver_call_message(
         InvalidReceiverCallReason::MustUseParentheses => {
             format!("{method_text} is a receiver method and must be called with parentheses.")
         }
-        InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => {
-            format!("Const method {method_text} has a signature whose compile-time dependencies are still unresolved.")
-        }
         InvalidReceiverCallReason::MutableReceiverMissingMarker => {
             let method = backtick_name(method_name, string_table, "this method");
             match receiver_kind {

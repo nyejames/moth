@@ -581,7 +581,7 @@ impl ScopeContext {
         preparation
             .pending_receivers
             .get(&(receiver.clone(), method_name))
-            .map(|&(method, _)| method)
+            .copied()
     }
 
     /// Returns the value-carried receiver method for `receiver` and `method_name`.

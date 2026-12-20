@@ -523,10 +523,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             self.early_const_function_signatures
                 .borrow_mut()
                 .pending_receivers
-                .insert(
-                    (receiver, name),
-                    (header.declaration_path, header.name_span),
-                );
+                .insert((receiver, name), header.declaration_path);
         }
         Ok(())
     }

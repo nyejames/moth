@@ -345,7 +345,6 @@ enum RejectedWalkError {
 ///      The operand was removed from the enclosing expression before parsing, so the frame keeps
 ///      it together with every already-resolved step instead of losing the outer receiver.
 pub(crate) struct RetainedPostfixFrame {
-    position: usize,
     operand: Vec<ExpressionRpnItem>,
     progress: RetainedPostfixProgress,
     chain_access: PostfixChainAccess,
@@ -1090,15 +1089,14 @@ fn finish_retained_postfix_walk(
             Ok(())
         }
         Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
-            let Some(position) = progress.suspend_position else {
+            if progress.suspend_position.is_none() {
                 crate::compiler_bug!(
                     CompilerStage::AstConstruction,
                     "a retained postfix wait had no suspended member dot",
                 );
-            };
+            }
             wait.frames.push(DirectiveFrame::RetainedPostfix(Box::new(
                 RetainedPostfixFrame {
-                    position,
                     operand,
                     progress,
                     chain_access,
@@ -1133,7 +1131,6 @@ pub(crate) fn resume_retained_operand_member_access(
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     let RetainedPostfixFrame {
-        position,
         operand,
         mut progress,
         chain_access,
@@ -1189,6 +1186,12 @@ pub(crate) fn resume_retained_operand_member_access(
             Err(error) => Err(error),
         }
     } else {
+        let Some(position) = progress.suspend_position else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a retained postfix frame had no suspended member dot",
+            );
+        };
         token_stream.set_position(position)?;
         parse_retained_postfix_steps(
             token_stream,

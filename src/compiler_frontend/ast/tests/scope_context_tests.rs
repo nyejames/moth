@@ -1132,7 +1132,7 @@ fn pending_receiver_reports_exact_contract_fact() {
     signatures
         .borrow_mut()
         .pending_receivers
-        .insert((receiver.clone(), method_name), (method, None));
+        .insert((receiver.clone(), method_name), method);
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,

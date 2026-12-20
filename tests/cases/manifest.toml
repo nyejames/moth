@@ -26852,3 +26852,10 @@ path = "custom_field_default_omitted_dependency_cycle"
 tags = ["integration", "constants", "custom_types", "defaults", "diagnostics"]
 contract = "language.custom_types.field_defaults"
 role = "boundary"
+
+[[case]]
+id = "runtime_receiver_default_selected_contract_success"
+path = "runtime_receiver_default_selected_contract_success"
+tags = ["integration", "const", "receivers", "functions", "defaults"]
+contract = "language.functions.runtime_receiver_default_folds_after_selected_contract_prerequisites"
+role = "primary"
