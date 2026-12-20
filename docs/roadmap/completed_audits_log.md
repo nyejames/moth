@@ -8,6 +8,16 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- Syntax Phase 9 exit: [AUD-0196 Diagnostics](./audits/closed_audits/AUD-0196-braced-control-flow-diagnostics.md). `e1bdf6f9bd`. Separate executable semicolons, retain loop ownership through guards, distinguish channel operands, use a neutral head boundary and label the stopping token.
+- Syntax Phase 9 exit: [AUD-0197 Performance](./audits/closed_audits/AUD-0197-braced-control-flow-performance.md). `e1bdf6f9bd`. Bound newline lookahead to the current run. There is no persistent cache or token loss.
+- Syntax Phase 9 exit: [AUD-0198 Redundancy](./audits/closed_audits/AUD-0198-braced-control-flow-redundancy.md). `e1bdf6f9bd`. Share binary and ordered publication, remove the fallback index and ordinary predicate wrapper, and give lexical readiness checks one binding stack.
+- Syntax Phase 9 exit: [AUD-0199 Tests](./audits/closed_audits/AUD-0199-braced-control-flow-tests.md). `e1bdf6f9bd`. Require ordered runtime effects, mandatory fallback, both closure hosts and forbidden readiness hosts. Admit independent guard effects and reject replacement through an alias.
+- Syntax Phase 9 exit: [AUD-0200 Style](./audits/closed_audits/AUD-0200-braced-control-flow-style.md). `e1bdf6f9bd`. Represent one scheduled initializer operation and use a common name for ordinary and recovery arm scans.
+- Syntax Phase 9 exit: [AUD-0201 Comments](./audits/closed_audits/AUD-0201-braced-control-flow-comments.md). `e1bdf6f9bd`. Correct wait ownership, receiver completion and declaration punctuation guidance.
+- Syntax Phase 9 exit: [AUD-0202 Documentation](./audits/closed_audits/AUD-0202-braced-control-flow-documentation.md). `e1bdf6f9bd`. Align executable scopes, constant decisions, highlighted words and feature lane claims with current support.
+
+Syntax Phase 9 verification at `e1bdf6f9bd`: `just validate` passed (10,261 Rust outcomes, 4,410 project outcomes and clean docs). `just clippy-features` and all 28 counter-enabled TIR preparation tests passed. `just test-honesty-audit` reported 337 advisories and no hard or integrity violations. `target/debug/moth build docs --release` produced 95 files. Independent correctness review and follow-up covered depth and retained scans, channel scope including inline catches, constant suspension, guard effects, borrow protection and private failure splitting. Limitations: no runtime Channels, editor host, exhaustive target matrix or merge qualification.
+
 - Syntax Phase 7 exit: [AUD-0175 Diagnostics](./audits/closed_audits/AUD-0175-folded-maps-diagnostics.md). `965e9f69da`. Const-function refusals name the unsupported operation and duplicate map keys point at the earlier key.
 
 - Syntax Phase 7 exit: [AUD-0176 Performance](./audits/closed_audits/AUD-0176-folded-maps-performance.md). `965e9f69da`. Folded the const-body check into the content walk. Matched controls moved by -1.9% to +0.4%.

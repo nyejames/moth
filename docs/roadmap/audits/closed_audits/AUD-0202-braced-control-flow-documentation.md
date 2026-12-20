@@ -1,9 +1,9 @@
 # AUD-0202: Braced control flow — Documentation
 
-- State: `complete`
+- State: `closed`
 - Kind: `Documentation`
 - Area: `frontend.braced_control_flow` - Braced signatures, decisions, iteration, scopes and catches, channel syntax, constant evaluation and source migration.
-- Coverage: `partial`
+- Coverage: `complete`
 - Reviewed: `2026-12`
 - Baseline: `8978f348b7` against `d0664b8289`. `just validate` passed with 10,252 Rust outcomes, 4,409 project outcomes and clean docs. `just test-honesty-audit` found no hard violations.
 
@@ -23,7 +23,7 @@ Compared the open findings and bug queue, the audit log and prior Phase 8B Docum
 
 ### AUD-0202-F01: Align scope and closer status
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 - Evidence and cost: docs/docs/progress/@entry.moth:180,186 disallows plain scopes and requires entry semicolons.
 - Counter-explanation tested: The same braced grammar is exercised at entry and in functions.
@@ -32,7 +32,7 @@ Compared the open findings and bug queue, the audit log and prior Phase 8B Docum
 
 ### AUD-0202-F02: Remove obsolete module constant refusal
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 - Evidence and cost: docs/docs/progress/@entry.moth:256 contradicts the Constants row.
 - Counter-explanation tested: Template-valued decisions also complete through the required evaluator.
@@ -41,7 +41,7 @@ Compared the open findings and bug queue, the audit log and prior Phase 8B Docum
 
 ### AUD-0202-F03: Align highlighting and reserved words
 
-- State: `accepted`
+- State: `closed`
 - Kind: `Documentation`
 - Evidence and cost: docs/docs/progress/@entry.moth:246 misclassifies when, select, async and checked.
 - Counter-explanation tested: The later naming phase still owns other words but these lexical changes have landed.
@@ -54,4 +54,10 @@ The locator names the actual branch, catch and readiness owners. The Channels ex
 
 ## Limitations
 
-Static inspection of the changed boundary and selected callers, not an exhaustive corpus audit, runtime Channels, future Custom Types or full target qualification. Independent verification of corrections follows implementation.
+Static inspection of the changed boundary and selected callers, not an exhaustive corpus audit, runtime Channels, future Custom Types or full target qualification.
+
+## Resolution and verification
+
+Align executable scopes, constant decisions, highlighted words and feature lane claims with current support. Reviewed `docs/docs/progress/@entry.moth`, `docs/developer-docs/style-guide/{testing,validation}.mtf` and `index.md` against changed implementations.
+
+Proof9Resume and Proof9Scan reviewed the relevant correction paths. Cover9Surface completed supplemental inspection on the expanded boundary. Accepted findings were fixed and verified at `e1bdf6f9bd`. See the [completed audits log](../../completed_audits_log.md) for integration checks and exclusions.

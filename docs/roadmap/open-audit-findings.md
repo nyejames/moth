@@ -333,50 +333,7 @@ None.
 
 ## Accepted
 
-- [AUD-0196-F01: Distinguish body semicolons](./audits/open_audits/AUD-0196-braced-control-flow-diagnostics.md#aud-0196-f01-distinguish-body-semicolons)
-  - `Diagnostics` | `frontend.braced_control_flow`
-- [AUD-0196-F02: Keep guarded loop labels](./audits/open_audits/AUD-0196-braced-control-flow-diagnostics.md#aud-0196-f02-keep-guarded-loop-labels)
-  - `Diagnostics` | `frontend.braced_control_flow`
-- [AUD-0196-F03: Explain malformed channel operations](./audits/open_audits/AUD-0196-braced-control-flow-diagnostics.md#aud-0196-f03-explain-malformed-channel-operations)
-  - `Diagnostics` | `frontend.braced_control_flow`
-- [AUD-0196-F04: Name a shared head boundary](./audits/open_audits/AUD-0196-braced-control-flow-diagnostics.md#aud-0196-f04-name-a-shared-head-boundary)
-  - `Diagnostics` | `frontend.braced_control_flow`
-- [AUD-0196-F05: Point at missing body boundaries](./audits/open_audits/AUD-0196-braced-control-flow-diagnostics.md#aud-0196-f05-point-at-missing-body-boundaries)
-  - `Diagnostics` | `frontend.braced_control_flow`
-- [AUD-0197-F01: Scan newline runs once](./audits/open_audits/AUD-0197-braced-control-flow-performance.md#aud-0197-f01-scan-newline-runs-once)
-  - `Performance` | `frontend.braced_control_flow`
-- [AUD-0198-F01: Share decision publication](./audits/open_audits/AUD-0198-braced-control-flow-redundancy.md#aud-0198-f01-share-decision-publication)
-  - `Redundancy` | `frontend.braced_control_flow`
-- [AUD-0198-F02: Remove fallback position tracking](./audits/open_audits/AUD-0198-braced-control-flow-redundancy.md#aud-0198-f02-remove-fallback-position-tracking)
-  - `Redundancy` | `frontend.braced_control_flow`
-- [AUD-0198-F03: Use one readiness binding owner](./audits/open_audits/AUD-0198-braced-control-flow-redundancy.md#aud-0198-f03-use-one-readiness-binding-owner)
-  - `Redundancy` | `frontend.braced_control_flow`
-- [AUD-0198-F04: Drop the predicate forwarding entry](./audits/open_audits/AUD-0198-braced-control-flow-redundancy.md#aud-0198-f04-drop-the-predicate-forwarding-entry)
-  - `Redundancy` | `frontend.braced_control_flow`
-- [AUD-0199-F01: Observe ordered predicate effects](./audits/open_audits/AUD-0199-braced-control-flow-tests.md#aud-0199-f01-observe-ordered-predicate-effects)
-  - `Tests` | `frontend.braced_control_flow`
-- [AUD-0199-F02: Assert mandatory fallback](./audits/open_audits/AUD-0199-braced-control-flow-tests.md#aud-0199-f02-assert-mandatory-fallback)
-  - `Tests` | `frontend.braced_control_flow`
-- [AUD-0199-F03: Check closure capability in a bracket](./audits/open_audits/AUD-0199-braced-control-flow-tests.md#aud-0199-f03-check-closure-capability-in-a-bracket)
-  - `Tests` | `frontend.braced_control_flow`
-- [AUD-0199-F04: Keep invalid readiness hosts executable](./audits/open_audits/AUD-0199-braced-control-flow-tests.md#aud-0199-f04-keep-invalid-readiness-hosts-executable)
-  - `Tests` | `frontend.braced_control_flow`
-- [AUD-0200-F01: Make initializer completion explicit](./audits/open_audits/AUD-0200-braced-control-flow-style.md#aud-0200-f01-make-initializer-completion-explicit)
-  - `Style` | `frontend.braced_control_flow`
-- [AUD-0200-F02: Name the shared arm transition](./audits/open_audits/AUD-0200-braced-control-flow-style.md#aud-0200-f02-name-the-shared-arm-transition)
-  - `Style` | `frontend.braced_control_flow`
-- [AUD-0201-F01: Explain declaration waits](./audits/open_audits/AUD-0201-braced-control-flow-comments.md#aud-0201-f01-explain-declaration-waits)
-  - `Comments` | `frontend.braced_control_flow`
-- [AUD-0201-F02: Describe receiver completion](./audits/open_audits/AUD-0201-braced-control-flow-comments.md#aud-0201-f02-describe-receiver-completion)
-  - `Comments` | `frontend.braced_control_flow`
-- [AUD-0201-F03: Separate declaration closers from executable braces](./audits/open_audits/AUD-0201-braced-control-flow-comments.md#aud-0201-f03-separate-declaration-closers-from-executable-braces)
-  - `Comments` | `frontend.braced_control_flow`
-- [AUD-0202-F01: Align scope and closer status](./audits/open_audits/AUD-0202-braced-control-flow-documentation.md#aud-0202-f01-align-scope-and-closer-status)
-  - `Documentation` | `frontend.braced_control_flow`
-- [AUD-0202-F02: Remove obsolete module constant refusal](./audits/open_audits/AUD-0202-braced-control-flow-documentation.md#aud-0202-f02-remove-obsolete-module-constant-refusal)
-  - `Documentation` | `frontend.braced_control_flow`
-- [AUD-0202-F03: Align highlighting and reserved words](./audits/open_audits/AUD-0202-braced-control-flow-documentation.md#aud-0202-f03-align-highlighting-and-reserved-words)
-  - `Documentation` | `frontend.braced_control_flow`
+None.
 
 ## In progress
 
