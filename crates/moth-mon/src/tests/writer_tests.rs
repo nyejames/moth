@@ -60,7 +60,10 @@ fn exact_numbers_unicode_signed_zero_and_empty_containers_round_trip() {
         ("decimal".into(), Value::Decimal("1.230".into())),
         ("real".into(), Value::F64(-0.0)),
         ("boundary".into(), Value::F64(f64::MIN_POSITIVE)),
-        ("text".into(), Value::String("\"\\\n\r\t\u{0001}".into())),
+        (
+            "text".into(),
+            Value::String("\"\\\n\r\t\u{0001}{1, 2} {\"key\" = 1}".into()),
+        ),
         ("letter".into(), Value::Char('😀')),
         ("quote".into(), Value::Char('\'')),
         ("slash".into(), Value::Char('\\')),
@@ -76,6 +79,7 @@ fn exact_numbers_unicode_signed_zero_and_empty_containers_round_trip() {
     assert!(encoded.contains("\\r"));
     assert!(encoded.contains("\\t"));
     assert!(encoded.contains("\\u{1}"));
+    assert!(encoded.contains(r#"{1, 2} {\"key\" = 1}"#));
     assert!(encoded.contains("items = []"));
     assert!(encoded.contains("map = [=]"));
     let decoded = decode_document(&encoded, &schema).expect("encoded document decodes");

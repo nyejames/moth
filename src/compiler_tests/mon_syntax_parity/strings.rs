@@ -15,7 +15,7 @@ use super::support::{
 fn string_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
 
-    let escaped_literal = r#"escaped = "quote: \" slash: \\ newline: \n carriage: \r tab: \t", unicode = "Moth 🪁 café", delimiters = "// -- ) , =", letter = '🧪'"#;
+    let escaped_literal = r#"escaped = "quote: \" slash: \\ newline: \n carriage: \r tab: \t", unicode = "Moth 🪁 café", delimiters = "// -- ) , = {1, 2} {\"key\" = 1}", letter = '🧪'"#;
     fixtures.push(fixture(
         "common_quoted_escapes_unicode_and_delimiter_text",
         escaped_literal,
@@ -33,7 +33,10 @@ fn string_fixtures() -> Vec<ParityFixture> {
                 Value::String("quote: \" slash: \\ newline: \n carriage: \r tab: \t".into()),
             ),
             ("unicode".into(), Value::String("Moth 🪁 café".into())),
-            ("delimiters".into(), Value::String("// -- ) , =".into())),
+            (
+                "delimiters".into(),
+                Value::String(r#"// -- ) , = {1, 2} {"key" = 1}"#.into()),
+            ),
             ("letter".into(), Value::Char('🧪')),
         ])),
     ));
