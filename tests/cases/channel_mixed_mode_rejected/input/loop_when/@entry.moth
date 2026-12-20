@@ -1,0 +1,1 @@
+loop when << reader { break }

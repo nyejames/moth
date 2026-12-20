@@ -1,9 +1,9 @@
 //! Choice-variant pattern parsing.
 //!
-//! WHAT: parses `Variant =>` and `Variant(field) =>` patterns, resolving
-//! variant names against the scrutinee choice declaration.
-//! WHY: choice patterns have unique syntax (qualified names, payload captures)
-//! and validation (exact field names, no reordering) that justify a dedicated file.
+//! WHAT: parses patterns such as `case Variant:` and `case Variant |field|:`,
+//! resolving variant names against the scrutinee choice declaration.
+//! WHY: choice patterns have distinct qualified names, payload captures and
+//! field-name validation.
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;

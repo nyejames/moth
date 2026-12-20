@@ -333,7 +333,8 @@ pub(crate) struct MatchExhaustivenessCheck<'a> {
 /// Verify that a match statement covers all possible values.
 ///
 /// WHAT: for choice scrutinees, checks that every declared variant has an arm or an
-/// `else` fallback exists; for non-choice types, requires an explicit `else =>` arm.
+/// `else` fallback exists; for non-choice types, requires an explicit `else:` arm
+/// unless option patterns prove coverage.
 /// WHY: exhaustiveness at parse time prevents silent fallthrough bugs and gives users
 /// actionable diagnostics listing the specific missing variants.
 pub(crate) fn enforce_match_exhaustiveness(

@@ -29,6 +29,7 @@ pub(crate) fn borrow_access_name(access: BorrowAccessKind) -> &'static str {
         BorrowAccessKind::Shared => "shared",
         BorrowAccessKind::Mutable => "mutable",
         BorrowAccessKind::Move => "move",
+        BorrowAccessKind::GuardSelection => "guard selection",
     }
 }
 
@@ -80,6 +81,9 @@ pub(crate) fn shared_mutable_conflict_message(
         .unwrap_or_else(|| place_name.clone());
 
     match (existing_access, requested_access) {
+        (BorrowAccessKind::GuardSelection, BorrowAccessKind::Mutable) => format!(
+            "Cannot mutably access {place_name} while a guard is testing {conflicting_name}. Move the mutation into the selected arm or use independent storage."
+        ),
         (BorrowAccessKind::Mutable, BorrowAccessKind::Shared) => format!(
             "Cannot read {place_name} while mutable alias {conflicting_name} is still needed later. Read through {conflicting_name}, or move the later use of {conflicting_name} before this access."
         ),

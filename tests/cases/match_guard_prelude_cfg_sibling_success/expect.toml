@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "fallible guard\nfallible guard\nordinary guard\nordinary guard\nresult=5/2/6/3/4 choice=1021/1011 option=15/5/0"

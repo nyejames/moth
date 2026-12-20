@@ -1,10 +1,22 @@
+entry = "."
+
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-DEFERRED-0001"]
+diagnostic_codes = ["MOTH-DEFERRED-0001", "MOTH-DEFERRED-0001"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-DEFERRED-0001"
 reason = "deferred_feature.callback_slot"
+occurrence = 1
 path = "input/@entry.moth"
 line = 2
+column = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-DEFERRED-0001"
+reason = "deferred_feature.callback_slot"
+occurrence = 2
+path = "input/bracket/@entry.moth"
+line = 2
+column = 10

@@ -600,8 +600,8 @@ package-scoped feature matrix executes all standard configurations:
 
 Package-scoped standard lanes cover the compiler's default configuration,
 `timers`, `detailed_timers`, `benchmark_counters`, `timers` with
-`benchmark_counters` (including the retained-layout memory probe), the scoped-block
-feature lane, every `show_*` feature, `xtask` and standalone runs of
+`benchmark_counters` (including the retained-layout memory probe),
+every `show_*` feature, `xtask` and standalone runs of
 `moth-lexical`, `moth-mon`, `moth-host`, `moth-builder-fixture` and Lappet
 with and without its runtime feature. Matching CLI lanes execute the forwarded
 configurations independently, retaining the compiler's own unit-test lanes.

@@ -63,6 +63,7 @@ unit_code! {
         ConstValues = 3,
         ChoiceTags = 4,
         GroupDistances = 5,
+        OrderedDecisionDepth = 6,
     }
 }
 

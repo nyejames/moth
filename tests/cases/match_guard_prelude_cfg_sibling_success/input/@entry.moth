@@ -1,0 +1,65 @@
+guard_check {answer Bool -> Bool, Error!:
+    io.line("fallible guard")
+    return answer
+}
+
+probe {answer Bool -> Bool:
+    io.line("ordinary guard")
+    return answer
+}
+
+Status :: Ready, Busy;
+
+count_guard {count ~I32, answer Bool -> Bool:
+    ~count += 1
+    return answer
+}
+
+choice_guard {answer Bool -> I32:
+    current ~= Status::Ready
+    count ~= 0
+    if current {
+        case Ready if count_guard(~count, answer): ~count += 10
+        case Ready: ~count += 20
+        else: ~count += 100
+    }
+    ~current = Status::Busy
+    if current {
+        case Busy: ~count += 1000
+        else: ~count += 10000
+    }
+    return count
+}
+
+option_guard {subject I32?, answer Bool -> I32:
+    count ~= 0
+    if subject {
+        case |value| if count_guard(~count, answer): return value + count
+        case |value|: return value + count + 10
+        case none: return count
+    }
+}
+
+judge {subject I32, answer Bool -> I32, Error!:
+    out ~= 0
+    if subject {
+        case 1 if guard_check(answer)!: ~out = 2
+        case 1: ~out = 5
+        case 2 if probe(answer): ~out = 3
+        case 2: ~out = 6
+        else: ~out = 4
+    }
+    return out
+}
+
+first = judge(1, false) catch then 0
+second = judge(1, true) catch then 0
+third = judge(2, false) catch then 0
+fourth = judge(2, true) catch then 0
+skipped = judge(3, true) catch then 0
+choice_false = choice_guard(false)
+choice_true = choice_guard(true)
+option_false = option_guard(4, false)
+option_true = option_guard(4, true)
+option_none = option_guard(none, true)
+~[:result=[first]/[second]/[third]/[fourth]/[skipped] choice=[choice_false]/[choice_true] option=[option_false]/[option_true]/[option_none]]

@@ -154,34 +154,6 @@ pub(crate) enum PredicateReceiver {
     Template,
 }
 
-/// Parses a statement predicate, retaining unresolved numeric origins in the owning body.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the header has its own delimiter and shares parser state with the body"
-)]
-pub(crate) fn parse_predicate_header(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    end_tags: &[TokenTag],
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedPredicateHeader, ExpressionParseError> {
-    parse_predicate(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        end_tags,
-        PredicateReceiver::Ordinary,
-        string_table,
-        path_fork,
-    )
-}
-
 /// The body owner has already found its delimiter. Look for a top-level `is` before that
 /// delimiter; a non-structural subject resumes with its parsed value or numeric fragment.
 #[allow(

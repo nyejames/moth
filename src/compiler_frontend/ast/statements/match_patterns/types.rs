@@ -116,7 +116,7 @@ pub enum MatchPattern {
 
     /// Presence check for compiler-owned option values.
     ///
-    /// WHAT: `none =>` matches only the absent branch of a `T?` scrutinee.
+    /// WHAT: `case none:` matches only the absent branch of a `T?` scrutinee.
     /// WHY: option matching intentionally supports presence checks and capture
     /// patterns without introducing public `Option` constructors.
     OptionNone {
@@ -125,7 +125,7 @@ pub enum MatchPattern {
 
     /// Value comparison against the inner payload of a compiler-owned option.
     ///
-    /// WHAT: `<literal> =>` on a `T?` scrutinee checks the option is present
+    /// WHAT: `case <literal>:` on a `T?` scrutinee checks the option is present
     /// and then compares the contained `T` value.
     /// WHY: option matches use explicit option-aware pattern forms rather than
     /// exposing public `Option` constructors in source code.
@@ -136,7 +136,7 @@ pub enum MatchPattern {
 
     /// Present-value capture for compiler-owned option values.
     ///
-    /// WHAT: `|name| =>` on a `T?` scrutinee matches any present value and binds
+    /// WHAT: `case |name|:` on a `T?` scrutinee matches any present value and binds
     /// the inner `T` payload to `name` for the guard and arm body.
     /// WHY: option unwrapping uses the same capture-local registration and
     /// guard-substitution model as choice payload captures.

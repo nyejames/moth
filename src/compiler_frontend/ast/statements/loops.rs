@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::statements::diagnostics::{
     scope_opening_at, unexpected_statement_token,
 };
 use crate::compiler_frontend::ast::statements::if_headers::{
-    ParsedPatternPredicate, ParsedPredicateHeader, parse_predicate_header,
+    ParsedPatternPredicate, ParsedPredicateHeader, PredicateReceiver, parse_predicate,
 };
 use crate::compiler_frontend::ast::statements::loop_headers::{
     ParsedLoopHeader, ParsedRangeHeader, parse_loop_header_cursor,
@@ -458,13 +458,14 @@ fn parse_statement_loop_header(
             .subcursor_window(start, body_open + 1)?
             .with_synthetic_eof_span(eof_span);
         let parsed = DirectiveFrame::retain(
-            parse_predicate_header(
+            parse_predicate(
                 &mut window,
                 &context,
                 type_interner,
                 expression_builder,
                 const_values,
                 &[TokenTag::OPEN_CURLY, TokenTag::BY],
+                PredicateReceiver::Ordinary,
                 string_table,
                 path_fork,
             ),

@@ -246,52 +246,6 @@ impl<'a> HirBuilder<'a> {
             })
     }
 
-    /// Find the one folded value a field chain materialises, if its base is folded.
-    /// For runtime bases, return the underlying expression for the caller to scan.
-    pub(super) fn const_field_chain_materialisation<'expr>(
-        &self,
-        mut expression: ExpressionView<'expr>,
-    ) -> Result<(ExpressionView<'expr>, Option<ConstValueId>), InfrastructureFailure> {
-        use ExpressionOperationView as Operation;
-
-        // Runtime-rooted chains need no field stack or constant-store queries.
-        let mut base_expression = expression;
-        while let Operation::FieldAccess { base, .. } = base_expression.operation() {
-            base_expression = base;
-        }
-        let root = match base_expression.operation() {
-            Operation::Constant(root) => Some(root),
-            Operation::Reference(name) => self.match_guard_constant_binding(name),
-            _ => None,
-        };
-        let Some(mut value) = root else {
-            return Ok((base_expression, None));
-        };
-
-        let mut fields = Vec::new();
-        while let Operation::FieldAccess { base, field } = expression.operation() {
-            fields.push(field);
-            expression = base;
-        }
-        let mut materialised = value;
-        for field in fields.into_iter().rev() {
-            if let Some(selected) = self.const_record_field_for_value(value, field)? {
-                // Lowering skips a selected const-record member's base; projections from a
-                // runtime record, by contrast, still materialise the entire runtime record.
-                materialised = selected;
-                value = selected;
-            } else if let Some(child) =
-                self.module_const_values
-                    .field_value(value, field, &*self.path_fork)
-            {
-                value = child;
-            } else {
-                break;
-            }
-        }
-        Ok((base_expression, Some(materialised)))
-    }
-
     fn const_store_value_for_expression(
         &self,
         expression: ExpressionView<'_>,

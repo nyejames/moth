@@ -309,8 +309,10 @@ pub(crate) struct BodyLocalBindings {
 }
 
 impl BodyLocalBindings {
-    fn record(&mut self, target: BindingTargetSyntax) {
-        self.names.insert(target.name);
+    fn record(&mut self, target: BindingTargetSyntax, update: bool) {
+        if !update {
+            self.names.insert(target.name);
+        }
         for_each_named_type_in_parsed_ref(&target.type_annotation, &mut |reference| {
             let span = match reference {
                 ParsedNamedTypeReference::Bare { span, .. }
@@ -361,14 +363,18 @@ pub(crate) fn collect_body_local_bindings(
 
         let statement_level = parenthesis_depth == 0 && bracket_depth == 0;
         if token.tag == TokenTag::NEWLINE {
+            // The same significant token follows every newline in this run.
+            index += 1;
+            while tokens
+                .get(index)
+                .is_some_and(|token| token.tag == TokenTag::NEWLINE)
+            {
+                index += 1;
+            }
             if statement_level && !at_statement_start {
-                let next = (index + 1..tokens.len())
-                    .filter_map(|index| tokens.get(index))
-                    .find(|token| token.tag != TokenTag::NEWLINE)
-                    .map(|token| token.tag);
+                let next = tokens.get(index).map(|token| token.tag);
                 at_statement_start = !logical_line_continues(previous, next);
             }
-            index += 1;
             continue;
         }
 
@@ -405,10 +411,22 @@ pub(crate) fn collect_body_local_bindings(
                     bindings.names.insert(name);
                 }
 
-                if token.tag == TokenTag::SYMBOL
-                    && let Some(name) = token.symbol
-                    && let Some(next) =
-                        collect_binding_targets(tokens, index, name, string_table, &mut bindings)?
+                let target_index = if token.tag == TokenTag::MUTABLE {
+                    index + 1
+                } else {
+                    index
+                };
+                if let Some(target) = tokens.get(target_index)
+                    && target.tag == TokenTag::SYMBOL
+                    && let Some(name) = target.symbol
+                    && let Some(next) = collect_binding_targets(
+                        tokens,
+                        target_index,
+                        name,
+                        token.tag == TokenTag::MUTABLE,
+                        string_table,
+                        &mut bindings,
+                    )?
                 {
                     previous = Some(TokenTag::ASSIGN);
                     index = next;
@@ -429,6 +447,7 @@ fn collect_binding_targets(
     tokens: TokenFactView<'_>,
     index: usize,
     name: StringId,
+    first_is_update: bool,
     string_table: &mut StringTable,
     bindings: &mut BodyLocalBindings,
 ) -> Result<Option<usize>, InfrastructureFailure> {
@@ -447,14 +466,27 @@ fn collect_binding_targets(
     while let Some(separator) = tokens.get(cursor) {
         match separator.tag {
             TokenTag::COMMA => {
-                let Some(next) = tokens.get(cursor + 1) else {
+                cursor += 1;
+                while tokens
+                    .get(cursor)
+                    .is_some_and(|token| token.tag == TokenTag::NEWLINE)
+                {
+                    cursor += 1;
+                }
+                let update = tokens
+                    .get(cursor)
+                    .is_some_and(|token| token.tag == TokenTag::MUTABLE);
+                if update {
+                    cursor += 1;
+                }
+                let Some(next) = tokens.get(cursor) else {
                     break;
                 };
                 let Some(next_name) = next.symbol.filter(|_| next.tag == TokenTag::SYMBOL) else {
                     break;
                 };
                 // Each multi-bind target may carry its own annotation or marker after its name.
-                let Some(after_name) = tokens.cursor_at(cursor + 2).ok() else {
+                let Some(after_name) = tokens.cursor_at(cursor + 1).ok() else {
                     break;
                 };
                 let mut declaration_cursor = DeclarationCursor::new(after_name);
@@ -464,19 +496,19 @@ fn collect_binding_targets(
                 else {
                     break;
                 };
-                pending.push(target);
+                pending.push((target, update));
                 let consumed = declaration_cursor
                     .position()
                     .saturating_sub(initial_position);
-                let Some(next_cursor) = (cursor + 2).checked_add(consumed) else {
+                let Some(next_cursor) = (cursor + 1).checked_add(consumed) else {
                     break;
                 };
                 cursor = next_cursor;
             }
             TokenTag::ASSIGN => {
-                bindings.record(first_target);
-                for target in pending {
-                    bindings.record(target);
+                bindings.record(first_target, first_is_update);
+                for (target, update) in pending {
+                    bindings.record(target, update);
                 }
                 return Ok(Some(cursor + 1));
             }
@@ -1133,6 +1165,7 @@ pub(crate) struct RetainedDelimiters<'a> {
     control: Option<SourceScopeConstruct>,
     previous: Option<TokenTag>,
     statement_start: bool,
+    newline_follower: Option<(TokenIndex, Option<TokenTag>)>,
 }
 
 struct RetainedOpener<'a> {
@@ -1167,6 +1200,7 @@ impl<'a> RetainedDelimiters<'a> {
     pub(crate) fn record_bracket_operand(&mut self) {
         self.previous = Some(TokenTag::TEMPLATE_CLOSE);
         self.statement_start = false;
+        self.newline_follower = None;
     }
 
     fn open(&mut self, token: TokenRef<'a>, scope: Option<SourceScopeConstruct>) {
@@ -1192,8 +1226,25 @@ impl<'a> RetainedDelimiters<'a> {
         }
     }
 
+    fn newline_follower(&mut self, rest: TokenCursor<'a>) -> Option<TokenTag> {
+        let position = rest.position();
+        let follower = match self.newline_follower {
+            Some((previous, follower))
+                if position == previous || position.raw() == previous.raw().saturating_add(1) =>
+            {
+                follower
+            }
+            _ => next_significant_tag(rest),
+        };
+        self.newline_follower = Some((position, follower));
+        follower
+    }
+
     pub(crate) fn step(&mut self, token: TokenRef<'a>, rest: TokenCursor<'a>) {
         let tag = token.tag();
+        if tag != TokenTag::NEWLINE {
+            self.newline_follower = None;
+        }
         match tag {
             TokenTag::OPEN_CURLY => {
                 let mut scope = self.control.take();
@@ -1222,13 +1273,18 @@ impl<'a> RetainedDelimiters<'a> {
             TokenTag::CLOSE_PARENTHESIS => self.close(token, TokenTag::OPEN_PARENTHESIS),
             TokenTag::TEMPLATE_CLOSE => self.close(token, TokenTag::TEMPLATE_HEAD),
 
-            TokenTag::IF => self.control = Some(SourceScopeConstruct::IfBlock),
+            TokenTag::IF if self.control != Some(SourceScopeConstruct::LoopBlock) => {
+                self.control = Some(SourceScopeConstruct::IfBlock);
+            }
             TokenTag::LOOP => self.control = Some(SourceScopeConstruct::LoopBlock),
             TokenTag::CATCH => self.control = Some(SourceScopeConstruct::CatchHandler),
 
             TokenTag::NEWLINE => {
+                let continued_guard = self.control == Some(SourceScopeConstruct::LoopBlock)
+                    && self.previous == Some(TokenTag::IF);
                 if self.previous == Some(TokenTag::COLON)
-                    || !logical_line_continues(self.previous, next_significant_tag(rest))
+                    || (!continued_guard
+                        && !logical_line_continues(self.previous, self.newline_follower(rest)))
                 {
                     self.control = None;
                     self.statement_start = true;
@@ -1736,7 +1792,7 @@ pub(crate) fn collect_declaration_initializer_range(
             let boundary = match tag {
                 TokenTag::COMMA | TokenTag::END | TokenTag::EOF | TokenTag::CLOSE_CURLY => true,
                 TokenTag::NEWLINE => {
-                    let next = next_significant_tag(rest);
+                    let next = delimiters.newline_follower(rest);
                     !(logical_line_continues(delimiters.previous, next)
                         || inline_elses_owed > 0 && next == Some(TokenTag::ELSE)
                         || delimiters.control == Some(SourceScopeConstruct::CatchHandler)

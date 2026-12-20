@@ -1,9 +1,7 @@
-//! Block-form value-if parser.
+//! Completion of parsed braced value-if branches at a closed receiver.
 //!
-//! WHAT: parses `if <condition>: <then-body> else <else-body>` at a closed receiver,
-//! validates all-path completeness, and infers the result type from every producing path.
-//! WHY: block form is the most general value-producing `if`; body parsing is shared
-//! so match and multi-bind do not duplicate `else` and warning forwarding.
+//! Retains pending conditions or bodies for the enclosing body root. Otherwise,
+//! validates branch completeness and infers result slots before constructing the value.
 
 use super::block_body::ParsedValueBlockBodies;
 use super::result_type::infer_block_if_result_type;
@@ -24,7 +22,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
-/// Block value-if bodies recurse into the AST body parser and therefore preserve its two lanes.
+/// Completion preserves diagnosed and infrastructure failures from the parsed bodies.
 type BlockIfResult<T> = Result<T, ExpressionParseError>;
 
 /// Ordered decisions use the same result and deferred-completion lane as their outer binary test.

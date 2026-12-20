@@ -1,0 +1,12 @@
+Status :: Ready, Busy;
+flip {slot ~Status -> Bool:
+    ~slot = Status::Busy
+    return true
+}
+current ~= Status::Ready
+alias ~= current
+if alias {
+    case Ready if flip(~current): io.line("selected")
+    case Busy: io.line("changed")
+    else: io.line("fallback")
+}

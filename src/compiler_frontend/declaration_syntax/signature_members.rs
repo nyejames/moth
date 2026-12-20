@@ -477,7 +477,7 @@ pub(super) struct SignatureMemberParseOutputs<'a> {
     pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
 }
 
-/// Parses parameters or pipe-delimited fields/trait members, leaving their terminator in place.
+/// Parses callable and trait head members or pipe-delimited fields, leaving their terminator in place.
 pub(super) fn parse_signature_members_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
@@ -766,7 +766,7 @@ pub(super) fn parse_signature_members_syntax(
                     || member_context == SignatureMemberContext::TraitRequirement
                 {
                     return Err(names_declarations::invalid_signature_member(
-                        InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary,
+                        InvalidSignatureMemberReason::ExpectedHeadMemberBoundary,
                         current_source_span(token_stream),
                     )
                     .into());

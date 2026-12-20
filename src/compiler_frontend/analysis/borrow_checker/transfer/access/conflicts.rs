@@ -7,9 +7,10 @@
 mod tests;
 
 use super::super::observations::{ObservationBoundary, mutation_checkpoint};
+use super::layer::{projection_key, resolve_place};
 use super::operand_index::{AccessReservation, ReservationIndex};
 use super::overlap::{
-    AccessFootprint, Overlap, PlaceUse, deep, graph_relation, into_footprint,
+    AccessFootprint, Overlap, PlaceUse, deep, footprint, graph_relation, into_footprint, overlap,
     overlap_with_detachment, reservation_overlap,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
@@ -31,6 +32,7 @@ use crate::compiler_frontend::analysis::borrow_checker::types::{AccessKind, Loca
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticPlace, InvalidMutableAccessReason,
 };
+use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::hir_side_table::{CallOperandStageKind, HirLocalOriginKind};
 use crate::compiler_frontend::hir::ids::BlockId;
 use std::cell::OnceCell;
@@ -151,6 +153,9 @@ fn validate_access_in_scope<const SCOPED: bool>(
     let actor = check.actor_index_hint;
     let kind = access.usage.kind();
     let mutable = kind == AccessKind::Mutable;
+    if mutable {
+        validate_guard_selections(check, access)?;
+    }
     let reserving_whole = check.tracker.reserving_whole;
     let activity = AliasActivityContext {
         layout: check.layout,
@@ -453,6 +458,73 @@ fn validate_access_in_scope<const SCOPED: bool>(
             existing.span,
             check.span,
         ));
+    }
+    Ok(())
+}
+
+/// A selected discriminant remains observed throughout the guard, even when neither outcome
+/// subsequently reads it. Resolve against the current physical alias graph so sibling storage
+/// remains available and writes through a different alias still conflict.
+fn validate_guard_selections(
+    check: &AccessCheckContext<'_, '_>,
+    access: &AccessFootprint,
+) -> Result<(), BorrowCheckError> {
+    let expressions = check.context.expressions;
+    let view = super::super::OperationView::from_layout(check.layout);
+    for selection in check
+        .context
+        .guard_selections
+        .guard_selections_for_block(check.block_id)
+    {
+        let subject = expressions.expression(selection.scrutinee);
+        let HirExpressionKind::Load(place) = &subject.kind else {
+            continue;
+        };
+        let Some(mut resolved) = resolve_place(view, check.state, expressions, place) else {
+            continue;
+        };
+        check
+            .state
+            .load_place_content(&mut resolved, view.local_mutable, false);
+        let selected = footprint(&resolved, PlaceUse::ReadDiscriminant);
+        let conflicts = overlap(check.state, access, &selected) != Overlap::No
+            || selection.captures.iter().any(|capture| {
+                let Some(root) = view.index_of(place.root) else {
+                    return false;
+                };
+                let projections = expressions
+                    .projections(place.projections)
+                    .iter()
+                    .map(projection_key)
+                    .chain(std::iter::once(FieldKey::Payload {
+                        variant: capture.variant_index as u32,
+                        field: capture.field_index as u32,
+                    }));
+                let mut capture_place =
+                    check
+                        .state
+                        .resolve_place_path(root, view.local_mutable, projections);
+                check
+                    .state
+                    .load_place_content(&mut capture_place, view.local_mutable, false);
+                let captured = footprint(&capture_place, PlaceUse::Read);
+                overlap(check.state, access, &captured) != Overlap::No
+            });
+        if conflicts {
+            let diagnostics = &check.context.diagnostics;
+            return Err(diagnostics.shared_mutable_conflict(
+                check
+                    .actor_index_hint
+                    .map_or(DiagnosticPlace::Unknown, |local| {
+                        diagnostics.local_place(check.layout.local_ids[local])
+                    }),
+                BorrowAccessKind::GuardSelection,
+                BorrowAccessKind::Mutable,
+                Some(diagnostics.local_place(place.root)),
+                subject.span,
+                check.span,
+            ));
+        }
     }
     Ok(())
 }

@@ -17,16 +17,11 @@
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::expressions::expression_store::{
-    ExprId, ExpressionStore, ExpressionView,
-};
+use crate::compiler_frontend::ast::expressions::expression_store::{ExprId, ExpressionStore};
 use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
 use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract, can_root_ordered_formal};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
-use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticBag, InvalidMatchGuardReason, PreparedFailure,
-};
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -41,7 +36,6 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirFastUseProvenance, HirSkippedSourceEvidence,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOriginLookup};
-use crate::compiler_frontend::hir::hir_expression::LoweredExpression;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::hir::hir_side_table::CallOperandStageKind;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -72,7 +66,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan, SpanResolutionSources};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 mod metadata;
@@ -255,11 +249,6 @@ pub(crate) use hir_builder_test_support::{
     validate_module_for_tests,
 };
 
-struct MatchGuardPurePrelude {
-    span: Option<SourceSpan>,
-    definitions: FxHashSet<HirNodeId>,
-}
-
 // -------------------
 // HIR Builder Context
 // -------------------
@@ -355,7 +344,6 @@ pub struct HirBuilder<'a> {
     current_function: Option<FunctionId>,
     current_block: Option<BlockId>,
     current_region: Option<RegionId>,
-    match_guard_pure_prelude: Option<MatchGuardPurePrelude>,
     pub(super) loop_targets: Vec<LoopTargets>,
     // Lexical prefixes define destinations; emitted prefixes also include starts buffered
     // in statements that were lowered before the enclosing call needed to materialise.
@@ -578,7 +566,6 @@ impl<'a> HirBuilder<'a> {
             current_function: None,
             current_block: None,
             current_region: None,
-            match_guard_pure_prelude: None,
             loop_targets: vec![],
             open_call_operand_sites: CallOperandSites::default(),
             block_call_operand_sites: FxHashMap::default(),
@@ -1377,57 +1364,6 @@ impl<'a> HirBuilder<'a> {
         }
 
         result
-    }
-
-    /// Lower a pure match guard with deferred definitions but no new control flow.
-    pub(super) fn lower_pure_match_guard_non_emitting(
-        &mut self,
-        guard: ExpressionView<'_>,
-    ) -> Result<LoweredExpression, HirConstructionFailure> {
-        // Only guards that do not need nested CFG lowering reach this boundary.
-        debug_assert!(self.match_guard_pure_prelude.is_none());
-        self.match_guard_pure_prelude = Some(MatchGuardPurePrelude {
-            span: guard.span(),
-            definitions: FxHashSet::default(),
-        });
-        let lowered = self.lower_expression(guard);
-        let mut prelude = self
-            .match_guard_pure_prelude
-            .take()
-            .expect("pure guard owns its lowering boundary");
-        let lowered = lowered?;
-        // A sibling can be lowered before we discover that earlier operands need
-        // definitions. The buffered prelude owns execution order; reject foreign IDs.
-        if !lowered
-            .prelude
-            .iter()
-            .all(|statement| prelude.definitions.remove(&statement.id))
-            || !prelude.definitions.is_empty()
-        {
-            return Err(Self::side_effecting_match_guard(prelude.span));
-        }
-        Ok(lowered)
-    }
-
-    pub(super) fn record_match_guard_pure_definition(&mut self, id: HirNodeId) {
-        if let Some(prelude) = &mut self.match_guard_pure_prelude {
-            prelude.definitions.insert(id);
-        }
-    }
-
-    pub(super) fn reject_direct_match_guard_emission(&self) -> Result<(), HirConstructionFailure> {
-        if let Some(prelude) = &self.match_guard_pure_prelude {
-            return Err(Self::side_effecting_match_guard(prelude.span));
-        }
-        Ok(())
-    }
-
-    fn side_effecting_match_guard(span: Option<SourceSpan>) -> HirConstructionFailure {
-        choices_control_flow::invalid_match_guard(
-            InvalidMatchGuardReason::SideEffectingPrelude,
-            span,
-        )
-        .into()
     }
 
     pub(crate) fn set_current_block(

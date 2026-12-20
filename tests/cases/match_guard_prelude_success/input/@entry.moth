@@ -1,0 +1,19 @@
+probe {answer Bool -> Bool:
+    io.line("probe")
+    return answer
+}
+
+judge {subject I32, answer Bool -> I32:
+    value ~= copy subject
+    if value {
+        case 1 if probe(answer): ~value = 2
+        case 1: ~value = 3
+        else: ~value = 0
+    }
+    return value
+}
+
+rejected = judge(1, false)
+accepted = judge(1, true)
+skipped = judge(2, true)
+~[:value [rejected]/[accepted]/[skipped]]

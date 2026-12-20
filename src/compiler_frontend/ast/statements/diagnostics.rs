@@ -4,6 +4,7 @@
 //!       function-body statement dispatch.
 //! WHY: keeps `body_dispatch.rs` focused on parsing logic rather than diagnostic construction.
 
+use crate::compiler_frontend::ast::ContextKind;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -159,37 +160,18 @@ pub(crate) fn unexpected_statement_token(
     Ok(with_current_token_span(token_stream, diagnostic))
 }
 
-/// Context for an unexpected scope-close (`;`) diagnostic.
-pub(crate) enum UnexpectedScopeCloseContext {
-    /// The scope close appeared inside an expression, where `;` is not valid.
-    Expression,
-
-    /// The scope close appeared inside a template literal, where `;` is not valid.
-    Template,
-
-    /// The scope close appeared in top-level code, where no block is open.
-    TopLevel,
-}
-
-/// Produce a diagnostic for an unexpected scope-close (`;`) in expression, template or
-/// top-level context.
-///
-/// WHAT: expressions and templates are not terminated with `;`, and top-level code has no
-///       open block, so encountering `End` there needs a targeted explanation.
+/// A semicolon still closes some declaration shells, but never an executable body.
 pub(crate) fn unexpected_scope_close(
-    context: UnexpectedScopeCloseContext,
+    context: &ContextKind,
     token_stream: &AstCursor,
 ) -> DiagnosticDraft {
     let reason = match context {
-        UnexpectedScopeCloseContext::Expression => {
-            InvalidStatementPositionReason::UnexpectedScopeCloseInExpression
-        }
-        UnexpectedScopeCloseContext::Template => {
+        ContextKind::Expression => InvalidStatementPositionReason::UnexpectedScopeCloseInExpression,
+        ContextKind::Template | ContextKind::ConstTemplate => {
             InvalidStatementPositionReason::UnexpectedScopeCloseInTemplate
         }
-        UnexpectedScopeCloseContext::TopLevel => {
-            InvalidStatementPositionReason::UnexpectedScopeCloseAtTopLevel
-        }
+        ContextKind::Module => InvalidStatementPositionReason::UnexpectedScopeCloseAtTopLevel,
+        _ => InvalidStatementPositionReason::UnexpectedScopeCloseInBody,
     };
 
     with_current_token_span(

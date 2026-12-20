@@ -28,10 +28,10 @@ use crate::compiler_frontend::ast::statements::diagnostics::scope_opening_at;
 use crate::compiler_frontend::ast::statements::if_headers::{
     IfHeaderShape, ParsedPredicateHeader, PredicateReceiver, classify_braced_if,
     decision_header_boundary, expected_opening_brace, parse_match_subject, parse_predicate,
-    parse_predicate_header, predicate_subject,
+    predicate_subject,
 };
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    consume_arm_colon, missing_arm_colon, recover_to_next_arm, require_line_initial_arm,
+    advance_to_arm_boundary, consume_arm_colon, missing_arm_colon, require_line_initial_arm,
 };
 use crate::compiler_frontend::ast::statements::match_exhaustiveness::{
     MatchArmCoverageTracker, MatchExhaustivenessCheck, MatchExhaustivenessSubject,
@@ -54,8 +54,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidControlFlowStatementReason, InvalidMatchArmReason, SourceScopeConstruct,
-    ValueReceiverContext,
+    AstCapacityResource, DiagnosticBag, InvalidControlFlowStatementReason, InvalidMatchArmReason,
+    SourceScopeConstruct, ValueReceiverContext,
 };
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
@@ -244,10 +244,21 @@ pub fn create_branch(
     draft: &mut BodyDraft,
 ) -> BranchingResult<()> {
     let header_span = token_stream.previous_span();
-    let Some((opening_index, _)) =
-        decision_header_boundary(token_stream, &[TokenTag::OPEN_CURLY, TokenTag::CATCH])?
-    else {
-        return Err(expected_opening_brace(token_stream.current_span()));
+    let boundary = decision_header_boundary(
+        token_stream,
+        &[
+            TokenTag::OPEN_CURLY,
+            TokenTag::CATCH,
+            TokenTag::NEWLINE,
+            TokenTag::COLON,
+            TokenTag::EOF,
+        ],
+    )?;
+    let Some((opening_index, TokenTag::OPEN_CURLY)) = boundary else {
+        let span = boundary
+            .and_then(|(index, _)| token_stream.span_at(index))
+            .unwrap_or_else(|| token_stream.current_span());
+        return Err(expected_opening_brace(span));
     };
     let shape = classify_braced_if(token_stream, opening_index)?;
     match shape {
@@ -260,7 +271,6 @@ pub fn create_branch(
                 token_stream,
                 &context,
                 string_table,
-                path_fork,
                 opening_span,
             );
         }
@@ -308,6 +318,16 @@ pub fn create_branch(
         string_table,
         path_fork,
     )?;
+    publish_binary_decision(binary, header_span, &context, context.scope, draft)
+}
+
+fn publish_binary_decision(
+    binary: ParsedBinaryDecision,
+    header_span: Option<SourceSpan>,
+    context: &ScopeContext,
+    match_scope: PathId,
+    draft: &mut BodyDraft,
+) -> BranchingResult<()> {
     let ParsedBinaryDecision {
         predicate,
         then_body,
@@ -327,9 +347,9 @@ pub fn create_branch(
                 predicate.guard,
                 then_body,
                 default,
-                context.scope,
+                match_scope,
             )?;
-            return publish_match(parsed, header_span, &context, draft);
+            return publish_match(parsed, header_span, context, draft);
         }
     };
     let then_scope = then_body.scope;
@@ -697,7 +717,6 @@ pub(crate) fn build_predicate_match(
             draft: default.draft,
             scope: default.scope,
         }),
-        Some(1),
         MatchExhaustiveness::HasDefault,
         scope,
     )
@@ -941,12 +960,10 @@ pub(crate) fn parse_match_block(
         MatchExhaustiveness::ExhaustiveChoice
     };
 
-    let else_arm_index = else_block.as_ref().map(|_| arms.len());
     build_parsed_match_block(
         scrutinee,
         arms,
         else_block,
-        else_arm_index,
         exhaustiveness,
         match_context.scope,
     )
@@ -967,7 +984,6 @@ fn build_parsed_match_block(
     scrutinee: StatementExpression,
     arms: Vec<ParsedMatchArm>,
     else_block: Option<MatchBody>,
-    else_arm_index: Option<usize>,
     exhaustiveness: MatchExhaustiveness,
     scope: PathId,
 ) -> BranchingResult<ParsedMatchBlock> {
@@ -989,7 +1005,6 @@ fn build_parsed_match_block(
             exhaustiveness,
             span: None,
             scope,
-            else_arm_index,
         })));
     }
 
@@ -1039,7 +1054,6 @@ pub(crate) fn resume_deferred_match<'env>(
         exhaustiveness,
         span,
         scope: _,
-        else_arm_index,
     } = deferred;
 
     let scrutinee = completion.resolve_statement_expression(scrutinee)?;
@@ -1051,13 +1065,11 @@ pub(crate) fn resume_deferred_match<'env>(
 
     // Parse-time coverage already reported every pattern whose value existed then. A retained
     // pattern's exact scalar only exists after the subject selection above, so the duplicate rule
-    // runs here over exactly those arms, in authored order. Arms at or after the authored `else`
-    // were already reported unreachable while parsing and stay out of this pass so no arm is
-    // reported twice.
+    // runs here over exactly those arms, in authored order.
     let mut resumed_coverage = MatchArmCoverageTracker::default();
 
     let mut resolved_arms = Vec::with_capacity(arms.len());
-    for (arm_index, arm) in arms.into_iter().enumerate() {
+    for arm in arms {
         let DeferredMatchArm {
             pattern,
             guard,
@@ -1116,7 +1128,7 @@ pub(crate) fn resume_deferred_match<'env>(
             None => None,
         };
 
-        if pattern_was_retained && else_arm_index.is_none_or(|else_index| arm_index < else_index) {
+        if pattern_was_retained {
             // Choice-variant dedupe and option facts were decided at parse; only the literal
             // duplicate rule needs the materialised value.
             let services = completion.session_services();
@@ -1256,7 +1268,7 @@ fn begin_case(token_stream: &mut AstCursor, seen_else: bool) -> BranchingResult<
         .into());
     }
     if decision_header_boundary(token_stream, &[TokenTag::COLON, TokenTag::CATCH])?.is_none() {
-        recover_to_next_arm(token_stream)?;
+        advance_to_arm_boundary(token_stream)?;
         return Err(missing_arm_colon(arm_span));
     }
     Ok(arm_span)
@@ -1448,7 +1460,7 @@ impl OrderedDecision {
     pub(crate) fn into_first(
         self,
         context: &ScopeContext,
-    ) -> BranchingResult<(OrderedArm, DeferredBody, usize)> {
+    ) -> BranchingResult<(ParsedBinaryDecision, PathId)> {
         let mut arms = self.arms.into_iter();
         let first = arms.next().ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -1461,7 +1473,8 @@ impl OrderedDecision {
             let span = Some(arm.span);
             tail = arm.lower(tail, self.request_end, span, context)?;
         }
-        Ok((first, tail, self.request_end))
+        let scope = first.remaining_scope;
+        Ok((first.into_binary(tail, self.request_end), scope))
     }
 
     fn lower(
@@ -1469,16 +1482,24 @@ impl OrderedDecision {
         context: &ScopeContext,
         span: Option<SourceSpan>,
     ) -> BranchingResult<DeferredBody> {
-        let (first, tail, request_end) = self.into_first(context)?;
-        first.lower(tail, request_end, span, context)
+        let (binary, scope) = self.into_first(context)?;
+        let mut draft = BodyDraft::new();
+        publish_binary_decision(binary, span, context, scope, &mut draft)?;
+        Ok(DeferredBody { draft, scope })
     }
 }
 
 impl OrderedArm {
-    pub(crate) fn request_ranges(&self, request_end: usize) -> IfGenericRequestRanges {
-        IfGenericRequestRanges {
-            then_branch: GenericRequestRange::new(self.then_request_start, self.then_request_end),
-            else_branch: GenericRequestRange::new(self.then_request_end, request_end),
+    fn into_binary(self, tail: DeferredBody, request_end: usize) -> ParsedBinaryDecision {
+        ParsedBinaryDecision {
+            predicate: self.predicate,
+            then_body: self.body,
+            else_body: Some(tail),
+            requests: BranchRequests {
+                then_start: self.then_request_start,
+                then_end: self.then_request_end,
+                else_end: request_end,
+            },
         }
     }
 
@@ -1489,67 +1510,11 @@ impl OrderedArm {
         span: Option<SourceSpan>,
         context: &ScopeContext,
     ) -> BranchingResult<DeferredBody> {
-        let ranges = self.request_ranges(request_end);
-        let then_scope = self.body.scope;
-        let else_scope = Some(tail.scope);
+        let scope = self.remaining_scope;
+        let binary = self.into_binary(tail, request_end);
         let mut draft = BodyDraft::new();
-        match self.predicate {
-            ParsedPredicateHeader::Bool(condition) => {
-                if let StatementExpression::Built(id) = condition
-                    && !self.body.draft.has_pending()
-                    && !tail.draft.has_pending()
-                {
-                    draft.push_node(AstNode {
-                        kind: NodeKind::If(
-                            id,
-                            self.body
-                                .draft
-                                .into_nodes_for_host("an ordered case body")?,
-                            Some(
-                                tail.draft
-                                    .into_nodes_for_host("the remaining ordered decision")?,
-                            ),
-                            IfBranchMetadata::new(ranges, then_scope, else_scope),
-                        ),
-                        span,
-                        scope: then_scope,
-                    });
-                } else {
-                    let deferred = DeferredIf {
-                        condition,
-                        then_body: self.body,
-                        else_body: Some(tail),
-                        span,
-                        scope: then_scope,
-                        then_scope,
-                        else_scope,
-                        generic_request_start: self.then_request_start,
-                        then_request_end: self.then_request_end,
-                        else_request_end: request_end,
-                    };
-                    let continuation =
-                        context.register_numeric_continuation(NumericContinuation::Construct(
-                            Box::new(DeferredConstruct::If(Box::new(deferred))),
-                        ))?;
-                    draft.push_pending(continuation);
-                }
-            }
-            ParsedPredicateHeader::Pattern(predicate) => {
-                let parsed = build_predicate_match(
-                    predicate.scrutinee,
-                    predicate.pattern,
-                    predicate.guard,
-                    self.body,
-                    tail,
-                    self.remaining_scope,
-                )?;
-                publish_match(parsed, span, context, &mut draft)?;
-            }
-        }
-        Ok(DeferredBody {
-            draft,
-            scope: self.remaining_scope,
-        })
+        publish_binary_decision(binary, span, context, scope, &mut draft)?;
+        Ok(DeferredBody { draft, scope })
     }
 }
 
@@ -1572,7 +1537,7 @@ pub(crate) fn parse_ordered_decision(
     let saved = context.directive_frame_if(|frame| {
         matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::Ordered(_)))
     });
-    let (opening, decision_context, mut arms, mut fallback) =
+    let (opening, mut decision_context, mut arms, mut fallback) =
         if let Some(DirectiveFrame::Decision(saved)) = saved {
             let DecisionWait::Ordered(saved) = *saved else {
                 return Err(DirectiveFrame::wrong_owner().into());
@@ -1600,6 +1565,17 @@ pub(crate) fn parse_ordered_decision(
         let arm = match token_stream.current_tag() {
             TokenTag::CASE => {
                 let arm_span = begin_case(token_stream, fallback.is_some())?;
+                // A flat list becomes nested false edges. Bound the resulting tree before
+                // construction: visitors and destruction both consume native stack. Derive
+                // depth from the completed prefix so resuming this case never charges twice.
+                const MAX_ORDERED_DEPTH: usize = 64;
+                decision_context.ordered_depth = context.ordered_depth + arms.len() + 1;
+                if decision_context.ordered_depth > MAX_ORDERED_DEPTH {
+                    return Err(branching_error(token_lexical::compiler_capacity_exceeded(
+                        AstCapacityResource::OrderedDecisionDepth,
+                        Some(arm_span),
+                    )));
+                }
                 parse_ordered_arm(
                     token_stream,
                     &decision_context,
@@ -1726,13 +1702,14 @@ fn parse_ordered_arm(
                 saved.then_request_start,
             )
         } else {
-            let predicate = parse_predicate_header(
+            let predicate = parse_predicate(
                 token_stream,
                 decision_context,
                 type_interner,
                 expression_builder,
                 const_values,
                 &[TokenTag::COLON],
+                PredicateReceiver::Ordinary,
                 string_table,
                 path_fork,
             )?;

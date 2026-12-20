@@ -1,0 +1,3 @@
+if <> {
+    when << reader: io.line(1)
+}

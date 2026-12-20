@@ -30,6 +30,10 @@ enum FixturePart {
     Static(TokenTag),
     SpannedStatic(TokenTag, LocalSpan),
     Symbol(crate::compiler_frontend::symbols::string_interning::StringId),
+    SpannedSymbol(
+        crate::compiler_frontend::symbols::string_interning::StringId,
+        LocalSpan,
+    ),
     StyleDirective(crate::compiler_frontend::symbols::string_interning::StringId),
     Numeric(NumericLiteralToken),
     StringSlice(crate::compiler_frontend::symbols::string_interning::StringId),
@@ -48,6 +52,9 @@ fn source_tokens_from_parts(source: SourceId, parts: Vec<FixturePart>) -> Arc<So
             FixturePart::Symbol(value) => builder
                 .push_symbol(TokenTag::SYMBOL, value, LocalSpan::source_start())
                 .expect("symbol fixture token should build"),
+            FixturePart::SpannedSymbol(value, span) => builder
+                .push_symbol(TokenTag::SYMBOL, value, span)
+                .expect("spanned symbol fixture token should build"),
             FixturePart::StyleDirective(value) => builder
                 .push_symbol(TokenTag::STYLE_DIRECTIVE, value, LocalSpan::source_start())
                 .expect("style directive fixture token should build"),
@@ -1282,6 +1289,129 @@ fn executable_scope_name_scan_distinguishes_braced_locals_from_other_targets() {
     assert_eq!(
         bindings.names,
         [renamed, sibling, inferred, offer].into_iter().collect()
+    );
+}
+
+#[test]
+fn initializer_keeps_comment_separated_inline_else_and_stops_at_first_boundary() {
+    let mut strings = StringTable::new();
+    let condition = strings.intern("condition");
+    let yes = strings.intern("yes");
+    let no = strings.intern("no");
+    let next = strings.intern("next");
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::Static(TokenTag::IF),
+            FixturePart::Symbol(condition),
+            FixturePart::Static(TokenTag::THEN),
+            FixturePart::Symbol(yes),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::ELSE),
+            FixturePart::Symbol(no),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(next),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let (range, _) = scan_initializer(&owner, &mut strings).expect("inline else should remain");
+    assert_eq!(
+        tags_in_range(&owner, range),
+        vec![
+            TokenTag::IF,
+            TokenTag::SYMBOL,
+            TokenTag::THEN,
+            TokenTag::SYMBOL,
+            TokenTag::NEWLINE,
+            TokenTag::NEWLINE,
+            TokenTag::NEWLINE,
+            TokenTag::ELSE,
+            TokenTag::SYMBOL,
+        ]
+    );
+    assert_eq!(boundary_tag(&owner, range), Some(TokenTag::NEWLINE));
+}
+
+#[test]
+fn continued_multi_bind_filters_type_names_but_not_updates_or_capacities() {
+    let mut strings = StringTable::new();
+    let point = strings.intern("point");
+    let record = strings.intern("Record");
+    let existing = strings.intern("existing");
+    let items = strings.intern("items");
+    let capacity = strings.intern("capacity");
+    let element = strings.intern("Element");
+    let producer = strings.intern("produce");
+    let third = strings.intern("third");
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::Symbol(point),
+            FixturePart::SpannedSymbol(record, fixture_span(6, 6)),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::MUTABLE),
+            FixturePart::SpannedSymbol(existing, fixture_span(16, 8)),
+            FixturePart::SpannedSymbol(record, fixture_span(25, 6)),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(items),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::SpannedSymbol(capacity, fixture_span(35, 8)),
+            FixturePart::SpannedSymbol(element, fixture_span(44, 7)),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(producer),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::MUTABLE),
+            FixturePart::SpannedSymbol(existing, fixture_span(60, 8)),
+            FixturePart::SpannedSymbol(record, fixture_span(69, 6)),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(third),
+            FixturePart::SpannedSymbol(record, fixture_span(80, 6)),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(producer),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let view = TokenFactView::from_source(&owner);
+    let bindings =
+        collect_body_local_bindings(view, &mut strings).expect("continued targets should scan");
+    let references = collect_scanned_symbol_references(view, SourceId::COMPILATION_ROOT);
+    for name in [record, element] {
+        let reference = references
+            .iter()
+            .find(|reference| reference.name == name)
+            .expect("type name should be present in the raw scan");
+        assert!(
+            bindings.filters_reference(reference),
+            "annotation should be filtered"
+        );
+    }
+    for name in [existing, capacity, producer] {
+        let reference = references
+            .iter()
+            .find(|reference| reference.name == name)
+            .expect("value reference should be present in the raw scan");
+        assert!(
+            !bindings.filters_reference(reference),
+            "value reference must remain"
+        );
+    }
+    assert!(bindings.names.contains(&point));
+    assert!(bindings.names.contains(&items));
+    assert!(bindings.names.contains(&third));
+    assert!(!bindings.names.contains(&existing));
+    assert!(
+        references
+            .iter()
+            .filter(|reference| reference.name == record)
+            .all(|reference| bindings.filters_reference(reference))
     );
 }
 

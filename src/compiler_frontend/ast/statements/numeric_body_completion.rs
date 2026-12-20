@@ -5,13 +5,13 @@
 //!       pending frame slots in place, resumes every retained continuation in authored order and
 //!       releases the construction tables before the body is published.
 //! WHY: a binding's single static type is selected from every use in its body, so numeric-dependent
-//!      statements cannot complete where they were parsed. Completion happens at the independent
-//!      body root (function, root runtime body or concrete generic body), which is also the only
-//!      place that owns the construction state.
+//!      statements cannot complete where they were parsed. An independent body root (function,
+//!      root runtime body or concrete generic body) owns that construction state. Independent
+//!      declaration initializers use the same completion and release boundary.
 //!
 //! Nested bodies share the enclosing body's draft and domain, so their statements resume through
 //! the same ordered continuation list. No statement is re-parsed, no argument routing is rebuilt
-//! from tokens, and no pending ID or recipe can leave this module.
+//! from tokens, and no pending ID or recipe can leave its completion boundary.
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::cell::RefCell;
@@ -314,7 +314,7 @@ fn with_numeric_completion<T>(
         Ok(result)
     })();
     // No origin, recipe, pending ID, forward producer or suspended check may outlive the body
-    // boundary, on success or on failure.
+    // or independent initializer boundary, on success or on failure.
     completion.state.borrow_mut().release();
     result
 }

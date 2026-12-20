@@ -5,8 +5,7 @@
 //! declaration/type/call validation.
 
 use crate::compiler_frontend::compiler_messages::{
-    InvalidControlFlowStatementReason, InvalidMatchGuardReason, InvalidMatchPatternReason,
-    NonExhaustiveMatchReason,
+    InvalidControlFlowStatementReason, InvalidMatchPatternReason, NonExhaustiveMatchReason,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 
@@ -16,8 +15,8 @@ use super::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     InvalidControlFlowStatementView, InvalidFallibleHandlingCode, InvalidFallibleHandlingView,
-    InvalidMatchGuardView, InvalidMatchPatternView, NonExhaustiveMatchView,
-    UnreachableMatchArmView, invalid_match_pattern_capture_counts,
+    InvalidMatchPatternView, NonExhaustiveMatchView, UnreachableMatchArmView,
+    invalid_match_pattern_capture_counts,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 
@@ -52,6 +51,8 @@ pub(crate) fn invalid_control_flow_statement_message(
         InvalidControlFlowStatementReason::ReadinessSelectionAsValue => "A `when` selection is a statement. It cannot produce a value.".to_string(),
         InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf => "A `when` arm requires `if { ... }` without a subject.".to_string(),
         InvalidControlFlowStatementReason::SiblingNeedsNewLine => "Start the next statement on a new logical line.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedChannelDispatchCall => "Expected a call after `>>`, such as `>> worker(writer)`.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedChannelEndpoint => "Expected a channel endpoint, as in `<< reader` or `item >> writer`.".to_string(),
         InvalidControlFlowStatementReason::ExpectedChannelOffer => "Use a receive such as `when item = << reader:` or a send such as `when item >> writer:`.".to_string(),
         InvalidControlFlowStatementReason::ExpectedConditionAfterIf => {
             "Expected a condition after 'if'.".to_string()
@@ -452,22 +453,6 @@ pub(crate) fn render_invalid_match_pattern(
             diagnostic.string_ids(),
             context.string_table,
         ),
-        guidance: Vec::new(),
-    }
-}
-
-pub(crate) fn render_invalid_match_guard(
-    _diagnostic: &DiagnosticView<'_>,
-    facts: &InvalidMatchGuardView,
-    _context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    let message = match facts.reason {
-        InvalidMatchGuardReason::SideEffectingPrelude => {
-            "Match guards must be pure Bool expressions and cannot lower to side-effect statements."
-        }
-    };
-    RenderedPayload {
-        message: message.to_owned(),
         guidance: Vec::new(),
     }
 }

@@ -1018,16 +1018,13 @@ impl<'a> HirBuilder<'a> {
             match self.aggregate_operand_capture(*operand) {
                 Some(AggregateOperandCapture::Pin { payload, place }) => {
                     let span = self.module.expressions.expression(payload).span;
-                    let (definition, captured) =
+                    let (_, captured) =
                         self.pin_operand(prelude, payload, place, span, OperandPin::Stored)?;
-                    self.record_match_guard_pure_definition(definition);
                     *operand = self.rewrap_option_some(*operand, payload, captured)?;
                 }
                 Some(AggregateOperandCapture::Evaluate) => {
                     let span = self.module.expressions.expression(*operand).span;
-                    let (definition, captured) =
-                        self.stage_operand_value(prelude, *operand, span)?;
-                    self.record_match_guard_pure_definition(definition);
+                    let (_, captured) = self.stage_operand_value(prelude, *operand, span)?;
                     *operand = captured;
                 }
                 None => {}
@@ -1183,7 +1180,7 @@ impl<'a> HirBuilder<'a> {
         self.define_operand(prelude, operand, local, span, span, kind)
     }
 
-    fn stage_operand_value(
+    pub(super) fn stage_operand_value(
         &mut self,
         prelude: &mut Vec<HirStatement>,
         value: HirValueId,
@@ -1325,8 +1322,8 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
-    /// Whether a pure guard needs buffered graph or operand definitions after pattern dispatch.
-    pub(super) fn match_guard_needs_pure_definitions(
+    /// Whether a guard needs statements after pattern dispatch.
+    pub(super) fn match_guard_needs_definitions(
         &self,
         guard: ExpressionView<'_>,
     ) -> Result<bool, HirConstructionFailure> {
@@ -1335,24 +1332,30 @@ impl<'a> HirBuilder<'a> {
         let mut pending = Vec::new();
         let mut next = Some(guard);
         while let Some(node) = next.take().or_else(|| pending.pop()) {
-            let (node, field_root) = if matches!(node.operation(), Operation::FieldAccess { .. }) {
-                self.const_field_chain_materialisation(node)?
-            } else {
-                (node, None)
-            };
             if matches!(
+                node.operation(),
+                Operation::FieldAccess { .. }
+                    | Operation::CollectionBuiltin { .. }
+                    | Operation::MapBuiltin { .. }
+            ) {
+                return Ok(true);
+            }
+            if matches!(
+                node.operation(),
+                Operation::Call(_) | Operation::MethodCall { .. }
+            ) || matches!(
                 node.operation(),
                 Operation::Struct { fields } | Operation::Choice { fields, .. }
                     if !constructor_fields_are_ordered(fields)
             ) {
                 return Ok(true);
             }
-            let root = field_root.or_else(|| match node.operation() {
+            let root = match node.operation() {
                 Operation::Constant(root) => Some(root),
                 Operation::Reference(name) => self.match_guard_constant_binding(name),
                 Operation::Copy(place) => self.match_guard_constant_binding(place.metadata().root),
                 _ => None,
-            });
+            };
             if let Some(root) = root
                 && self
                     .module_const_values
@@ -1360,9 +1363,7 @@ impl<'a> HirBuilder<'a> {
             {
                 return Ok(true);
             }
-            if field_root.is_none() {
-                node.visit_children(|child| pending.push(child));
-            }
+            node.visit_children(|child| pending.push(child));
         }
         Ok(false)
     }
@@ -1955,7 +1956,6 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         statement: HirStatement,
     ) -> Result<(), HirConstructionFailure> {
-        self.reject_direct_match_guard_emission()?;
         let block = self.current_block_id_or_error()?;
         self.note_emitted_call_operand_statement(block, &statement)?;
         self.block_mut_by_id_or_error(block)?

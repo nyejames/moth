@@ -222,7 +222,6 @@ impl<'a> HirBuilder<'a> {
                     span: None,
                 };
                 self.side_table.map_statement(*span, &statement);
-                self.record_match_guard_pure_definition(statement.id);
                 graph.prelude.push(statement);
                 if index >= graph.definitions.len() {
                     graph.definitions.resize(index + 1, None);

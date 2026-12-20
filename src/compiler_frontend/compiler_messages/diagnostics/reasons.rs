@@ -108,8 +108,7 @@ pub enum HirCapacityResource {
     PlaceProjections,
 }
 
-/// Which compact AST expression or constant-value buffer could not represent another
-/// source-owned value.
+/// Which AST representation reached its source capacity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AstCapacityResource {
     /// Completed AST semantic expression rows.
@@ -122,6 +121,8 @@ pub enum AstCapacityResource {
     ChoiceTags,
     /// Distances between flat expression grouping markers.
     GroupDistances,
+    /// Cumulative false-edge nesting from ordered decisions.
+    OrderedDecisionDepth,
 }
 
 /// Which store arena or fact slot of the compact diagnostic store could not hold another row.
@@ -289,6 +290,7 @@ pub enum BorrowAccessKind {
     Shared,
     Mutable,
     Move,
+    GuardSelection,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1284,7 +1286,7 @@ pub enum InvalidSignatureMemberReason {
     MissingDefaultValue,
     ExpectedParameter,
     CallbackNestingLimit,
-    ExpectedCallbackMemberBoundary,
+    ExpectedHeadMemberBoundary,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1423,6 +1425,8 @@ pub enum InvalidControlFlowStatementReason {
     WhenArmRequiresSubjectlessIf,
     SiblingNeedsNewLine,
     ExpectedChannelOffer,
+    ExpectedChannelDispatchCall,
+    ExpectedChannelEndpoint,
     InlineValueIfMultiline,
     InlineValueIfElseThen,
     ValueIfMissingElse,
@@ -2336,10 +2340,6 @@ pub enum InvalidMatchArmReason {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidMatchGuardReason {
-    SideEffectingPrelude,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidLoopHeaderReason {
     MissingOpeningBrace,
     RemovedInclusiveRangeMarker,
@@ -2383,6 +2383,7 @@ pub enum InvalidStatementPositionReason {
     UnexpectedScopeCloseInExpression,
     UnexpectedScopeCloseInTemplate,
     UnexpectedScopeCloseAtTopLevel,
+    UnexpectedScopeCloseInBody,
     /// Authored code follows a root page fragment on the same physical line.
     ContentAfterRootFragment,
     /// `from` appeared in an ordinary statement instead of a template head.

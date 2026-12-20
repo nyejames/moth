@@ -34,7 +34,9 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
-use crate::compiler_frontend::ast::templates::tir::node::{TemplateIr, TemplateIrNode};
+use crate::compiler_frontend::ast::templates::tir::node::{
+    TemplateIr, TemplateIrNode, TemplateIrNodeKind,
+};
 use crate::compiler_frontend::ast::templates::tir::refs::{
     TemplateTirChildReference, TemplateTirReference,
 };
@@ -721,14 +723,14 @@ fn preparation_classifies_runtime_slot_plan_and_site_as_runtime() {
         slot_sites: vec![site_plan(RuntimeSlotSiteId(0), render_root)],
     });
     let runtime_site = store.push_node(TemplateIrNode::new(
-        crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind::RuntimeSlotSite {
+        TemplateIrNodeKind::RuntimeSlotSite {
             plan: plan_id,
             site: RuntimeSlotSiteId(0),
         },
         None,
     ));
     let root = store.push_node(TemplateIrNode::new(
-        crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind::Sequence {
+        TemplateIrNodeKind::Sequence {
             children: vec![runtime_site],
         },
         None,
@@ -792,7 +794,7 @@ fn preparation_rejects_runtime_slot_site_from_a_different_plan() {
         slot_sites: vec![site_plan(RuntimeSlotSiteId(0), render_root)],
     });
     let runtime_site = store.push_node(TemplateIrNode::new(
-        crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind::RuntimeSlotSite {
+        TemplateIrNodeKind::RuntimeSlotSite {
             plan: other_plan,
             site: RuntimeSlotSiteId(0),
         },
@@ -823,7 +825,7 @@ fn preparation_rejects_out_of_range_runtime_slot_site() {
         slot_sites: Vec::new(),
     });
     let runtime_site = store.push_node(TemplateIrNode::new(
-        crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind::RuntimeSlotSite {
+        TemplateIrNodeKind::RuntimeSlotSite {
             plan,
             site: RuntimeSlotSiteId(0),
         },
@@ -864,7 +866,7 @@ fn preparation_rejects_mismatched_runtime_slot_site_identity() {
     MalformedTirStore::new(&mut store)
         .replace_slot_sites(plan, vec![site_plan(RuntimeSlotSiteId(7), render_root)]);
     let runtime_site = store.push_node(TemplateIrNode::new(
-        crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind::RuntimeSlotSite {
+        TemplateIrNodeKind::RuntimeSlotSite {
             plan,
             site: RuntimeSlotSiteId(7),
         },

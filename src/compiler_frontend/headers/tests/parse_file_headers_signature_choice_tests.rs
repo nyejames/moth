@@ -418,7 +418,7 @@ fn generic_type_aliases_are_rejected_during_header_parsing() {
     }));
 }
 
-/// Choice declarations close under the same physical-line contract as functions.
+/// Retained Alpha choice shells accept inline or standalone semicolon closers.
 ///
 /// WHAT: an inline choice and a multiline choice with a standalone closer stay legal.
 /// WHY: the choice shell owns its own `;`, so a regression here would never reach AST.

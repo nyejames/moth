@@ -2376,6 +2376,7 @@ fn transfer_isolated_statement(
         choices: &checker.module.choices,
         expressions: &checker.module.expressions,
         call_operands: None,
+        guard_selections: &checker.module.side_table,
         retention_ports: None,
         scoped_operand_holders: None,
         type_environment: checker.type_environment,

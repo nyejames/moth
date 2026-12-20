@@ -5328,6 +5328,13 @@ contract = "language.control_flow.channel_yield_capability"
 role = "primary"
 
 [[case]]
+id = "match_guard_subject_replacement_rejected"
+path = "match_guard_subject_replacement_rejected"
+tags = ["integration", "control-flow", "diagnostics"]
+contract = "language.control_flow.match_guard_subject_replacement_rejected"
+role = "primary"
+
+[[case]]
 id = "ordinary_control_names_success"
 path = "ordinary_control_names_success"
 tags = ["integration", "identifiers", "control-flow", "runtime"]
@@ -20921,10 +20928,10 @@ contract = "compiler.choice.missing_separator_is_diagnosed"
 role = "adversarial"
 
 [[case]]
-id = "match_guard_prelude_rejected"
-path = "match_guard_prelude_rejected"
-tags = ["adversarial", "compiler-diagnostic"]
-contract = "compiler.hir.match_guard_prelude_is_diagnosed"
+id = "match_guard_prelude_success"
+path = "match_guard_prelude_success"
+tags = ["adversarial", "hir", "match"]
+contract = "compiler.hir.match_guard_effects_run_once"
 role = "adversarial"
 
 [[case]]
@@ -22001,10 +22008,10 @@ contract = "language.functions.const_folded_join_preserves_distinct_allocations_
 role = "boundary"
 
 [[case]]
-id = "const_runtime_graph_guard_effect_rejected"
-path = "const_runtime_graph_guard_effect_rejected"
-tags = ["integration", "const", "control-flow", "diagnostics"]
-contract = "compiler.hir.folded_graph_match_guard_does_not_admit_runtime_effects"
+id = "const_runtime_graph_guard_effect_success"
+path = "const_runtime_graph_guard_effect_success"
+tags = ["integration", "const", "control-flow"]
+contract = "compiler.hir.folded_graph_match_guard_keeps_runtime_effects"
 role = "primary"
 
 [[case]]
@@ -22036,10 +22043,10 @@ contract = "backend.html_wasm.const_folded_graph_reports_unsupported_collection_
 role = "boundary"
 
 [[case]]
-id = "match_guard_prelude_cfg_sibling_rejected"
-path = "match_guard_prelude_cfg_sibling_rejected"
-tags = ["adversarial", "compiler-diagnostic", "hir", "match", "results"]
-contract = "compiler.hir.match_guard_cfg_sibling_retains_inline_admission"
+id = "match_guard_prelude_cfg_sibling_success"
+path = "match_guard_prelude_cfg_sibling_success"
+tags = ["adversarial", "hir", "match", "results"]
+contract = "compiler.hir.match_guard_cfg_sibling_preserves_effect_order"
 role = "adversarial"
 
 [[case]]

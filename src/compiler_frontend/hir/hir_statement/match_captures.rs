@@ -2,10 +2,10 @@
 //!
 //! WHAT: allocates capture locals, rewrites guard capture reads, and emits payload extraction
 //! assignments for choice-variant and present-option match arms.
-//! WHY: capture materialization has different timing from generic CFG lowering: guards are
-//! evaluated in the match terminator, while capture assignments execute inside arm blocks.
+//! WHY: inline guards read projections in the match terminator. A guard with its own CFG
+//! instead defines captures on the hit edge and reuses them in the successful body.
 //!
-//! NOTE: payload field aliases (for example `Variant(field as local_name) =>`) are a frontend
+//! NOTE: payload field aliases (for example `case Variant |field as local_name|:`) are a frontend
 //! AST binding concern only. HIR extraction uses `field_index` and `binding_path`; the alias
 //! spelling never reaches HIR and does not affect variant layout or payload extraction.
 
@@ -21,7 +21,7 @@ use crate::compiler_frontend::hir::expressions::{
     HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
-use crate::compiler_frontend::hir::hir_side_table::HirSideTable;
+use crate::compiler_frontend::hir::hir_side_table::{GuardCapture, HirSideTable};
 use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::source::SourceSpan;
@@ -150,6 +150,7 @@ impl<'a> HirBuilder<'a> {
         scrutinee_hir: HirValueId,
         scrutinee_ast: ExpressionView<'_>,
         span: &Option<SourceSpan>,
+        mut guard_captures: Option<&mut Vec<GuardCapture>>,
     ) -> Result<(), HirConstructionFailure> {
         match &arm.pattern {
             MatchPattern::ChoiceVariant { tag, captures, .. } => {
@@ -176,6 +177,12 @@ impl<'a> HirBuilder<'a> {
                         &capture.span,
                     )?;
 
+                    if let Some(output) = &mut guard_captures {
+                        output.push(GuardCapture {
+                            variant_index: *tag,
+                            field_index: capture.field_index,
+                        });
+                    }
                     // Authored capture materialization: each arm-entry assignment
                     // carries the capture's binding span, falling back to the
                     // field span when the binding is identity-free.
@@ -217,6 +224,12 @@ impl<'a> HirBuilder<'a> {
                     ValueKind::RValue,
                     region,
                 )?;
+                if let Some(output) = guard_captures {
+                    output.push(GuardCapture {
+                        variant_index: OPTION_SOME_VARIANT_INDEX,
+                        field_index: 0,
+                    });
+                }
                 // Authored option capture materialization carries the binding span.
                 self.emit_statement_kind_with_span(
                     HirStatementKind::Write {

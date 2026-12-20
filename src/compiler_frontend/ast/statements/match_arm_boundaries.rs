@@ -37,7 +37,7 @@ pub(crate) fn consume_arm_colon(
     arm_span: SourceSpan,
 ) -> Result<(), ExpressionParseError> {
     if token_stream.current_tag() != TokenTag::COLON {
-        recover_to_next_arm(token_stream)?;
+        advance_to_arm_boundary(token_stream)?;
         return Err(missing_arm_colon(arm_span));
     }
     token_stream.advance();
@@ -49,9 +49,9 @@ pub(crate) fn missing_arm_colon(arm_span: SourceSpan) -> ExpressionParseError {
         .into()
 }
 
-/// After a malformed header, leave the next same-depth arm or closer for its owner. Nested
-/// conditionals, closure braces and literal bracket contents cannot supply recovery markers.
-pub(crate) fn recover_to_next_arm(
+/// Leave the next same-depth arm or closer for its owner, both when retaining a body and
+/// when recovering a malformed header. Nested delimiters cannot supply arm markers.
+pub(crate) fn advance_to_arm_boundary(
     token_stream: &mut AstCursor,
 ) -> Result<(), InfrastructureFailure> {
     let mut depth = NestingDepth::default();

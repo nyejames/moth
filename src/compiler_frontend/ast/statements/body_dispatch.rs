@@ -26,8 +26,8 @@ use crate::compiler_frontend::ast::statements::branching::create_branch;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
 use crate::compiler_frontend::ast::statements::declared_regions::classify_deferred_declared_region_header;
 use crate::compiler_frontend::ast::statements::diagnostics::{
-    UnexpectedScopeCloseContext, last_child_closer_span, same_line_scope_sibling, scope_opening_at,
-    unexpected_scope_close, unexpected_statement_token,
+    last_child_closer_span, same_line_scope_sibling, scope_opening_at, unexpected_scope_close,
+    unexpected_statement_token,
 };
 use crate::compiler_frontend::ast::statements::loops::create_loop;
 use crate::compiler_frontend::ast::statements::multi_bind::{
@@ -1014,15 +1014,8 @@ fn parse_body_draft(
                 break;
             }
             TokenTag::END => {
-                let position = match context.kind {
-                    ContextKind::Expression => UnexpectedScopeCloseContext::Expression,
-                    ContextKind::Template | ContextKind::ConstTemplate => {
-                        UnexpectedScopeCloseContext::Template
-                    }
-                    _ => UnexpectedScopeCloseContext::TopLevel,
-                };
                 return Err(statement_dispatch_error(unexpected_scope_close(
-                    position,
+                    &context.kind,
                     token_stream,
                 )));
             }

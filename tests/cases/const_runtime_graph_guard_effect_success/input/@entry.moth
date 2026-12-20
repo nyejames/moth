@@ -1,0 +1,28 @@
+Duo = |first [I32], second [I32]|
+Bundle = |left Duo, right Duo|
+
+make #{ -> Bundle:
+    child [I32] = [1]
+    duo = Duo(child, child)
+    return Bundle(duo, duo)
+}
+
+effect {value Bundle, answer Bool -> Bool:
+    io.line([:graph [value.left.first.length()]/[value.right.second.length()]])
+    return answer
+}
+
+judge {subject I32, answer Bool -> I32:
+    out ~= 0
+    if subject {
+        case 1 if effect(make(), answer): ~out = 2
+        case 1: ~out = 3
+        else: ~out = 4
+    }
+    return out
+}
+
+rejected = judge(1, false)
+accepted = judge(1, true)
+skipped = judge(2, true)
+~[:result=[rejected]/[accepted]/[skipped]]

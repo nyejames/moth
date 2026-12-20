@@ -8,6 +8,27 @@ selected #I32 = if {
     else: then 11
 }
 
+mark {log ~I32, digit I32, answer Bool -> Bool:
+    ~log = log * 10 + digit
+    return answer
+}
+
+subject {log ~I32 -> State:
+    ~log = log * 10 + 1
+    return State::Ready
+}
+
+ordered_trace {enabled Bool -> I32:
+    log ~= 0
+    if {
+        case subject(~log) is Ready if mark(~log, 2, false): ~log = 999
+        case mark(~log, 3, enabled): ~log = log * 10 + 4
+        case mark(~log, 5, true): ~log = log * 10 + 6
+        else: ~log = 999
+    }
+    return log
+}
+
 run {item I32?, enabled Bool, count I32, left State, right State -> I32:
     total ~= 0
     if {
@@ -30,4 +51,4 @@ run {item I32?, enabled Bool, count I32, left State, right State -> I32:
 }
 
 select = run(3, true, 0, State::Ready, State::Ready)
-~[:[selected]/[select]/[run(none, false, 1, State::Idle, State::Ready)]]
+~[:[selected]/[select]/[run(none, false, 1, State::Idle, State::Ready)]/[ordered_trace(true)]/[ordered_trace(false)]]

@@ -1,0 +1,31 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+message_contains = ["Cannot mutably access `current` while a guard is testing `alias`.", "Move the mutation into the selected arm"]
+diagnostic_codes = ["MOTH-BORROW-0003", "MOTH-BORROW-0003", "MOTH-BORROW-0003"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-BORROW-0003"
+occurrence = 1
+path = "input/@entry.moth"
+line = 8
+column = 25
+secondary_labels = [{ occurrence = 1, path = "input/@entry.moth", line = 7, column = 4 }]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-BORROW-0003"
+occurrence = 2
+path = "input/alias/@entry.moth"
+line = 9
+column = 25
+secondary_labels = [{ occurrence = 1, path = "input/alias/@entry.moth", line = 8, column = 4 }]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-BORROW-0003"
+occurrence = 3
+path = "input/option/@entry.moth"
+line = 7
+column = 28
+secondary_labels = [{ occurrence = 1, path = "input/option/@entry.moth", line = 6, column = 4 }]

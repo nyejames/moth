@@ -684,6 +684,8 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
 
     // Control flow state.
     pub loop_depth: usize,
+    /// Number of enclosing ordered predicates on this path, including prior false edges.
+    pub(crate) ordered_depth: usize,
 }
 
 impl ScopeContext {
@@ -836,6 +838,7 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
+            ordered_depth: self.ordered_depth,
         }
     }
 }
@@ -1312,6 +1315,7 @@ impl ScopeContext {
             required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
             loop_depth: 0,
+            ordered_depth: 0,
         }
     }
     pub fn new_child_control_flow(
@@ -1396,6 +1400,7 @@ impl ScopeContext {
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth,
+            ordered_depth: self.ordered_depth,
         })
     }
 
@@ -1434,6 +1439,7 @@ impl ScopeContext {
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
+            ordered_depth: self.ordered_depth,
         }
     }
 
@@ -1512,6 +1518,7 @@ impl ScopeContext {
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
             loop_depth: self.loop_depth,
+            ordered_depth: self.ordered_depth,
         }
     }
 
@@ -1559,6 +1566,7 @@ impl ScopeContext {
             required_calls: parent.required_calls,
             const_initializer_scope: parent.const_initializer_scope,
             loop_depth: parent.loop_depth,
+            ordered_depth: parent.ordered_depth,
         }
     }
 }

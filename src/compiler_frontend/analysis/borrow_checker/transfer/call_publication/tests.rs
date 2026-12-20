@@ -868,6 +868,7 @@ probe {rows ~[Holder]  -> I32:\n\
         choices: &module.choices,
         expressions: &module.expressions,
         call_operands: None,
+        guard_selections: &module.side_table,
         retention_ports: None,
         scoped_operand_holders: None,
         type_environment: types,

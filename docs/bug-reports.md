@@ -6,22 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Ordered decisions can exceed the native stack
-
-Phase 9 Correctness at `8978f348b7`. A generated sequence of thousands of `case flag: return 1` arms in `ast/statements/branching.rs` becomes as many recursive false edges. Bound the represented depth before publication, including nested decisions and resumption. Exercise the last accepted case and first excess arm on a bounded stack.
-
-### Continued multi-bind targets lose annotation spans
-
-Phase 9 Correctness at `8978f348b7`. In a module constant branch, `point Record,` followed on the next line by `count I32 = pair()` misclassifies `Record` as a nonconstant value. Keep type references on both declarations and prefixed updates without hiding real capacities in `utilities/token_scan.rs`.
-
-### Readiness sibling bodies expose local names too early
-
-Phase 9 Correctness at `8978f348b7`. In a sibling of `when result = << reader:`, `result I32 = result` sees its own initializer binding, while a collection-loop capture can be invisible inside its body. Check nested arm cuts and guard visibility before reporting the Channels capability.
-
-### Runtime guards reject independent effects
-
-Phase 9 ordered runtime witness at `8978f348b7`. A failed guard that records a digit in independent storage reports `MOTH-RULE-0088` rather than retaining the mutation for the next predicate. Route effectful guards through the pattern-hit CFG edge and protect the chosen tag and capture projections from invalidating mutations on both outcomes. Include a guard calling `flip(~current)` through the selected place and through a mutable alias.
-
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.

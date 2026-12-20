@@ -433,7 +433,7 @@ unit_code! {
         MissingDefaultValue = 10,
         ExpectedParameter = 11,
         CallbackNestingLimit = 12,
-        ExpectedCallbackMemberBoundary = 13,
+        ExpectedHeadMemberBoundary = 13,
     }
 }
 

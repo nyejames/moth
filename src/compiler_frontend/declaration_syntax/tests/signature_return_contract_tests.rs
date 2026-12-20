@@ -416,13 +416,13 @@ fn callback_slots_reject_non_member_positions_suffixes_and_bodies() {
         if code == "MOTH-RULE-0028" {
             assert_eq!(
                 diagnostic.reason_key(),
-                Some("invalid_signature_member.expected_callback_member_boundary")
+                Some("invalid_signature_member.expected_head_member_boundary")
             );
             assert_eq!(range.start() as usize, source.rfind(token).unwrap());
             let guidance =
                 terminal::format_guidance_view(diagnostic, DiagnosticRenderContext::new(&strings));
             assert!(guidance.iter().any(|line| {
-                line.contains("Expected `,`, `->` or `}` after the callback parameter.")
+                line.contains("Expected `,`, `->` or `}` after the parameter or receiver.")
             }));
         }
     }

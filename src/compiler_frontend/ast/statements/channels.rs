@@ -2,11 +2,11 @@
 //! a guard sees the outer scope, and only a winning receive introduces its binding.
 
 use super::match_arm_boundaries::{
-    consume_arm_colon, missing_arm_colon, recover_to_next_arm, require_line_initial_arm,
+    advance_to_arm_boundary, consume_arm_colon, missing_arm_colon, require_line_initial_arm,
 };
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, names_declarations, token_lexical,
 };
@@ -16,10 +16,11 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::{NestingDepth, scan_control_header_boundary};
+use crate::compiler_frontend::utilities::token_scan::{
+    NestingDepth, logical_line_continues, scan_control_header_boundary,
+};
 use std::ops::Range;
 
 type Parse<T> = Result<T, ExpressionParseError>;
@@ -73,7 +74,7 @@ fn operand(cursor: &mut AstCursor, marker: SourceSpan) -> Parse<Range<usize>> {
         ],
     )?
     else {
-        recover_to_next_arm(cursor)?;
+        advance_to_arm_boundary(cursor)?;
         return Err(missing_arm_colon(marker));
     };
     if start == end
@@ -198,7 +199,7 @@ fn retain_selection(
         consume_arm_colon(cursor, marker)?;
         cursor.skip_newlines();
         let start = cursor.position();
-        recover_to_next_arm(cursor)?;
+        advance_to_arm_boundary(cursor)?;
         let body = start..cursor.position();
         if offer.is_some() && body.is_empty() {
             return Err(arm_error(InvalidMatchArmReason::MissingBody, marker));
@@ -213,7 +214,6 @@ pub(crate) fn parse_readiness_selection(
     cursor: &mut AstCursor,
     context: &ScopeContext,
     strings: &mut StringTable,
-    paths: &mut PathInternerFork,
     opening: SourceSpan,
 ) -> Parse<()> {
     let first = cursor.current_span();
@@ -251,8 +251,7 @@ pub(crate) fn parse_readiness_selection(
                 check_bindings(cursor, range, &names, None, strings, context)?;
             }
         }
-        let child = context.new_child_control_flow(ContextKind::MatchArm, strings, paths)?;
-        check_bindings(cursor, arm.body, &names, winner, strings, &child)?;
+        check_bindings(cursor, arm.body, &names, winner, strings, context)?;
     }
     Err(unavailable(first))
 }
@@ -268,32 +267,95 @@ fn check_bindings(
     let mut input = cursor.subcursor_window(range.start, range.end)?;
     let mut depth = NestingDepth::default();
     let mut locals = Vec::new();
+    if let Some(binding) = winner {
+        locals.push(binding);
+    }
+    // Each brace records its entry boundary, so sibling arms discard only their own locals.
     let mut scopes = Vec::new();
-    let mut loop_body = false;
+    let mut pending = Vec::new();
+    let mut capture_base = None;
+    let mut inline_scopes = Vec::new();
+    let mut receive = None;
+    let mut loop_header = false;
+    let mut capture_list = false;
     let mut in_loop = context.is_inside_loop();
+    let mut previous = None;
     while !input.is_at_end() && input.current_tag() != TokenTag::EOF {
         let tag = input.current_tag();
         let span = Some(input.current_span());
         if depth.is_top_level() {
             match tag {
-                TokenTag::LOOP => loop_body = true,
-                TokenTag::OPEN_CURLY => {
-                    scopes.push((locals.len(), in_loop));
-                    in_loop |= std::mem::take(&mut loop_body);
+                TokenTag::LOOP => loop_header = true,
+                TokenTag::TYPE_PARAMETER_BRACKET => {
+                    capture_list = !capture_list;
+                    if capture_list {
+                        // Captures enter scope for the guard, not just the body.
+                        capture_base = Some(locals.len());
+                    }
+                    previous = Some(tag);
                     input.advance();
                     continue;
                 }
+                TokenTag::OPEN_CURLY => {
+                    let base = capture_base.take().unwrap_or(locals.len());
+                    scopes.push((base, in_loop, std::mem::take(&mut pending)));
+                    in_loop |= std::mem::take(&mut loop_header);
+                    input.advance();
+                    previous = Some(tag);
+                    continue;
+                }
                 TokenTag::CLOSE_CURLY => {
-                    if let Some((count, outer_loop)) = scopes.pop() {
+                    if let Some((count, outer_loop, outer_pending)) = scopes.pop() {
                         locals.truncate(count);
                         in_loop = outer_loop;
+                        pending = outer_pending;
                     }
                     input.advance();
+                    previous = Some(tag);
+                    continue;
+                }
+                TokenTag::CASE | TokenTag::WHEN | TokenTag::ELSE
+                    if tag != TokenTag::ELSE || input.peek_next_tag() == Some(TokenTag::COLON) =>
+                {
+                    if let Some((count, _, _)) = scopes.last() {
+                        locals.truncate(*count);
+                    }
+                    pending.clear();
+                    capture_base = None;
+                    receive = None;
+                }
+                TokenTag::THEN => {
+                    inline_scopes.push(capture_base.take().unwrap_or(locals.len()));
+                }
+                TokenTag::ELSE => {
+                    // A bare `else` belongs to the innermost inline decision.
+                    if let Some(base) = inline_scopes.pop() {
+                        locals.truncate(base);
+                    }
+                }
+                TokenTag::COLON => {
+                    // A nested receive, unlike a pattern capture, is not visible to its guard.
+                    if let Some(binding) = receive.take() {
+                        locals.push(binding);
+                    }
+                    capture_base = None;
+                }
+                TokenTag::NEWLINE => {
+                    input.skip_newlines();
+                    if !logical_line_continues(previous, Some(input.current_tag())) {
+                        // Inline catch handlers have no `else` to retire their capture.
+                        if let Some(&base) = inline_scopes.first() {
+                            locals.truncate(base);
+                            inline_scopes.clear();
+                        }
+                        locals.append(&mut pending);
+                    }
                     continue;
                 }
                 TokenTag::IF if input.peek_next_tag() == Some(TokenTag::OPEN_CURLY) => {
                     input.advance();
                     super::if_headers::classify_braced_if(&input, input.position())?;
+                    previous = Some(tag);
                     continue;
                 }
                 _ => {}
@@ -304,9 +366,22 @@ fn check_bindings(
             && let Some(name) = input.current_string_id_in(strings)?
             && names.contains(&name)
         {
-            let declaration = input.peek_next_tag() == Some(TokenTag::ASSIGN)
-                || (depth.is_top_level()
-                    && match super::body_symbol::binding_declaration_attempt(&input, name, strings)
+            if capture_list
+                && input
+                    .token_ref_at(input.after_newlines(input.position() + 1))
+                    .is_some_and(|token| token.tag() == TokenTag::AS)
+            {
+                // The field before `as` is a projection, not a binding or a local read.
+                input.advance();
+                continue;
+            }
+            let declaration = depth.is_top_level()
+                && !input
+                    .previous()
+                    .is_some_and(|token| token.tag() == TokenTag::MUTABLE)
+                && (capture_list
+                    || input.peek_next_tag() == Some(TokenTag::ASSIGN)
+                    || match super::body_symbol::binding_declaration_attempt(&input, name, strings)
                     {
                         super::body_symbol::BindingDeclarationAttempt::Declaration => true,
                         super::body_symbol::BindingDeclarationAttempt::Expression => false,
@@ -314,19 +389,25 @@ fn check_bindings(
                             return Err(error.into());
                         }
                     });
-            // A named argument labels a parameter and does not read a local.
-            if !declaration || depth.is_top_level() {
-                if let Some((bound, site)) = winner
-                    && bound == name
-                {
-                    if declaration {
-                        return Err(context.duplicate_declaration(name, span, Some(site)).into());
-                    }
-                } else if declaration {
-                    locals.push(name);
-                } else if !locals.contains(&name) {
-                    return Err(names_declarations::unknown_value_name(name, span).into());
+            if declaration {
+                if let Some((_, site)) = locals.iter().find(|(bound, _)| *bound == name) {
+                    return Err(context
+                        .duplicate_declaration(name, span, Some(*site))
+                        .into());
                 }
+                let binding = (name, input.current_span());
+                if capture_list {
+                    locals.push(binding);
+                } else if previous == Some(TokenTag::WHEN) {
+                    receive = Some(binding);
+                } else {
+                    pending.push(binding);
+                }
+            } else if !(input.peek_next_tag() == Some(TokenTag::ASSIGN) && !depth.is_top_level())
+                && !locals.iter().any(|(bound, _)| *bound == name)
+                && context.get_reference(&name).is_none()
+            {
+                return Err(names_declarations::unknown_value_name(name, span).into());
             }
         }
         if depth.is_top_level() && !in_loop && matches!(tag, TokenTag::BREAK | TokenTag::CONTINUE) {
@@ -338,6 +419,9 @@ fn check_bindings(
             return Err(choices_control_flow::invalid_control_flow_statement(reason, span).into());
         }
         depth.step_tag(tag);
+        if tag != TokenTag::NEWLINE {
+            previous = Some(tag);
+        }
         input.advance();
     }
     Ok(())
@@ -383,32 +467,37 @@ pub(crate) fn channel_operation(cursor: &mut AstCursor, prefix: bool) -> Express
     let operator = cursor.current_span();
     let send = cursor.current_tag() == TokenTag::CHANNEL_SEND;
     let dispatch = prefix && send;
+    let reason = if dispatch {
+        InvalidControlFlowStatementReason::ExpectedChannelDispatchCall
+    } else {
+        InvalidControlFlowStatementReason::ExpectedChannelEndpoint
+    };
     cursor.advance();
     if !starts_endpoint(cursor.current_tag()) {
-        return invalid(cursor.current_span());
+        return operation_error(reason, cursor.current_span());
     }
     if cursor.current_tag() == TokenTag::MUTABLE {
         cursor.advance();
     }
     if cursor.current_tag() == TokenTag::OPEN_PARENTHESIS && !dispatch {
-        if let Err(error) = take_group(cursor, false) {
+        if let Err(error) = take_group(cursor, false, reason) {
             return error;
         }
     } else {
         if !matches!(cursor.current_tag(), TokenTag::SYMBOL | TokenTag::THIS) {
-            return invalid(cursor.current_span());
+            return operation_error(reason, cursor.current_span());
         }
         cursor.advance();
     }
     while cursor.current_tag() == TokenTag::DOT {
         cursor.advance();
         if cursor.current_tag() != TokenTag::SYMBOL {
-            return invalid(cursor.current_span());
+            return operation_error(reason, cursor.current_span());
         }
         cursor.advance();
     }
     if (dispatch || cursor.current_tag() == TokenTag::OPEN_PARENTHESIS)
-        && let Err(error) = take_group(cursor, true)
+        && let Err(error) = take_group(cursor, true, reason)
     {
         return error;
     }
@@ -418,21 +507,36 @@ pub(crate) fn channel_operation(cursor: &mut AstCursor, prefix: bool) -> Express
             TokenTag::NEWLINE | TokenTag::EOF | TokenTag::CLOSE_CURLY | TokenTag::CATCH
         )
     {
-        return invalid(cursor.current_span());
+        return operation_error(reason, cursor.current_span());
     }
     unavailable(operator)
 }
 
-fn take_group(cursor: &mut AstCursor, empty_allowed: bool) -> Parse<()> {
+fn operation_error(
+    reason: InvalidControlFlowStatementReason,
+    span: SourceSpan,
+) -> ExpressionParseError {
+    choices_control_flow::invalid_control_flow_statement(reason, Some(span)).into()
+}
+
+#[cfg(test)]
+#[path = "tests/channel_tests.rs"]
+mod channel_tests;
+
+fn take_group(
+    cursor: &mut AstCursor,
+    empty_allowed: bool,
+    reason: InvalidControlFlowStatementReason,
+) -> Parse<()> {
     if cursor.current_tag() != TokenTag::OPEN_PARENTHESIS {
-        return Err(invalid(cursor.current_span()));
+        return Err(operation_error(reason, cursor.current_span()));
     }
     let start = cursor.position();
     let mut depth = NestingDepth::default();
     loop {
         let tag = cursor.current_tag();
         if cursor.is_at_end() || tag == TokenTag::EOF {
-            return Err(invalid(cursor.current_span()));
+            return Err(operation_error(reason, cursor.current_span()));
         }
         if tag == TokenTag::TEMPLATE_HEAD && cursor.skip_current_bracket()? {
             continue;
@@ -440,7 +544,7 @@ fn take_group(cursor: &mut AstCursor, empty_allowed: bool) -> Parse<()> {
         depth.step_tag(tag);
         if depth.is_top_level() {
             if !empty_allowed && cursor.position() == start + 1 {
-                return Err(invalid(cursor.current_span()));
+                return Err(operation_error(reason, cursor.current_span()));
             }
             cursor.advance();
             return Ok(());

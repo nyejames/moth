@@ -1428,9 +1428,6 @@ pub(crate) struct DeferredMatch {
     pub(crate) scrutinee: StatementExpression,
     pub(crate) arms: Vec<DeferredMatchArm>,
     pub(crate) default: Option<DeferredBody>,
-    /// The authored arm index where the `else` arm appeared, retained so completion can reproduce
-    /// the unreachable-arm policy exactly once. Invariant: `is_some() == default.is_some()`.
-    pub(crate) else_arm_index: Option<usize>,
     pub(crate) exhaustiveness: MatchExhaustiveness,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) scope: PathId,

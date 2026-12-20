@@ -84,23 +84,42 @@ pub(super) fn parse_value_match_at_receiver(
             string_table,
             path_fork,
         )?,
-        ValueMatchHead::Binary => {
+        ValueMatchHead::Binary | ValueMatchHead::Ordered => {
+            let binary = match head {
+                ValueMatchHead::Binary => parse_binary_decision(
+                    token_stream,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    &mut warnings,
+                    Some(target.clone()),
+                    string_table,
+                    path_fork,
+                )?,
+                ValueMatchHead::Ordered => {
+                    parse_ordered_decision(
+                        token_stream,
+                        context,
+                        type_interner,
+                        expression_builder,
+                        const_values,
+                        &mut warnings,
+                        Some(target.clone()),
+                        string_table,
+                        path_fork,
+                    )?
+                    .into_first(context)?
+                    .0
+                }
+                ValueMatchHead::Subject => unreachable!("subject match has its own branch"),
+            };
             let ParsedBinaryDecision {
                 predicate,
                 then_body,
                 else_body,
                 requests,
-            } = parse_binary_decision(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                &mut warnings,
-                Some(target.clone()),
-                string_table,
-                path_fork,
-            )?;
+            } = binary;
             let else_body = else_body.ok_or_else(|| {
                 crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
                     crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
@@ -129,46 +148,6 @@ pub(super) fn parse_value_match_at_receiver(
                     predicate.guard,
                     then_body,
                     else_body,
-                    context.scope,
-                )?,
-            }
-        }
-        ValueMatchHead::Ordered => {
-            let decision = parse_ordered_decision(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                &mut warnings,
-                Some(target.clone()),
-                string_table,
-                path_fork,
-            )?;
-            let (first, remaining, request_end) = decision.into_first(context)?;
-            let ranges = first.request_ranges(request_end);
-            match first.predicate {
-                ParsedPredicateHeader::Bool(condition) => {
-                    emit_collected_warnings(context, warnings);
-                    return finish_parsed_block_value_if(
-                        condition,
-                        ParsedValueBlockBodies {
-                            then_body: ValueBlockBranchBody::from_deferred(first.body)?,
-                            else_body: ValueBlockBranchBody::from_deferred(remaining)?,
-                            generic_request_ranges: ranges,
-                        },
-                        target,
-                        span,
-                        expression_builder,
-                        const_values,
-                    );
-                }
-                ParsedPredicateHeader::Pattern(predicate) => build_predicate_match(
-                    predicate.scrutinee,
-                    predicate.pattern,
-                    predicate.guard,
-                    first.body,
-                    remaining,
                     context.scope,
                 )?,
             }

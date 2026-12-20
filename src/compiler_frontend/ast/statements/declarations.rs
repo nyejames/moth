@@ -795,11 +795,10 @@ pub fn resolve_declaration_syntax(
             ) {
                 match value_block_result {
                     Ok(ParsedReceiverValue::Complete(expression)) => expression,
-                    // A value block whose nested bodies or slot types only the enclosing body
-                    // root can finish keeps its authored block: this boundary either owns the
-                    // completion pass (a body-local runtime binding) and registers the deferral
-                    // exactly like a retained fragment initializer, or it owns none and rejects
-                    // the position instead of dropping the retained bodies.
+                    // Keep the authored block until its numeric dependencies finish. A module
+                    // constant completes its independent initializer here. A body-local runtime
+                    // binding registers a continuation with its body root; other positions reject
+                    // the deferral rather than dropping retained bodies.
                     Ok(ParsedReceiverValue::Retained(retained)) if constant_header => {
                         let deferral = retained.into_deferral(&value_mode).take_numeric_deferral(
                             "the value-block initializer of a module constant",

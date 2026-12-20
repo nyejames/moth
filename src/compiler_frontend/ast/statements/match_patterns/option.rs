@@ -1,6 +1,6 @@
 //! Option pattern parsing.
 //!
-//! WHAT: parses the `T?` match surface: `none =>` for absence, literal and
+//! WHAT: parses the `T?` match surface: `case none:` for absence, literal and
 //! relational patterns for present values, and `|value|` for present capture.
 //! WHY: option matching needs a narrow owner that preserves the compiler-owned
 //! carrier model without exposing public `Option` constructors. A retained optional
@@ -50,7 +50,7 @@ pub(crate) struct OptionCaptureBinding {
 
 /// Parse a pattern for an optional scrutinee.
 ///
-/// `none =>` is a presence check and does not require equality support from
+/// `case none:` is a presence check and does not require equality support from
 /// the inner type. `|name|` matches any present value and binds the inner payload.
 /// Literal present-value patterns compare the option payload for equality, so the
 /// inner type must support runtime equality. Relational present-value patterns are

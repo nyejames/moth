@@ -3,7 +3,8 @@
 //! WHY: the plain diagnostic lane must preserve the token's authored span,
 //! including multibyte source, rather than reconstructing line/column data.
 
-use super::{UnexpectedScopeCloseContext, unexpected_scope_close, unexpected_statement_token};
+use super::{unexpected_scope_close, unexpected_statement_token};
+use crate::compiler_frontend::ast::ContextKind;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidStatementPositionView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
@@ -102,7 +103,7 @@ fn unexpected_scope_close_retains_exact_multibyte_span() {
         .expect("the canonical cursor must seek to the requested token");
     assert_eq!(cursor.current_tag(), TokenTag::END);
     let token_span = cursor.current_span();
-    let diagnostic = unexpected_scope_close(UnexpectedScopeCloseContext::Expression, &cursor);
+    let diagnostic = unexpected_scope_close(&ContextKind::Expression, &cursor);
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
     let diagnostic = compact
         .first()

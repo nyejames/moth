@@ -35,7 +35,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::hir_side_table::{
-    CallOperandEdge, CallOperandSchedule, CallOperandSuccessor,
+    CallOperandEdge, CallOperandSchedule, CallOperandSuccessor, HirSideTable,
 };
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirNodeId, LocalId};
 use crate::compiler_frontend::hir::module::HirChoice;
@@ -878,6 +878,7 @@ pub(super) struct BorrowTransferContext<'a> {
     pub choices: &'a [HirChoice],
     pub expressions: &'a HirExpressionStore,
     pub call_operands: Option<&'a CallOperandSchedule>,
+    pub guard_selections: &'a HirSideTable,
     pub retention_ports: Option<(&'a [EntryPort], &'a [LocalId])>,
     pub scoped_operand_holders: Option<&'a FxHashSet<LocalId>>,
     pub type_environment: &'a TypeEnvironment,

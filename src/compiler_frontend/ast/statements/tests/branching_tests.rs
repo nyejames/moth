@@ -168,6 +168,109 @@ fn rejects_missing_if_bodies_and_subjectless_arm_modes() {
 }
 
 #[test]
+fn reports_missing_if_opener_at_the_header_boundary() {
+    for (source, boundary) in [
+        ("if true\n{ io.line(\"ready\") }\n", LayoutSite::first("\n")),
+        ("if true: io.line(\"ready\")\n", LayoutSite::first(":")),
+        ("if (true and\n    false)\n{ }\n", LayoutSite::nth("\n", 1)),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0042",
+            Some("invalid_control_flow_statement.expected_opening_brace_after_condition"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(boundary.span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn ordered_decisions_accept_the_last_representable_arm_and_keep_its_fallback() {
+    for nested in [false, true] {
+        let cases = "case flag: return 1\n".repeat(32);
+        let tail = if nested {
+            format!("if {{\n{cases}else: return 0\n}}")
+        } else {
+            "return 0".to_owned()
+        };
+        let prefix = if nested { cases } else { cases.repeat(2) };
+        let source = format!("run {{flag Bool -> I32:\nif {{\n{prefix}else: {tail}\n}}\n}}\n");
+        let (ast, paths, strings) = parse_single_file_ast(&source);
+        let mut edge = &function_body_by_name(&ast, &paths, &strings, "run")[0];
+        for _ in 0..64 {
+            let NodeKind::If(_, _, Some(fallback), _) = &edge.kind else {
+                panic!("ordered case lost its false edge");
+            };
+            edge = &fallback[0];
+        }
+        assert!(matches!(edge.kind, NodeKind::Return(..)));
+    }
+}
+
+#[test]
+fn ordered_decisions_bound_generated_false_edges_across_nested_bodies() {
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CompilerCapacityExceededView;
+    use crate::compiler_frontend::compiler_messages::{AstCapacityResource, CapacityResource};
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let case = "case flag: return 1\n";
+            for (prefix, suffix) in [
+                (case.repeat(4096), ""),
+                (
+                    format!("{}case flag: if {{\n{}", case.repeat(31), case.repeat(33)),
+                    "else: return 0\n}\n",
+                ),
+            ] {
+                let source = format!(
+                    "run {{flag Bool -> I32:\nif {{\n{prefix}else: return 0\n}}\n{suffix}}}\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0037", None);
+                let facts = diagnostic
+                    .family_view::<CompilerCapacityExceededView>()
+                    .unwrap();
+                assert_eq!(
+                    facts.resource,
+                    CapacityResource::Ast(AstCapacityResource::OrderedDecisionDepth)
+                );
+                assert_eq!(
+                    ast_error_primary_span(diagnostic),
+                    Some(LayoutSite::nth("case", 64).span_in(&source))
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ordered_decisions_require_a_fallback_even_for_true_predicates() {
+    for source in [
+        "if {\n    case true: io.line(\"yes\")\n}\n",
+        "value = if {\n    case true: then 1\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0042",
+            Some("invalid_control_flow_statement.ordered_decision_missing_else"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("}").span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn rejects_inline_value_if_without_a_condition() {
     for source in [
         "value = if then 1 else 0\n",

@@ -288,6 +288,55 @@ fn lane_receipt_reports_outcome_only_entry_narrowing() {
 }
 
 #[test]
+fn private_call_split_preserves_selection_only_on_guard_success_continuation() {
+    let mut fixture = LaneFixture::new(
+        "Status :: Ready, Busy;\n\
+         double {value I32 -> I32: return value * 2}\n\
+         check {state Status, n I32 -> Bool:\n\
+             if state {\n\
+                 case Ready if double(n) > 1: return true\n\
+                 else: return false\n\
+             }\n\
+         }\n",
+    );
+    let double = fixture.function_id("double");
+    fixture.install_with_receipt();
+    let (block, success, failure) = fixture
+        .hir
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let HirTerminator::Invoke {
+                operation:
+                    HirFallibleOperation::Call {
+                        target:
+                            crate::compiler_frontend::external_packages::CallTarget::Local(target),
+                        ..
+                    },
+                success,
+                failure,
+                ..
+            } = &block.terminator
+            else {
+                return None;
+            };
+            (*target == double).then_some((block.id, *success, *failure))
+        })
+        .expect("inferred overflow splits the guard call");
+    let protected = |id| {
+        fixture
+            .hir
+            .side_table
+            .guard_selections_for_block(id)
+            .map(|selection| selection.scrutinee)
+            .next()
+    };
+    let subject = protected(block).expect("the pattern hit selects a subject");
+    assert_eq!(protected(success), Some(subject));
+    assert_eq!(protected(failure), None);
+}
+
+#[test]
 fn lane_receipt_reports_splits_but_only_newly_executable_handlers() {
     let mut fixture = LaneFixture::new(
         "double {value I32  -> I32:\n    return value * 2\n}\n\

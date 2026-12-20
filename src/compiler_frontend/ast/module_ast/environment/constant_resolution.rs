@@ -177,7 +177,13 @@ pub(crate) enum ResolvedConstantHeader {
 /// The declaration scheduler owns the executable between validation and its single evaluation.
 pub(crate) struct PendingConstantHeader {
     declaration: Declaration,
-    block: Option<ConstFunctionExecutable>,
+    operation: ConstantInitializerOperation,
+}
+
+enum ConstantInitializerOperation {
+    AlreadyResolved,
+    CompleteRequiredCalls,
+    ExecuteBlock(ConstFunctionExecutable),
 }
 
 /// One session for a single dependency-ordered Stage 3 declaration walk.
@@ -254,8 +260,8 @@ impl ConstantResolutionSession {
         } else if scope_context.has_const_functions() {
             scope_context.retain_declaration_calls();
         }
-        let (mut declaration, block, complete) = if let Some(pending) = pending {
-            (pending.declaration, pending.block, true)
+        let (mut declaration, operation) = if let Some(pending) = pending {
+            (pending.declaration, pending.operation)
         } else {
             let declaration = match Self::parse_initializer(
                 &self.module_view,
@@ -277,7 +283,7 @@ impl ConstantResolutionSession {
                 result => result?,
             };
             let mut block = None;
-            let mut complete = false;
+            let mut operation = ConstantInitializerOperation::AlreadyResolved;
             if let Some(initializer) = declaration.value.initializer() {
                 if is_const_value_block(expression_builder.view(initializer)?.operation()) {
                     let prepared = prepare_const_value_block(
@@ -317,62 +323,75 @@ impl ConstantResolutionSession {
                             warnings.push(warning);
                         }
                         return Ok(ResolvedConstantHeader::Pending {
-                            declaration: PendingConstantHeader { declaration, block },
+                            declaration: PendingConstantHeader {
+                                declaration,
+                                operation: match block {
+                                    Some(block) => {
+                                        ConstantInitializerOperation::ExecuteBlock(block)
+                                    }
+                                    None => ConstantInitializerOperation::CompleteRequiredCalls,
+                                },
+                            },
                             dependencies,
                         });
                     }
-                } else if block.is_none() {
-                    complete = has_deferred_required_call(
-                        initializer,
-                        expression_builder,
-                        &scope_context,
-                    )?;
+                } else if block.is_none()
+                    && has_deferred_required_call(initializer, expression_builder, &scope_context)?
+                {
+                    operation = ConstantInitializerOperation::CompleteRequiredCalls;
                 }
             }
-            (declaration, block, complete)
+            if let Some(block) = block {
+                operation = ConstantInitializerOperation::ExecuteBlock(block);
+            }
+            (declaration, operation)
         };
-        if let Some(block) = block {
-            let initializer = declaration.value.initializer().ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Prepared constant value block lost its typed initializer.",
+        match operation {
+            ConstantInitializerOperation::ExecuteBlock(block) => {
+                let initializer = declaration.value.initializer().ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Prepared constant value block lost its typed initializer.",
+                    )
+                })?;
+                let registry = scope_context.const_function_executables();
+                let executables = registry.as_ref().map(|registry| registry.borrow());
+                let empty = FxHashMap::default();
+                let root = execute_const_value_block(
+                    ConstExecutionServices {
+                        builder: expression_builder,
+                        constants: const_values,
+                        executables: executables.as_deref().unwrap_or(&empty),
+                        scope: &scope_context,
+                        string_table,
+                        types: type_interner.environment(),
+                        path_fork,
+                    },
+                    &block,
+                    initializer,
                 )
-            })?;
-            let registry = scope_context.const_function_executables();
-            let executables = registry.as_ref().map(|registry| registry.borrow());
-            let empty = FxHashMap::default();
-            let root = execute_const_value_block(
-                ConstExecutionServices {
-                    builder: expression_builder,
-                    constants: const_values,
-                    executables: executables.as_deref().unwrap_or(&empty),
-                    scope: &scope_context,
+                .map_err(ExpressionTypingError::from)?;
+                declaration.value = DeclarationValue::Initializer(root);
+            }
+            ConstantInitializerOperation::CompleteRequiredCalls => {
+                let initializer = declaration.value.initializer().ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Pending constant header lost its typed initializer.",
+                    )
+                })?;
+                let root = complete_required_const_calls(
+                    &scope_context,
+                    expression_builder.own(initializer),
+                    type_interner.environment(),
+                    expression_builder,
+                    const_values,
                     string_table,
-                    types: type_interner.environment(),
                     path_fork,
-                },
-                &block,
-                initializer,
-            )
-            .map_err(ExpressionTypingError::from)?;
-            declaration.value = DeclarationValue::Initializer(root);
-        } else if complete {
-            let initializer = declaration.value.initializer().ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Pending constant header lost its typed initializer.",
-                )
-            })?;
-            let root = complete_required_const_calls(
-                &scope_context,
-                expression_builder.own(initializer),
-                type_interner.environment(),
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            )?;
-            declaration.value = DeclarationValue::Initializer(root.id());
+                )?;
+                declaration.value = DeclarationValue::Initializer(root.id());
+            }
+            ConstantInitializerOperation::AlreadyResolved => {}
         }
 
         // Top-level constant binding anchor is the header name token, not the initializer value

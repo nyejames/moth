@@ -89,6 +89,7 @@ unit_code! {
         Shared = 1,
         Mutable = 2,
         Move = 3,
+        GuardSelection = 4,
     }
 }
 

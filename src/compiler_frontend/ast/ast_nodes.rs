@@ -271,7 +271,7 @@ impl RangeLoopSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchExhaustiveness {
-    /// The match has an explicit `else =>` arm.
+    /// The match has an explicit `else:` arm.
     HasDefault,
     /// The match has no explicit default, but AST proved it covers every choice variant.
     ExhaustiveChoice,

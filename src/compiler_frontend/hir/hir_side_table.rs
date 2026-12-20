@@ -610,6 +610,21 @@ fn retain_exit_sites(
 //  HIR Side Table
 // -------------------------
 
+/// A capture's source projection remains protected even when its HIR value is a scalar.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GuardCapture {
+    pub(crate) variant_index: usize,
+    pub(crate) field_index: usize,
+}
+
+/// A pattern hit protects the selection only while its guard runs. The arm body,
+/// next dispatch and enclosing error handlers are outside this set on every exit.
+#[derive(Debug, Clone)]
+pub(crate) struct GuardSelection {
+    pub(crate) scrutinee: HirValueId,
+    pub(crate) captures: Box<[GuardCapture]>,
+}
+
 /// Side-table for reversible AST <-> HIR source mapping plus human-readable names for HIR IDs.
 ///
 /// Source mapping stores exact `SourceSpan` values directly. HIR IDs are process-local semantic
@@ -642,6 +657,9 @@ pub(crate) struct HirSideTable {
     /// `local_names`, which also feeds backend identifiers.
     operand_capture_displays: FxHashMap<LocalId, PathId>,
     call_operands: CallOperandSchedule,
+    guard_selections: Vec<GuardSelection>,
+    /// Nested guards protect all enclosing selections, innermost first.
+    guards_by_block: FxHashMap<BlockId, Vec<usize>>,
     function_names: FxHashMap<FunctionId, PathId>,
     struct_names: FxHashMap<StructId, PathId>,
     generic_struct_instances: FxHashMap<StructId, GenericInstantiationKey>,
@@ -651,6 +669,42 @@ pub(crate) struct HirSideTable {
 }
 
 impl HirSideTable {
+    pub(crate) fn guard_selections_for_block(
+        &self,
+        block: BlockId,
+    ) -> impl Iterator<Item = &GuardSelection> {
+        self.guards_by_block
+            .get(&block)
+            .into_iter()
+            .flatten()
+            .map(|&index| &self.guard_selections[index])
+    }
+
+    /// The producer's success block continues the same expression. The failure
+    /// destination keeps only the protections enclosing its own handler.
+    pub(super) fn split_guard_block(&mut self, prefix: BlockId, success: BlockId) {
+        if let Some(selections) = self.guards_by_block.get(&prefix) {
+            self.guards_by_block.insert(success, selections.clone());
+        }
+    }
+
+    pub(super) fn record_guard_selection(
+        &mut self,
+        entry: BlockId,
+        scrutinee: HirValueId,
+        captures: Vec<GuardCapture>,
+        continuations: &[HirBlock],
+    ) {
+        let index = self.guard_selections.len();
+        self.guard_selections.push(GuardSelection {
+            scrutinee,
+            captures: captures.into(),
+        });
+        for id in std::iter::once(entry).chain(continuations.iter().map(|block| block.id)) {
+            self.guards_by_block.entry(id).or_default().push(index);
+        }
+    }
+
     pub(crate) fn call_operands(&self) -> &CallOperandSchedule {
         &self.call_operands
     }
@@ -675,6 +729,8 @@ impl HirSideTable {
         self.generated_collection_calls.clear();
         self.operand_capture_displays.clear();
         self.call_operands.rows = None;
+        self.guard_selections.clear();
+        self.guards_by_block.clear();
         self.function_names.clear();
         self.struct_names.clear();
         self.generic_struct_instances.clear();
@@ -688,6 +744,10 @@ impl HirSideTable {
     /// Locations for removed blocks are dropped. Surviving ids keep their source spans.
     pub(crate) fn remap_block_ids(&mut self, remap: &FxHashMap<BlockId, BlockId>) {
         self.call_operands.remap_block_ids(remap);
+        self.guards_by_block = std::mem::take(&mut self.guards_by_block)
+            .into_iter()
+            .filter_map(|(id, guards)| remap.get(&id).map(|&new_id| (new_id, guards)))
+            .collect();
         let remap_location = |location: HirLocation| match location {
             HirLocation::Block(id) => remap.get(&id).copied().map(HirLocation::Block),
             HirLocation::Terminator(id) => remap.get(&id).copied().map(HirLocation::Terminator),
@@ -729,6 +789,8 @@ impl HirSideTable {
     ) {
         self.call_operands
             .retain_live(live_statements, removed_blocks);
+        self.guards_by_block
+            .retain(|id, _| !removed_blocks.contains(id));
         let is_live = |location: &HirLocation| match location {
             HirLocation::Local(id) => live_locals.contains(id),
             HirLocation::Statement(id) => live_statements.contains(id),

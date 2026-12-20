@@ -127,6 +127,30 @@ fn missing_inner_if_closer_names_the_if_block() {
 }
 
 #[test]
+fn unclosed_loops_keep_their_owner_through_predicate_guards() {
+    for source in [
+        "run {:\n    loop true {\n",
+        "run {:\n    loop item is |value| if true {\n",
+        "run {:\n    loop maybe\n        is |item| if\n            item < limit {\n",
+        "run {:\r\n    loop item is |value| if true {\r\n        -- retained opener\r\n\r\n",
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "a missing loop closer should be rejected");
+        assert_unclosed_scope(
+            &errors,
+            source,
+            SourceScopeConstruct::LoopBlock,
+            "unclosed_source_scope.loop_block",
+            &[(
+                ExpectedLabelRole::UnclosedScopeStartsHere,
+                source_span_for(source, "{", 1),
+            )],
+        );
+    }
+}
+
+#[test]
 fn stolen_function_closer_names_the_function_body_and_the_inner_closer() {
     let sources = [
         "ready ~= true\ncompute {-> I32:\n    if ready {\n        return 1\n    return 0\n}\n",

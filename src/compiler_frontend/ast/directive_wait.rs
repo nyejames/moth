@@ -1,6 +1,8 @@
-//! A slot default may need an executable during declaration.
-//! Only these waits own parser frames. Children push first; the caller resumes
-//! from its own cursor and consumes the innermost typed operand last.
+//! Retained declaration parsing when required callees are not yet executable.
+//!
+//! Mandatory directive operands and local constant initializers can suspend while an enclosing
+//! declaration is parsed. Children push frames first; callers resume from their own cursors
+//! and consume the innermost typed operand last.
 
 use super::ScopeContext;
 use super::expressions::{
@@ -83,7 +85,7 @@ impl DirectiveWait {
 }
 
 impl DirectiveFrame {
-    /// Add the caller's state only when a nested mandatory directive has suspended.
+    /// Add the caller's state only when a nested declaration parse has suspended.
     pub(super) fn retain<T>(
         result: Result<T, super::expressions::error::ExpressionParseError>,
         frame: impl FnOnce() -> Self,

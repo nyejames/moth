@@ -34,6 +34,43 @@ fn projected_replacement(holder: AllocId, field: FieldKey) -> AccessFootprint {
 }
 
 #[test]
+fn discriminant_and_payload_reads_protect_only_selected_storage() {
+    let (state, [subject, other]) = parameter_allocations::<2>();
+    let payload = FieldKey::Payload {
+        variant: 0,
+        field: 0,
+    };
+    let sibling = FieldKey::Field(0);
+    let selected = graph_access(subject, vec![], PlaceUse::ReadDiscriminant);
+    let selected_payload = AccessFootprint::cells(
+        AddressSet::from_cells([CellId::Projected(subject, payload)], Coverage::Complete),
+        PlaceUse::Read,
+    );
+    let replace_payload = projected_replacement(subject, payload);
+    let replace_sibling = projected_replacement(subject, sibling);
+    let replace_other = graph_access(other, vec![], PlaceUse::Mutate { deep: true });
+    let replace_subject = graph_access(subject, vec![], PlaceUse::Mutate { deep: true });
+
+    assert_eq!(overlap(&state, &replace_subject, &selected), Overlap::Yes);
+    assert_eq!(overlap(&state, &replace_other, &selected), Overlap::No);
+    assert_eq!(overlap(&state, &replace_sibling, &selected), Overlap::No);
+    assert_eq!(
+        overlap(&state, &replace_payload, &selected_payload),
+        Overlap::Yes
+    );
+    assert_eq!(
+        overlap(&state, &replace_sibling, &selected_payload),
+        Overlap::No
+    );
+
+    let child = state.alloc_child(subject, payload);
+    let payload_graph = graph_access(child, vec![], PlaceUse::Read);
+    let mutate_child = graph_access(child, vec![], PlaceUse::Mutate { deep: true });
+    assert_eq!(overlap(&state, &mutate_child, &payload_graph), Overlap::Yes);
+    assert_eq!(overlap(&state, &mutate_child, &selected), Overlap::No);
+}
+
+#[test]
 fn indexed_overlap_finds_a_lazy_child_stored_in_an_option() {
     let (mut state, [holder, option]) = parameter_allocations::<2>();
     let child = state.alloc_child(holder, FieldKey::Field(0));

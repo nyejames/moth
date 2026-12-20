@@ -586,7 +586,7 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::MissingDefaultValue => "invalid_signature_member.missing_default_value",
     &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
     &InvalidSignatureMemberReason::CallbackNestingLimit => "invalid_signature_member.callback_nesting_limit",
-    &InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary => "invalid_signature_member.expected_callback_member_boundary",
+    &InvalidSignatureMemberReason::ExpectedHeadMemberBoundary => "invalid_signature_member.expected_head_member_boundary",
     },
 
     InvalidFunctionSignatureReason => {
@@ -690,6 +690,8 @@ define_stable_reason_keys! {
     &InvalidControlFlowStatementReason::ReadinessSelectionAsValue => "invalid_control_flow_statement.readiness_selection_as_value",
     &InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf => "invalid_control_flow_statement.when_arm_requires_subjectless_if",
     &InvalidControlFlowStatementReason::SiblingNeedsNewLine => "invalid_control_flow_statement.sibling_needs_new_line",
+    &InvalidControlFlowStatementReason::ExpectedChannelDispatchCall => "invalid_control_flow_statement.expected_channel_dispatch_call",
+    &InvalidControlFlowStatementReason::ExpectedChannelEndpoint => "invalid_control_flow_statement.expected_channel_endpoint",
     &InvalidControlFlowStatementReason::ExpectedChannelOffer => "invalid_control_flow_statement.expected_channel_offer",
     &InvalidControlFlowStatementReason::InlineValueIfMultiline => "invalid_control_flow_statement.inline_value_if_multiline",
     &InvalidControlFlowStatementReason::InlineValueIfElseThen => "invalid_control_flow_statement.inline_value_if_else_then",
@@ -1101,10 +1103,6 @@ define_stable_reason_keys! {
     &InvalidMatchArmReason::MissingBody => "invalid_match_arm.missing_body",
     &InvalidMatchArmReason::ExpressionBodyInStatementMatch => "invalid_match_arm.expression_body_in_statement_match",
     },
-    InvalidMatchGuardReason => {
-    &InvalidMatchGuardReason::SideEffectingPrelude => "invalid_match_guard.side_effecting_prelude",
-    },
-
     InvalidLoopHeaderReason => {
         @delegate(reason => InvalidLoopHeaderCode::of(reason).stable_reason_key());
     },
@@ -1149,6 +1147,7 @@ define_stable_reason_keys! {
     &InvalidStatementPositionReason::UnexpectedOf => "invalid_statement_position.unexpected_of",
     &InvalidStatementPositionReason::UnexpectedScopeCloseInExpression => "invalid_statement_position.unexpected_scope_close_in_expression",
     &InvalidStatementPositionReason::UnexpectedScopeCloseInTemplate => "invalid_statement_position.unexpected_scope_close_in_template",
+    &InvalidStatementPositionReason::UnexpectedScopeCloseInBody => "invalid_statement_position.unexpected_scope_close_in_body",
     &InvalidStatementPositionReason::UnexpectedScopeCloseAtTopLevel => "invalid_statement_position.unexpected_scope_close_at_top_level",
     &InvalidStatementPositionReason::ContentAfterRootFragment => "invalid_statement_position.content_after_root_fragment",
     &InvalidStatementPositionReason::FromOutsideTemplateHead => "invalid_statement_position.from_outside_template_head",

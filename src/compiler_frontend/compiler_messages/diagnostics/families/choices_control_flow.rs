@@ -19,15 +19,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticVi
 use crate::compiler_frontend::compiler_messages::render::{
     render_compile_time_evaluation_error, render_invalid_choice_variant,
     render_invalid_control_flow_statement, render_invalid_fallible_handling,
-    render_invalid_loop_header, render_invalid_match_arm, render_invalid_match_guard,
-    render_invalid_match_pattern, render_invalid_standalone_statement,
-    render_invalid_statement_position, render_non_exhaustive_match, render_unreachable_match_arm,
+    render_invalid_loop_header, render_invalid_match_arm, render_invalid_match_pattern,
+    render_invalid_standalone_statement, render_invalid_statement_position,
+    render_non_exhaustive_match, render_unreachable_match_arm,
 };
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticSeverity, InvalidChoiceVariantReason,
     InvalidControlFlowStatementReason, InvalidFallibleHandlingReason, InvalidLoopHeaderReason,
-    InvalidMatchArmReason, InvalidMatchGuardReason, InvalidMatchPatternReason,
-    InvalidStandaloneStatementReason, InvalidStatementPositionReason, NonExhaustiveMatchReason,
+    InvalidMatchArmReason, InvalidMatchPatternReason, InvalidStandaloneStatementReason,
+    InvalidStatementPositionReason, NonExhaustiveMatchReason,
 };
 use crate::compiler_frontend::datatypes::const_budget::ConstBudgetUnit;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -41,11 +41,6 @@ unit_code! {
         MissingVariants = 2,
         GuardedArmsRequireElse = 3,
         MissingOptionalPatterns = 4,
-    }
-}
-unit_code! {
-    impl InvalidMatchGuardReason {
-        SideEffectingPrelude = 1,
     }
 }
 unit_code! {
@@ -85,6 +80,7 @@ unit_code! {
         ContentAfterRootFragment = 13,
         FromOutsideTemplateHead = 14,
         InOutsideTemplateHead = 15,
+        UnexpectedScopeCloseInBody = 16,
     }
 }
 unit_code! {
@@ -120,6 +116,8 @@ unit_code! {
         WhenArmRequiresSubjectlessIf = 26,
         SiblingNeedsNewLine = 27,
         ExpectedChannelOffer = 28,
+        ExpectedChannelDispatchCall = 29,
+        ExpectedChannelEndpoint = 30,
         InlineValueIfMultiline = 12,
         InlineValueIfElseThen = 13,
         ValueIfMissingElse = 14,
@@ -904,23 +902,6 @@ pub(crate) fn invalid_match_pattern_capture_counts(
 }
 
 diagnostic_family! {
-    INVALID_MATCH_GUARD {
-        internal: 3088,
-        stable: "MOTH-RULE-0088",
-        category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid match guard",
-        facts: [reason: UnitFact<InvalidMatchGuardReason>],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_match_guard,
-        reason_key: reason,
-        view: InvalidMatchGuardView,
-        render: render_invalid_match_guard,
-    }
-}
-
-diagnostic_family! {
     INVALID_FALLIBLE_HANDLING {
         internal: 3051,
         stable: "MOTH-RULE-0051",
@@ -1057,6 +1038,5 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     INVALID_CONTROL_FLOW_STATEMENT,
     INVALID_MATCH_PATTERN,
     INVALID_FALLIBLE_HANDLING,
-    INVALID_MATCH_GUARD,
     COMPILE_TIME_EVALUATION_ERROR,
 ];

@@ -150,6 +150,19 @@ fn trait_requirement_rejects_lowercase_this_receiver() {
 }
 
 #[test]
+fn trait_receiver_requires_a_head_boundary() {
+    let source = "BAD must:\n    wrong {This I32}\n;\n";
+    let errors = expect_header_error(
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
+        "a receiver cannot run into a parameter type",
+    );
+    assert!(errors.diagnostics.views().any(|diagnostic| {
+        diagnostic.reason_key() == Some("invalid_signature_member.expected_head_member_boundary")
+            && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, "I32", 0))
+    }));
+}
+
+#[test]
 fn trait_requirement_rejects_missing_this_receiver() {
     let result = parse_single_file_headers_with_entry(
         "BAD must:\n    wrong {value I32}\n;\n",
@@ -448,7 +461,7 @@ fn trait_this_outside_trait_declaration_is_targeted() {
     }));
 }
 
-/// Trait declarations obey the same closer contract as functions and choices.
+/// Retained Alpha trait shells accept inline or standalone semicolon closers.
 ///
 /// WHAT: inline and empty multiline marker traits stay legal.
 /// WHY: the trait shell consumes its own declaration `;`, so AST never sees a misplaced closer.

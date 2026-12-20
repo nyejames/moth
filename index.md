@@ -260,6 +260,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [failure_facts.rs](src/compiler_frontend/hir/failure_facts.rs): immutable per-function failure facts projected once from typed AST bodies.
     - [private_failure_lane.rs](src/compiler_frontend/hir/private_failure_lane.rs): native success/error edges for inferred-failure private functions, preserving success slots and producer identities while routing catches and pruning unreachable handlers.
     - [hir_expression/fallible/catch.rs](src/compiler_frontend/hir/hir_expression/fallible/catch.rs): expression-local catch CFG lowering into one shared handler.
+    - [hir_statement/control_flow.rs](src/compiler_frontend/hir/hir_statement/control_flow.rs) and [hir_side_table.rs](src/compiler_frontend/hir/hir_side_table.rs): guard dispatch and per-block selection protection for [access conflicts](src/compiler_frontend/analysis/borrow_checker/transfer/access/conflicts.rs).
     - [hir_statement/entry_start.rs](src/compiler_frontend/hir/hir_statement/entry_start.rs): entry `start()` runtime fragment accumulator lowering.
     - [hir_statement/never_call.rs](src/compiler_frontend/hir/hir_statement/never_call.rs): lowers `HirTerminator::NeverCall` with target and arguments and no result or successor.
     - [tests/native_channel_validation_tests.rs](src/compiler_frontend/hir/tests/native_channel_validation_tests.rs): native result-channel and edge-local definition validation tests.

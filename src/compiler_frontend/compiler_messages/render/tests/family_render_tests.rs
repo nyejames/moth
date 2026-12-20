@@ -1174,32 +1174,6 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
 }
 
 #[test]
-fn invalid_match_guard_uses_its_typed_reason() {
-    use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
-        InvalidMatchGuardView, invalid_match_guard,
-    };
-    use crate::compiler_frontend::compiler_messages::InvalidMatchGuardReason;
-
-    let string_table = StringTable::new();
-    let diagnostic = invalid_match_guard(InvalidMatchGuardReason::SideEffectingPrelude, None);
-    let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
-    let view = compact.first().expect("match guard diagnostic compacts");
-    assert!(view.family_view::<InvalidMatchGuardView>().is_some());
-    assert_eq!(
-        view.reason_key(),
-        Some("invalid_match_guard.side_effecting_prelude")
-    );
-    let context = DiagnosticRenderContext::new(&string_table);
-    assert_eq!(
-        terminal::format_guidance_view(view, context),
-        vec!["Match guards must be pure Bool expressions and cannot lower to side-effect statements.".to_owned()]
-    );
-    assert!(
-        terse::format_terse_diagnostic_view(view, context)
-            .contains("Match guards must be pure Bool expressions")
-    );
-}
-#[test]
 fn invalid_expression_renderers_keep_structured_reason_prose() {
     let string_table = StringTable::new();
     let cases = [

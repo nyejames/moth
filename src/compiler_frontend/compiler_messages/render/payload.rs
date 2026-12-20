@@ -437,6 +437,9 @@ fn ast_capacity_message(resource: AstCapacityResource) -> String {
         AstCapacityResource::ChoiceTags => {
             "This source exceeds the compiler's capacity for choice variant tags.".into()
         }
+        AstCapacityResource::OrderedDecisionDepth => {
+            "This case exceeds the compiler's nesting capacity for ordered decisions. Split the decision into smaller functions.".into()
+        }
         AstCapacityResource::GroupDistances => {
             "This source exceeds the compiler's capacity for expression group distances.".into()
         }

@@ -1,10 +1,27 @@
+entry = "."
+
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0028"]
+diagnostic_codes = ["MOTH-SYNTAX-0028", "MOTH-SYNTAX-0029", "MOTH-RULE-0042"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0028"
 reason = "invalid_match_arm.mixed_case_and_when"
 path = "input/@entry.moth"
 line = 3
+column = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0029"
+reason = "invalid_loop_header.missing_opening_brace"
+path = "input/loop_when/@entry.moth"
+line = 1
+column = 6
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0042"
+reason = "invalid_control_flow_statement.when_arm_requires_subjectless_if"
+path = "input/select_angle/@entry.moth"
+line = 2
+column = 5
