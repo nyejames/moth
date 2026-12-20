@@ -547,10 +547,22 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         // Stage 4 can discover additional exact dependencies when a typed postfix call
         // selects a local const method. Retain the concrete Stage 3 prerequisites for
         // those modules so the declaration walker can prepare a newly demanded target.
-        if module_symbols.receiver_method_paths.iter().any(|path| {
+        let has_const_method = module_symbols.receiver_method_paths.iter().any(|path| {
             graph.header_for_path(path).is_some_and(|header| matches!(&header.kind, HeaderKind::Function { signature, .. }
                 if signature.evaluation == crate::compiler_frontend::datatypes::CallableEvaluation::Const))
-        }) {
+        });
+        // Only omitted fields introduce extra dependencies. A supplied slot must not
+        // inherit the authored default's edges and create a false declaration cycle.
+        // Defaults also need callable contracts and bodies when no module constant uses them:
+        // every authored default is completed even if no constructor omits its field.
+        let has_custom_default = !has_const_method
+            && graph.ordered_paths().iter().any(|path| {
+                matches!(
+                    graph.header_for_path(path).map(|header| &header.kind),
+                    Some(HeaderKind::Custom { members, .. }) if members.has_field_defaults()
+                )
+            });
+        if has_const_method || has_custom_default {
             tracker.ordered_dependencies = Some(FxHashMap::default());
         }
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());

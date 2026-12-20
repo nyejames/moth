@@ -1,5 +1,5 @@
-Counter = |count I32|
-Container = |counter Counter|
+Counter = (count I32)
+Container = (counter Counter)
 
 score #{this Counter  -> I32:
     sum ~= 0

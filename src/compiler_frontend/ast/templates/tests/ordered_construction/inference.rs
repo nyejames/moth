@@ -504,7 +504,7 @@ fn inferred_conflicts_precede_later_operand_failures_and_respect_local_constrain
     ] {
         for (parameter, declaration) in [("n I32", ""), ("", "n = 3\n    ")] {
             let source = format!(
-                "Fault = | detail I32 |\nload {{n I32 -> I64, Fault!: return! Fault(n) }}\nwide #I64 = 7\nneed {{n I32:}}\nf {{{parameter}:\n    {declaration}out = {expression}\n    need(n)\n}}\n"
+                "Fault = ( detail I32 )\nload {{n I32 -> I64, Fault!: return! Fault(n) }}\nwide #I64 = 7\nneed {{n I32:}}\nf {{{parameter}:\n    {declaration}out = {expression}\n    need(n)\n}}\n"
             );
             let failure = parse_single_file_ast_diagnostic(&source);
             let diagnostic = assert_ast_diagnostic(
@@ -603,7 +603,7 @@ fn bare_postfix_has_the_same_boundary_for_ready_and_deferred_templates() {
 
 #[test]
 fn a_typed_call_catch_checks_the_whole_newly_inferred_construction_argument() {
-    let source = "Failure = | message String |\npick {value I32 -> I32, Failure!: return value }\nobserve {step I32 -> I32:\n    limit = 3\n    return pick(([7:[step + limit]]).length()) catch then 99\n}\n";
+    let source = "Failure = ( message String )\npick {value I32 -> I32, Failure!: return value }\nobserve {step I32 -> I32:\n    limit = 3\n    return pick(([7:[step + limit]]).length()) catch then 99\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,

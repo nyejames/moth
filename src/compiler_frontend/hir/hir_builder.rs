@@ -319,24 +319,13 @@ pub struct HirBuilder<'a> {
         FxHashMap<ModulePrivateExecutableIdentity, CallableReturnShape>,
     pub(super) generated_fallible_results_by_identity:
         FxHashMap<GeneratedFunctionIdentity, CallableReturnShape>,
-    pub(super) structs_by_name: FxHashMap<PathId, StructId>,
-    pub(super) choices_by_name: FxHashMap<PathId, ChoiceId>,
-    /// Generic struct instantiations keyed by structured identity, not string paths.
-    /// WHAT: `Box of I32` and `Box of String` need distinct StructIds.
-    pub(super) generic_structs_by_key: FxHashMap<
-        crate::compiler_frontend::datatypes::generic_identity_bridge::GenericInstantiationKey,
-        StructId,
-    >,
-    /// Generic choice instantiations keyed by structured identity.
-    pub(super) generic_choices_by_key: FxHashMap<
-        crate::compiler_frontend::datatypes::generic_identity_bridge::GenericInstantiationKey,
-        ChoiceId,
-    >,
+    pub(super) nominals_by_type: FxHashMap<TypeId, super::hir_expression::types::HirNominalId>,
     pub(super) fields_by_struct_and_name: FxHashMap<(StructId, PathId), FieldId>,
     pub(super) module_const_values: ConstValueStore,
 
     // === Fast ID -> arena index maps ===
     pub(super) block_index_by_id: FxHashMap<BlockId, usize>,
+    pub(super) struct_index_by_id: FxHashMap<StructId, usize>,
     pub(super) function_index_by_id: FxHashMap<FunctionId, usize>,
     pub(super) local_index_by_id: FxHashMap<LocalId, (usize, usize)>,
 
@@ -552,14 +541,12 @@ impl<'a> HirBuilder<'a> {
             imported_fallible_results_by_origin: FxHashMap::default(),
             module_private_fallible_results_by_identity: FxHashMap::default(),
             generated_fallible_results_by_identity: FxHashMap::default(),
-            structs_by_name: FxHashMap::default(),
-            choices_by_name: FxHashMap::default(),
-            generic_structs_by_key: FxHashMap::default(),
-            generic_choices_by_key: FxHashMap::default(),
+            nominals_by_type: FxHashMap::default(),
             fields_by_struct_and_name: FxHashMap::default(),
             module_const_values: ConstValueStore::default(),
 
             block_index_by_id: FxHashMap::default(),
+            struct_index_by_id: FxHashMap::default(),
             function_index_by_id: FxHashMap::default(),
             local_index_by_id: FxHashMap::default(),
 
@@ -1221,6 +1208,8 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         hir_struct: crate::compiler_frontend::hir::structs::HirStruct,
     ) {
+        self.struct_index_by_id
+            .insert(hir_struct.id, self.module.structs.len());
         self.module.structs.push(hir_struct);
     }
 

@@ -1,4 +1,4 @@
-Pair = |left [I32], right [I32]|
+Pair = (left [I32], right [I32])
 
 pair {  -> Pair, [I32]:
     shared = [1]

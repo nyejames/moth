@@ -834,9 +834,9 @@ fn validate_authored_config_surface(
                 Some(InvalidConfigReason::TraitIncompatibilityUnsupported)
             }
             HeaderKind::Constant { .. } | HeaderKind::StartFunction => None,
-            HeaderKind::Struct { .. }
-            | HeaderKind::Choice { .. }
-            | HeaderKind::TypeAlias { .. } => Some(InvalidConfigReason::NamedTypeUnsupported),
+            HeaderKind::Custom { .. } | HeaderKind::TypeAlias { .. } => {
+                Some(InvalidConfigReason::NamedTypeUnsupported)
+            }
         };
 
         if let Some(reason) = reason {

@@ -158,6 +158,7 @@ fn resolve_source_value_member(
         }
         let reference_expression = reference_expression_from_declaration(
             declaration,
+            None,
             context,
             expression_builder,
             const_values,

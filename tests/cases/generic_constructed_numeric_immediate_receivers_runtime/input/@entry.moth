@@ -1,7 +1,7 @@
 -- Immediate concrete annotations on direct generic constructors still
 -- materialise raw whole literals into the declared F32, Dec2, and Byte fields.
 
-Packet type T = |value T|
+Packet type T = (value T)
 
 read_f32 {value F32  -> String:
     return cast value

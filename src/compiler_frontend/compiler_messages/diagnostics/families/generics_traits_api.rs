@@ -61,8 +61,7 @@ unit_code! {
     impl PublicGenericOwnerKind {
         Function = 1,
         ReceiverMethod = 2,
-        Struct = 3,
-        Choice = 4,
+        Custom = 3,
     }
 }
 

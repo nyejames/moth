@@ -1,10 +1,10 @@
 -- Mutable const locals update nominal records and growable collections through immutable
 -- constant-value replacements.
 
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 build #{  -> Point:
     values ~= [1]

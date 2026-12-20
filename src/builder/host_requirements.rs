@@ -350,8 +350,7 @@ fn export_signature(
 fn declaration_kind(semantics: &PublicDeclarationSemantics) -> &'static str {
     match semantics {
         PublicDeclarationSemantics::Function(_) => "function",
-        PublicDeclarationSemantics::Struct(_) => "struct",
-        PublicDeclarationSemantics::Choice(_) => "choice",
+        PublicDeclarationSemantics::Custom(_) => "custom type",
         PublicDeclarationSemantics::TransparentAlias(_) => "transparent alias",
         PublicDeclarationSemantics::Constant(_) => "constant",
         PublicDeclarationSemantics::Trait(_) => "trait",

@@ -4,9 +4,9 @@ twice type T {value T  -> T:
 }
 
 $export @nested/inner
-Counter = |
+Counter = (
     count I32,
-|
+)
 
 bump {this Counter  -> I32:
     return this.count + 1 catch then 0

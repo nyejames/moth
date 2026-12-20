@@ -1,5 +1,5 @@
-Item = |value I32|
-Bucket = |items [I32]|
+Item = (value I32)
+Bucket = (items [I32])
 
 frozen #[I32] = [1:[2][3]]
 

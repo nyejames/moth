@@ -1,0 +1,5 @@
+Box = (value I32 = make_default())
+make_default #{ -> I32:
+    return Box().value
+}
+observed #= Box()

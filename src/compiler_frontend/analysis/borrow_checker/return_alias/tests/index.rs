@@ -381,7 +381,7 @@ fn demanded_writer_frontier_ignores_independent_diamonds() {
 fn branch_writers_feed_the_result_and_projected_store() {
     let fixture = ResultFixture::new(
         r#"
-Cell = |item I32|
+Cell = (item I32)
 relay {take Bool, left I32, right I32, holder ~Cell  -> I32:
     chosen ~= 0
     if take {
@@ -457,7 +457,7 @@ fn independently_varying_stores_keep_one_transfer_support_per_diamond() {
         let mut params = Vec::with_capacity(width);
         let mut body = String::new();
         for i in 0..width {
-            writeln!(source, "Holder{i} = |field I32|").unwrap();
+            writeln!(source, "Holder{i} = (field I32)").unwrap();
             params.push(format!(
                 "choose{i} Bool, holder{i} ~Holder{i}, left{i} I32, right{i} I32"
             ));
@@ -552,8 +552,8 @@ relay {take Bool, value ~I32  -> I32:
 fn nested_store_reaches_both_branch_installed_holders() {
     let fixture = ResultFixture::new(
         r#"
-Item = |text String|
-Holder = |item Item|
+Item = (text String)
+Holder = (item Item)
 relay {take Bool, holder ~Holder, left ~Item, right ~Item, marker String :
     if take {
         ~holder.item = left
@@ -579,8 +579,8 @@ relay {take Bool, holder ~Holder, left ~Item, right ~Item, marker String :
 fn loop_projected_store_reaches_the_relocated_holder() {
     let fixture = ResultFixture::new(
         r#"
-Item = |text String|
-Holder = |item Item|
+Item = (text String)
+Holder = (item Item)
 relay {holder ~Holder, incoming ~Item, marker String :
     again ~= 0
     loop again < 1 {
@@ -604,8 +604,8 @@ relay {holder ~Holder, incoming ~Item, marker String :
 fn load_through_the_installed_readonly_holder_sees_the_nested_store() {
     let fixture = ResultFixture::new(
         r#"
-Item = |text String|
-Holder = |item Item|
+Item = (text String)
+Holder = (item Item)
 relay {holder ~Holder, incoming Item, marker String  -> String, String:
     ~holder.item = incoming
     ~holder.item.text = marker
@@ -625,9 +625,9 @@ relay {holder ~Holder, incoming Item, marker String  -> String, String:
 fn pending_projected_replacement_reaches_across_the_backedge() {
     let fixture = ResultFixture::new(
         r#"
-Item = |text String|
-Holder = |item Item|
-Outer = |inner Holder|
+Item = (text String)
+Holder = (item Item)
+Outer = (inner Holder)
 relay {outer ~Outer, incoming ~Item, marker String :
     again ~= 0
     loop again < 1 {
@@ -690,8 +690,8 @@ fn sparse_canonical_schema_survives_block_renumbering() {
 fn generated_delivery_factoring_does_not_change_the_declared_caller_schema() {
     let mut fixture = ResultFixture::new(
         r#"
-LeftHolder = |items [I32]|
-RightHolder = |items [Bool]|
+LeftHolder = (items [I32])
+RightHolder = (items [Bool])
 
 independent {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool]  -> [I32], [Bool]:
     if a {
@@ -803,8 +803,8 @@ caller {left ~LeftHolder, right ~RightHolder, a Bool, b Bool, xs [I32], ys [Bool
 #[test]
 fn sparse_supports_do_not_assume_an_ordinary_call_reconverges() {
     let source = r#"
-LeftHolder = |items [I32]|
-RightHolder = |items [I32]|
+LeftHolder = (items [I32])
+RightHolder = (items [I32])
 
 pending {  -> I32:
     return pending()
@@ -1071,7 +1071,7 @@ fn imported_result_uses_the_value_from_the_preceding_dispatch_store() {
     let relay = lower_imported_relay(
         r#"
 $export
-Pack = |item String|
+Pack = (item String)
 $export
 provide {item String  -> Pack:
     return Pack(item)
@@ -1080,7 +1080,7 @@ provide {item String  -> Pack:
         "provide",
         r#"
 @donor Pack, provide
-Holder = |item String|
+Holder = (item String)
 
 store {holder ~Holder, right String :
     ~holder.item = right
@@ -1113,9 +1113,9 @@ fn imported_store_through_one_sibling_only_updates_equal_holders() {
     let relay = lower_imported_relay(
         r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
-Holder = |item Item, other Item|
+Holder = (item Item, other Item)
 $export
 store {holder ~Holder, marker String :
     ~holder.item.text = marker
@@ -1176,7 +1176,7 @@ fn imported_result_loads_a_descendant_of_the_dispatched_replacement() {
     let relay = lower_imported_relay(
         r#"
 $export
-Pack = |item String|
+Pack = (item String)
 $export
 provide {item String  -> Pack:
     return Pack(item)
@@ -1185,8 +1185,8 @@ provide {item String  -> Pack:
         "provide",
         r#"
 @donor Pack, provide
-Item = |text String|
-Holder = |item Item|
+Item = (text String)
+Holder = (item Item)
 store {holder ~Holder, replacement Item :
     ~holder.item = replacement
 }
@@ -1225,7 +1225,7 @@ fn assert_independent_scalar_result(facts: &TypedCallAllocationFacts) {
 fn imported_retained_descendant_weak_join_reaches_the_result() {
     let field = CallField::Field(0);
     let fixture = lower_typed_relay_with(
-        "$export\nItem = |text I32|\n$export\nHolder = |item Item|\n$export\neffect {holder ~Holder, marker I32 :\n    return\n}\n",
+        "$export\nItem = (text I32)\n$export\nHolder = (item Item)\n$export\neffect {holder ~Holder, marker I32 :\n    return\n}\n",
         "@donor Holder, effect\nrelay {holder ~Holder, marker I32  -> I32:\n    effect(~holder, marker)\n    return holder.item.text\n}\n",
         |checker, effect| {
             let holder = checker.local_types[&effect.params[0]];
@@ -1295,9 +1295,9 @@ fn imported_store_with_a_fresh_replacement_operand_reaches_the_result() {
     let fixture = lower_imported_relay(
         r#"
 $export
-Item = |text I32|
+Item = (text I32)
 $export
-Holder = |item Item|
+Holder = (item Item)
 $export
 replace {holder ~Holder, incoming Item :
     ~holder.item = incoming
@@ -1325,9 +1325,9 @@ fn native_projected_store_targets_the_dispatched_replacement() {
     let relay = lower_imported_relay(
         r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
-Holder = |item Item|
+Holder = (item Item)
 $export
 effect {holder ~Holder, incoming Item :
     ~holder.item = incoming
@@ -1418,7 +1418,7 @@ fn imported_result_keeps_branch_stores_paired_with_their_sources() {
     let relay = lower_imported_relay(
         r#"
 $export
-Pack = |item String|
+Pack = (item String)
 $export
 provide {item String  -> Pack:
     return Pack(item)
@@ -1427,7 +1427,7 @@ provide {item String  -> Pack:
         "provide",
         r#"
 @donor Pack, provide
-Holder = |item String|
+Holder = (item String)
 
 store {holder ~Holder, item String :
     ~holder.item = item
@@ -1557,7 +1557,7 @@ fn imported_routed_results_preserve_custody_and_bottom_error() {
     let relay = lower_imported_relay(
         r#"
 $export
-Pack = |item String, items [String]|
+Pack = (item String, items [String])
 $export
 provide {branch Bool, dst ~I32, left String, right String, spare String  -> Pack, Pack, String, I32!:
     ~dst = 17
@@ -1757,9 +1757,9 @@ fn imported_result_tail_observes_its_dispatch_store() {
     let relay = lower_imported_relay(
         r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
-Holder = |item Item|
+Holder = (item Item)
 $export
 effect {holder ~Holder, marker String  -> Item:
     ~holder.item.text = marker
@@ -1814,9 +1814,9 @@ fn check_imported_result_tail_with_edit(overlaps: bool, scalar_result: bool, sam
     let fixture = ImportedCallFixture::new(&format!(
         r#"
 $export
-Item = |text {result_type}, spare String|
+Item = (text {result_type}, spare String)
 $export
-Holder = |item Item|
+Holder = (item Item)
 $export
 effect {{holder ~Holder, marker String  -> Item:
     ~holder.item.{edited} = marker
@@ -1980,7 +1980,7 @@ fn imported_weak_cell_join_keeps_the_earlier_replacement() {
     let fixture = ImportedCallFixture::new(
         r#"
 $export
-Holder = |item String|
+Holder = (item String)
 $export
 weak_cell {holder ~Holder, right String :
     ~holder.item = right
@@ -2100,9 +2100,9 @@ fn weak_sibling_relay(ty: &str, callers: &str) -> ResultFixture {
     let fixture = ImportedCallFixture::new(&format!(
         r#"
 $export
-Holder = |item {ty}|
+Holder = (item {ty})
 $export
-Outer = |a Holder, b Holder|
+Outer = (a Holder, b Holder)
 $export
 weak_cell {{outer ~Outer, right {ty} :
     ~outer.a.item = right
@@ -2310,7 +2310,7 @@ fn imported_named_opaque_edits_keep_their_cell_and_family_targets() {
         (
             "Holder",
             "$export
-Holder = |field String|
+Holder = (field String)
 ",
             "Holder, effect",
             CallField::Field(0),

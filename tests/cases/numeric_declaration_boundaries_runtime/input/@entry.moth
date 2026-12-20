@@ -1,7 +1,7 @@
 default_count #= 7
 capacity #= 2
 
-Holder = |value U64 = 18_446_744_073_709_551_615|
+Holder = (value U64 = 18_446_744_073_709_551_615)
 
 read_default {value I32  -> String:
     return cast value

@@ -1,7 +1,7 @@
-ResultShape type T, E ::
-    Ok | value T |,
-    Err | error E |,
-;
+ResultShape type T, E = (:
+    Ok = ( value T ),
+    Err = ( error E ),
+)
 
 ok_result ResultShape of String, Error = ResultShape::Ok("hello")
 err_result ResultShape of I32, String = ResultShape::Err("nope")

@@ -1,7 +1,7 @@
-Pair = |
+Pair = (
     a [I32],
     b [I32],
-|
+)
 
 make {  -> Pair:
     xs ~= [1]

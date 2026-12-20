@@ -92,7 +92,7 @@ fn bounded_syntax_perturbations_keep_typed_parity() {
                 fixture(
                     format!("point_qualifier_{spacing_index}_{literal:?}"),
                     literal,
-                    "Point = | x I32 |\n",
+                    "Point = ( x I32 )\n",
                     point_schema.clone(),
                     SourceExpectation::Accept,
                     MonExpectation::Accept(Value::Record(vec![(
@@ -105,7 +105,7 @@ fn bounded_syntax_perturbations_keep_typed_parity() {
         }
     }
 
-    let choice_declarations = "Theme ::\n    Ready,\n    Selected | value I32 |,\n;\n";
+    let choice_declarations = "Theme = (:\n    Ready,\n    Selected = ( value I32 ),\n)\n";
     let choice_schema = Schema::record(vec![Field::required(
         "selection",
         SchemaType::Choice {
@@ -344,7 +344,7 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
             prefix: "box = Box(",
             field: "inner",
             suffix: ")",
-            declarations: "Box = | inner I32 |\n",
+            declarations: "Box = ( inner I32 )\n",
             equals_occurrence: 2,
             value: "4",
             schema: Schema::record(vec![Field::required(
@@ -364,7 +364,7 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
             prefix: "state = Theme::Pair(",
             field: "inner",
             suffix: ")",
-            declarations: "Theme ::\n    Pair | inner I32 |,\n;\n",
+            declarations: "Theme = (:\n    Pair = ( inner I32 ),\n)\n",
             equals_occurrence: 2,
             value: "5",
             schema: Schema::record(vec![Field::required(
@@ -510,7 +510,7 @@ fn map_spacing_fixture(
     let map_literal = format!("{{{}{entry}}}", case.prefix);
     let literal = format!("items = {map_literal}");
     let source = format!(
-        "MapHolder = | items [String = I32] |\n\
+        "MapHolder = ( items [String = I32] )\n\
          data = MapHolder(items = {map_literal})\n"
     );
     let schema = Schema::record(vec![Field::required(
@@ -676,7 +676,7 @@ fn nominal_field_before_equals(trivia: TriviaClass) -> super::support::ParityFix
     fixture(
         format!("nominal_field_before_equals_{}", trivia.name),
         literal,
-        "inner #= 0\nBox = | inner I32 |\n",
+        "inner #= 0\nBox = ( inner I32 )\n",
         schema,
         source,
         mon,
@@ -724,7 +724,7 @@ fn choice_field_before_equals(trivia: TriviaClass) -> super::support::ParityFixt
     fixture(
         format!("choice_field_before_equals_{}", trivia.name),
         literal,
-        "inner #= 0\nTheme ::\n    Ready,\n    Pair | inner I32 |,\n;\n",
+        "inner #= 0\nTheme = (:\n    Ready,\n    Pair = ( inner I32 ),\n)\n",
         schema,
         source,
         mon,
@@ -854,7 +854,7 @@ fn nominal_head_gap(trivia: TriviaClass) -> super::support::ParityFixture {
     fixture(
         format!("nominal_head_gap_{}", trivia.name),
         literal,
-        "Box = | inner I32 |\n",
+        "Box = ( inner I32 )\n",
         schema,
         source,
         mon,
@@ -902,7 +902,7 @@ fn choice_head_gap(trivia: TriviaClass) -> super::support::ParityFixture {
     fixture(
         format!("choice_head_gap_{}", trivia.name),
         literal,
-        "Theme ::\n    Ready,\n    Pair | inner I32 |,\n;\n",
+        "Theme = (:\n    Ready,\n    Pair = ( inner I32 ),\n)\n",
         schema,
         source,
         mon,
@@ -999,7 +999,7 @@ fn nested_width_fixture(
     fixture(
         name,
         format!("value = WidthPacket(int_value = {int_text}, float_value = 0.1)"),
-        format!("WidthPacket = | int_value {int_type}, float_value {float_type} |\n"),
+        format!("WidthPacket = ( int_value {int_type}, float_value {float_type} )\n"),
         Schema::record(vec![Field::required(
             "value",
             SchemaType::Struct {
@@ -1034,12 +1034,12 @@ fn nested_fixed_numeric_fixture() -> super::support::ParityFixture {
             "price = PriceBox(number = 1.20))",
         ),
         concat!(
-            "I64Box = | number I64 |\n",
-            "U64Box = | number U64 |\n",
-            "FloatBox = | half F16, single F32, negative_zero F32 |\n",
-            "PriceBox = | number Dec2 |\n",
-            "FixedPacket = | signed_minimum I64Box, unsigned_maximum U64Box, ",
-            "fixed FloatBox, price PriceBox |\n",
+            "I64Box = ( number I64 )\n",
+            "U64Box = ( number U64 )\n",
+            "FloatBox = ( half F16, single F32, negative_zero F32 )\n",
+            "PriceBox = ( number Dec2 )\n",
+            "FixedPacket = ( signed_minimum I64Box, unsigned_maximum U64Box, ",
+            "fixed FloatBox, price PriceBox )\n",
         ),
         Schema::record(vec![Field::required(
             "value",
@@ -1133,7 +1133,7 @@ fn nested_narrow_integer_rejection() -> super::support::ParityFixture {
     fixture(
         "nested_i8_out_of_range",
         literal,
-        "I8Box = | number I8 |\n",
+        "I8Box = ( number I8 )\n",
         Schema::record(vec![Field::required(
             "outer",
             SchemaType::Record {

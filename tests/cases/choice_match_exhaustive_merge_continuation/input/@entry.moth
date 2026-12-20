@@ -1,4 +1,4 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 status Status = Status::Ready
 label ~= "unset"

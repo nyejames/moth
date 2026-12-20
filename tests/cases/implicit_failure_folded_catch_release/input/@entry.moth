@@ -1,6 +1,6 @@
-DomainError ::
+DomainError = (:
     Missing,
-;
+)
 
 handler_runs ~= 0
 inline_value = 1 + 2 catch then 0

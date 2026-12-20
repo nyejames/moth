@@ -346,7 +346,7 @@ pub(crate) fn common_syntax_mistake_message(
         CommonSyntaxMistakeReason::StructKeyword { keyword } => {
             let keyword = string_table.resolve(*keyword);
             format!(
-                "Structs are declared with `Name = | fields |` in Moth, not with `{keyword}`."
+                "Custom Types are declared with `Name = (fields)` in Moth, not with `{keyword}`."
             )
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
@@ -451,7 +451,7 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Replace `match value {` with `if value { ... }` and use `case pattern:` arms".to_owned()
         }
         CommonSyntaxMistakeReason::StructKeyword { .. } => {
-            "Write `Name = | field Type, |` instead of `struct Name { ... }`".to_owned()
+            "Write `Name = (field Type)` instead of `struct Name { ... }`".to_owned()
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
             "Replace `(` with `|` and `)` with `|`".to_owned()
@@ -568,21 +568,11 @@ pub(crate) fn expected_symbol_statement_message() -> String {
 
 /// The user-facing explanation for one invalid scope layout reason.
 ///
-/// WHAT: says which layout rule the authored token broke and what to move or remove.
-/// WHY: a `;` that was meant as a statement terminator is the most common cause, so the message
-///      names that misunderstanding first instead of blaming a later token.
+/// Says which layout rule the authored token broke and how to correct it.
 pub(crate) fn invalid_scope_layout_message(reason: InvalidScopeLayoutReason) -> String {
     match reason {
-        InvalidScopeLayoutReason::MultilineCloserAfterCode => {
-            "`;` closes a scope, not a statement. Place this closer on its own line, after the scope's body.".to_string()
-        }
-        // An `else` after a premature `;` is the common beginner case, so the inside-the-scope
-        // repair comes first.
         InvalidScopeLayoutReason::ContentAfterCloser => {
             "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.".to_string()
-        }
-        InvalidScopeLayoutReason::AdditionalCloserOnLine => {
-            "Only one scope closer may end a line. Remove this `;` if it is extra, or move it to its own line if it closes an outer scope.".to_string()
         }
     }
 }
@@ -618,9 +608,6 @@ pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> 
         }
         SourceScopeConstruct::MatchBlock => {
             "This match block is never closed. Add `}` after its body."
-        }
-        SourceScopeConstruct::ChoiceDeclaration => {
-            "This choice declaration is never closed. Add `;` on its own line after its variants."
         }
         SourceScopeConstruct::TraitDeclaration => {
             "This trait declaration is never closed. Add `}` after its requirements."

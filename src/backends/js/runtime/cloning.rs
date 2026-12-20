@@ -8,7 +8,7 @@ impl<'hir> JsEmitter<'hir> {
     /// Emits the deep-copy helper for explicit `copy` semantics.
     ///
     /// One memo belongs to the whole copy, including retained map entries and repeated fields.
-    pub(crate) fn emit_runtime_clone_helpers(&mut self, emitted_code_uses_maps: bool) {
+    pub(crate) fn emit_runtime_clone_helpers(&mut self) {
         self.emit_line("function __moth_clone_value(value, copies) {");
         self.with_indent(|emitter| {
             emitter.emit_line("if (value === null || typeof value !== \"object\") return value;");
@@ -35,26 +35,26 @@ impl<'hir> JsEmitter<'hir> {
             });
             emitter.emit_line("}");
 
-            if emitted_code_uses_maps {
-                emitter.emit_line("if (__moth_map_is_valid(value)) {");
-                emitter.with_indent(|em| {
-                    em.emit_line("const result = __moth_map_new();");
-                    em.emit_line("copies.set(value, result);");
-                    em.emit_line("value.map.forEach((item, key) => {");
-                    em.with_indent(|inner| {
-                        inner.emit_line("result.map.set(__moth_clone_value(key, copies), __moth_clone_value(item, copies));");
-                    });
-                    em.emit_line("});");
-                    em.emit_line("return result;");
+            // A copied imported aggregate can contain a map even when this module never
+            // otherwise uses maps. Clone its native storage without requiring map helpers.
+            emitter.emit_line("if (value instanceof Map) {");
+            emitter.with_indent(|em| {
+                em.emit_line("const result = new Map();");
+                em.emit_line("copies.set(value, result);");
+                em.emit_line("value.forEach((item, key) => {");
+                em.with_indent(|inner| {
+                    inner.emit_line("result.set(__moth_clone_value(key, copies), __moth_clone_value(item, copies));");
                 });
-                emitter.emit_line("}");
-            }
+                em.emit_line("});");
+                em.emit_line("return result;");
+            });
+            emitter.emit_line("}");
 
             emitter.emit_line("const result = {};");
             emitter.emit_line("copies.set(value, result);");
             emitter.emit_line("for (const key of Object.keys(value)) {");
             emitter.with_indent(|inner| {
-                inner.emit_line("result[key] = __moth_clone_value(value[key], copies);");
+                inner.emit_line("Object.defineProperty(result, key, { value: __moth_clone_value(value[key], copies), enumerable: true, writable: true, configurable: true });");
             });
             emitter.emit_line("}");
             emitter.emit_line("return result;");

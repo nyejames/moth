@@ -224,6 +224,7 @@ pub(super) fn validate_const_body_expressions(
     collect_instruction_expression_roots(&executable.instructions, expressions, &mut roots)?;
     let mut visited = FxHashSet::default();
     let mut seen_callees = FxHashSet::default();
+    let mut seen_constants = FxHashSet::default();
     let mut initializer_bound_paths = Vec::new();
     while let Some((root, in_tir)) = roots
         .pop_front()
@@ -269,6 +270,20 @@ pub(super) fn validate_const_body_expressions(
                 operation: "runtime call",
                 span: view.span(),
             }));
+        }
+        let referenced_path = match view.operation() {
+            ExpressionOperationView::Reference(path) => Some(path),
+            ExpressionOperationView::Copy(place) => Some(place.metadata().root),
+            _ => None,
+        };
+        if let Some(path) = referenced_path
+            && !local_roots.contains(&path)
+            && let Some(owner) = references
+                .scope
+                .pending_value_owner(path, references.path_fork)
+            && seen_constants.insert(owner)
+        {
+            executable.pending_constants.push(owner);
         }
         if let ExpressionOperationView::Cast { facts, .. } = view.operation()
             && let Err(diagnostic) =
@@ -373,12 +388,22 @@ fn unsupported_root_reference(
         ExpressionOperationView::Copy(place) => place.metadata().root,
         _ => return None,
     };
-    if local_roots.contains(&root) {
+    if local_roots.contains(&root)
+        || references
+            .scope
+            .pending_value_owner(root, references.path_fork)
+            .is_some()
+    {
         return None;
     }
     references
         .scope
         .explicit_constant_value(&root, references.path_fork, references.constants)
+        .or_else(|| {
+            references
+                .scope
+                .published_field_default(root, references.path_fork)
+        })
         .is_none()
         .then_some(labels::CONTENT_REFERENCE)
 }

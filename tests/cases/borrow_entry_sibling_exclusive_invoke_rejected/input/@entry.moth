@@ -1,5 +1,5 @@
-Leaf = |x I32, y I32|
-Pair = |left Leaf, right Leaf|
+Leaf = (x I32, y I32)
+Pair = (left Leaf, right Leaf)
 touch {a ~Leaf, b ~Leaf, fail Bool  -> Error!:
     if fail {
         return! Error("touch failed", 1)

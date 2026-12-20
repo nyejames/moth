@@ -4,7 +4,7 @@ DISPLAY_TEXT = {
 }
 
 $export
-Label = |text String|
+Label = (text String)
 
 display {this Label  -> String:
     return this.text

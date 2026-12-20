@@ -1336,6 +1336,7 @@ fn builder_carries_incompatibilities_on_trait_record() {
         roots: vec![],
         receiver_methods: vec![],
         trait_source_facts,
+        ..Default::default()
     };
 
     let nominal_origins: FxHashMap<PathId, OriginTypeId> = FxHashMap::default();

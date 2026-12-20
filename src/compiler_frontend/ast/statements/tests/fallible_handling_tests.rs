@@ -1124,7 +1124,7 @@ fn rejects_catch_inside_parenthesized_arithmetic_expression() {
 #[test]
 fn rejects_catch_inside_parenthesized_field_access_base() {
     assert_invalid_fallible_handling(
-        "User = |\n    name String,\n|\n\nload_user {  -> User, Error!:\n    return User(\"Ana\")\n}\n\nrecover {  -> String:\n    default_user = User(\"fallback\")\n    return (load_user() catch { then default_user }).name\n}\n",
+        "User = (\n    name String,\n)\n\nload_user {  -> User, Error!:\n    return User(\"Ana\")\n}\n\nrecover {  -> String:\n    default_user = User(\"fallback\")\n    return (load_user() catch { then default_user }).name\n}\n",
         InvalidFallibleHandlingReason::CatchOutsideBoundary,
     );
 }
@@ -1348,7 +1348,7 @@ fn truncated_nested_catch_labels_its_own_opening_brace() {
 #[test]
 fn catch_rejects_method_propagation_in_protected_argument_at_the_postfix() {
     let source = r#"
-Point = | x I32 |
+Point = ( x I32 )
 read { this Point -> I32, Error!: return! Error("é") }
 take { number I32 -> I32: return number }
 recover { point Point -> I32, Error!:
@@ -1368,7 +1368,7 @@ recover { point Point -> I32, Error!:
 fn module_constant_catch_preserves_cast_and_binding_across_directive_waits() {
     assert_module_constant_catch_result(
         r#"
-Record = |value I32|
+Record = (value I32)
 enabled #{ -> Bool: return true }
 encoded #{ -> String: return "not a number" }
 
@@ -1401,7 +1401,7 @@ result = output
 fn module_constant_catch_preserves_mutable_receiver_access_across_directive_wait() {
     assert_module_constant_catch_result(
         r#"
-Record = |value I32|
+Record = (value I32)
 enabled #{ -> Bool: return true }
 
 output #I32 = if enabled() {
@@ -1427,7 +1427,7 @@ result = output
 fn module_constant_member_statement_catch_resume_keeps_discarded_result_diagnostic() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-Record = |value I32|
+Record = (value I32)
 enabled #{ -> Bool: return true }
 
 output #I32 = if enabled() {

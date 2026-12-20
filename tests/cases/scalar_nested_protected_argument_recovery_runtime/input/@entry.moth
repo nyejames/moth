@@ -14,9 +14,9 @@
 -- `pending` and `dependent_amount` stay unannotated so both origins are
 -- genuinely pending until their exact I32 receivers resolve them.
 
-Counter = |
+Counter = (
     calls I32,
-|
+)
 
 -- The outer source call is itself fallible and touches its counter only when it
 -- actually runs, so a premature nested producer diagnostic or an eager outer
@@ -41,9 +41,9 @@ succeed_argument {value I32  -> I32, Error!:
     return value
 }
 
-CustomFailure = |
+CustomFailure = (
     marker I32,
-|
+)
 
 fail_custom {  -> I32, CustomFailure!:
     return! CustomFailure(7)

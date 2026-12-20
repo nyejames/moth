@@ -1,5 +1,5 @@
-Holder = |data [I32] = [4]|
-Outer = |inner Holder = Holder()|
+Holder = (data [I32] = [4])
+Outer = (inner Holder = Holder())
 
 trial {-> I32:
     a ~= Outer()

@@ -13,9 +13,9 @@
 -- unannotated so the identity argument is genuinely pending when the handler
 -- error type is selected.
 
-CustomFailure = |
+CustomFailure = (
     marker I32,
-|
+)
 
 ready_custom {fail Bool  -> I32, CustomFailure!:
     if fail {

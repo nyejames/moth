@@ -4,20 +4,20 @@ DISPLAY_TEXT = {
 }
 
 $export
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
-Wrapper type T = |
+Wrapper type T = (
     item T,
     name String,
-|
+)
 
 display {this Label  -> String:
     return this.text

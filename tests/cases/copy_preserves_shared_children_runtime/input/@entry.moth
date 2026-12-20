@@ -1,4 +1,4 @@
-Pair = |left [I32], retained [String = [[I32]]]|
+Pair = (left [I32], retained [String = [[I32]]])
 
 probe {  -> String:
     child [I32] = [1]

@@ -316,9 +316,9 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "a renamed payload field must not create a dependency edge",
         source: concat!(
-            "Status ::\n",
-            "    Failed | value I32 |,\n",
-            ";\n",
+            "Status = (:\n",
+            "    Failed = ( value I32 ),\n",
+            ")\n",
             "holder #{status Status  -> I32:\n",
             "    if status {\n",
             "        case Failed(value as captured): return captured\n",
@@ -332,9 +332,9 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
     ConstDependencyCase {
         what: "a guard argument must remain a dependency reference",
         source: concat!(
-            "Status ::\n",
-            "    Failed | value I32 |,\n",
-            ";\n",
+            "Status = (:\n",
+            "    Failed = ( value I32 ),\n",
+            ")\n",
             "holder #{status Status  -> I32:\n",
             "    if status {\n",
             "        case Failed(value as captured) if positive(threshold): return captured\n",
@@ -660,7 +660,7 @@ fn function_error_return_dependency_orders_error_type_before_function() {
                 "src/app.moth",
                 "@errors AppError\nparse{  -> I32, AppError!:\n    return 1\n}\n",
             ),
-            ("src/errors.moth", "AppError = |message String|\n"),
+            ("src/errors.moth", "AppError = (message String)\n"),
         ],
         "src/app.moth",
     );
@@ -895,13 +895,13 @@ fn capacity_references_across_header_type_surfaces_create_dependency_edges() {
             (
                 "src/a.moth",
                 "@b limit\n\
-                 Buffer = |\n\
+                 Buffer = (\n\
                      items [limit I32],\n\
-                 |\n\
-                 Status :: Pending |\n\
+                 )\n\
+                 Status = (: Pending = (\n\
                      items [limit I32],\n\
-                 |\n\
-                 ;\n\
+                 )\n\
+                 )\n\
                  make{  -> [limit I32]:\n\
                      return []\n\
                  }\n",
@@ -940,10 +940,10 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
             "src/app.moth",
             "rows #I32 = 2\n\
              cols #I32 = 3\n\
-             Row = |value I32|\n\
-             Wrapper type T = |value T|\n\
+             Row = (value I32)\n\
+             Wrapper type T = (value T)\n\
              Grid as [rows [cols Row]]\n\
-             Panel = |first Wrapper of [rows Row], field Grid, resized [cols Row], repeated [rows Row], again [cols Row]|\n",
+             Panel = (first Wrapper of [rows Row], field Grid, resized [cols Row], repeated [rows Row], again [cols Row])\n",
         )],
         "src/app.moth",
     );
@@ -989,9 +989,10 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
         ParsedTypeRef::Named { span: Some(_), local_binding: Some(path), .. } if *path == row
     ));
 
-    let HeaderKind::Struct { fields, .. } = &header("Panel").kind else {
+    let HeaderKind::Custom { members, .. } = &header("Panel").kind else {
         panic!("expected Panel struct");
     };
+    let fields = &members.fields;
     let field_index = |name: &str| -> usize {
         fields
             .iter()
@@ -1034,7 +1035,7 @@ fn qualified_alias_target_orders_provider_declaration_before_alias() {
                 "src/app.moth",
                 "@models as models\nAlias as models.Target\n",
             ),
-            ("src/models.moth", "Target = |value I32|\n"),
+            ("src/models.moth", "Target = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1076,8 +1077,8 @@ fn qualified_type_hint_ignores_colliding_structural_provider_path() {
                  @models/Target as other\n\
                  Alias as models.Target\n",
             ),
-            ("src/models.moth", "Target = |value I32|\n"),
-            ("src/models/Target.moth", "Other = |value I32|\n"),
+            ("src/models.moth", "Target = (value I32)\n"),
+            ("src/models/Target.moth", "Other = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1116,9 +1117,9 @@ fn qualified_alias_in_struct_field_orders_provider_declaration_before_struct() {
         &[
             (
                 "src/app.moth",
-                "@models as models\nHolder = |value models.Target|\n",
+                "@models as models\nHolder = (value models.Target)\n",
             ),
-            ("src/models.moth", "Target = |value I32|\n"),
+            ("src/models.moth", "Target = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1186,10 +1187,10 @@ fn qualified_aliases_with_duplicate_terminal_names_keep_distinct_edges() {
                 "src/app.moth",
                 "@left as left\n\
                  @right as right\n\
-                 Holder = |left left.Shared, right right.Shared|\n",
+                 Holder = (left left.Shared, right right.Shared)\n",
             ),
-            ("src/left.moth", "Shared = |value I32|\n"),
-            ("src/right.moth", "Shared = |value I32|\n"),
+            ("src/left.moth", "Shared = (value I32)\n"),
+            ("src/right.moth", "Shared = (value I32)\n"),
         ],
         "src/app.moth",
     );
@@ -1266,7 +1267,7 @@ fn trait_requirement_type_dependencies_order_required_type_before_trait() {
                      display {This -> Message}\n\
                  }\n",
             ),
-            ("src/types.moth", "Message = | text String |\n"),
+            ("src/types.moth", "Message = ( text String )\n"),
         ],
         "src/traits.moth",
     );
@@ -1300,7 +1301,7 @@ fn trait_conformance_references_do_not_create_dependency_sort_edges() {
             (
                 "src/app.moth",
                 "@traits DISPLAYABLE\n\
-                 Label = | text String |\n\
+                 Label = ( text String )\n\
                  Label must DISPLAYABLE\n",
             ),
             (
@@ -1774,9 +1775,9 @@ fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
                 "render {header String = [: [@docs/intro.mtf] ]  -> String:\n\
                  \x20   return header\n\
                  }\n\
-                 Card = |\n\
+                 Card = (\n\
                  \x20   icon String = [: [@legal/notice.md] ],\n\
-                 |\n",
+                 )\n",
             )],
             &[("docs/intro.mtf", "intro template body")],
             &[("legal/notice.md", "# Notice")],
@@ -2320,7 +2321,7 @@ fn bare_struct_field_defaults_do_not_order_the_whole_nominal() {
         "value I32 = origin",
         "callback {nested {value I32 = origin}}",
     ] {
-        let record = format!("@values origin\nEditor = |{field}|\n");
+        let record = format!("@values origin\nEditor = ({field})\n");
         let (headers, mut strings, mut paths) = parse_module_headers(
             &[
                 ("src/@entry.moth", "@record Editor\n"),

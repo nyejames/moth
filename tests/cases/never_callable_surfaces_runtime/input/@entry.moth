@@ -6,9 +6,9 @@ halt {  -> !:
 }
 
 -- A receiver method may carry the same whole-callable contract.
-Controller = |
+Controller = (
     code I32,
-|
+)
 
 stop {this Controller  -> !:
     halt()

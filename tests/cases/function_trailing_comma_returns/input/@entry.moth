@@ -1,10 +1,10 @@
-Counter = |value I32|
+Counter = (value I32)
 
 seed #{-> I32: return 40}
 offset # {-> I32: return 2}
 identity type T {value T -> T: return value}
 
-Box type T = |item T|
+Box type T = (item T)
 unwrap type T {
     wrapped Box
         of

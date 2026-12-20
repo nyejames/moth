@@ -1,4 +1,4 @@
-Box = |text String|
+Box = (text String)
 box ~= Box("Hi")
 ~box.text.push('!')
 ~[:[box.text]]

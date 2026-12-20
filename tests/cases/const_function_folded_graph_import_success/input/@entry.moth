@@ -80,7 +80,7 @@ observe_text #{source [String] -> String:
 }
 ~[:text=[observe_text(text_shared)],[observe_text(text_distinct)],[observe_text(text_projected)]]
 
-TextPair = |left String, right String|
+TextPair = (left String, right String)
 observe_text_runtime {source [String] -> String:
     left = source.get(0) catch then ""
     right = source.get(1) catch then ""

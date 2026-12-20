@@ -1,5 +1,5 @@
-Duo = |first [I32], second [I32]|
-Bundle = |left Duo, right Duo|
+Duo = (first [I32], second [I32])
+Bundle = (left Duo, right Duo)
 
 make #{ -> Bundle:
     child [I32] = [1]

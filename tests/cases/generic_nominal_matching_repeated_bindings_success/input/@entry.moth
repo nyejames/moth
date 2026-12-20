@@ -1,7 +1,7 @@
-Pair type T = |
+Pair type T = (
     left T,
     right T,
-|
+)
 
 good Pair of I32 = Pair(1, 2)
 

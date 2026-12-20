@@ -1,6 +1,6 @@
-Box = |
+Box = (
     value I32,
-|
+)
 
 BoxAlias as Box
 

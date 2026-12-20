@@ -1,5 +1,5 @@
-MyStruct = |
+MyStruct = (
     value I32,
-|
+)
 
 bad MyStruct of I32 = MyStruct(42)

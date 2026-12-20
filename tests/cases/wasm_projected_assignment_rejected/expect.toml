@@ -1,7 +1,7 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-success_contract = "acceptance_only"
+rendered_output_exact = "write changed"
 
 [backends.html_wasm]
 mode = "failure"

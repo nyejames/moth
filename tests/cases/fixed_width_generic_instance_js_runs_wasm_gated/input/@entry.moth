@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 make_boxes {  -> [Box of Byte], U8:
     box Box of Byte = Box(200)

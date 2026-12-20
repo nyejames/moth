@@ -71,7 +71,7 @@ NUMERIC = {
     calculate {This, operand I32, again Bool -> I32}
 }
 
-Scale = |factor I32|
+Scale = (factor I32)
 
 calculate {this Scale, operand I32, again Bool  -> I32:
     if selected {
@@ -114,7 +114,7 @@ fn inactive_failure_query_preserves_mixed_catch_labels_and_assertion_site() {
     check_source(
         "selected #= false
 
-DomainError :: Missing;
+DomainError = (: Missing)
 
 multiply type T {marker T, operand I32  -> I32:
     return operand * 2

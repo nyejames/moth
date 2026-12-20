@@ -28,13 +28,13 @@ use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
-    ExpressionRpnItem, single_operand_mut,
+    ExpressionRpnItem, single_operand, single_operand_mut,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionView, OwnedExpr, PlaceId,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, FallibleExpressionHandling, FallibleHandling,
+    FallibleExpressionHandling, FallibleHandling,
 };
 use crate::compiler_frontend::ast::expressions::function_calls::{
     complete_deferred_external_call, resolve_user_function_call_arguments,
@@ -123,8 +123,8 @@ use crate::compiler_frontend::value_mode::ValueMode;
 /// One resolved pending binding: its selected type, the metadata later uses need, and the
 /// completed declaration payload until it moves into its single authored AST position.
 ///
-/// WHY: later copies, places and substituted operands need the binding's identity, mode and
-/// const-record classification even after its declaration moves. The completed initializer
+/// WHY: later copies, places and substituted operands need the binding's identity and mode
+/// even after its declaration moves. The completed initializer
 /// remains an immutable store ID; the declaration itself is taken once at its authored position.
 struct ResolvedBinding {
     type_id: TypeId,
@@ -134,30 +134,19 @@ struct ResolvedBinding {
     declaration_id: PathId,
     /// The authored `=`/`~=` value mode of the binding.
     value_mode: ValueMode,
-    /// Const-record classification of the completed initializer.
-    const_record_state: ConstRecordState,
     /// The authored binding-name span, for target diagnostics.
     binding_span: Option<SourceSpan>,
 }
 
 impl ResolvedBinding {
-    fn new(
-        type_id: TypeId,
-        declaration: Declaration,
-        expressions: &AstExpressionBuilder,
-    ) -> Result<Self, ExpressionParseError> {
-        let const_record_state = match declaration.value.initializer() {
-            Some(value) => expressions.view(value)?.classification().const_record_state,
-            None => ConstRecordState::RuntimeValue,
-        };
-        Ok(Self {
+    fn new(type_id: TypeId, declaration: Declaration) -> Self {
+        Self {
             declaration_id: declaration.id,
             value_mode: declaration.value_mode,
-            const_record_state,
             binding_span: declaration.binding_span,
             type_id,
             declaration: Some(declaration),
-        })
+        }
     }
 }
 
@@ -190,7 +179,6 @@ struct BindingUseFacts {
     type_id: TypeId,
     declaration_id: PathId,
     value_mode: ValueMode,
-    const_record_state: ConstRecordState,
 }
 
 /// Resolution state of one retained continuation.
@@ -852,8 +840,7 @@ impl Completion<'_, '_> {
                     ResolvedBinding::new(
                         self.expression_builder.view_owned(value)?.value_type_id()?,
                         declaration,
-                        self.expression_builder,
-                    )?
+                    )
                 }
                 NumericRecipe::Directed { items, .. } => {
                     let recipe_span = items
@@ -885,8 +872,7 @@ impl Completion<'_, '_> {
                     ResolvedBinding::new(
                         self.expression_builder.view_owned(value)?.value_type_id()?,
                         declaration,
-                        self.expression_builder,
-                    )?
+                    )
                 }
                 NumericRecipe::RangeCounter { range } => {
                     // The counter's type is the iteration domain selected by its completed bounds.
@@ -918,11 +904,8 @@ impl Completion<'_, '_> {
                         accept_forward_binding_result(&mut state, binding, computed, recipe_span)?;
                     }
                     self.range_specs[binding.as_usize()] = Some(spec);
-                    let resolved = ResolvedBinding::new(
-                        computed,
-                        absent_declaration(&row, computed),
-                        self.expression_builder,
-                    )?;
+                    let resolved =
+                        ResolvedBinding::new(computed, absent_declaration(&row, computed));
                     // A template range header bound to this counter installs its finished spec
                     // right here: its operands live in this recipe, which already ran the shared
                     // range policy exactly once.
@@ -933,11 +916,7 @@ impl Completion<'_, '_> {
                 }
                 NumericRecipe::MultiBindSlot { producers, .. } => {
                     let type_id = self.resolve_multi_bind_slot(binding, producers)?;
-                    ResolvedBinding::new(
-                        type_id,
-                        absent_declaration(&row, type_id),
-                        self.expression_builder,
-                    )?
+                    ResolvedBinding::new(type_id, absent_declaration(&row, type_id))
                 }
                 NumericRecipe::Alias { source, is_copy } => {
                     let source_facts = self.binding_use_facts(source)?;
@@ -948,7 +927,6 @@ impl Completion<'_, '_> {
                             &row,
                             source_facts.declaration_id,
                             &source_facts.value_mode,
-                            source_facts.const_record_state,
                             type_id,
                             is_copy,
                             expressions,
@@ -959,8 +937,7 @@ impl Completion<'_, '_> {
                     ResolvedBinding::new(
                         self.expression_builder.view_owned(value)?.value_type_id()?,
                         declaration,
-                        self.expression_builder,
-                    )?
+                    )
                 }
                 NumericRecipe::CollectionElement { element: shape }
                 | NumericRecipe::CaughtError { shape }
@@ -968,11 +945,7 @@ impl Completion<'_, '_> {
                     // The loop, protected call or matched subject supplies the value.
                     // The binding owns its type but has no initializer to execute.
                     let type_id = self.materialise_shape(shape)?;
-                    ResolvedBinding::new(
-                        type_id,
-                        absent_declaration(&row, type_id),
-                        self.expression_builder,
-                    )?
+                    ResolvedBinding::new(type_id, absent_declaration(&row, type_id))
                 }
             };
             self.install_binding(binding, resolved)?;
@@ -2548,7 +2521,6 @@ impl Completion<'_, '_> {
             type_id,
             declaration_id,
             value_mode: source_mode,
-            const_record_state,
         } = self.binding_use_facts(binding)?;
         if is_copy {
             let projections = self
@@ -2577,7 +2549,6 @@ impl Completion<'_, '_> {
             type_id,
             span,
             source_mode,
-            const_record_state,
         )?)
     }
 
@@ -2604,7 +2575,6 @@ impl Completion<'_, '_> {
             type_id: resolved.type_id,
             declaration_id: resolved.declaration_id,
             value_mode: resolved.value_mode.to_owned(),
-            const_record_state: resolved.const_record_state,
         })
     }
 
@@ -2612,8 +2582,7 @@ impl Completion<'_, '_> {
     ///
     /// WHAT: seeds the binding's storage type once, then reads its row identity and authored mode.
     /// WHY: the seed is the type the binding installs with, so the forward producer that depends
-    ///      on it is checked against final storage. A numeric or collection value is never a const
-    ///      record, so a cyclic reference records a runtime value.
+    ///      on it is checked against final storage.
     fn resolving_binding_facts(
         &mut self,
         binding: NumericBindingId,
@@ -2625,7 +2594,6 @@ impl Completion<'_, '_> {
             type_id,
             declaration_id: row.path,
             value_mode: row.value_mode.to_owned(),
-            const_record_state: ConstRecordState::RuntimeValue,
         })
     }
 
@@ -2784,9 +2752,20 @@ impl Completion<'_, '_> {
         value_mode: &ValueMode,
         literal_destination: Option<TypeId>,
     ) -> Result<Vec<ExpressionRpnItem>, ExpressionParseError> {
+        let direct_receiver = if single_operand(&items).is_some() {
+            literal_destination
+        } else {
+            None
+        };
         let mut completed = Vec::with_capacity(items.len());
         for item in items {
-            self.complete_fragment_item(item, value_mode, literal_destination, &mut completed)?;
+            self.complete_fragment_item(
+                item,
+                value_mode,
+                literal_destination,
+                direct_receiver,
+                &mut completed,
+            )?;
         }
         Ok(completed)
     }
@@ -2798,6 +2777,7 @@ impl Completion<'_, '_> {
         item: ExpressionRpnItem,
         value_mode: &ValueMode,
         literal_destination: Option<TypeId>,
+        direct_receiver: Option<TypeId>,
         completed: &mut Vec<ExpressionRpnItem>,
     ) -> Result<(), ExpressionParseError> {
         match item {
@@ -2851,7 +2831,7 @@ impl Completion<'_, '_> {
                 completed.push(ExpressionRpnItem::Operand(cast.id()));
             }
             ExpressionRpnItem::PendingNumericCall { call, .. } => {
-                match self.finish_deferred_call(*call)? {
+                match self.finish_deferred_call(*call, direct_receiver)? {
                     CompletedExpression::Value(expression) => {
                         completed.push(ExpressionRpnItem::Operand(expression.id()));
                     }
@@ -2901,6 +2881,7 @@ impl Completion<'_, '_> {
     fn finish_deferred_call(
         &mut self,
         call: DeferredCall,
+        receiver: Option<TypeId>,
     ) -> Result<CompletedExpression, ExpressionParseError> {
         // The retained record's own contract-derived fact decides value versus termination; no
         // outer marker may disagree with it.
@@ -2930,25 +2911,15 @@ impl Completion<'_, '_> {
                     *deferred, self,
                 )
             }
-            // The constructor producers own the struct/choice constructors and their slot
-            // routing; they resume through this session's shared argument completion service.
-            DeferredCall::Struct(deferred) => {
-                crate::compiler_frontend::ast::expressions::struct_instance::complete_deferred_struct_call(
-                    *deferred, self,
-                )
-                .map(CompletedExpression::Value)
-            }
-            DeferredCall::Choice(deferred) => {
-                crate::compiler_frontend::ast::expressions::choice_constructor::complete_deferred_choice_call(
-                    *deferred, self,
-                )
-                .map(CompletedExpression::Value)
+            DeferredCall::Custom(deferred) => {
+                crate::compiler_frontend::ast::expressions::custom_type_constructor::complete_deferred_custom_call(*deferred, self)
+                    .map(CompletedExpression::Value)
             }
             // The generic nominal producer owns the generic struct/choice instance and its seeded
             // bindings; it resumes through this session's shared call-argument completion service.
             DeferredCall::GenericNominal(deferred) => {
                 crate::compiler_frontend::ast::expressions::generic_nominal_retention::complete_deferred_generic_nominal_call(
-                    *deferred, self,
+                    *deferred, receiver, self,
                 )
                 .map(CompletedExpression::Value)
             }
@@ -3403,7 +3374,7 @@ fn declaration_for(
 
 /// Build the completed initializer of a copy or plain reference to another binding.
 ///
-/// WHAT: the reference/copy keeps its source's own mode and const-record facts, while the
+/// WHAT: the reference/copy keeps its source's own mode, while the
 ///       declaring expression's value mode is the target's authored marker (applied by
 ///       `declaration_for`).
 /// WHY: ref/copy semantics read the source's declaration facts, but the target binding's
@@ -3412,7 +3383,6 @@ fn alias_value(
     row: &PendingBindingRow,
     source_path: PathId,
     source_mode: &ValueMode,
-    source_const_record_state: ConstRecordState,
     type_id: TypeId,
     is_copy: bool,
     expressions: &mut AstExpressionBuilder,
@@ -3432,13 +3402,7 @@ fn alias_value(
         )?;
         Ok(expressions.copy_with_type_id(place, type_id, row.span, row.value_mode)?)
     } else {
-        Ok(expressions.reference_with_type_id(
-            source_path,
-            type_id,
-            row.span,
-            *source_mode,
-            source_const_record_state,
-        )?)
+        Ok(expressions.reference_with_type_id(source_path, type_id, row.span, *source_mode)?)
     }
 }
 

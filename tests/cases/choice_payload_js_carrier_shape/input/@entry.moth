@@ -1,7 +1,9 @@
-Response :: Err | message String |, Success;
+Response = (: Err = ( message String ), Success)
 
 e = Response::Err("bad")
+observed ~= ""
 if e {
-    case Success: io.line("ok")
-    case Err(message): io.line("err")
+    case Success: ~observed = "success"
+    case Err(message): ~observed = [:[message]]
 }
+~[:payload=[observed]]

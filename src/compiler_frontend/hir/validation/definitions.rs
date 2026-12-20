@@ -78,6 +78,19 @@ impl<'a> HirValidator<'a> {
             }
         }
 
+        for choice in &self.module.choices {
+            for field in &choice.common_fields {
+                if !self.field_ids.insert(field.id) {
+                    return Err(
+                        self.error_with_hir(format!("Duplicate HIR field id {:?}", field.id))
+                    );
+                }
+                self.field_types.insert(field.id, field.ty);
+                self.choice_field_owner
+                    .insert(field.id, choice.frontend_type_id);
+            }
+        }
+
         for function in &self.module.functions {
             if !self.function_ids.insert(function.id) {
                 return Err(
@@ -102,21 +115,103 @@ impl<'a> HirValidator<'a> {
     ///      back to semantic type identity. If it is orphan or zero, backend
     ///      type lookups can silently produce wrong layouts.
     pub(super) fn validate_frontend_type_ids(&self) -> Result<(), InfrastructureFailure> {
+        let mut registered = rustc_hash::FxHashSet::default();
         for hir_struct in &self.module.structs {
-            self.require_type_id(hir_struct.frontend_type_id)?;
-
+            let type_id = hir_struct.frontend_type_id;
+            self.require_type_id(type_id)?;
             for field in &hir_struct.fields {
                 self.require_type_id(field.ty)?;
+            }
+            if !self.type_environment.custom_members_published(type_id) {
+                return Err(self.error_with_hir("HIR struct has no completed canonical members"));
+            }
+            self.type_environment
+                .custom_type_for(type_id)
+                .filter(|definition| definition.is_field_only())
+                .ok_or_else(|| {
+                    self.error_with_hir("HIR struct has no canonical field-only type")
+                })?;
+            if !registered.insert(type_id) {
+                return Err(self.error_with_hir("Duplicate HIR nominal TypeId"));
+            }
+            let fields = self
+                .type_environment
+                .fields_for(type_id)
+                .ok_or_else(|| self.error_with_hir("HIR struct has no canonical member view"))?;
+            if fields.len() != hir_struct.fields.len()
+                || fields
+                    .iter()
+                    .zip(&hir_struct.fields)
+                    .any(|(canonical, hir)| {
+                        canonical.type_id != hir.ty
+                            || self
+                                .module
+                                .side_table
+                                .field_name_path(hir.id)
+                                .is_some_and(|name| name != canonical.name)
+                    })
+            {
+                return Err(
+                    self.error_with_hir("HIR struct fields disagree with canonical members")
+                );
             }
         }
 
         for choice in &self.module.choices {
-            self.require_type_id(choice.frontend_type_id)?;
-
+            let type_id = choice.frontend_type_id;
+            self.require_type_id(type_id)?;
+            for field in &choice.common_fields {
+                self.require_type_id(field.ty)?;
+            }
             for variant in &choice.variants {
                 for field in &variant.fields {
                     self.require_type_id(field.ty)?;
                 }
+            }
+            if !self.type_environment.custom_members_published(type_id) {
+                return Err(self.error_with_hir("HIR choice has no completed canonical members"));
+            }
+            if !registered.insert(type_id) {
+                return Err(self.error_with_hir("Duplicate HIR nominal TypeId"));
+            }
+            let fields = self
+                .type_environment
+                .fields_for(type_id)
+                .ok_or_else(|| self.error_with_hir("HIR choice has no canonical member view"))?;
+            let variants = self
+                .type_environment
+                .variants_for(type_id)
+                .filter(|variants| !variants.is_empty())
+                .ok_or_else(|| self.error_with_hir("HIR choice has no canonical variants"))?;
+            if fields.len() != choice.common_fields.len()
+                || fields
+                    .iter()
+                    .zip(&choice.common_fields)
+                    .any(|(canonical, hir)| {
+                        canonical.type_id != hir.ty
+                            || self
+                                .module
+                                .side_table
+                                .field_name_path(hir.id)
+                                .is_some_and(|name| name != canonical.name)
+                    })
+                || variants.len() != choice.variants.len()
+                || variants
+                    .iter()
+                    .zip(&choice.variants)
+                    .any(|(canonical, hir)| {
+                        canonical.name != hir.name
+                            || canonical.payload.len() != hir.fields.len()
+                            || canonical
+                                .payload
+                                .iter()
+                                .zip(&hir.fields)
+                                .any(|(canonical, hir)| canonical.type_id != hir.ty)
+                    })
+            {
+                return Err(
+                    self.error_with_hir("HIR choice layout disagrees with canonical members")
+                );
             }
         }
 

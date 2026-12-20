@@ -26,11 +26,11 @@ bounded_identity type T is CASTABLE_TO_F16 {value T  -> T:
     return value
 }
 
-Packet type T = |value T|
-Outcome type T ::
-    Some |value T|,
+Packet type T = (value T)
+Outcome type T = (:
+    Some = (value T),
     Empty,
-;
+)
 
 wrap_packet type T {value T  -> Packet of T:
     return Packet(value)
@@ -52,7 +52,7 @@ split_reverse type T {value T  -> [T], T:
     return [value], value
 }
 
-Duo type T, U = |floating T, whole U|
+Duo type T, U = (floating T, whole U)
 mixed type T, U {floating T, whole U  -> T, [Duo of T, U]:
     return floating, [Duo(floating, whole)]
 }

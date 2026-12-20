@@ -1060,23 +1060,13 @@ pub(crate) fn invalid_choice_variant_message(
 
     match reason {
         InvalidChoiceVariantReason::EmptyRecordBody => {
-            "Choice variant record body cannot be empty.".to_owned()
+            "A variant payload needs at least one field. Use a bare variant name for a fieldless variant.".to_owned()
         }
         InvalidChoiceVariantReason::RecursiveDeclaration => {
             "Recursive choice declarations are not supported.".to_owned()
         }
-        InvalidChoiceVariantReason::ConstructorStyleNotSupported => {
-            "Constructor-style choice declarations are not supported.".to_owned()
-        }
-        InvalidChoiceVariantReason::PayloadShorthandNotSupported => {
-            "Choice payload shorthand is not supported. Use a record body `| field Type, ... |`."
-                .to_owned()
-        }
-        InvalidChoiceVariantReason::UnexpectedSeparator => {
-            "Unexpected separator in choice variant declaration.".to_owned()
-        }
         InvalidChoiceVariantReason::MissingVariants => {
-            "Choice declarations must define at least one variant.".to_owned()
+            "A variant section must declare at least one variant after `:`.".to_owned()
         }
         InvalidChoiceVariantReason::UnknownVariant => match variant_suggestion.as_deref() {
             Some(suggested) => format!(
@@ -1096,6 +1086,10 @@ pub(crate) fn invalid_choice_variant_message(
                 "Unit variant '{choice_name}::{variant_name}' cannot be called as a constructor."
             )
         }
+        InvalidChoiceVariantReason::FieldOnlyQualifier => "A field-only Custom Type has no variants. Use its named constructor.".to_owned(),
+        InvalidChoiceVariantReason::MissingVariant => "This Custom Type requires a variant. Use `Type::Variant` and supply its fields.".to_owned(),
+        InvalidChoiceVariantReason::AliasConstructor => "An alias cannot construct or qualify a Custom Type. Use the original type name.".to_owned(),
+        InvalidChoiceVariantReason::UnreceivedVariant => "`::Variant` needs a known receiving type. Qualify it with the type name.".to_owned(),
         InvalidChoiceVariantReason::PayloadVariantMissingArguments => {
             format!(
                 "Payload variant '{choice_name}::{variant_name}' requires constructor arguments."
@@ -1220,9 +1214,6 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::NestedPayloadPattern => {
             "Nested payload patterns are deferred. Use flat capture bindings with declared field names only."
         }
-        DeferredFeatureReason::ChoiceVariantDefaultValue => {
-            "Choice variant default values are deferred for Alpha. Declare explicit unit or payload variants and pass values when constructing payload variants."
-        }
         DeferredFeatureReason::GenericReceiverMethod => {
             "Receiver methods on instantiated generic receiver types are not supported. Define the method on the generic type declaration using the receiver type's own parameters."
         }
@@ -1232,9 +1223,6 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::Channels => {
             "Channel operations and child tasks are not supported yet."
-        }
-        DeferredFeatureReason::RuntimeAnonymousRecord => {
-            "Runtime anonymous records are deferred. Use a compile-time receiving context (`#=`) for anonymous const records."
         }
     }
 }
@@ -1359,11 +1347,8 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
         InvalidExpressionReason::ExtensionlessFileValue => {
             "A file value needs an explicit extension. Write the path with a file extension, or use a dependency clause to bind declarations.".to_owned()
         }
-        InvalidExpressionReason::EmptyRuntimeAnonymousRecord => {
-            "Empty anonymous records are outside the initial runtime surface.".to_owned()
-        }
         InvalidExpressionReason::AnonymousRecordFieldNotNamed => {
-            "Each const-record parameter needs a value. Write `name = value`.".to_owned()
+            "Each anonymous literal field needs a value. Write `name = value`.".to_owned()
         }
         InvalidExpressionReason::NotAfterOperand => {
             "`not` negates the value after it, so it cannot follow a value. Write `not value`, or `left is not right` to compare.".to_owned()

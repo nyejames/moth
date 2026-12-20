@@ -1,8 +1,8 @@
 @sub PUBLIC_DISPLAY, identity
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text

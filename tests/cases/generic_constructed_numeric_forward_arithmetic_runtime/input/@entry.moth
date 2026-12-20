@@ -2,7 +2,7 @@
 -- constructor field. The origin is constrained only by later U64 consumers;
 -- the constructed field is consumed as U64 and the sum is distinct from origin.
 
-Packet type T = |value T|
+Packet type T = (value T)
 
 read_u64 {value U64  -> String:
     return cast value

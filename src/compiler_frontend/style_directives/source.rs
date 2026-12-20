@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::AstDocFragment;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content;
 use crate::compiler_frontend::ast::const_values::required_calls::{
-    has_deferred_required_call, required_const_callees,
+    has_deferred_required_call, required_const_dependencies,
 };
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
@@ -478,8 +478,12 @@ pub(crate) fn fold_source_directive_operand(
             && has_deferred_required_call(expression.id(), resources.expression_builder, context)?
         {
             if context.schedules_required_calls() {
-                let callees =
-                    required_const_callees(expression.id(), resources.expression_builder, context)?;
+                let callees = required_const_dependencies(
+                    expression.id(),
+                    resources.expression_builder,
+                    context,
+                    resources.path_fork,
+                )?;
                 return Err(DirectiveWait::for_operand(
                     callees,
                     DirectiveFrame::SourceDirectiveOperand(expression),

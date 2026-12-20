@@ -112,8 +112,8 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         .resolved_struct_fields_by_path
         .extend(builtin_manifest.resolved_struct_fields_by_path);
     module_symbols
-        .struct_source_by_path
-        .extend(builtin_manifest.struct_source_by_path);
+        .nominal_source_by_path
+        .extend(builtin_manifest.nominal_source_by_path);
     let mut generated = AstModuleEnvironmentBuilder::new(&mut phase_context, paths)
         .build(
             &[],

@@ -621,7 +621,7 @@ html_defaults #= HtmlDefaults(color = "green")
 $export @forms
 nested_html #= "nested"
 $export
-HtmlDefaults = | color String |
+HtmlDefaults = (color String)
 $export
 render_html {  -> String:
     return "runtime"
@@ -642,7 +642,7 @@ css_runtime {  -> String:
     return "runtime"
 }
 $export
-CssToken = | color String |
+CssToken = (color String)
 css_private #= "private"
 "#,
         )
@@ -811,6 +811,7 @@ css_private #= "private"
                 module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
                 qualified_reference_targets,
                 module_origin: None,
+                literal_domain: None,
                 public_source_trait_origins: Arc::default(),
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             })

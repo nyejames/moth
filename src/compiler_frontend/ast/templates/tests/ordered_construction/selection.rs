@@ -65,11 +65,11 @@ fn presence_only_inline_insert_checks_calls_without_executing_them() {
 #[test]
 fn unresolved_guard_cannot_cross_a_skipped_aggregate_wrapper() {
     for source in [
-        "Record = |value I32|\n\
+        "Record = (value I32)\n\
          number #{this Record -> I32: return this.value}\n\
          author #String = [..\"prefix\", loop 0 to 1 |i|:[if from quiet:[Record(7).number()]]]\n\
          result #= author\n",
-        "Record = |value I32|\n\
+        "Record = (value I32)\n\
          number #{this Record -> I32: return this.value}\n\
          prefix #String = \"prefix\"\n\
          author #String = [..prefix, $html, loop 0 to 1 |i|:[if from quiet:[Record(7).number()]]]\n\
@@ -94,7 +94,7 @@ fn unresolved_guard_cannot_cross_a_skipped_aggregate_wrapper() {
 fn discarded_calls_keep_typed_projections_and_cast_requirements() {
     for method in ["", "number #{this Record -> I32: return this.value}\n"] {
         let declarations = format!(
-            "Record = |value I32|\n{method}Code ::\n    Value |code I32|,\n;\n\
+            "Record = (value I32)\n{method}Code = (:\n    Value = (code I32),\n)\n\
              extract #{{v Code -> I32: return 1}}\n\
              capture #{{items [I64] -> I32: return 1}}\n\
              divide #{{n I32 -> I32: return 6 // n}}\n\
@@ -337,7 +337,7 @@ fn module_constant_value_blocks_prepare_templates_with_live_and_nested_bindings(
 
 #[test]
 fn module_constant_preserves_branch_progress_across_directive_waits() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         gate #{-> Bool: return true}\n\
         out #I32 = if gate() {\n\
             $todo Record(3).note()\n\
@@ -407,7 +407,7 @@ fn eager_const_arguments_keep_inactive_template_calls_unevaluated() {
             );
         }
         let nested = format!(
-            "{header}Boxed = |text String|\n\
+            "{header}Boxed = (text String)\n\
              unbox #{{arg Boxed -> String: return arg.text}}\n\
              result = unbox(Boxed([:ok[if false:[divide(0)]]]))\n"
         );
@@ -524,7 +524,7 @@ fn const_body_directives_cannot_depend_on_partially_prepared_callees() {
             ] {
                 for (first, second) in [(declaration, body.as_str()), (body.as_str(), declaration)]
                 {
-                    let source = format!("Record = |value I32|\n{first}\n{second}\n");
+                    let source = format!("Record = (value I32)\n{first}\n{second}\n");
                     let failure = parse_single_file_ast_diagnostic(&source);
                     let diagnostic = assert_ast_diagnostic(
                         &failure,

@@ -54,8 +54,7 @@ pub(super) struct ResolveConformanceTargetContext<'a> {
     pub(super) conformance_source_file: &'a PathId,
     pub(super) visibility: &'a FileVisibility,
     pub(super) nominal_type_ids_by_path: &'a FxHashMap<PathId, TypeId>,
-    pub(super) struct_source_by_path: &'a FxHashMap<PathId, PathId>,
-    pub(super) choice_source_by_path: &'a FxHashMap<PathId, PathId>,
+    pub(super) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
     pub(super) type_environment: &'a TypeEnvironment,
     pub(super) string_table: &'a StringTable,
 }
@@ -121,13 +120,9 @@ pub(super) fn resolve_conformance_target(
                 VisibleTypeNameSources::same_file_nominal_types(context.visibility),
                 |path| {
                     context
-                        .struct_source_by_path
+                        .nominal_source_by_path
                         .get(path)
                         .is_some_and(|source| source == context.conformance_source_file)
-                        || context
-                            .choice_source_by_path
-                            .get(path)
-                            .is_some_and(|source| source == context.conformance_source_file)
                 },
             ),
             None,
@@ -155,11 +150,7 @@ pub(super) fn resolve_conformance_target(
 
     match definition {
         TypeDefinition::Custom(definition) => {
-            let source_by_path = if definition.has_variants() {
-                context.choice_source_by_path
-            } else {
-                context.struct_source_by_path
-            };
+            let source_by_path = context.nominal_source_by_path;
             let target_is_declared_here = source_by_path
                 .get(&definition.path)
                 .is_some_and(|source_file| source_file == context.conformance_source_file);

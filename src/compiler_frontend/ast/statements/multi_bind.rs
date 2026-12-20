@@ -922,9 +922,7 @@ fn retained_bare_call_slots(
             }
             match call {
                 DeferredCall::Receiver(method) => Some(method.as_ref()),
-                DeferredCall::Struct(_)
-                | DeferredCall::Choice(_)
-                | DeferredCall::GenericNominal(_) => {
+                DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => {
                     return Err(unsupported_multi_bind_rhs(call.call_span()));
                 }
                 _ => None,
@@ -1593,7 +1591,6 @@ fn resolve_target_explicit_type(
                     .map(|fv| &fv.visible_type_alias_names),
                 resolved_type_aliases: context.resolved_type_aliases.as_deref(),
                 generic_declarations_by_path: context.generic_declarations_by_path.as_deref(),
-                resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
                 type_environment: type_interner.environment_mut_for_derived_types(),
                 const_values,
                 visible_namespace_records: context

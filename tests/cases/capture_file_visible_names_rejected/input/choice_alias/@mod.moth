@@ -1,6 +1,6 @@
-Response ::
-    Ready |amount I32|,
-;
+Response = (:
+    Ready = (amount I32),
+)
 
 capture_binding {subject Response  -> I32:
     return if subject {

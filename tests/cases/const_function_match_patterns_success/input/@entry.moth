@@ -2,11 +2,11 @@
 -- payload and option patterns, guards over captures, nested matches, matches inside loops and
 -- early returns from an arm.
 
-Shape ::
-    Circle | radius I32 |,
-    Rect | width I32, height I32 |,
+Shape = (:
+    Circle = ( radius I32 ),
+    Rect = ( width I32, height I32 ),
     Empty,
-;
+)
 
 word_value #{spelling String  -> I32:
     if spelling {

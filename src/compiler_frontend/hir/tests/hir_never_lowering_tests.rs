@@ -348,7 +348,7 @@ fn never_call_has_no_result_local_or_successor_and_preserves_argument_order() {
 #[test]
 fn never_call_pins_projected_actual_before_prelude_and_keeps_whole_actual() {
     let fixture = PreparedHirFixture::new(
-        r#"Cell = |item I32|
+        r#"Cell = (item I32)
 stop {slot ~I32, item ~I32, number I32  -> !:
     ~item = number
     assert(false, "stop")

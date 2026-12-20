@@ -137,7 +137,7 @@ fn character_slots_execute_in_source_order_and_replay_only_the_result() {
 #[test]
 fn retained_character_replay_is_local_to_each_loop_iteration() {
     let source = concat!(
-        "Record = |value I32|\n",
+        "Record = (value I32)\n",
         "number #{this Record -> I32: return this.value}\n",
         "frame #String = [:[from 1][from 1]]\n",
         "out #String = [loop 0 to 2:[frame, Record(3).number():]]\n",
@@ -161,7 +161,7 @@ fn retained_character_children_replay_at_each_slot_occurrence() {
         ("[hidden, Record(3).number():]", "X"),
     ] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
              frame #String = [:[loop from [String] |item|:<[item]>][loop from [String] |item|:<[item]>]]\n\
              inner #String = [:[loop from [String] |item|:<[item]>]]\n\
              outer #String = [:[from][from]]\n\
@@ -388,7 +388,7 @@ fn ordinary_loop_captures_follow_header_and_precede_body_only_on_entry() {
 
 #[test]
 fn projected_slot_replay_keeps_the_contributions_own_guard() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         panel #[I32] = [:[from data][from data]]\n\
         author #[I32] = [:[panel:[in data:[if from quiet:[Record(7).number()]]]][from tail]]\n\
@@ -406,9 +406,9 @@ fn projected_slot_replay_keeps_the_contributions_own_guard() {
 
 #[test]
 fn projected_record_leaves_keep_the_selected_iterations_members() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
-        yes #{-> Bool: return true}\nRow = |data [I32]|\n\
+        yes #{-> Bool: return true}\nRow = (data [I32])\n\
         frame #[Row] = [:[if yes():[loop 1 to 3 |i|:[Row([:[i]])]]][from]]\n\
         out #[Row] = [frame:]\nresult = out\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -428,7 +428,7 @@ fn projected_record_leaves_keep_the_selected_iterations_members() {
 
 #[test]
 fn projected_inline_rows_distinguish_absence_from_empty_members() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         inner #[I32] = [:[from]]\n\
         frame #[[I32]] = [:[inner:[from]][[Record(3).number()]]]\n\
@@ -450,7 +450,7 @@ fn projected_inline_rows_distinguish_absence_from_empty_members() {
 fn ordered_slot_calls_survive_an_absent_guard_around_their_occurrences() {
     for output in ["[I32]", "[8 I32]"] {
         let declarations = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
              overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
              frame #{output} = [:[7][if from show:[from 1][from 1]]]\n"
         );
@@ -504,7 +504,7 @@ fn ordered_slot_calls_survive_an_absent_guard_around_their_occurrences() {
 #[test]
 fn retained_calls_follow_slot_types_inside_an_ordered_text_collection() {
     let declarations = concat!(
-        "Record = |value I32|\n",
+        "Record = (value I32)\n",
         "overflow #{n I32 -> String: return [:[2147483647 + n]]}\n",
         "frame #[String] = [:[ :X[if from show:[from 1][from 1]]][from 2]]\n",
     );

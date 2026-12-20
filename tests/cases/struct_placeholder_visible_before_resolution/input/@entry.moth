@@ -6,9 +6,9 @@ make_user {  -> User:
     return User(name = "Nye")
 }
 
-User = |
+User = (
     name String
-|
+)
 
 user = make_user()
 ~[:[user.name]]

@@ -113,10 +113,10 @@ hide_paren { :
     v U8 = (5)
 }
 
-Holder = |
+Holder = (
     first U8,
     second U8 = 9,
-|
+)
 
 hide_struct { :
     made = Holder(1, second = 2)

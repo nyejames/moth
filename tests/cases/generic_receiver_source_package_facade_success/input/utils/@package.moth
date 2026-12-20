@@ -1,7 +1,7 @@
 $export
-Wrapper type T = |
+Wrapper type T = (
     value T,
-|
+)
 
 $export
 make_wrapper type T {value T  -> Wrapper of T:

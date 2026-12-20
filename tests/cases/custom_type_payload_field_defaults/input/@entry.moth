@@ -1,0 +1,15 @@
+Response = (
+    serial I32 = 4,
+    detail = (base = (label String = "initial"))
+    : Err = (message String = "bad"), Success,
+)
+
+first Response = ::Err()
+second = Response::Err(message = "other", detail = (base = (label = "next")))
+if first is Response::Err(4, message = "bad") {
+    io.line([: default=[first.detail.base.label]])
+}
+if second {
+    case Err(message): io.line([: [second.serial]:[second.detail.base.label]:[message]])
+    case Success: io.line("wrong tag")
+}

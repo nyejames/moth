@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 
 check {value Bool  -> Bool, Failure!:
     if value {

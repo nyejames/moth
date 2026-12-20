@@ -1,15 +1,15 @@
-Ledger = |
+Ledger = (
     balance I64,
-|
+)
 
-Reading ::
+Reading = (:
     Empty,
-    Sample | value I16 |,
-;
+    Sample = ( value I16 ),
+)
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 read_amount {item Reading  -> I16:
     if item {

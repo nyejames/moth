@@ -10,11 +10,6 @@
 //! - Intern source locations to save memory and allow O(1) identity checks.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-#[cfg(any(test, feature = "show_hir"))]
-use crate::compiler_frontend::datatypes::generic_identity_bridge::display_generic_instantiation_key_with_fork;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::{
-    GenericInstantiationKey, TypeIdentityKey,
-};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expressions::HirMapOp;
@@ -27,7 +22,6 @@ use crate::compiler_frontend::source::SourceSpan;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
-use crate::compiler_frontend::symbols::string_interning::StringIdRemap;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -662,10 +656,8 @@ pub(crate) struct HirSideTable {
     guards_by_block: FxHashMap<BlockId, Vec<usize>>,
     function_names: FxHashMap<FunctionId, PathId>,
     struct_names: FxHashMap<StructId, PathId>,
-    generic_struct_instances: FxHashMap<StructId, GenericInstantiationKey>,
     field_names: FxHashMap<FieldId, PathId>,
     choice_names: FxHashMap<ChoiceId, PathId>,
-    generic_choice_instances: FxHashMap<ChoiceId, GenericInstantiationKey>,
 }
 
 impl HirSideTable {
@@ -733,10 +725,8 @@ impl HirSideTable {
         self.guards_by_block.clear();
         self.function_names.clear();
         self.struct_names.clear();
-        self.generic_struct_instances.clear();
         self.field_names.clear();
         self.choice_names.clear();
-        self.generic_choice_instances.clear();
     }
 
     /// Rewrites block locations after unused scaffolding blocks are removed.
@@ -838,26 +828,6 @@ impl HirSideTable {
         }
         for path in self.choice_names.values_mut() {
             *path = remap.get(*path);
-        }
-        for key in self.generic_struct_instances.values_mut() {
-            key.remap_path_ids(remap);
-        }
-        for key in self.generic_choice_instances.values_mut() {
-            key.remap_path_ids(remap);
-        }
-    }
-
-    /// Remaps string IDs retained by side-table metadata.
-    ///
-    /// Generic identity keys own both string-backed and path-backed components; only the string
-    /// components change during a string-table merge.
-    pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
-        for key in self.generic_struct_instances.values_mut() {
-            remap_generic_instantiation_key(key, remap);
-        }
-
-        for key in self.generic_choice_instances.values_mut() {
-            remap_generic_instantiation_key(key, remap);
         }
     }
 
@@ -1018,16 +988,6 @@ impl HirSideTable {
         self.struct_names.insert(struct_id, name);
     }
 
-    /// Binds a generic instantiation key to a struct ID.
-    #[inline]
-    pub(crate) fn bind_generic_struct_instance(
-        &mut self,
-        struct_id: StructId,
-        key: GenericInstantiationKey,
-    ) {
-        self.generic_struct_instances.insert(struct_id, key);
-    }
-
     /// Binds a human-readable name to a field.
     #[inline]
     pub(crate) fn bind_field_name(&mut self, field_id: FieldId, name: PathId) {
@@ -1038,16 +998,6 @@ impl HirSideTable {
     #[inline]
     pub(crate) fn bind_choice_name(&mut self, choice_id: ChoiceId, name: PathId) {
         self.choice_names.insert(choice_id, name);
-    }
-
-    /// Binds a generic instantiation key to a choice ID.
-    #[inline]
-    pub(crate) fn bind_generic_choice_instance(
-        &mut self,
-        choice_id: ChoiceId,
-        key: GenericInstantiationKey,
-    ) {
-        self.generic_choice_instances.insert(choice_id, key);
     }
 
     // -------------------------
@@ -1151,6 +1101,7 @@ impl HirSideTable {
     }
 
     #[inline]
+    #[cfg(any(test, feature = "show_hir"))]
     pub(crate) fn struct_name_path(&self, struct_id: StructId) -> Option<PathId> {
         self.struct_names.get(&struct_id).copied()
     }
@@ -1165,7 +1116,6 @@ impl HirSideTable {
         self.choice_names.get(&choice_id).copied()
     }
 
-    /// Returns the interned path for a field.
     /// Resolves a choice name to its leaf component.
     #[inline]
     #[cfg(any(test, feature = "show_hir"))]
@@ -1180,7 +1130,7 @@ impl HirSideTable {
             .map(|component| string_table.resolve(component))
     }
 
-    /// Returns a human-readable display name for a choice, including generic arguments if applicable.
+    /// Returns the human-readable choice name.
     #[cfg(any(test, feature = "show_hir"))]
     pub(crate) fn display_choice_name(
         &self,
@@ -1188,14 +1138,6 @@ impl HirSideTable {
         path_fork: &PathInternerFork,
         string_table: &StringTable,
     ) -> Option<String> {
-        if let Some(key) = self.generic_choice_instances.get(&choice_id) {
-            return Some(display_generic_instantiation_key_with_fork(
-                key,
-                path_fork,
-                string_table,
-            ));
-        }
-
         self.resolve_choice_name(choice_id, path_fork, string_table)
             .map(str::to_owned)
     }
@@ -1242,7 +1184,7 @@ impl HirSideTable {
             .map(|component| string_table.resolve(component))
     }
 
-    /// Returns a human-readable display name for a struct, including generic arguments if applicable.
+    /// Returns the human-readable struct name.
     #[cfg(any(test, feature = "show_hir"))]
     pub(crate) fn display_struct_name(
         &self,
@@ -1250,14 +1192,6 @@ impl HirSideTable {
         path_fork: &PathInternerFork,
         string_table: &StringTable,
     ) -> Option<String> {
-        if let Some(key) = self.generic_struct_instances.get(&struct_id) {
-            return Some(display_generic_instantiation_key_with_fork(
-                key,
-                path_fork,
-                string_table,
-            ));
-        }
-
         self.resolve_struct_name(struct_id, path_fork, string_table)
             .map(str::to_owned)
     }
@@ -1274,35 +1208,5 @@ impl HirSideTable {
         self.field_name_path(field_id)
             .and_then(|path| path_fork.component(path))
             .map(|component| string_table.resolve(component))
-    }
-}
-
-/// Recursively visits string-backed generic identity payloads.
-///
-/// Path identities themselves are stable `PathId`s and therefore do not participate in string
-/// table remapping.
-fn remap_generic_instantiation_key(key: &mut GenericInstantiationKey, remap: &StringIdRemap) {
-    for argument in &mut key.arguments {
-        remap_type_identity_key(argument, remap);
-    }
-}
-
-/// Recursively visits string-backed generic identity payloads.
-fn remap_type_identity_key(key: &mut TypeIdentityKey, remap: &StringIdRemap) {
-    match key {
-        TypeIdentityKey::Nominal(_) => {}
-        TypeIdentityKey::Collection { element: inner, .. } | TypeIdentityKey::Option(inner) => {
-            remap_type_identity_key(inner, remap)
-        }
-        TypeIdentityKey::Map { key, value } => {
-            remap_type_identity_key(key, remap);
-            remap_type_identity_key(value, remap);
-        }
-
-        TypeIdentityKey::GenericInstance(instance) => {
-            remap_generic_instantiation_key(instance, remap);
-        }
-
-        TypeIdentityKey::Builtin(_) | TypeIdentityKey::External(_) => {}
     }
 }

@@ -206,29 +206,18 @@ fn append_exported_declaration_resources(
                 }
             }
         }
-        PublicDeclarationSemantics::Struct(structure) => {
-            for field in &structure.fields {
+        PublicDeclarationSemantics::Custom(custom) => {
+            for field in custom.fields.iter().chain(
+                custom
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload_fields),
+            ) {
                 if let Some(default) = &field.folded_default {
                     append_public_folded_value(union, default);
                 }
             }
-            for method in &structure.receiver_methods {
-                for parameter in &method.parameters {
-                    if let Some(default) = &parameter.folded_default {
-                        append_public_folded_value(union, default);
-                    }
-                }
-            }
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            for variant in &choice.variants {
-                for field in &variant.payload_fields {
-                    if let Some(default) = &field.folded_default {
-                        append_public_folded_value(union, default);
-                    }
-                }
-            }
-            for method in &choice.receiver_methods {
+            for method in &custom.receiver_methods {
                 for parameter in &method.parameters {
                     if let Some(default) = &parameter.folded_default {
                         append_public_folded_value(union, default);

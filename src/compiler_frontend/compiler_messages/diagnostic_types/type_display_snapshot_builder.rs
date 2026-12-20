@@ -245,7 +245,7 @@ impl<'environment> TypeDisplaySnapshotBuilder<'environment> {
                 )?;
                 DiagnosticTypeRecord::new(DiagnosticTypeTag::GenericInstance, index, 0)
             }
-            TypeDisplayShape::AnonymousConstRecord => leaf(DiagnosticTypeTag::AnonymousConstRecord),
+            TypeDisplayShape::AnonymousCustomType => leaf(DiagnosticTypeTag::AnonymousCustomType),
         };
         Ok(record)
     }

@@ -11,7 +11,6 @@
 //! a [`ResolvedTypeAnnotation`] carrying only canonical `TypeId` identity when available.
 
 use crate::compiler_frontend::ast::TopLevelDeclarationTable;
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::{
@@ -61,9 +60,6 @@ pub(crate) struct TypeResolutionContext<'a> {
     pub generic_declarations_by_path: Option<&'a FxHashMap<PathId, GenericDeclarationKind>>,
     pub generic_parameters: Option<&'a GenericParameterScope>,
     pub generic_substitutions: Option<&'a FxHashMap<GenericParameterId, TypeId>>,
-    /// Resolved struct fields by canonical path, including generic struct templates.
-    /// Required for lazy generic struct instantiation.
-    pub resolved_struct_fields_by_path: Option<&'a FxHashMap<PathId, Vec<Declaration>>>,
     /// Frontend type environment for canonical type identity.
     /// WHY: supplies the interning authority that resolves authored syntax to canonical `TypeId`s.
     pub type_environment: &'a mut TypeEnvironment,
@@ -97,7 +93,6 @@ pub(crate) struct TypeResolutionContextInputs<'a> {
     pub visible_type_aliases: Option<&'a FxHashMap<StringId, SourceDeclarationTarget>>,
     pub resolved_type_aliases: Option<&'a FxHashMap<PathId, ResolvedTypeAlias>>,
     pub generic_declarations_by_path: Option<&'a FxHashMap<PathId, GenericDeclarationKind>>,
-    pub resolved_struct_fields_by_path: Option<&'a FxHashMap<PathId, Vec<Declaration>>>,
     pub type_environment: &'a mut TypeEnvironment,
     pub const_values: &'a ConstValueStore,
     /// Visible namespace records for resolving namespace-qualified type names.
@@ -127,7 +122,6 @@ impl<'a> TypeResolutionContext<'a> {
             generic_declarations_by_path: None,
             generic_parameters: None,
             generic_substitutions: None,
-            resolved_struct_fields_by_path: None,
             type_environment,
             const_values,
             visible_namespace_records: None,
@@ -150,7 +144,6 @@ impl<'a> TypeResolutionContext<'a> {
             generic_declarations_by_path: inputs.generic_declarations_by_path,
             generic_parameters: None,
             generic_substitutions: None,
-            resolved_struct_fields_by_path: inputs.resolved_struct_fields_by_path,
             type_environment: inputs.type_environment,
             const_values: inputs.const_values,
             visible_namespace_records: inputs.visible_namespace_records,

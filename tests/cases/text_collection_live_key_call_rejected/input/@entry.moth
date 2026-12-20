@@ -1,4 +1,4 @@
-Graph = |text String, table [String = I32]|
+Graph = (text String, table [String = I32])
 edit {graph ~Graph, seed String -> Bool:
     ~graph.text.push('!')
     return graph.table.contains(seed)

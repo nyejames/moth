@@ -87,7 +87,7 @@ fn inactive_module_initializer_keeps_its_authored_forward_dependency() {
 
 #[test]
 fn module_initializer_local_annotations_do_not_contribute_type_names_as_values() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         out #I32 = if true {\n\
             rows [Record] = [Record(1)]\n\
             then rows.length()\n\

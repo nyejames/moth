@@ -1206,8 +1206,7 @@ pub(crate) fn typed_error_summary_from_operands(
             DeferredCall::Source(deferred) => &deferred.arguments,
             DeferredCall::Receiver(deferred) => &deferred.arguments,
             DeferredCall::External(deferred) => &deferred.arguments,
-            DeferredCall::Struct(deferred) => &deferred.arguments,
-            DeferredCall::Choice(deferred) => &deferred.arguments,
+            DeferredCall::Custom(deferred) => &deferred.arguments,
             DeferredCall::Generic(deferred) => &deferred.arguments,
             DeferredCall::GenericNominal(deferred) => &deferred.arguments,
         }

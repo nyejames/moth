@@ -82,7 +82,7 @@ mod state;
 mod storage;
 mod values;
 
-pub(crate) use budget::EagerOrderedPublication;
+pub(crate) use budget::{EagerOrderedPublication, MAX_PROJECTION_DEPTH};
 pub(crate) use eligibility::{
     ConstExpressionSafety, classify_const_expression, const_body_rejection_diagnostic,
 };
@@ -101,9 +101,7 @@ pub(crate) fn standalone_template_budget(
     )
 }
 
-pub(super) fn occurrence_payload_bytes(payload: &ConstValuePayload) -> usize {
-    budget::occurrence_payload_allocation(payload).0
-}
+pub(super) use budget::occurrence_payload_allocation;
 
 /// Grow geometrically under the retained-memory meter, then append without any
 /// implicit growth. The tracked capacity moves with the published payload.
@@ -241,6 +239,8 @@ pub(crate) enum ConstBodyPreparationError {
 pub(crate) struct ConstFunctionExecutable {
     /// Resolved source const callees in declaration traversal order, including unexecuted paths.
     pub(crate) callees: Vec<PathId>,
+    /// Unpublished module constants reached through typed, routed defaults.
+    pub(crate) pending_constants: Vec<PathId>,
     parameters: Vec<(PathId, Option<ConstValueId>)>,
     return_slots: Vec<TypeId>,
     instructions: Rc<[ConstInstruction]>,
@@ -339,6 +339,7 @@ pub(crate) fn prepare_const_value_block(
         .span();
     let mut executable = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![expected_type],
         instructions: compile_initializer(root, span, expressions)
@@ -400,6 +401,7 @@ fn executable_for_body(
         })?;
     Ok(ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: signature
             .parameters
             .iter()

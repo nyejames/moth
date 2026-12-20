@@ -28,6 +28,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFac
 use crate::compiler_frontend::ast::statements::condition_validation::ensure_match_guard_condition;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, PendingChoiceCapture, PendingChoicePattern, PendingOptionCapture,
@@ -51,7 +52,6 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};

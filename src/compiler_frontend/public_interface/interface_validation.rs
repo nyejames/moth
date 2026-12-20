@@ -722,9 +722,7 @@ fn validate_declaration_category(
             PublicDeclarationSemantics::Function(_)
         ) | (
             OriginDeclarationId::Type(_),
-            PublicDeclarationSemantics::Struct(_)
-                | PublicDeclarationSemantics::Choice(_)
-                | PublicDeclarationSemantics::TransparentAlias(_)
+            PublicDeclarationSemantics::Custom(_) | PublicDeclarationSemantics::TransparentAlias(_)
         ) | (
             OriginDeclarationId::Constant(_),
             PublicDeclarationSemantics::Constant(_)
@@ -744,11 +742,8 @@ fn validate_declaration_category(
         let category_matches = matches!(
             (origin.category(), semantics),
             (
-                OriginTypeCategory::Struct,
-                PublicDeclarationSemantics::Struct(_)
-            ) | (
-                OriginTypeCategory::Choice,
-                PublicDeclarationSemantics::Choice(_)
+                OriginTypeCategory::Custom,
+                PublicDeclarationSemantics::Custom(_)
             ) | (
                 OriginTypeCategory::TransparentAlias,
                 PublicDeclarationSemantics::TransparentAlias(_)
@@ -799,7 +794,7 @@ fn collect_expected_callable_summaries<'a>(
                 )?;
             }
         }
-        PublicDeclarationSemantics::Struct(structure) => {
+        PublicDeclarationSemantics::Custom(structure) => {
             let OriginDeclarationId::Type(receiver_origin) = origin else {
                 crate::compiler_bug!(
                     CompilerStage::AstConstruction,
@@ -810,20 +805,6 @@ fn collect_expected_callable_summaries<'a>(
                 receiver_origin,
                 &structure.receiver_methods,
                 !structure.generic_parameters.is_empty(),
-                expected,
-            )?;
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            let OriginDeclarationId::Type(receiver_origin) = origin else {
-                crate::compiler_bug!(
-                    CompilerStage::AstConstruction,
-                    "declaration category was validated before callable collection"
-                );
-            };
-            validate_receiver_methods_and_collect_summaries(
-                receiver_origin,
-                &choice.receiver_methods,
-                !choice.generic_parameters.is_empty(),
                 expected,
             )?;
         }
@@ -1039,9 +1020,7 @@ where
         selector: CallField,
     ) -> OrderedLookup<CallEndpoint<Self::Type>> {
         match canonical_path_type(ty, &mut std::iter::once(&selector), self.layouts, None) {
-            Some(CallPathType::Known(child))
-                if !matches!(child.as_ref(), CanonicalTypeIdentity::AnonymousConstRecord) =>
-            {
+            Some(CallPathType::Known(child)) => {
                 OrderedLookup::Found(known_endpoint(child.into_owned()))
             }
             Some(CallPathType::Unavailable) => match ty {
@@ -1079,12 +1058,12 @@ where
             }
             _ => return OrderedLookup::Invalid,
         };
-        if origin.category() != OriginTypeCategory::Struct {
+        if origin.category() != OriginTypeCategory::Custom {
             return OrderedLookup::Invalid;
         }
         match self.layouts.get(origin) {
-            Some(PublicDeclarationSemantics::Struct(structure))
-                if structure.generic_parameters.len() == arity =>
+            Some(PublicDeclarationSemantics::Custom(structure))
+                if structure.generic_parameters.len() == arity && structure.variants.is_empty() =>
             {
                 OrderedLookup::Found(structure.fields.len())
             }
@@ -1119,23 +1098,18 @@ where
             }
             CanonicalTypeIdentity::SourceNominal(origin)
             | CanonicalTypeIdentity::GenericInstance { base: origin, .. } => {
-                match self.layouts.get(origin) {
-                    Some(PublicDeclarationSemantics::Struct(structure)) => {
-                        for ordinal in 0..structure.fields.len() {
-                            emit(CallField::Field(ordinal as u32));
+                if let Some(PublicDeclarationSemantics::Custom(custom)) = self.layouts.get(origin) {
+                    for ordinal in 0..custom.fields.len() {
+                        emit(CallField::Field(ordinal as u32));
+                    }
+                    for (variant, layout) in custom.variants.iter().enumerate() {
+                        for field in 0..layout.payload_fields.len() {
+                            emit(CallField::Payload {
+                                variant: variant as u32,
+                                field: field as u32,
+                            });
                         }
                     }
-                    Some(PublicDeclarationSemantics::Choice(choice)) => {
-                        for (variant, layout) in choice.variants.iter().enumerate() {
-                            for field in 0..layout.payload_fields.len() {
-                                emit(CallField::Payload {
-                                    variant: variant as u32,
-                                    field: field as u32,
-                                });
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             }
             CanonicalTypeIdentity::ModulePrivateNominal(_)
@@ -1172,7 +1146,7 @@ fn typed_signature_resolves_a_private_field_only_with_its_stable_layout() {
             ModuleRootRole::Normal,
         ),
         "InternalTerminal".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     ));
     let signature = CallSignature {
         parameters: &[],
@@ -1327,8 +1301,10 @@ fn nominal_path_type<'a, 'path>(
 ) -> Option<CallPathType<Cow<'a, CanonicalTypeIdentity>>> {
     let kind_matches = matches!(
         (origin.category(), selector),
-        (OriginTypeCategory::Struct, CallField::Field(_))
-            | (OriginTypeCategory::Choice, CallField::Payload { .. })
+        (
+            OriginTypeCategory::Custom,
+            CallField::Field(_) | CallField::Payload { .. }
+        )
     );
     if !kind_matches {
         return None;
@@ -1337,11 +1313,11 @@ fn nominal_path_type<'a, 'path>(
         return Some(CallPathType::Unavailable);
     };
     let (child, parameters) = match (declaration, selector) {
-        (PublicDeclarationSemantics::Struct(structure), CallField::Field(ordinal)) => (
+        (PublicDeclarationSemantics::Custom(structure), CallField::Field(ordinal)) => (
             &structure.fields.get(ordinal as usize)?.type_identity,
             structure.generic_parameters.as_slice(),
         ),
-        (PublicDeclarationSemantics::Choice(choice), CallField::Payload { variant, field }) => (
+        (PublicDeclarationSemantics::Custom(choice), CallField::Payload { variant, field }) => (
             &choice
                 .variants
                 .get(variant as usize)?
@@ -1475,8 +1451,7 @@ fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
             | CanonicalBuiltinType::Number(_) => false,
             CanonicalBuiltinType::Range | CanonicalBuiltinType::Error => true,
         },
-        CanonicalTypeIdentity::AnonymousConstRecord
-        | CanonicalTypeIdentity::GenericParameter(_) => false,
+        CanonicalTypeIdentity::GenericParameter(_) => false,
         CanonicalTypeIdentity::SourceNominal(_)
         | CanonicalTypeIdentity::ModulePrivateNominal(_)
         | CanonicalTypeIdentity::ExternalOpaque(_)
@@ -1492,8 +1467,7 @@ fn receiver_methods(
     semantics: &PublicDeclarationSemantics,
 ) -> &[super::model::PublicReceiverMethodSemantics] {
     match semantics {
-        PublicDeclarationSemantics::Struct(structure) => &structure.receiver_methods,
-        PublicDeclarationSemantics::Choice(choice) => &choice.receiver_methods,
+        PublicDeclarationSemantics::Custom(custom) => &custom.receiver_methods,
         _ => &[],
     }
 }
@@ -1510,28 +1484,19 @@ fn visit_declaration_type_identities(
                 visitor,
             );
         }
-        PublicDeclarationSemantics::Struct(structure) => {
-            for field in &structure.fields {
+        PublicDeclarationSemantics::Custom(custom) => {
+            for field in custom.fields.iter().chain(
+                custom
+                    .variants
+                    .iter()
+                    .flat_map(|variant| variant.payload_fields.iter()),
+            ) {
                 field.type_identity.visit(visitor);
                 if let Some(default) = &field.folded_default {
                     default.visit_type_identities(visitor);
                 }
             }
-            for method in &structure.receiver_methods {
-                visit_callable_type_identities(
-                    &method.parameters,
-                    &method.return_contract,
-                    visitor,
-                );
-            }
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            for variant in &choice.variants {
-                for field in &variant.payload_fields {
-                    field.type_identity.visit(visitor);
-                }
-            }
-            for method in &choice.receiver_methods {
+            for method in &custom.receiver_methods {
                 visit_callable_type_identities(
                     &method.parameters,
                     &method.return_contract,

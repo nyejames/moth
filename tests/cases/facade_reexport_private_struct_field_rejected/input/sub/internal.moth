@@ -1,7 +1,7 @@
-PrivateData = |
+PrivateData = (
     value String,
-|
+)
 
-PublicData = |
+PublicData = (
     private_data PrivateData,
-|
+)

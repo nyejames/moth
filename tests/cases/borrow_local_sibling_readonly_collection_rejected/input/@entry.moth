@@ -1,5 +1,5 @@
-Leaf = |items [I32]|
-Pair = |left Leaf, right Leaf|
+Leaf = (items [I32])
+Pair = (left Leaf, right Leaf)
 frozen = [7]
 x ~= Leaf([1])
 p ~= Pair(x, x)

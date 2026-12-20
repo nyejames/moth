@@ -1,7 +1,7 @@
-GeometryError = |
+GeometryError = (
     detail String,
     cause U32,
-|
+)
 
 area {width I32, height I32  -> I32, GeometryError!:
     result = width * height catch |err| {

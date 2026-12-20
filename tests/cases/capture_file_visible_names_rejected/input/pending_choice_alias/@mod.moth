@@ -1,9 +1,9 @@
 @types RemoteId as LocalId
 
-Outcome type T ::
-    Some |value T|,
+Outcome type T = (:
+    Some = (value T),
     Empty,
-;
+)
 
 read_u64 {value U64  -> U64:
     return value

@@ -1,4 +1,4 @@
-Graph = |text String, table [String = I32], other String, count I32|
+Graph = (text String, table [String = I32], other String, count I32)
 edit_field {record ~Graph:
     ~record.other.push('!')
 }

@@ -2,9 +2,9 @@
 -- while HTML-Wasm rejects the reachable fixed-width aggregate with a
 -- structured diagnostic before lowering.
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 top U32 = 4294967295 + 0
 boxed = Box(top)

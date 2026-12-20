@@ -1,4 +1,4 @@
-Holder = |tag I32|
+Holder = (tag I32)
 
 gate type T {left T, right T :
     return

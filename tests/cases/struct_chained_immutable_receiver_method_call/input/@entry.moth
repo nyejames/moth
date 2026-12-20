@@ -1,6 +1,6 @@
-Counter = |
+Counter = (
     count I32,
-|
+)
 
 bumped {this Counter  -> Counter:
     return Counter(this.count + 1)

@@ -19,7 +19,7 @@ fixed_result type T {value T  -> U64:
     return 0
 }
 
-Packet type T = |value T|
+Packet type T = (value T)
 
 pair type T {this Packet of T  -> T, T, Error!:
     return this.value, this.value

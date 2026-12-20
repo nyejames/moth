@@ -1382,7 +1382,7 @@ fn structural_slot_repairs_name_the_missing_operand_or_invalid_loop_key() {
 #[test]
 fn slot_loop_repair_prepares_values_in_an_ordinary_loop_before_routing() {
     let (ast, _, strings) = parse_single_file_ast(concat!(
-        "Product = |price I32|\n",
+        "Product = (price I32)\n",
         "cells #String = [loop from [String] |item|:<li>[item]</li>]\n",
         "price_cells {products [Product] -> String:\n",
         "    prices [String] = [loop products |product|:[:[product.price] GBP]]\n",

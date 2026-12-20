@@ -5,14 +5,14 @@ LOCAL_DISPLAY = {
 }
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 $export
 outer type T {value T  -> String:

@@ -1,6 +1,6 @@
-Holder = |
+Holder = (
     value CASTABLE_TO_STRING,
-|
+)
 
 capacity #I32 = 2
 Names as [capacity String]

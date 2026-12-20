@@ -613,10 +613,16 @@ impl ModulePreparationContext<'_> {
         // The final source IDs are mapped to the stable module origin used by this compilation.
         // Directory discovery supplies the same boundary table through `begin_syntax_discovery`;
         // single-file discovery has already finalized it before calling this phase.
-        let source_module_origins = Arc::new(SourceModuleOriginTable::from_synthetic_origin(
-            self.source_files,
-            &stable_origin,
-        ));
+        let root = entry_file_path.parent().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                "selected source has no containing directory",
+            )
+        })?;
+        let source_module_origins = Arc::new(
+            SourceModuleOriginTable::from_synthetic_origin(self.source_files, &stable_origin)
+                .with_synthetic_sources(self.source_files, root)?,
+        );
 
         // Resolve the selected source's `SourceId` through the boundary source database once and
         // validate that the synthetic origin table maps it to the expected origin.

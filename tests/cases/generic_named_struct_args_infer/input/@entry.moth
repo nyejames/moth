@@ -1,7 +1,7 @@
-Pair type Left, Right = |
+Pair type Left, Right = (
     left Left,
     right Right,
-|
+)
 
 pair = Pair(right = "two", left = 1)
 left I32 = pair.left

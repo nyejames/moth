@@ -7,6 +7,7 @@ use crate::backends::js::JsEmitter;
 use crate::backends::js::numeric_carrier::{
     JsNumericCarrier, JsNumericConversion, binary_float_precision_bits,
 };
+use crate::backends::js::symbols::build_field_symbol_raw;
 use crate::backends::js::value_use::JsValueUse;
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
@@ -251,7 +252,14 @@ impl<'hir> JsEmitter<'hir> {
         for field in hir.expressions.variant_fields(fields) {
             let js_value = self.lower_retained_edge(field.value)?;
             if let Some(name) = field.name {
-                let js_name = escape_js_string(self.string_table.resolve(name));
+                let name = self.string_table.resolve(name);
+                let key = match carrier {
+                    HirVariantCarrier::Choice { .. } => {
+                        build_field_symbol_raw(name, !self.config.pretty)
+                    }
+                    HirVariantCarrier::Option => name.to_owned(),
+                };
+                let js_name = escape_js_string(&key);
                 entries.push(format!("{js_name}: {js_value}"));
             } else {
                 entries.push(js_value);
@@ -302,7 +310,8 @@ impl<'hir> JsEmitter<'hir> {
                         "JavaScript backend: invalid field index {field_index} for variant {variant_index} of choice {choice_id:?}"
                     )
                 });
-                escape_js_string(self.string_table.resolve(field.name))
+                let name = self.string_table.resolve(field.name);
+                escape_js_string(&build_field_symbol_raw(name, !self.config.pretty))
             }
             HirVariantCarrier::Option => "\"value\"".to_owned(),
         };
@@ -315,14 +324,9 @@ impl<'hir> JsEmitter<'hir> {
         }
     }
 
-    /// Whether a resolved type is a nominal choice type.
-    ///
-    /// WHY: choice carriers are object literals with a `tag` property, so equality
-    /// must compare tags rather than using reference equality.
-    fn is_choice_type_id(&self, type_id: TypeId) -> bool {
-        self.type_environment
-            .custom_type_for(type_id)
-            .is_some_and(|definition| definition.has_variants())
+    /// Custom values compare their fields, whether or not they have variants.
+    fn is_custom_type_id(&self, type_id: TypeId) -> bool {
+        self.type_environment.custom_type_for(type_id).is_some()
     }
 
     // ----------------------------
@@ -548,7 +552,7 @@ impl<'hir> JsEmitter<'hir> {
         right: String,
         right_type: TypeId,
     ) -> String {
-        if self.is_choice_type_id(left_type) && self.is_choice_type_id(right_type) {
+        if self.is_custom_type_id(left_type) && self.is_custom_type_id(right_type) {
             self.used_choice_equality = true;
             return format!("__moth_choice_eq({left}, {right})");
         }

@@ -145,7 +145,7 @@ fn gap_cases() -> Vec<GapCase> {
         "schema-versus-source-identity",
         "anonymous-record-under-struct-schema",
         "point = (x = 1)",
-        "Point = | x I32 |\n",
+        "Point = ( x I32 )\n",
         Schema::record(vec![Field::required(
             "point",
             SchemaType::Struct {
@@ -198,10 +198,10 @@ fn gap_cases() -> Vec<GapCase> {
 
     let contextual_choice = "state = ::Ready";
     let source_contextual_choice_source = concat!(
-        "Theme ::\n",
+        "Theme = (:\n",
         "    Ready,\n",
-        ";\n",
-        "Holder = | state Theme |\n",
+        ")\n",
+        "Holder = ( state Theme )\n",
         "data = Holder(state = ::Ready)\n",
     );
     let source_contextual_choice = gap_fixture(
@@ -216,7 +216,7 @@ fn gap_cases() -> Vec<GapCase> {
                 variants: vec![Variant::unit("Ready")],
             },
         )]),
-        source_unexpected_token(in_declarations(source_contextual_choice_source, "::", 2)),
+        source_unexpected_token(in_declarations(source_contextual_choice_source, "::", 1)),
         MonExpectation::Accept(Value::Record(vec![(
             "state".into(),
             Value::Choice {

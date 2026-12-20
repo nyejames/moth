@@ -215,10 +215,7 @@ impl BodyCompiler<'_> {
                         value_mode: declaration.value_mode,
                     },
                     DeclarationValue::Absent => continue,
-                    DeclarationValue::StructDefinition(_) => {
-                        return reject("struct definition", node.span);
-                    }
-                    DeclarationValue::PendingConstant => {
+                    DeclarationValue::PendingConstant | DeclarationValue::PendingDefault => {
                         return reject("pending constant", node.span);
                     }
                     DeclarationValue::Shell(_) => {

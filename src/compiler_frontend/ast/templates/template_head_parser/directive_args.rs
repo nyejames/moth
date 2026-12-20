@@ -186,8 +186,8 @@ pub(super) fn declaration_operand(
         })?;
         reject_extra_directive_operand(name, resources.token_stream)?;
         if context.schedules_required_calls() {
-            let callees = crate::compiler_frontend::ast::const_values::required_calls::required_const_callees(
-                operand.id(), resources.expression_builder, context,
+            let callees = crate::compiler_frontend::ast::const_values::required_calls::required_const_dependencies(
+                operand.id(), resources.expression_builder, context, resources.path_fork,
             )?;
             if callees.is_empty() {
                 return Ok(operand);

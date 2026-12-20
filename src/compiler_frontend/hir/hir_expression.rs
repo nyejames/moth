@@ -43,7 +43,6 @@ use crate::compiler_frontend::builtins::casts::targets::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -57,7 +56,6 @@ use crate::compiler_frontend::hir::expressions::{
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 use crate::compiler_frontend::hir::ids::{HirNodeId, HirValueId, LocalId, RegionId};
-use crate::compiler_frontend::hir::module::HirChoice;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
@@ -78,7 +76,7 @@ mod option_propagation;
 mod places;
 mod runtime;
 mod templates;
-mod types;
+pub(super) mod types;
 
 use self::calls::{CallReceiver, method_receiver, receiver_access};
 use self::fallible::EmittedFallibleResults;
@@ -486,9 +484,17 @@ impl<'a> HirBuilder<'a> {
                 .into());
             }
 
-            ExpressionOperationView::FieldAccess { base, field } => {
-                self.lower_field_access_expression(base, field, expr.value_type_id()?, &expr.span())
-            }
+            ExpressionOperationView::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => self.lower_field_access_expression(
+                base,
+                field,
+                common_index,
+                expr.value_type_id()?,
+                &expr.span(),
+            ),
 
             ExpressionOperationView::Call(_)
             | ExpressionOperationView::MethodCall { .. }
@@ -671,37 +677,47 @@ impl<'a> HirBuilder<'a> {
         fields: FieldListView<'_>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
         let type_id = expr.value_type_id()?;
-        let nominal_path = self
-            .type_environment
-            .nominal_path(type_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    "Choice has no nominal identity",
-                )
-            })?
-            .to_owned();
-        let choice_id = if let Some(TypeIdentityKey::GenericInstance(key)) = self
-            .type_environment
-            .type_id_to_type_identity_key(expr.value_type_id()?)
-        {
-            self.resolve_or_register_generic_choice(
-                &key,
-                &nominal_path,
-                expr.value_type_id()?,
-                &expr.span(),
-            )?
-        } else {
-            self.resolve_choice_id(&nominal_path)?
-        };
+        let choice_id = self.choice_id_for_type(type_id)?;
         let region = self.current_region_or_error()?;
-        let ty = self.lower_type_id(expr.value_type_id()?)?;
+        let ty = self.lower_type_id(type_id)?;
+        let canonical_common = self.type_environment.fields_for(type_id).ok_or_else(|| {
+            InfrastructureFailure::hir_transformation("Choice constructor has no canonical fields")
+        })?;
+        let canonical_variant = self
+            .type_environment
+            .variants_for(type_id)
+            .and_then(|variants| variants.get(tag as usize))
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "Choice constructor has an invalid variant",
+                )
+            })?;
+        let canonical_fields = canonical_common
+            .iter()
+            .chain(canonical_variant.payload.iter());
+        if fields.len() != canonical_fields.clone().count()
+            || fields
+                .iter()
+                .zip(canonical_fields)
+                .any(|(field, canonical)| field.name() != canonical.name)
+        {
+            return Err(InfrastructureFailure::hir_transformation(
+                "Choice constructor fields disagree with canonical members",
+            )
+            .into());
+        }
 
         let (prelude, hir_fields) = self.lower_constructor_fields(
             fields,
-            |builder, name, value| {
+            |builder, index, _, value| {
+                let choice = &builder.module.choices[choice_id.0 as usize];
+                let name = if let Some(field) = choice.common_fields.get(index) {
+                    field.name
+                } else {
+                    choice.variants[tag as usize].fields[index - choice.common_fields.len()].name
+                };
                 Ok(HirVariantField {
-                    name: builder.path_fork.component(name),
+                    name: Some(name),
                     value,
                 })
             },
@@ -872,32 +888,33 @@ impl<'a> HirBuilder<'a> {
         expr: ExpressionView<'_>,
         args: FieldListView<'_>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
-        // INVARIANT: const-record runtime use should have been rejected in AST.
-        // If a const record reaches HIR struct lowering, push validation earlier
-        // instead of converting this into a user diagnostic here.
-        if expr.is_const_record_value() {
-            return Err(InfrastructureFailure::hir_transformation("HIR invariant: Const record reached runtime HIR struct lowering; field access should select a member before HIR generation").into());
-        }
-
-        let Some(nominal_path) = self.type_environment.nominal_path(expr.value_type_id()?) else {
+        let type_id = expr.value_type_id()?;
+        let struct_id = self.struct_id_for_type(type_id)?;
+        let canonical_fields = self.type_environment.fields_for(type_id).ok_or_else(|| {
+            InfrastructureFailure::hir_transformation("Struct constructor has no canonical fields")
+        })?;
+        if args.len() != canonical_fields.len()
+            || args
+                .iter()
+                .zip(canonical_fields)
+                .any(|(field, canonical)| field.name() != canonical.name)
+        {
             return Err(InfrastructureFailure::hir_transformation(
-                "Struct instance reached HIR lowering without a nominal struct identity",
+                "Struct constructor fields disagree with canonical members",
             )
             .into());
-        };
-        let nominal_path = nominal_path.to_owned();
-        let struct_id = if let Some(TypeIdentityKey::GenericInstance(key)) = self
-            .type_environment
-            .type_id_to_type_identity_key(expr.value_type_id()?)
-        {
-            self.resolve_or_register_generic_struct(&key, &nominal_path, expr.value_type_id()?)?
-        } else {
-            self.resolve_struct_id_from_nominal_path(&nominal_path)?
-        };
+        }
         let (prelude, fields) = self.lower_constructor_fields(
             args,
-            |builder, name, value| {
-                Ok((builder.resolve_field_id_or_error(struct_id, &name)?, value))
+            |builder, index, _, value| {
+                Ok((
+                    builder.common_field_id_for_type(
+                        type_id,
+                        index as u32,
+                        builder.module.expressions.expression(value).ty,
+                    )?,
+                    value,
+                ))
             },
             |(_, value)| value,
         )?;
@@ -927,31 +944,37 @@ impl<'a> HirBuilder<'a> {
     fn lower_constructor_fields<T>(
         &mut self,
         fields: FieldListView<'_>,
-        mut make_field: impl FnMut(&mut Self, PathId, HirValueId) -> Result<T, HirConstructionFailure>,
+        mut make_field: impl FnMut(
+            &mut Self,
+            usize,
+            PathId,
+            HirValueId,
+        ) -> Result<T, HirConstructionFailure>,
         field_value: impl Fn(&mut T) -> &mut HirValueId,
     ) -> Result<(Vec<HirStatement>, Vec<T>), HirConstructionFailure> {
         let mut prelude = AggregatePrelude::default();
         let mut lowered = Vec::with_capacity(fields.len());
-        let mut lower_field = |builder: &mut Self, field: ConstructorFieldView<'_>| {
-            let position = lowered.len();
-            let value = builder.lower_aggregate_operand(
-                &mut prelude,
-                position,
-                field.value(),
-                |start| lowered[start..].iter_mut().map(&field_value),
-            )?;
-            lowered.push(make_field(builder, field.name(), value)?);
-            Ok::<_, HirConstructionFailure>(())
-        };
+        let mut lower_field =
+            |builder: &mut Self, index: usize, field: ConstructorFieldView<'_>| {
+                let position = lowered.len();
+                let value = builder.lower_aggregate_operand(
+                    &mut prelude,
+                    position,
+                    field.value(),
+                    |start| lowered[start..].iter_mut().map(&field_value),
+                )?;
+                lowered.push(make_field(builder, index, field.name(), value)?);
+                Ok::<_, HirConstructionFailure>(())
+            };
         if constructor_fields_are_ordered(fields) {
-            for field in fields.iter() {
-                lower_field(self, field)?;
+            for (index, field) in fields.iter().enumerate() {
+                lower_field(self, index, field)?;
             }
         } else {
             let mut authored = fields.iter().enumerate().collect::<Vec<_>>();
             authored.sort_unstable_by_key(|&entry| constructor_field_order_key(entry));
-            for &(_, field) in &authored {
-                lower_field(self, field)?;
+            for &(index, field) in &authored {
+                lower_field(self, index, field)?;
             }
             // Capture only the pending prefix that would be overtaken when restoring layout.
             let mut next_slot = usize::MAX;
@@ -2167,74 +2190,6 @@ impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Choice Support
     // -------------------------
-
-    /// Register a choice declaration, allocating a stable `ChoiceId`.
-    ///
-    /// WHAT: called during `prepare_hir_declarations` to build the complete choice registry
-    /// before any expression or statement lowering.
-    /// WHY: separating registration from lookup keeps choice resolution a pure lookup
-    ///      path and prevents lazy-creation ordering bugs.
-    pub(crate) fn register_choice_id(
-        &mut self,
-        nominal_path: &PathId,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        if let Some(&choice_id) = self.choices_by_name.get(nominal_path) {
-            return Ok(choice_id);
-        }
-
-        let frontend_type_id = self
-            .type_environment
-            .nominal_id_for_path(nominal_path)
-            .and_then(|nominal_id| self.type_environment.type_id_for_nominal_id(nominal_id))
-            .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    format!(
-                        "Choice '{}' is not registered in TypeEnvironment during HIR lowering",
-                        self.symbol_name_for_diagnostics(nominal_path)
-                    ),
-                )
-            })?;
-
-        let choice_id = self.allocate_choice_id();
-
-        // Push a placeholder BEFORE lowering variants so recursive registrations
-        // preserve the invariant: ChoiceId(N) maps to module.choices[N].
-        self.choices_by_name
-            .insert(nominal_path.to_owned(), choice_id);
-        self.side_table
-            .bind_choice_name(choice_id, nominal_path.to_owned());
-        let index = choice_id.0 as usize;
-        debug_assert!(index == self.module.choices.len());
-        self.module.choices.push(HirChoice {
-            frontend_type_id,
-            variants: vec![],
-        });
-
-        let hir_variants = self.lower_choice_variants_for_type_id(frontend_type_id)?;
-        self.module.choices[index].variants = hir_variants;
-
-        Ok(choice_id)
-    }
-
-    /// Look up a pre-registered choice by its canonical path.
-    ///
-    /// WHAT: resolves a `ChoiceId` after `prepare_hir_declarations` has registered all choices.
-    /// WHY: expression and statement lowering should never create new choice metadata;
-    ///      missing entries indicate an AST → HIR contract violation.
-    pub(crate) fn resolve_choice_id(
-        &self,
-        nominal_path: &PathId,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        let Some(choice_id) = self.choices_by_name.get(nominal_path).copied() else {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "Choice '{}' was not pre-registered during HIR declaration preparation",
-                self.symbol_name_for_diagnostics(nominal_path)
-            ))
-            .into());
-        };
-        Ok(choice_id)
-    }
 
     // -------------------------
     //  Diagnostics & Logging

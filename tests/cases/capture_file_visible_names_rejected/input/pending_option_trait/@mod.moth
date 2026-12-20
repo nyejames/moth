@@ -1,6 +1,6 @@
 @types ACTIVE as LOCAL_ACTIVE
 
-Slot type T = |value T?|
+Slot type T = (value T?)
 
 read_u64 {value U64  -> U64:
     return value

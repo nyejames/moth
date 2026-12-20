@@ -2,9 +2,9 @@ MEASURABLE = {
     measure {This -> I32}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 measure {this Label  -> String:
     return this.text

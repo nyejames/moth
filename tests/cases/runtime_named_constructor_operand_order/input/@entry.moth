@@ -1,5 +1,5 @@
-Pair = |first I32, second I32, third I32, extra I32 = 7|
-Choice :: Pair |first I32, second I32, third I32|, Empty;
+Pair = (first I32, second I32, third I32, extra I32 = 7)
+Choice = (first I32 : Pair = (second I32, third I32), Empty)
 
 stamp {trace ~I32, digit I32  -> I32:
     ~trace = trace * 10 + digit
@@ -20,7 +20,7 @@ probe {  -> String:
     choice_trace ~= 0
     choice = Choice::Pair(second = stamp(~choice_trace, 2), third = stamp(~choice_trace, 3), first = stamp(~choice_trace, 1))
     return if choice {
-        case Pair(first, second, third): then [:effects=[record_trace]/[choice_trace] record=[pair.first]/[pair.second]/[pair.third]/[pair.extra] payload=[first]/[second]/[third] guard=[guarded(1, 2, 3)]/[guarded(1, 3, 2)]]
+        case Pair(second, third): then [:effects=[record_trace]/[choice_trace] record=[pair.first]/[pair.second]/[pair.third]/[pair.extra] payload=[choice.first]/[second]/[third] guard=[guarded(1, 2, 3)]/[guarded(1, 3, 2)]]
         case Empty: then "empty"
     }
 }

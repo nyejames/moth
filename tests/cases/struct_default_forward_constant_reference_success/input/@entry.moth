@@ -1,7 +1,15 @@
-Box = |
+Box = (
     n I32 = width,
-|
+)
 
+early #= Box()
+projection #= Box().n
+arithmetic #= Box().n + 4
+via_body #I32 = read_width()
+read_width #{ -> I32:
+    snapshot #= Box()
+    return snapshot.n
+}
 width #= 3
 b = Box()
-~[:struct_default_forward_constant_reference n=[b.n]]
+~[:struct_default_forward_constant_reference n=[b.n] [early.n] [via_body] projection=[projection] arithmetic=[arithmetic]]

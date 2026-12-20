@@ -8,24 +8,24 @@
 -- - Large match arms (20+ cases)
 
 -- Choice types for pattern matching
-Status ::
+Status = (:
     Pending,
     Running,
     Paused,
     Cancelled,
     Completed,
     Failed,
-;
+)
 
-Priority ::
+Priority = (:
     Low,
     Medium,
     High,
     Critical,
     Urgent,
-;
+)
 
-Color ::
+Color = (:
     Red,
     Green,
     Blue,
@@ -34,40 +34,40 @@ Color ::
     Cyan,
     White,
     Black,
-;
+)
 
 -- Choices with payloads
-Result ::
+Result = (:
     Ok,
-    Err | message String |,
-;
+    Err = ( message String ),
+)
 
-Optional ::
+Optional = (:
     NoneVariant,
-    Some | value I32 |,
-;
+    Some = ( value I32 ),
+)
 
-Message ::
-    Text | content String |,
-    Number | value I32 |,
-    Flag | active Bool |,
-    Pair | first I32, second I32 |,
-    Triple | a I32, b I32, c I32 |,
-;
+Message = (:
+    Text = ( content String ),
+    Number = ( value I32 ),
+    Flag = ( active Bool ),
+    Pair = ( first I32, second I32 ),
+    Triple = ( a I32, b I32, c I32 ),
+)
 
-HttpResponse ::
-    Success | code I32, body String |,
-    Redirect | url String |,
-    ClientError | code I32, message String |,
-    ServerError | code I32, message String |,
-;
+HttpResponse = (:
+    Success = ( code I32, body String ),
+    Redirect = ( url String ),
+    ClientError = ( code I32, message String ),
+    ServerError = ( code I32, message String ),
+)
 
-Event ::
-    Click | x I32, y I32 |,
-    KeyPress | key String, ctrl Bool, shift Bool, alt Bool |,
-    Scroll | delta F64 |,
-    Resize | width I32, height I32 |,
-;
+Event = (:
+    Click = ( x I32, y I32 ),
+    KeyPress = ( key String, ctrl Bool, shift Bool, alt Bool ),
+    Scroll = ( delta F64 ),
+    Resize = ( width I32, height I32 ),
+)
 
 -- Exhaustive match on choice without else
 handle_status {status Status  -> String:

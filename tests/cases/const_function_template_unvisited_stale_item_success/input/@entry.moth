@@ -1,4 +1,4 @@
-Row = |shown I32, hidden I32|
+Row = (shown I32, hidden I32)
 
 render #{  -> String:
     x ~= 1

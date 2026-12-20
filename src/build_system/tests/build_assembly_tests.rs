@@ -67,10 +67,10 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
 use crate::compiler_frontend::public_interface::{
-    PublicCallableReturnContract, PublicConstantSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicReturnTypeSlot,
-    PublicSemanticInterface, PublicStructSemantics,
+    PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
+    PublicFunctionSemantics, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicReturnTypeSlot, PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
@@ -1112,7 +1112,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
     let card_origin = OriginTypeId::new(
         child_origin.clone(),
         "Card".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let make_origin = OriginFunctionId::new_free(child_origin.clone(), "make".to_owned());
     let render_origin = OriginFunctionId::new_receiver(
@@ -1125,9 +1125,10 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
     let card_declaration = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(card_origin.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
+            variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),

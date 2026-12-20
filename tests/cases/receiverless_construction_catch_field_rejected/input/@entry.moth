@@ -1,4 +1,4 @@
-Failure = | detail I32 |
+Failure = ( detail I32 )
 load {v Bool -> I32, Failure!:
     if v {
         return! Failure(42)

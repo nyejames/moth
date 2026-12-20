@@ -190,7 +190,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
             ModuleRootRole::Normal,
         ),
         "Saved".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     ));
     let locals = [LocalId(0), LocalId(1), LocalId(2), LocalId(3), LocalId(4)];
     let indices = locals
@@ -805,7 +805,7 @@ fn fresh_call_stores_at_a_collapsed_entry_selector_are_not_singular() {
     };
 
     let source = "\
-Holder = |items [I32]|\n\
+Holder = (items [I32])\n\
 fill {rows ~[Holder] :\n\
     ~rows.push(Holder([1]))\n\
     ~rows.push(Holder([2]))\n\

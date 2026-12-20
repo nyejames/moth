@@ -1,4 +1,4 @@
-Link = |items [I32]|
+Link = (items [I32])
 
 fresh_link {seed I32  -> Link:
     return Link([seed])

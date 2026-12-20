@@ -83,7 +83,7 @@ identity type T {value T  -> T:
 }
 
 $export
-Failure = | text String |
+Failure = ( text String )
 
 $export
 risky {  -> I32, Failure!:
@@ -91,7 +91,7 @@ risky {  -> I32, Failure!:
 }
 
 $export
-Point = | x I32 |
+Point = ( x I32 )
 
 $export
 take_point {point Point  -> I32:

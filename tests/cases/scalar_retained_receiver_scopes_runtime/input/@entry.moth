@@ -34,10 +34,10 @@
 --    of its own. Its literal `then` arms exit the enclosing catch and receive
 --    the U64 return slot, so the Ready and Waiting calls observe 0 and 1.
 
-Status ::
+Status = (:
     Ready,
     Waiting,
-;
+)
 
 fail_u64 {value I32  -> U64, Error!:
     return! Error("u64 receiver scope failure")

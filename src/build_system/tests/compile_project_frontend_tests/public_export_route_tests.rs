@@ -3585,7 +3585,7 @@ fn routed_facade_export_of_private_struct_field_type_is_rejected() {
         &[
             (
                 "src/sub/@mod.moth",
-                "PrivateData = |\n    value String,\n|\n\n$export @forms\nPublicData = |\n    private_data PrivateData,\n|\n",
+                "PrivateData = (\n    value String,\n)\n\n$export @forms\nPublicData = (\n    private_data PrivateData,\n)\n",
             ),
             (
                 "src/@entry.moth",
@@ -3602,7 +3602,7 @@ fn root_export_may_use_a_type_published_only_under_a_nested_route() {
     let frontend = compile_fixture(&[
         (
             "src/sub/@mod.moth",
-            "$export @forms\nPublicData = |\n    value String,\n|\n\n$export\nRootData = |\n    public_data PublicData,\n|\n",
+            "$export @forms\nPublicData = (\n    value String,\n)\n\n$export\nRootData = (\n    public_data PublicData,\n)\n",
         ),
         (
             "src/@entry.moth",
@@ -4155,7 +4155,7 @@ fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer
             |(padding, second, expected)| {
                 let provider = format!(
                     r"{padding}$export @forms
-Duo = |first [I32], second [I32]|
+Duo = (first [I32], second [I32])
 
 pair #{{  -> Duo:
     items [I32] = [1]
@@ -4314,30 +4314,55 @@ fn registered_package_const_graph_donor_trace_keeps_canonical_source_owners() {
 }
 
 #[test]
-fn registered_package_const_graph_does_not_admit_a_whole_nominal_constant() {
+fn registered_package_const_graph_materialises_whole_nominal_constants() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let project = write_project_fixture(&[(
-        "@entry.moth",
-        "@builder/test/graphs/forms point_value\nwhole = point_value\n",
-    )]);
+    let project = write_project_fixture(&[
+        (
+            "@entry.moth",
+            r"@builder/test/graphs/forms point_value, settings, pair
+@relay original, forwarded, forwarded_pair
+whole = point_value
+local ~= settings
+~local = forwarded
+~local = (count = 4)
+other ~= forwarded_pair
+~other.left.x = 9
+~[:[whole.x] [local.count] [settings.count] [original.detail.width] [other.right.x] [pair.right.x]]
+",
+        ),
+        (
+            "relay/@mod.moth",
+            r"$export
+@builder/test/graphs/forms point_value as original, settings as forwarded, pair as forwarded_pair
+",
+        ),
+    ]);
     let package = tempfile::tempdir().expect("should create a registered package root");
     fs::write(
         package.path().join("@package.moth"),
-        "$export @forms\nPoint = |x I32|\n\n$export @forms\npoint_value #= Point(1)\n",
+        r"$export @forms
+Point = (x I32, detail = (width I32 = 8))
+$export @forms
+Pair = (left Point, right Point)
+$export @forms
+point_value #= Point(1)
+$export @forms
+settings #= (count = 3)
+$export @forms
+pair #= Pair(point_value, point_value)
+",
     )
     .expect("should write the nominal constant provider");
     let builder = const_graph_package_builder(package.path());
-    let entry = project.path().join("@entry.moth").canonicalize().unwrap();
-    let expected_path = portable_path_text(&entry);
-
     for flags in CONST_GRAPH_PROFILES {
-        let result = build_const_graph_project(&builder, project.path(), flags);
-        const CODE: &str = "MOTH-RULE-0068";
-        assert_single_diagnostic(&result, CODE, "the whole nominal use must remain rejected");
-        assert_eq!(
-            diagnostic_canonical_sites(&result, CODE).0,
-            (expected_path.clone(), 1, 8)
-        );
+        let mut built = successful_compilation_value(build_const_graph_project(
+            &builder,
+            project.path(),
+            flags,
+        ));
+        let rendered = crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test(&mut built).expect("the constant consumer must execute");
+        assert_eq!(rendered.runtime_error_message(), None);
+        assert_eq!(rendered.combined_output(), "1 4 3 8 9 1");
     }
 }
 
@@ -4397,7 +4422,7 @@ fn private_implementation_body_edit_preserves_the_routed_interface_and_consumer_
 }
 
 /// One routed provider facade exporting every declaration category that must survive a route.
-const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = |\n    value I32,\n|\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\n$export @forms\ntwice type T {value T  -> T:\n    return value\n}\n\n$export @forms\nROUTE_LABEL #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n";
+const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = (\n    value I32,\n)\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\n$export @forms\ntwice type T {value T  -> T:\n    return value\n}\n\n$export @forms\nROUTE_LABEL #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n";
 
 /// One re-exporting facade that republishes the routed declarations under a second route and
 /// aliases their leaf names.
@@ -4447,12 +4472,12 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
         panic!("Box must publish a type origin");
     };
     assert_eq!(box_origin.defining_name(), "Box");
-    assert_eq!(box_origin.category(), OriginTypeCategory::Struct);
+    assert_eq!(box_origin.category(), OriginTypeCategory::Custom);
     let box_declaration = provider
         .declaration(box_binding.origin())
         .expect("the routed type binding must join its declaration record");
-    let PublicDeclarationSemantics::Struct(structure) = &box_declaration.semantics else {
-        panic!("Box must retain struct semantics under its route");
+    let PublicDeclarationSemantics::Custom(structure) = &box_declaration.semantics else {
+        panic!("Box must retain Custom Type semantics under its route");
     };
     assert_eq!(structure.fields.len(), 1);
     assert_eq!(
@@ -4542,8 +4567,8 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
     let library_box = library
         .declaration(box_binding.origin())
         .expect("the re-exporter must join the provider's struct declaration");
-    let PublicDeclarationSemantics::Struct(library_structure) = &library_box.semantics else {
-        panic!("the re-exported type must retain struct semantics");
+    let PublicDeclarationSemantics::Custom(library_structure) = &library_box.semantics else {
+        panic!("the re-exported type must retain Custom Type semantics");
     };
     assert_eq!(
         library_structure.receiver_methods.len(),

@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
-    DeclarationSemanticTable, ResolvedConstantSet, TopLevelDeclarationTable,
+    ResolvedConstantSet, TopLevelDeclarationTable,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, ReceiverMethodCatalog,
@@ -22,9 +22,9 @@ use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 
 use super::resolved_public_trait_roots::ResolvedPublicTraitRoot;
 use super::resolved_public_type_roots::ResolvedPublicTypeRootTable;
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::{GenericDeclarationKind, ModuleSymbols};
@@ -96,11 +96,6 @@ pub(crate) struct AstModuleLookups {
     pub(crate) generic_function_templates_by_path: FxHashMap<PathId, GenericFunctionTemplate>,
     pub(crate) resolved_type_aliases_by_path: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
     pub(crate) choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
-
-    // Semantic declaration classification.
-    // WHY: expression dispatch uses resolved declaration-kind records to distinguish functions,
-    //      nominal types, constants, and values.
-    pub(crate) declaration_semantics: Rc<DeclarationSemanticTable>,
 
     pub(crate) generic_declarations_by_path: Rc<FxHashMap<PathId, GenericDeclarationKind>>,
 

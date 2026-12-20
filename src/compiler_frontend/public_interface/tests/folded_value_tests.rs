@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::expression::{
-    ChoiceConstructInput, CollectionExpressionType, ConstRecordState,
+    ChoiceConstructInput, CollectionExpressionType,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ConstructorField, OwnedExpr,
@@ -54,7 +54,8 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, OriginDeclarationId, OriginTypeId, PublicExportRoute,
+    ConstSiteOrigin, ConstSiteOwner, ExportBinding, OriginDeclarationId, OriginTypeId,
+    PublicExportRoute,
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
@@ -180,6 +181,7 @@ fn build_constant_records(
         roots,
         receiver_methods: vec![],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
     let export_seed = DirectExportSeed::new(module_origin(), bindings, FxHashMap::default());
     let projection_input = AstPublicInterfaceProjectionInput {
@@ -739,7 +741,6 @@ fn constant_record_owns_const_record_with_ordered_field_names_and_values() {
             struct_type_id,
             None,
             ValueMode::ImmutableOwned,
-            true,
         )
         .expect("fixture struct builds");
 
@@ -852,7 +853,6 @@ fn constant_record_owns_recursive_const_record_fields() {
             inner_type_id,
             None,
             ValueMode::ImmutableOwned,
-            true,
         )
         .expect("fixture struct builds");
     let outer_instance = fixture
@@ -867,7 +867,6 @@ fn constant_record_owns_recursive_const_record_fields() {
             outer_type_id,
             None,
             ValueMode::ImmutableOwned,
-            true,
         )
         .expect("fixture struct builds");
 
@@ -1124,6 +1123,21 @@ fn provider_with_nested_graph(
             )
             .unwrap()
     };
+    let insert_alias = |store: &mut ConstValueStore, definition, location, member| {
+        store
+            .stage_values(|candidate| {
+                candidate
+                    .insert_imported_allocation_reference(
+                        definition,
+                        inner_type,
+                        location,
+                        graph_occurrence_provenance(member),
+                    )
+                    .map(Some)
+            })
+            .unwrap()
+            .unwrap()
+    };
     let items = match shape {
         GraphShape::Shared { definition_first } => {
             let (owner, alias) = if definition_first {
@@ -1132,14 +1146,7 @@ fn provider_with_nested_graph(
                 ("second", "first")
             };
             let definition = insert_child(&mut constants, owner);
-            let alias = constants
-                .insert_imported_allocation_reference(
-                    definition,
-                    inner_type,
-                    span,
-                    graph_occurrence_provenance(alias),
-                )
-                .unwrap();
+            let alias = insert_alias(&mut constants, definition, span, alias);
             if definition_first {
                 vec![definition, alias]
             } else {
@@ -1152,14 +1159,7 @@ fn provider_with_nested_graph(
             .map(|member| {
                 let row = insert_child(&mut constants, member);
                 if through_occurrences {
-                    constants
-                        .insert_imported_allocation_reference(
-                            row,
-                            inner_type,
-                            None,
-                            graph_occurrence_provenance(member),
-                        )
-                        .unwrap()
+                    insert_alias(&mut constants, row, None, member)
                 } else {
                     row
                 }
@@ -1659,13 +1659,7 @@ fn ingest_rejects_unbound_reference_in_module_constant() {
         .expect("test path fits");
     let reference_expr = fixture
         .builder
-        .reference_with_type_id(
-            other_path,
-            int_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(other_path, int_id, None, ValueMode::ImmutableOwned)
         .expect("fixture reference builds");
     match fixture.ingest_expr(reference_expr, &env) {
         Ok(_) => panic!("an unbound reference must not ingest as a constant value"),
@@ -1742,15 +1736,70 @@ fn text_is_available_for_a_piece_list_that_carries_only_text() {
 fn folded_record_fields_carry_type_identity_from_field_metadata() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let env = TypeEnvironment::new();
+    let mut env = TypeEnvironment::new();
     let mut fixture = ConstFixture::new();
 
-    // A nested anonymous const record uses the compile-time-only marker type.
-    let marker = env.anonymous_const_record_type();
-
-    let enabled_path = path_fork
-        .try_intern_portable_path("enabled", &mut string_table)
+    let nested_path = path_fork
+        .try_intern_portable_path("Nested", &mut string_table)
         .expect("test path fits");
+    let enabled_path = path_fork
+        .try_intern_child(nested_path, string_table.intern("enabled"))
+        .expect("test path fits");
+    let (_, nested_type) = register_struct(
+        &mut env,
+        &mut string_table,
+        "Nested",
+        vec![FieldDefinition {
+            name: enabled_path,
+            type_id: builtin_type_ids::BOOL,
+            span: None,
+        }]
+        .into_boxed_slice(),
+        None,
+        &mut path_fork,
+    );
+    let root_path = path_fork
+        .try_intern_portable_path("Root", &mut string_table)
+        .expect("test path fits");
+    let year_path = path_fork
+        .try_intern_child(root_path, string_table.intern("year"))
+        .expect("test path fits");
+    let flags_path = path_fork
+        .try_intern_child(root_path, string_table.intern("flags"))
+        .expect("test path fits");
+    let (_, root_type) = register_struct(
+        &mut env,
+        &mut string_table,
+        "Root",
+        vec![
+            FieldDefinition {
+                name: year_path,
+                type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                span: None,
+            },
+            FieldDefinition {
+                name: flags_path,
+                type_id: nested_type,
+                span: None,
+            },
+        ]
+        .into_boxed_slice(),
+        None,
+        &mut path_fork,
+    );
+    let owner = OriginDeclarationId::Constant(constant_origin("meta"));
+    let root_origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+        owner: ConstSiteOwner::Declaration(owner.clone()),
+        ordinal: 1,
+    });
+    let nested_origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+        owner: ConstSiteOwner::Declaration(owner),
+        ordinal: 0,
+    });
+    for (origin, id) in [(&root_origin, root_type), (&nested_origin, nested_type)] {
+        env.register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin.clone()), id)
+            .expect("register literal site");
+    }
     let enabled_expr = fixture
         .builder
         .bool(
@@ -1769,19 +1818,12 @@ fn folded_record_fields_carry_type_identity_from_field_metadata() {
                 authored_ordinal: None,
                 value: enabled_expr,
             }],
-            marker,
+            nested_type,
             None,
             ValueMode::ImmutableOwned,
-            true,
         )
         .expect("fixture struct builds");
 
-    let year_path = path_fork
-        .try_intern_portable_path("year", &mut string_table)
-        .expect("test path fits");
-    let flags_path = path_fork
-        .try_intern_portable_path("flags", &mut string_table)
-        .expect("test path fits");
     let year_expr = fixture
         .builder
         .fixed_scalar(
@@ -1808,10 +1850,9 @@ fn folded_record_fields_carry_type_identity_from_field_metadata() {
                     value: nested_record,
                 },
             ],
-            marker,
+            root_type,
             None,
             ValueMode::ImmutableOwned,
-            true,
         )
         .expect("fixture struct builds");
 
@@ -1820,8 +1861,15 @@ fn folded_record_fields_carry_type_identity_from_field_metadata() {
         .expect("test path fits");
     fixture.bind_module_constant(value_path, record, &env);
 
-    let nominal_origins = nominal_origins_map(vec![], &mut string_table, &mut path_fork);
-    let root = constant_root("meta", marker, &mut string_table, &mut path_fork);
+    let nominal_origins = nominal_origins_map(
+        vec![
+            ("Root", root_origin.clone()),
+            ("Nested", nested_origin.clone()),
+        ],
+        &mut string_table,
+        &mut path_fork,
+    );
+    let root = constant_root("meta", root_type, &mut string_table, &mut path_fork);
     let records = build_constant_records(
         vec![root],
         vec![constant_binding("meta")],
@@ -1833,15 +1881,17 @@ fn folded_record_fields_carry_type_identity_from_field_metadata() {
     )
     .expect("an anonymous const record folds to the public vocabulary");
 
-    let PublicDeclarationSemantics::Constant(semantics) = &records[0].semantics else {
+    let Some(semantics) = records.iter().find_map(|record| match &record.semantics {
+        PublicDeclarationSemantics::Constant(semantics) => Some(semantics),
+        _ => None,
+    }) else {
         panic!("expected constant semantics");
     };
 
-    // The record's own identity projects from the marker; each field's identity projects
-    // from that field value's store metadata TypeId.
+    // The root and nested field each retain their own const-site nominal identity.
     assert_eq!(
         semantics.type_identity,
-        CanonicalTypeIdentity::AnonymousConstRecord
+        CanonicalTypeIdentity::SourceNominal(root_origin)
     );
     let PublicFoldedValue::Record(folded_fields) = &semantics.folded_value else {
         panic!("expected a folded record");
@@ -1856,10 +1906,10 @@ fn folded_record_fields_carry_type_identity_from_field_metadata() {
         CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32))
     );
 
-    // The nested anonymous record field projects to the payload-free marker identity.
+    // The nested field retains the identity of its own literal site.
     assert_eq!(folded_fields[1].name, "flags");
     assert_eq!(
         folded_fields[1].type_identity,
-        CanonicalTypeIdentity::AnonymousConstRecord
+        CanonicalTypeIdentity::SourceNominal(nested_origin)
     );
 }

@@ -392,10 +392,10 @@ fn a_trusted_core_io_read_marks_the_summary_as_failing() {
 #[test]
 fn an_exhaustive_choice_match_stays_trap_free() {
     let frontend = compile_success(
-        "Status ::\n\
+        "Status = (:\n\
              Ready,\n\
              Waiting,\n\
-         ;\n\
+         )\n\
          pick {status Status  -> I32:\n\
              if status {\n\
                  case Ready: return 1\n\

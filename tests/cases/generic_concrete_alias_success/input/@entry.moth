@@ -1,11 +1,11 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-Pair type Left, Right = |
+Pair type Left, Right = (
     left Left,
     right Right,
-|
+)
 
 IntBox as Box of I32
 StringBox as Box of String

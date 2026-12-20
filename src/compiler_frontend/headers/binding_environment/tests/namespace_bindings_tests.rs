@@ -64,10 +64,10 @@ use crate::compiler_frontend::public_call_summary::{
 };
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, ProviderDependencyKind, PublicAliasSemantics, PublicBindingExport,
-    PublicCallableReturnContract, PublicConstantSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicEvidenceOwnership, PublicEvidenceRecord,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicStructSemantics, PublicTraitSemantics, SourceProviderDependency,
+    PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicEvidenceOwnership,
+    PublicEvidenceRecord, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitSemantics, SourceProviderDependency,
     SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
@@ -2331,7 +2331,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
     let box_origin = OriginTypeId::new(
         module_origin.clone(),
         "Box".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let method_origin = OriginFunctionId::new_receiver(
         module_origin.clone(),
@@ -2351,9 +2351,10 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
         declarations: vec![PublicDeclarationRecord {
             origin: OriginDeclarationId::Type(box_origin),
             synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                 generic_parameters: Vec::new(),
                 fields: Vec::new(),
+                variants: Vec::new(),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
                     evaluation: CallableEvaluation::Runtime,
                     method_origin: method_origin.clone(),

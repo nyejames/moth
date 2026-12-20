@@ -58,9 +58,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, FallibleHandling,
-};
+use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
     GenericErrorReturn, GenericNumericSignatureInput, declared_field_shape,
@@ -263,11 +261,11 @@ fn validate_retained_step_access(
 #[derive(Debug, Clone)]
 pub(crate) struct RetainedFieldStep {
     pub(crate) field_name: StringId,
+    pub(crate) common_index: u32,
     pub(crate) type_id: TypeId,
     pub(crate) value_mode: ValueMode,
-    pub(crate) const_record_state: ConstRecordState,
     /// A declaration-level const field inlines its compile-time value exactly as the completed
-    /// chain does; the pending receiver has no const-record projection of its own.
+    /// chain does; the pending receiver has no constant projection of its own.
     pub(crate) const_inline_value: Option<ExprId>,
     pub(crate) span: Option<SourceSpan>,
 }
@@ -1868,10 +1866,10 @@ fn complete_retained_field_step(
     Ok(expression_builder.field_access(
         value,
         field.field_name,
+        field.common_index,
         field.type_id,
         field.span,
         field.value_mode,
-        field.const_record_state,
     )?)
 }
 
@@ -2729,9 +2727,9 @@ fn unknown_member_diagnostic(
 fn retained_field_step(field: ResolvedFieldMember, span: Option<SourceSpan>) -> RetainedFieldStep {
     RetainedFieldStep {
         field_name: field.field_name,
+        common_index: field.common_index,
         type_id: field.type_id,
         value_mode: field.value_mode,
-        const_record_state: field.const_record_state,
         const_inline_value: field.const_inline_value,
         span,
     }

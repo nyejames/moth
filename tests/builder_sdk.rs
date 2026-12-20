@@ -560,7 +560,7 @@ fn write_ui_support_package(package_root: &Path) {
     .expect("should write support package facade");
     fs::write(
         package_root.join("impl.moth"),
-        "value #= 7\n\nMessage = | text String |\n\nlabel {this Message  -> String:\n    return this.text\n}\n",
+        "value #= 7\n\nMessage = ( text String )\n\nlabel {this Message  -> String:\n    return this.text\n}\n",
     )
     .expect("should write shared package helpers");
 }

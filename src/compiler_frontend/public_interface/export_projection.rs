@@ -447,8 +447,7 @@ fn index_public_nominal_type_origins(
         };
 
         let category = match &header.kind {
-            HeaderKind::Struct { .. } => OriginTypeCategory::Struct,
-            HeaderKind::Choice { .. } => OriginTypeCategory::Choice,
+            HeaderKind::Custom { .. } => OriginTypeCategory::Custom,
             _ => continue,
         };
         let Some(header_origin) = source_module_origins.origin_for(header.tokens.source())? else {
@@ -541,8 +540,7 @@ pub(in crate::compiler_frontend) fn build_public_source_nominal_origin_index(
         };
 
         let category = match &header.kind {
-            HeaderKind::Struct { .. } => OriginTypeCategory::Struct,
-            HeaderKind::Choice { .. } => OriginTypeCategory::Choice,
+            HeaderKind::Custom { .. } => OriginTypeCategory::Custom,
             _ => continue,
         };
 
@@ -649,10 +647,8 @@ fn is_public_export_targeted_nominal_declaration(
     header: &Header,
     module_symbols: &ModuleSymbols,
 ) -> bool {
-    matches!(
-        &header.kind,
-        HeaderKind::Struct { .. } | HeaderKind::Choice { .. }
-    ) && any_retained_public_export_targets_source_path(module_symbols, header.declaration_path)
+    matches!(&header.kind, HeaderKind::Custom { .. })
+        && any_retained_public_export_targets_source_path(module_symbols, header.declaration_path)
 }
 
 /// Whether a header is a trait declaration whose canonical source path is targeted by a
@@ -1093,15 +1089,10 @@ fn reexport_declaration_origin(
         HeaderKind::Function { .. } => Ok(OriginDeclarationId::Function(
             OriginFunctionId::new_free(module_origin.clone(), defining_name.to_owned()),
         )),
-        HeaderKind::Struct { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
+        HeaderKind::Custom { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
             defining_name.to_owned(),
-            OriginTypeCategory::Struct,
-        ))),
-        HeaderKind::Choice { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
-            module_origin.clone(),
-            defining_name.to_owned(),
-            OriginTypeCategory::Choice,
+            OriginTypeCategory::Custom,
         ))),
         HeaderKind::TypeAlias { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
@@ -1163,15 +1154,10 @@ fn free_export_declaration_origin(
                 )))
             }
         }
-        HeaderKind::Struct { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
+        HeaderKind::Custom { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
             defining_name.to_owned(),
-            OriginTypeCategory::Struct,
-        ))),
-        HeaderKind::Choice { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
-            module_origin.clone(),
-            defining_name.to_owned(),
-            OriginTypeCategory::Choice,
+            OriginTypeCategory::Custom,
         ))),
         HeaderKind::TypeAlias { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),

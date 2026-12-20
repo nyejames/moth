@@ -1,4 +1,4 @@
-Guard = |done Bool|
+Guard = (done Bool)
 
 read_unchanged #{guard Guard, limit I32  -> I32:
     other ~= true

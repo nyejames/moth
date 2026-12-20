@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 identity type T {value T  -> T:
     return value

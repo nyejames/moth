@@ -58,9 +58,7 @@ pub(crate) enum LabelDraftMessage {
     UnclosedScopeStartsHere,
     UnclosedDelimiterStartsHere,
     InnerBlockCloser,
-    /// The active opener of the scope that a misplaced closer tried to close.
-    ScopeOpenerStartsHere,
-    /// The closing brace before disallowed trailing content.
+    /// The scope closer before disallowed trailing content.
     ScopeCloserBeforeThis,
     MissingExportDeclaration,
     ExternalImportSite,
@@ -123,7 +121,6 @@ impl LabelMessageCode {
     pub(super) const UNCLOSED_SCOPE_STARTS_HERE: Self = Self(27);
     pub(super) const UNCLOSED_DELIMITER_STARTS_HERE: Self = Self(28);
     pub(super) const INNER_BLOCK_CLOSER: Self = Self(29);
-    pub(super) const SCOPE_OPENER_STARTS_HERE: Self = Self(30);
     pub(super) const SCOPE_CLOSER_BEFORE_THIS: Self = Self(32);
     pub(super) const CONSTRAINT_DIRECTIVE: Self = Self(33);
     pub(super) const CONSTRAINT_EVIDENCE: Self = Self(34);
@@ -188,7 +185,6 @@ impl LabelMessageCode {
             Self::UNCLOSED_SCOPE_STARTS_HERE => "UNCLOSED_SCOPE_STARTS_HERE",
             Self::UNCLOSED_DELIMITER_STARTS_HERE => "UNCLOSED_DELIMITER_STARTS_HERE",
             Self::INNER_BLOCK_CLOSER => "INNER_BLOCK_CLOSER",
-            Self::SCOPE_OPENER_STARTS_HERE => "SCOPE_OPENER_STARTS_HERE",
             Self::SCOPE_CLOSER_BEFORE_THIS => "SCOPE_CLOSER_BEFORE_THIS",
             Self::CONSTRAINT_DIRECTIVE => "CONSTRAINT_DIRECTIVE",
             Self::CONSTRAINT_EVIDENCE => "CONSTRAINT_EVIDENCE",
@@ -309,9 +305,6 @@ pub(super) fn encode_label(
             plain(LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE)
         }
         LabelDraftMessage::InnerBlockCloser => plain(LabelMessageCode::INNER_BLOCK_CLOSER),
-        LabelDraftMessage::ScopeOpenerStartsHere => {
-            plain(LabelMessageCode::SCOPE_OPENER_STARTS_HERE)
-        }
         LabelDraftMessage::ScopeCloserBeforeThis => {
             plain(LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS)
         }
@@ -537,9 +530,6 @@ impl LabelWord {
                 DurableLabelMessage::UnclosedDelimiterStartsHere
             }
             LabelMessageCode::INNER_BLOCK_CLOSER => DurableLabelMessage::InnerBlockCloser,
-            LabelMessageCode::SCOPE_OPENER_STARTS_HERE => {
-                DurableLabelMessage::ScopeOpenerStartsHere
-            }
             LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS => {
                 DurableLabelMessage::ScopeCloserBeforeThis
             }
@@ -625,9 +615,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     UnclosedScopeStartsHere,
     UnclosedDelimiterStartsHere,
     InnerBlockCloser,
-    /// The active opener of the scope that a misplaced closer tried to close.
-    ScopeOpenerStartsHere,
-    /// The closing brace before disallowed trailing content.
+    /// The scope closer before disallowed trailing content.
     ScopeCloserBeforeThis,
     MissingExportDeclaration,
     ExternalImportSite,

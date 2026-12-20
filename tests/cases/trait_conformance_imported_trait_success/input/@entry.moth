@@ -1,8 +1,8 @@
 @traits RENDERABLE
 
-Card = |
+Card = (
     title String,
-|
+)
 
 render {this Card  -> String:
     return this.title

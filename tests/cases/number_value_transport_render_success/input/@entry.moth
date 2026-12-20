@@ -1,12 +1,12 @@
 @shared huge_value, keep, text_of, private_number_text
 
-NumberBox type T = |
+NumberBox type T = (
     value T,
-|
+)
 
-NumberRow = |
+NumberRow = (
     selected Dec3?,
-|
+)
 
 alias_scale_zero {value Dec0  -> Dec:
     return value

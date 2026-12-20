@@ -1,7 +1,7 @@
-Maybe type A ::
-    Some | value A |,
+Maybe type A = (:
+    Some = ( value A ),
     Missing,
-;
+)
 
 label type A {this Maybe of A  -> String:
     return "maybe"

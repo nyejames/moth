@@ -290,7 +290,7 @@ fn lane_receipt_reports_outcome_only_entry_narrowing() {
 #[test]
 fn private_call_split_preserves_selection_only_on_guard_success_continuation() {
     let mut fixture = LaneFixture::new(
-        "Status :: Ready, Busy;\n\
+        "Status = (: Ready, Busy)\n\
          double {value I32 -> I32: return value * 2}\n\
          check {state Status, n I32 -> Bool:\n\
              if state {\n\

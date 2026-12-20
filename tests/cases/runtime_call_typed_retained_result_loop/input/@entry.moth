@@ -1,5 +1,5 @@
-Link = |items [I32]|
-Holder = |link Link|
+Link = (items [I32])
+Holder = (link Link)
 
 wrap {items [I32]  -> Link:
     return Link(items)

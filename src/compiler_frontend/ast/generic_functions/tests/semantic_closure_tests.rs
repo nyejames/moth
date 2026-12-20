@@ -366,7 +366,7 @@ fn selected_alias_and_folded_default_survive_nested_sibling_release_in_rebased_d
 
 #[test]
 fn private_const_receiver_capture_requires_a_member_call_in_the_template() {
-    let source = "Other = |pick I32|\nBox = |value I32|\npick #{this Box  -> I32:\n    return this.value\n}\n";
+    let source = "Other = (pick I32)\nBox = (value I32)\npick #{this Box  -> I32:\n    return this.value\n}\n";
     for (body, expected_methods) in [
         ("probe type T {pick T  -> T:\n    return pick\n}\n", 0),
         (

@@ -1,11 +1,12 @@
 use super::*;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 #[test]
 fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
-    let source = "$export @tables/layout\n$doc [: Description]\nButton = | label String |\n$export @forms\n@button Button, render as render_button\n";
+    let source = "$export @tables/layout\n$doc [: Description]\nButton = ( label String )\n$export @forms\n@button Button, render as render_button\n";
     let canonical = PathBuf::from("src/@mod.moth");
     let mut strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -54,7 +55,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
     let declaration = prepared
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration should parse");
     assert_eq!(declaration.source_directives.len(), 1);
     assert!(
@@ -96,7 +97,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
     let declaration = prepared
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration survives remapping");
     let declaration_route = declaration
         .export_mode
@@ -151,7 +152,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
     let declaration = prepared
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration survives rebinding");
     assert_eq!(declaration.source_directives.len(), 1);
     let doc_range = declaration.source_directives[0]
@@ -360,7 +361,7 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
     let return_name = format!("Output{}", "X".repeat(1100));
     let variant_name = format!("Ready{}", "X".repeat(1100));
     let source = format!(
-        "-- é🦋\nprocess {{{member_name} I32  -> {return_name}:\n}}\nState ::\n{variant_name} | field I32 |,\n;\nRecord = | member I32 |\nsource_reference #= target_value\n"
+        "-- é🦋\nprocess {{{member_name} I32  -> {return_name}:\n}}\nState = (:\n{variant_name} = (field I32, child = (nested I32 = 1)),\n)\nRecord = (member I32, child = (nested I32 = 2))\nsource_reference #= target_value\n"
     );
     let canonical = PathBuf::from("member-spans.moth");
     let mut strings = StringTable::new();
@@ -427,8 +428,8 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::Choice { variants, .. } => Some(
-                variants[0]
+            HeaderKind::Custom { members, .. } if !members.variants.is_empty() => Some(
+                members.variants[0]
                     .span
                     .expect("authored choice variant should retain its span"),
             ),
@@ -545,7 +546,9 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::Choice { variants, .. } => Some(variants),
+            HeaderKind::Custom { members, .. } if !members.variants.is_empty() => {
+                Some(&members.variants)
+            }
             _ => None,
         })
         .expect("choice shell");
@@ -563,9 +566,7 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         variant_name
     );
     assert_eq!(merged.resolve(variants[0].id), variant_name);
-    let ChoiceVariantPayloadSyntax::Record { fields } = &variants[0].payload else {
-        panic!("record payload");
-    };
+    let fields = &variants[0].fields;
     assert_eq!(
         resolve(
             fields[0]
@@ -578,7 +579,9 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::Struct { fields, .. } => Some(fields),
+            HeaderKind::Custom { members, .. } if members.variants.is_empty() => {
+                Some(&members.fields)
+            }
             _ => None,
         })
         .expect("struct shell");
@@ -590,6 +593,21 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         ),
         "member"
     );
+    let SignatureMemberKind::Inline(child) = &fields[1].kind else {
+        panic!("inline common field");
+    };
+    let common_nested = child.fields[0].span.expect("inline field span");
+    assert_eq!(common_nested.source(), final_id);
+    assert_eq!(resolve(common_nested), "nested");
+    let SignatureMemberKind::Inline(payload_child) = &variants[0].fields[1].kind else {
+        panic!("inline payload field");
+    };
+    let payload_nested = payload_child.fields[0]
+        .span
+        .expect("inline payload field span");
+    assert_eq!(payload_nested.source(), final_id);
+    assert_eq!(resolve(payload_nested), "nested");
+    assert_ne!(child.fields[0].id, payload_child.fields[0].id);
     let rebound_initializer_reference_span = prepared
         .headers
         .iter()
@@ -1191,10 +1209,7 @@ fn function_closer_trailing_code_reports_the_first_trailing_token() {
         "function closer trailing code",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "io", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, "}", 0),
-        )],
+        source_span_for(source, "}", 0),
     );
 }
 
@@ -1217,10 +1232,7 @@ fn function_closer_with_trailing_code_after_an_incomplete_expression_reports_tra
             "function closer trailing code after an incomplete expression",
             "invalid_scope_layout.content_after_closer",
             source_span_for(source, sibling, 0),
-            &[(
-                ExpectedScopeLayoutLabel::EarlierCloser,
-                source_span_for(source, "}", closer_occurrence),
-            )],
+            source_span_for(source, "}", closer_occurrence),
         );
     }
 }
@@ -1262,10 +1274,7 @@ fn nested_closers_leave_trailing_code_at_the_callable_boundary() {
         "trailing sibling after adjacent closers",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "trailing", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, "}", 1),
-        )],
+        source_span_for(source, "}", 1),
     );
 }
 
@@ -1378,9 +1387,6 @@ fn second_function_on_a_closer_line_reports_the_first_trailing_token() {
         "second function after a closer",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "second", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, "}", 0),
-        )],
+        source_span_for(source, "}", 0),
     );
 }

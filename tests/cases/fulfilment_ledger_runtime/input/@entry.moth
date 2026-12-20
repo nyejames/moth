@@ -1,13 +1,13 @@
-Stock = |
+Stock = (
     available I32,
     shipped I32,
     returned I32,
-|
+)
 
-Order ::
-    Request | amount I32 |,
-    Restock | amount I32 |,
-;
+Order = (:
+    Request = ( amount I32 ),
+    Restock = ( amount I32 ),
+)
 
 fulfil_request {stock ~Stock, requested I32  -> I32, Error!:
     if requested <= 0 {

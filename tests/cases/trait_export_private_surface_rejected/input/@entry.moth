@@ -1,7 +1,7 @@
 @sub PUBLIC_TRAIT
 
-Widget = |
+Widget = (
     name String,
-|
+)
 
 Widget must PUBLIC_TRAIT

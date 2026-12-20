@@ -2,8 +2,8 @@
 -- a U64 struct field default cannot retype the already concrete constant.
 one #= 1
 
-Holder = |
+Holder = (
     wide U64 = one,
-|
+)
 
 ~[:unreachable]

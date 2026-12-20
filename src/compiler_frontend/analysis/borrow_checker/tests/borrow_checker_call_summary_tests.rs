@@ -128,7 +128,7 @@ fn assert_retained_call_permission(
 #[test]
 fn replacement_does_not_require_old_referent_permission() {
     check_place_access_source(
-        r#"Box = |items [I32]|
+        r#"Box = (items [I32])
 replace {right ~Box :
     ~right.items = [5]
 }
@@ -146,7 +146,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn mutating_a_retained_referent_requires_actual_authority() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -163,7 +163,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -185,7 +185,7 @@ io.line([:[original.length()]])
 #[test]
 fn replace_then_mutate_does_not_require_entry_payload() {
     check_place_access_source(
-        r#"Box = |items [I32]|
+        r#"Box = (items [I32])
 replace_then_push {right ~Box :
     ~right.items = [9]
     ~right.items.push(1)
@@ -201,7 +201,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn may_preserve_requires_entry_payload() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 maybe_replace_then_push {replace Bool, right ~Box :
     if replace {
         ~right.items = [9]
@@ -221,7 +221,7 @@ probe {replace Bool :
 
 #[test]
 fn joined_actual_requires_authority_for_every_retained_referent() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -241,8 +241,8 @@ probe {replace Bool :
 
 #[test]
 fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
-    let source = r#"Inner = |items [I32]|
-Pair = |left Inner, right Inner|
+    let source = r#"Inner = (items [I32])
+Pair = (left Inner, right Inner)
 update {pair ~Pair :
     ~pair.left.items = [2]
     ~pair.right.items.push(3)
@@ -281,8 +281,8 @@ fn equal_entry_holders_keep_the_authority_of_each_written_route() {
         ),
     ] {
         let source = format!(
-            r#"Inner = |items [I32]|
-Pair = |writable Inner, readonly Inner|
+            r#"Inner = (items [I32])
+Pair = (writable Inner, readonly Inner)
 replace {{choice ~Inner :
     ~choice.items = [3]
 }}
@@ -313,7 +313,7 @@ mutate(~pair)
 
 #[test]
 fn terminal_write_requires_authority_on_forwarding() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push_forever {right ~Box  -> !:
     ~right.items.push(5)
     loop true {
@@ -336,7 +336,7 @@ probe {items [I32]  -> !:
 
 #[test]
 fn imported_call_keeps_retained_path_authority() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -1112,7 +1112,7 @@ fn slot_rebind_of_mutable_parameter_publishes_no_write() {
 //      parameter mutation from summary propagation.
 #[test]
 fn projected_alias_write_at_join_publishes_parameter_mutation() {
-    let source = r#"Pair = | first I32, second I32 |
+    let source = r#"Pair = ( first I32, second I32 )
 
 shape {flag Bool, pair ~Pair :
     cell ~= 0
@@ -1164,7 +1164,7 @@ control {flag Bool, pair ~Pair  -> I32:
 //      must stay NoWrite: it does not mutate the value it replaces.
 #[test]
 fn projected_write_through_call_returned_holder_publishes_parameter_mutation() {
-    let source = r#"Pair = | first [I32], second [I32] |
+    let source = r#"Pair = ( first [I32], second [I32] )
 
 identity {value Pair  -> Pair:
     return value
@@ -1624,9 +1624,9 @@ fn user_function_returning_param_alias_allows_caller_rebinding() {
 
 #[test]
 fn slot_backed_alias_result_rebinding_to_another_alias_detaches_old_root() {
-    let source = r#"Point = |
+    let source = r#"Point = (
 x I32,
-|
+)
 
 identity {value Point  -> Point:
 return value
@@ -2325,7 +2325,7 @@ if populate {
         ),
     ] {
         let fixture = PreparedHirFixture::new(&format!(
-            r#"Pair = |flags [Bool]|
+            r#"Pair = (flags [Bool])
 edit {{item ~Pair :
     ~item.flags = [true]
 }}
@@ -2419,9 +2419,9 @@ probe {{populate Bool  -> Pair, Error!:
 #[test]
 fn multi_return_summary_retains_slot_sources_and_sharing_separately() {
     let source = r#"
-Point = |
+Point = (
 x I32,
-|
+)
 
 pair {left Point, right Point  -> Point, Point:
 return left, right
@@ -2860,7 +2860,7 @@ fn call_reservations_distinguish_projected_cells_and_fresh_values() {
         ),
     ] {
         let source = format!(
-            "Pair = |left I32, right I32|\n\
+            "Pair = (left I32, right I32)\n\
              update {{first ~I32, second ~I32 :\n\
              ~first = 3\n\
              ~second = 4\n\
@@ -2928,7 +2928,7 @@ fn builtin_receiver_edit_checks_a_live_lookup_on_a_sibling_receiver() {
     let edit = "~pair.right.push(7)";
     for (right, shared) in [("[2]", false), ("items", true)] {
         let source = format!(
-            "Pair = |left [I32], right [I32]|\n\
+            "Pair = (left [I32], right [I32])\n\
              probe {{  -> I32, Error!:\n\
              items ~= [1]\n\
              pair ~= Pair(items, {right})\n\
@@ -4375,8 +4375,24 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
                     ),
                     value: {
                         let items = vec![
-                            ExpressionRpnItem::Operand(expression_builder.reference_with_type_id(param_calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(2), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()),
-                            ExpressionRpnItem::Operand(i32_expression(&mut expression_builder, &mut const_values, 1, test_source_location(2), ValueMode::ImmutableOwned)),
+                            ExpressionRpnItem::Operand(
+                                expression_builder
+                                    .reference_with_type_id(
+                                        param_calls,
+                                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                                        test_source_location(2),
+                                        ValueMode::MutableOwned,
+                                    )
+                                    .expect("valid expression fixture")
+                                    .id(),
+                            ),
+                            ExpressionRpnItem::Operand(i32_expression(
+                                &mut expression_builder,
+                                &mut const_values,
+                                1,
+                                test_source_location(2),
+                                ValueMode::ImmutableOwned,
+                            )),
                             ExpressionRpnItem::Operator {
                                 operator: Operator::Add,
                                 span: None,
@@ -4416,14 +4432,55 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
 
     let short_circuit_value = {
         let items = vec![
-        ExpressionRpnItem::Operand(expression_builder.reference_with_type_id(lhs, builtin_type_ids::BOOL, test_source_location(11), ValueMode::ImmutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()),
-        ExpressionRpnItem::Operand({ let arguments: Vec<_> = vec![expression_builder.reference_with_type_id(calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(11), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()].into_iter().map(|value| CallArgument::positional(expression_builder.own(value), CallAccessMode::Shared, None)).collect(); expression_builder.function_call_with_typed_arguments(rhs_name, arguments, vec![builtin_type_ids::BOOL], test_source_location(11)) }.expect("valid call fixture").id()),
-        ExpressionRpnItem::Operator {
-            operator: Operator::And,
-            span: None,
-            preceded_by_operand: true,
-        },
-    ];
+            ExpressionRpnItem::Operand(
+                expression_builder
+                    .reference_with_type_id(
+                        lhs,
+                        builtin_type_ids::BOOL,
+                        test_source_location(11),
+                        ValueMode::ImmutableOwned,
+                    )
+                    .expect("valid expression fixture")
+                    .id(),
+            ),
+            ExpressionRpnItem::Operand(
+                {
+                    let arguments: Vec<_> = vec![
+                        expression_builder
+                            .reference_with_type_id(
+                                calls,
+                                builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                                test_source_location(11),
+                                ValueMode::MutableOwned,
+                            )
+                            .expect("valid expression fixture")
+                            .id(),
+                    ]
+                    .into_iter()
+                    .map(|value| {
+                        CallArgument::positional(
+                            expression_builder.own(value),
+                            CallAccessMode::Shared,
+                            None,
+                        )
+                    })
+                    .collect();
+                    expression_builder.function_call_with_typed_arguments(
+                        rhs_name,
+                        arguments,
+                        vec![builtin_type_ids::BOOL],
+                        test_source_location(11),
+                    )
+                }
+                .expect("valid call fixture")
+                .id(),
+            ),
+            ExpressionRpnItem::Operator {
+                operator: Operator::And,
+                span: None,
+                preceded_by_operand: true,
+            },
+        ];
         crate::compiler_frontend::tests::type_id_fixture_support::runtime_expr(
             &mut expression_builder,
             &mut const_values,
@@ -4435,24 +4492,71 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
         )
     };
 
-    let start_function = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(lhs, expression_builder.bool(&mut const_values, false, test_source_location(10), ValueMode::ImmutableOwned).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(calls, i32_expression(&mut expression_builder, &mut const_values, 0, test_source_location(10), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(value, short_circuit_value, &expression_builder)),
-            test_source_location(11),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(sink, expression_builder.reference_with_type_id(calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(12), ValueMode::ImmutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(12),
-        ),
-    ]);
+    let start_function = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
+            )),
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    lhs,
+                    expression_builder
+                        .bool(
+                            &mut const_values,
+                            false,
+                            test_source_location(10),
+                            ValueMode::ImmutableOwned,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    calls,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        0,
+                        test_source_location(10),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    value,
+                    short_circuit_value,
+                    &expression_builder,
+                )),
+                test_source_location(11),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sink,
+                    expression_builder
+                        .reference_with_type_id(
+                            calls,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(12),
+                            ValueMode::ImmutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(12),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(
@@ -4770,7 +4874,7 @@ n = count_of(score)
             false,
         ),
         (
-            r#"Saved = |item I32, count I32|
+            r#"Saved = (item I32, count I32)
 pack {item I32  -> Saved:
     return Saved(item, 3)
 }
@@ -4786,7 +4890,7 @@ saved = pack(score)
             false,
         ),
         (
-            r#"Saved = |item I32, count I32|
+            r#"Saved = (item I32, count I32)
 pack {item I32, count I32  -> Saved:
     return Saved(item, count)
 }
@@ -4925,7 +5029,7 @@ probe {{  -> I32:
     let replacement = |write| {
         format!(
             r#"
-Saved = |item I32|
+Saved = (item I32)
 store {{dst ~Saved, item I32 :
     ~dst.item = item
 }}
@@ -4980,10 +5084,10 @@ fn resultless_relay_through_constructed_call_alias_preserves_descendant_source()
         ),
     ] {
         let fixture = PreparedHirFixture::new(&format!(
-            r#"Leaf = |value I32|
-Holder = |item Leaf|
-Outer = |link Holder|
-Source = |tag Bool, inner Leaf|
+            r#"Leaf = (value I32)
+Holder = (item Leaf)
+Outer = (link Holder)
+Source = (tag Bool, inner Leaf)
 
 borrow_outer {{input ~Outer  -> Outer:
     return input
@@ -5044,7 +5148,7 @@ fn exported_fresh_receiver_loans_do_not_depend_on_field_order() {
         let fixture = |score| {
             format!(
                 r#"
-Saved = |{fields}|
+Saved = ({fields})
 pack {{seed [I32]  -> Saved:
     box ~= copy seed
     score = {score}
@@ -5120,8 +5224,8 @@ fn call_missing_scalar_paths_do_not_taint_explicit_parameter_subtree() {
     let fixture = |field| {
         format!(
             r#"
-Saved = |item I32|
-Wrapped = |plain Saved, dependent I32|
+Saved = (item I32)
+Wrapped = (plain Saved, dependent I32)
 pack {{plain Saved, value I32  -> Wrapped:
     return Wrapped(plain, value)
 }}
@@ -5143,7 +5247,7 @@ wrapped = pack(plain, score)
 fn summary_transport_keeps_raw_permission_but_restricts_new_shared_edge() {
     use super::borrow_checker_fact_tests::check_place_access_source;
     let declarations = r#"
-Link = |items [I32]|
+Link = (items [I32])
 raw {items [I32]  -> [I32]:
     return items
 }

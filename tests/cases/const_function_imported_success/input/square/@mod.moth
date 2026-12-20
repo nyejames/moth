@@ -4,10 +4,10 @@ square #{value I32  -> I32:
 }
 
 $export
-Size ::
+Size = (:
     Small,
-    Large | weight I32 |,
-;
+    Large = ( weight I32 ),
+)
 
 $export
 weigh #{size Size  -> I32:

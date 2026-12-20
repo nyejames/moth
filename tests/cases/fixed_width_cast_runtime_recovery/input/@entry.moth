@@ -1,8 +1,8 @@
-CastReport = |
-    code ~U32,
-    message ~String,
-    recovered ~String,
-|
+CastReport = (
+    code U32,
+    message String,
+    recovered String,
+)
 
 capture_i8 {value I64, report ~CastReport :
     recovered I8 = cast value catch |i8_error| {

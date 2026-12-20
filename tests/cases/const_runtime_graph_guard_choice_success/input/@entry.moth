@@ -1,17 +1,17 @@
-Leaf ::
-    Stamped | stamp String |,
+Leaf = (:
+    Stamped = ( stamp String ),
     Empty,
-;
+)
 
-Pair ::
-    Both | first Leaf, second Leaf |,
+Pair = (:
+    Both = ( first Leaf, second Leaf ),
     Empty,
-;
+)
 
-Selector ::
+Selector = (:
     Skip,
     Test,
-;
+)
 
 make #{  -> Pair:
     leaf ~= Leaf::Stamped("folded-guard-marker")

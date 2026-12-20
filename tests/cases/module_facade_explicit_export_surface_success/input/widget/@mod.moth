@@ -2,34 +2,34 @@
 
 private_prefix #= "facade"
 
-PrivateLabel = |
+PrivateLabel = (
     text String,
-|
+)
 
 make_private_label {text String  -> PrivateLabel:
     return PrivateLabel([: [private_prefix]-[text]-[accent]])
 }
 
 $export
-UnusedBox type T = |
+UnusedBox type T = (
     value T,
-|
+)
 
 $export
-UnusedChoice type T ::
-    Some | value T |,
+UnusedChoice type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
 $export
-PublicCard = |
+PublicCard = (
     title String,
-|
+)
 
 $export
-PublicState ::
+PublicState = (:
     Ready,
-;
+)
 
 $export
 PublicText as String

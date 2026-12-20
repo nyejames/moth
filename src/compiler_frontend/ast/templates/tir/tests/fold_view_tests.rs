@@ -14,7 +14,6 @@ use crate::compiler_frontend::ast::expressions::expression::CollectionExpression
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
@@ -817,13 +816,7 @@ fn build_const_collection_loop_template(
     });
     let binding_reference = |expressions: &mut AstExpressionBuilder, path| {
         expressions
-            .reference_with_type_id(
-                path,
-                item_type,
-                None,
-                ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
-            )
+            .reference_with_type_id(path, item_type, None, ValueMode::ImmutableReference)
             .expect("binding reference should construct")
             .id()
     };

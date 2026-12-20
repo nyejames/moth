@@ -2,6 +2,6 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-Holder = |
+Holder = (
     value DISPLAY_TEXT,
-|
+)

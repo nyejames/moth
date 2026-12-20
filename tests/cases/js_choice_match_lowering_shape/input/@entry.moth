@@ -1,4 +1,4 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 current Status = Status::Ready
 result ~= "unset"
 if current {

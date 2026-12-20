@@ -1,4 +1,4 @@
-EtaCard = | title String, body String |
+EtaCard = ( title String, body String )
 
 render_eta {  -> String:
     card = EtaCard("Eta", "Seven imported files plus the page cross the parallel file threshold.")

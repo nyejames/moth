@@ -1,31 +1,31 @@
 Count as I32
 
-Box type Value = |
+Box type Value = (
     value Value,
-|
+)
 
-Pair type Name, Amount = |
+Pair type Name, Amount = (
     name Name,
     amount Amount,
-|
+)
 
-Grid type Item = |
+Grid type Item = (
     values [Item],
     last_index I32,
-|
+)
 
-Holder = |
+Holder = (
     pair Pair of String, Count,
     box Box of String,
     amount Count,
-|
+)
 
-Compact = | box Box of String, amount Count |
+Compact = ( box Box of String, amount Count )
 
-Lookup ::
-    Present | box Box of String, amount Count |,
+Lookup = (:
+    Present = ( box Box of String, amount Count ),
     Missing,
-;
+)
 
 at type Item {this Grid of Item, index I32  -> Item, Error!:
     return this.values.get(index)!

@@ -548,6 +548,25 @@ impl ProjectModuleGraph {
         Ok(origins)
     }
 
+    pub(crate) fn build_owned_source_identity_lookup(
+        &self,
+        source_tree_index: &SourceTreeIndex,
+    ) -> FxHashMap<PathBuf, crate::compiler_frontend::semantic_identity::StableOwnedSourceIdentity>
+    {
+        let mut sources = FxHashMap::default();
+        for node in &self.nodes {
+            for source_id in source_tree_index.owned_source_indices(node.module_id()) {
+                let record = source_tree_index.source(*source_id);
+                if let super::source_tree_index::SourceLogicalIdentity::Owned(identity) =
+                    record.logical_identity()
+                {
+                    sources.insert(record.canonical_path().to_path_buf(), identity.clone());
+                }
+            }
+        }
+        sources
+    }
+
     /// Insert one deterministic provider-before-consumer dependency edge.
     ///
     /// The provider must compile before the consumer. Module IDs are validated and self-edges

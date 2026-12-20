@@ -1,10 +1,10 @@
 -- A declared generic choice whose unit variant supplies no constructor evidence
 -- is not inferred from a later typed consumer. Argument inference stays closed.
 
-Outcome type T ::
-    Some |value T|,
+Outcome type T = (:
+    Some = (value T),
     Empty,
-;
+)
 
 read_u64 {value U64  -> String:
     return cast value

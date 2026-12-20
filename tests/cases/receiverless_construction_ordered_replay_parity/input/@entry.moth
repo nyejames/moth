@@ -53,7 +53,7 @@ rows_late { -> [[I64]]:
     return rows
 }
 
-Failure = | detail I32 |
+Failure = ( detail I32 )
 load {n I32 -> I32, Failure!: return! Failure(n) }
 mark {n I32 -> Char: return 'x' }
 catch_ready {n I32 -> String:

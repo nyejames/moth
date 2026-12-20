@@ -1,4 +1,4 @@
-Status :: Ready, Waiting;
+Status = (: Ready, Waiting)
 
 current Status = Status::Ready
 value = 1

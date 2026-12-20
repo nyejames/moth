@@ -1,6 +1,6 @@
-Counter = |
+Counter = (
     value I32,
-|
+)
 
 label {this Counter  -> String:
     return "counter"

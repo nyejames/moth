@@ -2,4 +2,4 @@ ready #= Status::Ready
 same #{  -> Bool:
     return ready is ready
 }
-Status :: Ready, Busy;
+Status = (: Ready, Busy)

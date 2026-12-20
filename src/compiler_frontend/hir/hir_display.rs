@@ -946,6 +946,9 @@ impl<'a> HirDisplayContext<'a> {
         if ty == type_environment.builtins().string {
             return "String".to_owned();
         }
+        if type_environment.is_const_site_type(ty) {
+            return "anonymous Custom Type".to_owned();
+        }
 
         let Some(definition) = type_environment.get(ty) else {
             return format!("t{}", ty.0);
@@ -1083,10 +1086,6 @@ impl<'a> HirDisplayContext<'a> {
                     format!("{name}<{args}>")
                 }
             }
-
-            // The compile-time-only anonymous const-record marker never lowers; HIR debug
-            // rendering names it without implying a struct.
-            TypeDefinition::AnonymousConstRecordMarker => "anonymous const record".to_owned(),
         }
     }
 

@@ -1,6 +1,6 @@
-Token = |
+Token = (
     raw String,
-|
+)
 
 to_string {this Token  -> String:
     return [:string:[this.raw]]

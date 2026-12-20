@@ -6,9 +6,9 @@ ALT_DISPLAY = {
     display {This -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text

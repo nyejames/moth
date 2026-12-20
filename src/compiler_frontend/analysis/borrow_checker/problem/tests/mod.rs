@@ -3316,7 +3316,7 @@ fn borrow_problem_hir_extractor_keeps_authored_order_and_abi_effect_slots() {
         ),
         (
             "projected_then_copy",
-            "Pair = |left I32, right I32|\n",
+            "Pair = (left I32, right I32)\n",
             "target ~I32, number I32",
             "    pair ~= Pair(2, 4)\n",
             "~pair.left, copy pair.left",
@@ -3336,7 +3336,7 @@ fn borrow_problem_hir_extractor_keeps_authored_order_and_abi_effect_slots() {
         ),
         (
             "projected_then_copy_named",
-            "Pair = |left I32, right I32|\n",
+            "Pair = (left I32, right I32)\n",
             "number I32, target ~I32",
             "    pair ~= Pair(2, 4)\n",
             "target = ~pair.left, number = copy pair.left",
@@ -3346,7 +3346,7 @@ fn borrow_problem_hir_extractor_keeps_authored_order_and_abi_effect_slots() {
         ),
         (
             "copy_then_projected_named",
-            "Pair = |left I32, right I32|\n",
+            "Pair = (left I32, right I32)\n",
             "target ~I32, number I32",
             "    pair ~= Pair(2, 4)\n",
             "number = copy pair.left, target = ~pair.left",

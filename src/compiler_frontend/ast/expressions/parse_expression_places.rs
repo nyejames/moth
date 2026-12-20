@@ -15,7 +15,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOp, ExpressionOperationView,
     OwnedExpr, PlaceId, PlaceProjection, PlaceProjectionView, PlaceRecord, PlaceView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::field_access::{
     ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredTemplateUse,
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
@@ -52,11 +51,7 @@ use crate::compiler_frontend::value_mode::ValueMode;
 ///      default value that the language has not selected.
 pub(super) enum ParsedCopyPlace {
     /// A ready place payload with its concrete type.
-    Ready {
-        place: PlaceId,
-        type_id: TypeId,
-        is_const_record: bool,
-    },
+    Ready { place: PlaceId, type_id: TypeId },
     /// A pending numeric binding reference whose copy completes at the body root.
     PendingNumeric {
         binding: NumericBindingId,
@@ -332,6 +327,7 @@ pub(super) fn parse_copy_place_expression(
                 let reference_span = Some(token_stream.current_span());
                 let reference_expression = reference_expression_from_declaration(
                     place_declaration,
+                    None,
                     context,
                     expression_builder,
                     const_values,
@@ -382,7 +378,6 @@ pub(super) fn parse_copy_place_expression(
                 let copied_view = expression_builder.view_owned(copied_expression)?;
                 let type_id = copied_view.require_single(ValueReceiverContext::ReceiverBase)?;
                 let copied_span = copied_view.span();
-                let is_const_record = copied_view.is_const_record_value();
                 let Some(place) =
                     place_expression_from_expression(expression_builder, copied_expression)?
                 else {
@@ -393,11 +388,7 @@ pub(super) fn parse_copy_place_expression(
                     .into());
                 };
 
-                Ok(ParsedCopyPlace::Ready {
-                    place,
-                    type_id,
-                    is_const_record,
-                })
+                Ok(ParsedCopyPlace::Ready { place, type_id })
             }
         }
 
@@ -484,9 +475,14 @@ pub(crate) fn place_expression_from_expression(
     let path = loop {
         match root.operation() {
             ExpressionOperationView::Reference(path) => break path,
-            ExpressionOperationView::FieldAccess { base, field } => {
+            ExpressionOperationView::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => {
                 projections.push(PlaceProjection::Field {
                     field,
+                    common_index,
                     result_type: root.value_type_id()?,
                 });
                 root = base;
@@ -540,7 +536,11 @@ pub(crate) fn expression_from_place_expression(
     let mut fields = Vec::new();
     for projection in place.projections() {
         match projection {
-            PlaceProjectionView::Field { field, result_type } => fields.push((field, result_type)),
+            PlaceProjectionView::Field {
+                field,
+                common_index,
+                result_type,
+            } => fields.push((field, common_index, result_type)),
             PlaceProjectionView::Index { .. } => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -550,16 +550,14 @@ pub(crate) fn expression_from_place_expression(
             }
         }
     }
-    let mut value = expressions.reference_with_type_id(
-        root,
-        root_type_id,
-        span,
-        value_mode,
-        ConstRecordState::RuntimeValue,
-    )?;
-    for (field, type_id) in fields {
+    let mut value = expressions.reference_with_type_id(root, root_type_id, span, value_mode)?;
+    for (field, common_index, type_id) in fields {
         value = expressions.append_expression(
-            ExpressionOp::FieldAccess { base: value, field },
+            ExpressionOp::FieldAccess {
+                base: value,
+                field,
+                common_index,
+            },
             span,
             type_id,
             value_mode,

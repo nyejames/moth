@@ -108,11 +108,10 @@ fn non_generic_headers_keep_generic_parameter_lists_empty() {
         "identity {value I32  -> I32:\n\
              return value\n\
          }\n\
-         Box = |\n\
+         Box = (\n\
              value I32,\n\
-         |\n\
-         Status :: Ready,\n\
-         ;\n\
+         )\n\
+         Status = (: Ready,)\n\
          Alias as I32\n",
     );
 
@@ -121,10 +120,7 @@ fn non_generic_headers_keep_generic_parameter_lists_empty() {
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => {
                 assert!(
@@ -138,18 +134,66 @@ fn non_generic_headers_keep_generic_parameter_lists_empty() {
 }
 
 #[test]
+fn generic_custom_header_requires_its_opening_parenthesis() {
+    for (source, offending) in [
+        ("Item type T = junk value T)\n", "junk"),
+        ("Item type T = value T)\n", "value"),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, "@entry.moth", "@entry.moth"),
+            "a generic Custom Type requires an opening parenthesis",
+        );
+        let diagnostic = errors.diagnostics.first().expect("syntax diagnostic");
+        assert!(diagnostic_has_family::<token_lexical::ExpectedTokenView>(
+            &diagnostic
+        ));
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, offending, 0))
+        );
+    }
+}
+
+#[test]
+fn grouped_defaults_preserve_multi_argument_types_in_callable_heads() {
+    let headers = parse_single_file_headers(
+        "work {pair Pair of I32, Label = (default_pair), callback {item Pair of I32, Label = (default_pair)}:\n}\n",
+    );
+    let signature = first_function_signature(&headers);
+    assert_eq!(signature.parameters.len(), 2);
+    let SignatureMemberKind::DeclaredType(ParsedTypeRef::Applied { arguments, .. }) =
+        &signature.parameters[0].kind
+    else {
+        panic!("function parameter must retain its applied type");
+    };
+    assert_eq!(arguments.len(), 2);
+    assert!(signature.parameters[0].default.is_some());
+    let SignatureMemberKind::Callback(callback) = &signature.parameters[1].kind else {
+        panic!("callback parameter must retain its signature");
+    };
+    assert_eq!(callback.parameters.len(), 1);
+    let SignatureMemberKind::DeclaredType(ParsedTypeRef::Applied { arguments, .. }) =
+        &callback.parameters[0].kind
+    else {
+        panic!("callback parameter must retain its applied type");
+    };
+    assert_eq!(arguments.len(), 2);
+    assert!(callback.parameters[0].default.is_some());
+}
+
+#[test]
 fn generic_declaration_headers_parse_parameter_lists() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "identity type T {value T  -> T:\n\
              return value\n\
          }\n\
-         Box type Item = |\n\
+         Box type Item = (\n\
              value Item,\n\
-         |\n\
-         ResultShape type OkType, ErrType ::\n\
-             Ok | value OkType |,\n\
-             Err | error ErrType |,\n\
-         ;\n",
+         )\n\
+         ResultShape type OkType, ErrType = (:\n\
+             Ok = (value OkType),\n\
+             Err = (error ErrType),\n\
+         )\n",
     );
 
     let mut generic_parameter_counts = Vec::new();
@@ -158,10 +202,7 @@ fn generic_declaration_headers_parse_parameter_lists() {
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => generic_parameter_counts.push(generic_parameters.parameters.len()),
             _ => {}
@@ -187,18 +228,10 @@ fn generic_declaration_headers_parse_parameter_lists() {
     assert_eq!(
         generic_declarations
             .values()
-            .filter(|kind| matches!(kind, GenericDeclarationKind::Struct))
+            .filter(|kind| matches!(kind, GenericDeclarationKind::Custom))
             .count(),
-        1,
-        "the generic struct must be registered by declaration kind"
-    );
-    assert_eq!(
-        generic_declarations
-            .values()
-            .filter(|kind| matches!(kind, GenericDeclarationKind::Choice))
-            .count(),
-        1,
-        "the generic choice must be registered by declaration kind"
+        2,
+        "both generic Custom Types must be registered"
     );
 
     let parsed_generic_names = headers
@@ -208,10 +241,7 @@ fn generic_declaration_headers_parse_parameter_lists() {
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => Some(generic_parameters),
             _ => None,
@@ -815,18 +845,18 @@ fn function_parameter_default_stays_in_header_syntax_tokens() {
 #[test]
 fn struct_field_default_stays_in_header_syntax_tokens() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "DEFAULT_WIDTH #= 80\nOptions = |\n    width I32 = DEFAULT_WIDTH,\n|\n",
+        "DEFAULT_WIDTH #= 80\nOptions = (\n    width I32 = DEFAULT_WIDTH,\n)\n",
     );
     let struct_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("expected struct header");
 
-    let HeaderKind::Struct { fields, .. } = &struct_header.kind else {
-        panic!("expected Struct header kind");
+    let HeaderKind::Custom { members, .. } = &struct_header.kind else {
+        panic!("expected Custom header kind");
     };
-    let field = fields.first().expect("expected width field shell");
+    let field = members.fields.first().expect("expected width field shell");
 
     assert!(matches!(
         field.kind,
@@ -870,18 +900,18 @@ fn function_parameter_default_path_rows_use_the_file_owned_table() {
 #[test]
 fn struct_field_default_path_rows_use_the_file_owned_table() {
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "Options = |\n    path String = [: [@docs/intro.md] ],\n|\n",
+        "Options = (\n    path String = [: [@docs/intro.md] ],\n)\n",
     );
     let struct_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("expected struct header");
 
-    let HeaderKind::Struct { fields, .. } = &struct_header.kind else {
-        panic!("expected Struct header kind");
+    let HeaderKind::Custom { members, .. } = &struct_header.kind else {
+        panic!("expected Custom header kind");
     };
-    let field = fields.first().expect("expected one field shell");
+    let field = members.fields.first().expect("expected one field shell");
 
     let path_id = cursor_find_path(default_tokens(&headers, field))
         .expect("expected a path token in the default");
@@ -1121,7 +1151,7 @@ fn semicolon_inside_call_stays_in_captured_function_body() {
 #[test]
 fn import_is_a_valid_struct_identifier() {
     let (headers, string_table) =
-        parse_single_file_headers_with_table("Import = | source String |\n");
+        parse_single_file_headers_with_table("Import = ( source String )\n");
     let names = declared_header_names(&headers, &string_table);
     assert!(
         names.iter().any(|name| name == "Import"),
@@ -1131,7 +1161,7 @@ fn import_is_a_valid_struct_identifier() {
 
 #[test]
 fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
-    let source = "seed #= 40\nEditor = |handler {inner {value I32 = seed +\n    1}}|\nJob :: Ready |handler {inner {value I32 = seed +\n    2}}|, Failed |handler {inner {value I32 = seed +\n    7}}|,\n;\nRENDERABLE = {\n    render {This, handler {inner {value I32 = seed +\n        3}}}\n}\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
+    let source = "seed #= 40\nEditor = (handler {inner {value I32 = seed +\n    1}})\nJob = (: Ready = (handler {inner {value I32 = seed +\n    2}}), Failed = (handler {inner {value I32 = seed +\n    7}}),\n)\nRENDERABLE = {\n    render {This, handler {inner {value I32 = seed +\n        3}}}\n}\napply {handler {inner {value I32 = seed +\n    4} into owner, owner ~I32}, value I32 = seed +\n    5: }\n";
     let (headers, strings) = parse_single_file_headers_with_table(source);
     let mut callback_defaults = 0;
     let mut ordinary_defaults = 0;
@@ -1146,10 +1176,10 @@ fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
                             ordinary_defaults += 1;
                             member
                         }
-                        SignatureMemberKind::DeclaredType(_) => continue,
+                        SignatureMemberKind::DeclaredType(_) | SignatureMemberKind::Inline(_) => continue,
                         SignatureMemberKind::Callback(outer) => {
                             callback_defaults += 1;
-                            if matches!(header.kind, HeaderKind::Choice { .. })
+                            if matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())
                                 && let Some(previous) = previous_variant_callback.replace(member.id)
                             {
                                 assert_ne!(
@@ -1194,4 +1224,49 @@ fn nested_callback_defaults_publish_segmented_tokens_in_each_header_kind() {
     }
     assert_eq!(callback_defaults, 5);
     assert_eq!(ordinary_defaults, 1);
+}
+
+#[test]
+fn inline_and_payload_callback_defaults_keep_source_owned_sequences() {
+    let source = "seed #= 1\nEditor = (child = (value I32 = seed +\n  2, cb {input I32 = seed +\n  3}) : Ready = (nested = (cb {input I32 = seed +\n  4})))\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    let header = headers
+        .headers
+        .iter()
+        .find(|header| matches!(header.kind, HeaderKind::Custom { .. }))
+        .expect("custom header");
+    let HeaderKind::Custom { members, .. } = &header.kind else {
+        panic!("custom header");
+    };
+    let SignatureMemberKind::Inline(child) = &members.fields[0].kind else {
+        panic!("inline common field");
+    };
+    let SignatureMemberKind::Callback(callback) = &child.fields[1].kind else {
+        panic!("inline callback");
+    };
+    let SignatureMemberKind::Inline(payload_child) = &members.variants[0].fields[0].kind else {
+        panic!("inline payload field");
+    };
+    let SignatureMemberKind::Callback(payload_callback) = &payload_child.fields[0].kind else {
+        panic!("payload callback");
+    };
+    for member in [
+        &child.fields[0],
+        &callback.parameters[0],
+        &payload_callback.parameters[0],
+    ] {
+        assert!(matches!(
+            member.default,
+            Some(SignatureDefaultTokens::Sequence(_))
+        ));
+        let tokens = default_tokens(&headers, member);
+        assert!(cursor_has_tag(tokens, TokenTag::ADD));
+        assert!(!cursor_has_tag(tokens, TokenTag::NEWLINE));
+        assert!(cursor_has_string(
+            tokens,
+            TokenTag::SYMBOL,
+            &strings,
+            "seed"
+        ));
+    }
 }

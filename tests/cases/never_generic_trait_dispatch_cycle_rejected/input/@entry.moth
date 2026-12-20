@@ -7,9 +7,9 @@ abort type T is STOPPABLE {value T  -> !:
     value.stop()
 }
 
-Thing = |
+Thing = (
     code I32,
-|
+)
 
 -- abort of Thing dispatches back here, so this proof depends on itself.
 stop {this Thing  -> !:

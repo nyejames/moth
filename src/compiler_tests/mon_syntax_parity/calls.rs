@@ -95,7 +95,7 @@ fn exact_int64_float32_and_dec2_source_values() {
     let fixture = fixture(
         "exact_int64_float32_and_dec2_source_values",
         "item = Holder(price = 1.20), value = 2147483648, rate = 0.1",
-        "Holder = | price Dec2 |\n",
+        "Holder = ( price Dec2 )\n",
         Schema::record(vec![
             Field::required(
                 "item",
@@ -118,8 +118,8 @@ fn exact_int64_float32_and_dec2_source_values() {
         ])),
     )
     .with_source_override(concat!(
-        "Holder = | price Dec2 |\n",
-        "ExactValues = | item Holder, value I64, rate F32 |\n",
+        "Holder = ( price Dec2 )\n",
+        "ExactValues = ( item Holder, value I64, rate F32 )\n",
         "data = ExactValues(item = Holder(price = 1.20), value = 2147483648, rate = 0.1)\n",
     ))
     .with_source_nominal_type("", "ExactValues")

@@ -1,0 +1,11 @@
+Point = (
+    x I32 = 0,
+)
+
+length {this Point  -> I32:
+    return this.x
+}
+
+origin #= Point()
+
+~[:[origin.length()]]

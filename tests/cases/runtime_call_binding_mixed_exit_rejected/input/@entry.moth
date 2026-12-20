@@ -1,5 +1,5 @@
-Box = |items [I32]|
-Holder = |boxes [Box]|
+Box = (items [I32])
+Holder = (boxes [Box])
 
 seed {dest ~[Box], source ~[Box] :
     ~dest = source

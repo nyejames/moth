@@ -2,24 +2,24 @@
 -- comparison, choice payloads holding U32, optional U32 wrapping and
 -- unwrapping, nested choice payloads, struct field extraction and
 -- collection element extraction.
-Holder ::
-    Single | value U32 |,
-    Pair | first U32, second U32 |,
-;
+Holder = (:
+    Single = ( value U32 ),
+    Pair = ( first U32, second U32 ),
+)
 
-Inner ::
-    Count | value U32 |,
-;
+Inner = (:
+    Count = ( value U32 ),
+)
 
-Outer ::
+Outer = (:
     Empty,
-    Wrapped | inner Inner |,
-;
+    Wrapped = ( inner Inner ),
+)
 
-Point = |
+Point = (
     x U32,
     y U32,
-|
+)
 origin Point = Point(3, 4)
 
 chosen Holder = Holder::Single(7)

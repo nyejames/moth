@@ -16,9 +16,9 @@
 //! beside the module rather than an end-to-end case.
 
 use super::super::{
-    EvidenceProjectionContext, PublicCallableReturnContract, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicEvidenceOwnership, PublicEvidenceRecord,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicStructSemantics,
+    EvidenceProjectionContext, PublicCallableReturnContract, PublicCustomSemantics,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicEvidenceOwnership,
+    PublicEvidenceRecord, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
     TransientNominalOriginResolver, project_reusable_evidence,
 };
 use super::test_support::{
@@ -168,15 +168,11 @@ fn declarations_with_receiver_methods(
         let receiver_origin = type_environment
             .nominal_id_for_path(receiver_path)
             .and_then(|nominal| type_environment.custom_type_definition(nominal))
-            .map(|definition| {
+            .map(|_| {
                 OriginTypeId::new(
                     module_origin(),
                     receiver_name.clone(),
-                    if definition.has_variants() {
-                        OriginTypeCategory::Choice
-                    } else {
-                        OriginTypeCategory::Struct
-                    },
+                    OriginTypeCategory::Custom,
                 )
             })
             .expect("receiver nominal must be registered for the test");
@@ -205,22 +201,14 @@ fn declarations_with_receiver_methods(
                 .get(receiver_path)
                 .cloned()
                 .unwrap_or_default();
-            let definition = type_environment
-                .nominal_id_for_path(receiver_path)
-                .and_then(|nominal| type_environment.custom_type_definition(nominal))
-                .expect("receiver nominal must be registered for the test");
-            let category = if definition.has_variants() {
-                OriginTypeCategory::Choice
-            } else {
-                OriginTypeCategory::Struct
-            };
-            let origin = OriginTypeId::new(module_origin(), name, category);
+            let origin = OriginTypeId::new(module_origin(), name, OriginTypeCategory::Custom);
             PublicDeclarationRecord {
                 origin: OriginDeclarationId::Type(origin),
                 synthetic_interface_provenance: Default::default(),
-                semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                     generic_parameters: vec![],
                     fields: vec![],
+                    variants: vec![],
                     receiver_methods,
                 }),
             }
@@ -249,7 +237,12 @@ fn project_evidence(
     path_fork: &PathInternerFork,
 ) -> Result<Vec<PublicEvidenceRecord>, InfrastructureFailure> {
     let registry = ExternalPackageRegistry::new();
-    let nominal_resolver = TransientNominalOriginResolver::new(type_environment, nominal_origins);
+    let nominal_resolver = TransientNominalOriginResolver::new(
+        type_environment,
+        nominal_origins,
+        string_table,
+        path_fork,
+    );
     let generic_resolver = FoldedValueGenericParameterResolver;
     let projection_context =
         CanonicalTypeProjectionContext::new(&nominal_resolver, &generic_resolver, &registry);
@@ -330,9 +323,10 @@ fn project_label_display_evidence_with_method_origins(
     let declarations = vec![PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(struct_origin("Label")),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: vec![],
             fields: vec![],
+            variants: vec![],
             receiver_methods,
         }),
     }];

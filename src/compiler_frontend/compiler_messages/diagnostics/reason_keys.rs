@@ -575,8 +575,7 @@ define_stable_reason_keys! {
     },
 
     InvalidSignatureMemberReason => {
-    &InvalidSignatureMemberReason::ChoicePayloadMutable => "invalid_signature_member.choice_payload_mutable",
-    &InvalidSignatureMemberReason::ChoicePayloadDefaultValue => "invalid_signature_member.choice_payload_default_value",
+    &InvalidSignatureMemberReason::MutableField => "invalid_signature_member.mutable_field",
     &InvalidSignatureMemberReason::CompileTimeParameterDeferred => "invalid_signature_member.compile_time_parameter_deferred",
     &InvalidSignatureMemberReason::ThisNotAllowed => "invalid_signature_member.this_not_allowed",
     &InvalidSignatureMemberReason::TraitReceiverMustBeThis => "invalid_signature_member.trait_receiver_must_be_this",
@@ -610,20 +609,19 @@ define_stable_reason_keys! {
     InvalidChoiceVariantReason => {
     &InvalidChoiceVariantReason::EmptyRecordBody => "invalid_choice_variant.empty_record_body",
     &InvalidChoiceVariantReason::RecursiveDeclaration => "invalid_choice_variant.recursive_declaration",
-    &InvalidChoiceVariantReason::ConstructorStyleNotSupported => "invalid_choice_variant.constructor_style_not_supported",
-    &InvalidChoiceVariantReason::PayloadShorthandNotSupported => "invalid_choice_variant.payload_shorthand_not_supported",
-    &InvalidChoiceVariantReason::UnexpectedSeparator => "invalid_choice_variant.unexpected_separator",
     &InvalidChoiceVariantReason::MissingVariants => "invalid_choice_variant.missing_variants",
     &InvalidChoiceVariantReason::UnknownVariant => "invalid_choice_variant.unknown_variant",
     &InvalidChoiceVariantReason::UnitVariantWithParentheses => "invalid_choice_variant.unit_variant_with_parentheses",
     &InvalidChoiceVariantReason::UnitVariantAsConstructor => "invalid_choice_variant.unit_variant_as_constructor",
+    &InvalidChoiceVariantReason::FieldOnlyQualifier => "invalid_choice_variant.field_only_qualifier",
+    &InvalidChoiceVariantReason::MissingVariant => "invalid_choice_variant.missing_variant",
+    &InvalidChoiceVariantReason::AliasConstructor => "invalid_choice_variant.alias_constructor",
+    &InvalidChoiceVariantReason::UnreceivedVariant => "invalid_choice_variant.unreceived_variant",
     &InvalidChoiceVariantReason::PayloadVariantMissingArguments => "invalid_choice_variant.payload_variant_missing_arguments",
     },
 
     InvalidScopeLayoutReason => {
-        &InvalidScopeLayoutReason::MultilineCloserAfterCode => "invalid_scope_layout.multiline_closer_after_code",
         &InvalidScopeLayoutReason::ContentAfterCloser => "invalid_scope_layout.content_after_closer",
-        &InvalidScopeLayoutReason::AdditionalCloserOnLine => "invalid_scope_layout.additional_closer_on_line",
     },
 
     SourceScopeConstruct => {
@@ -633,7 +631,6 @@ define_stable_reason_keys! {
         &SourceScopeConstruct::LoopBlock => "unclosed_source_scope.loop_block",
         &SourceScopeConstruct::CatchHandler => "unclosed_source_scope.catch_handler",
         &SourceScopeConstruct::MatchBlock => "unclosed_source_scope.match_block",
-        &SourceScopeConstruct::ChoiceDeclaration => "unclosed_source_scope.choice_declaration",
         &SourceScopeConstruct::TraitDeclaration => "unclosed_source_scope.trait_declaration",
         &SourceScopeConstruct::DeclaredRegion => "unclosed_source_scope.declared_region",
     },
@@ -841,7 +838,6 @@ define_stable_reason_keys! {
     InvalidReceiverCallReason => {
     &InvalidReceiverCallReason::CalledAsFreeFunction => "invalid_receiver_call.called_as_free_function",
     &InvalidReceiverCallReason::MustUseParentheses => "invalid_receiver_call.must_use_parentheses",
-    &InvalidReceiverCallReason::ConstRecordNoRuntimeCalls => "invalid_receiver_call.const_record_no_runtime_calls",
     &InvalidReceiverCallReason::MutableReceiverMissingMarker => "invalid_receiver_call.mutable_receiver_missing_marker",
     &InvalidReceiverCallReason::ImmutableReceiverMutableMethod => "invalid_receiver_call.immutable_receiver_mutable_method",
     &InvalidReceiverCallReason::NonPlaceReceiverMutableMethod => "invalid_receiver_call.non_place_receiver_mutable_method",
@@ -858,6 +854,7 @@ define_stable_reason_keys! {
     &InvalidCopyTargetReason::FunctionCall => "invalid_copy_target.function_call",
     &InvalidCopyTargetReason::NonPlace => "invalid_copy_target.non_place",
     &InvalidCopyTargetReason::MutableMarkerNotAllowed => "invalid_copy_target.mutable_marker_not_allowed",
+    &InvalidCopyTargetReason::NonCopyableType => "invalid_copy_target.non_copyable_type",
     },
 
     InvalidFieldAccessReason => {
@@ -1049,10 +1046,8 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::NegatedMatchPattern => "deferred_feature.negated_match_pattern",
         &DeferredFeatureCode::NamedPayloadPatternAssignment => "deferred_feature.named_payload_pattern_assignment",
         &DeferredFeatureCode::NestedPayloadPattern => "deferred_feature.nested_payload_pattern",
-        &DeferredFeatureCode::ChoiceVariantDefaultValue => "deferred_feature.choice_variant_default_value",
         &DeferredFeatureCode::GenericReceiverMethod => "deferred_feature.generic_receiver_method",
         &DeferredFeatureCode::DeclaredRegion => "deferred_feature.declared_region",
-        &DeferredFeatureCode::RuntimeAnonymousRecord => "deferred_feature.runtime_anonymous_record",
         &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
         &DeferredFeatureCode::Channels => "deferred_feature.channels",
     },
@@ -1077,7 +1072,6 @@ define_stable_reason_keys! {
     &InvalidExpressionReason::UnresolvedStackShape => "invalid_expression.unresolved_stack_shape",
     &InvalidExpressionReason::MothFileHasNoValue => "invalid_expression.moth_file_has_no_value",
     &InvalidExpressionReason::ExtensionlessFileValue => "invalid_expression.extensionless_file_value",
-    &InvalidExpressionReason::EmptyRuntimeAnonymousRecord => "invalid_expression.empty_runtime_anonymous_record",
     &InvalidExpressionReason::AnonymousRecordFieldNotNamed => "invalid_expression.anonymous_record_field_not_named",
     &InvalidExpressionReason::NotAfterOperand => "invalid_expression.not_after_operand",
     &InvalidExpressionReason::MisplacedSpread => "invalid_expression.misplaced_spread",

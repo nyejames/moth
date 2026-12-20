@@ -15,14 +15,14 @@ quiet {name String? = none  -> String:
     return show(name)
 }
 
-Outer = |
+Outer = (
     name String? = "guest",
     title String = "friend",
-|
+)
 
-QuietOuter = |
+QuietOuter = (
     name String? = none,
-|
+)
 
 rob String? = "Rob"
 supplied_absent String? = none

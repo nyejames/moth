@@ -1,4 +1,4 @@
-Defaults = | capacity I32 |
+Defaults = ( capacity I32 )
 
 defaults Defaults = Defaults(4)
 

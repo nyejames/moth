@@ -141,7 +141,7 @@ runtime_late { -> [I64]:
     witness = take_i64(n)
     return [..nested:[spread]]
 }
-Failure = | detail I32 |
+Failure = ( detail I32 )
 load {n I32 -> I32, Failure!:
     if n is 1 {
         return! Failure(42)

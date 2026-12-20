@@ -164,7 +164,7 @@ fn qualified_writer_input_is_checked_before_qualifier_omission() {
     assert_fixture(fixture(
         "writer_qualified_struct_emits_source_anonymous_record",
         emitted_point,
-        "Point = | x I32 |\n",
+        "Point = ( x I32 )\n",
         point_schema,
         SourceExpectation::AcceptObserved(decoded_point.clone()),
         MonExpectation::Accept(decoded_point),

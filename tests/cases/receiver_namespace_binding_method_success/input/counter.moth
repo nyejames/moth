@@ -1,6 +1,6 @@
-Counter = |
+Counter = (
     count I32,
-|
+)
 
 make_counter {  -> Counter:
     return Counter(41)

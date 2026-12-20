@@ -12,8 +12,8 @@ use crate::compiler_frontend::public_call_summary::typed::{
 
 #[test]
 fn snapshot_invoke_preserves_first_borrow_diagnostic() {
-    const MODULE: &str = r#"Tag = |tag I32|
-Pair = |left I32, right I32|
+    const MODULE: &str = r#"Tag = (tag I32)
+Pair = (left I32, right I32)
 separate {a Tag, b Tag :
     return
 }

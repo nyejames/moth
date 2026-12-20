@@ -111,7 +111,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
                        icon = (\n\
                            @assets/icon.svg\n\
                        )\n\
-                       Status :: Ready | value I32 |,;\n";
+                       Status = (: Ready = (value I32),)\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source_text);
     assert_eq!(headers.headers.len(), 4);
     assert!(
@@ -125,7 +125,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
         headers
             .headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Choice { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())),
         "the choice after the grouped file expression must remain a declaration"
     );
     let start_header = start_function_header(&headers);
@@ -221,7 +221,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
         "segmented start syntax must retain the source EOF sentinel"
     );
 
-    let duplicate_source = format!("{source_text}Status :: Other,;\n");
+    let duplicate_source = format!("{source_text}Status = (: Other,)\n");
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(
             &duplicate_source,
@@ -344,14 +344,14 @@ fn non_entry_runtime_fragment_pair_reports_the_role_restriction() {
 /// A closer does not allow a same-line sibling to escape the entry parser's layout check.
 #[test]
 fn declaration_shaped_tokens_after_a_closer_stay_in_the_entry_body() {
-    let source = "if x { a() } Status :: A;\n";
+    let source = "if x { a() } Status = (: A)\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source);
 
     assert!(
         !headers
             .headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Choice { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())),
         "`Status` after a scope closer must not become a module declaration header"
     );
 

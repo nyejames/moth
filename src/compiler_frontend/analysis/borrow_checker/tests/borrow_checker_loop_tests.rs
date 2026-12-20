@@ -292,9 +292,9 @@ return [: [output]</section>]
 #[test]
 fn projected_collection_loop_item_call_borrows_source_while_carrier_is_live() {
     let source = r#"
-Listing = |
+Listing = (
 cards [String],
-|
+)
 
 render_card {card String  -> String:
 return [: [card]]
@@ -623,9 +623,9 @@ fn projected_assignment_branch_fixture() -> (
     PathInternerFork,
 ) {
     let source = r#"
-Point = |
+Point = (
     value I32,
-|
+)
 point ~= Point(1)
 alias = point
 outer ~= true

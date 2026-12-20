@@ -8,13 +8,16 @@
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
+use crate::compiler_frontend::ast::const_eval::{
+    ConstantFoldOutcome, FoldServices, constant_fold_initializer,
+};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::binding::{
     bound_constant_initializer, resolve_const_expression_content,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::is_const_value_block;
 use crate::compiler_frontend::ast::const_values::required_calls::{
-    has_deferred_required_call, required_const_callees,
+    has_deferred_required_call, required_const_dependencies,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
@@ -37,10 +40,6 @@ use crate::compiler_frontend::ast::numeric_construction::{
 };
 use crate::compiler_frontend::ast::numeric_known_shape::directed_recipe_shape;
 use crate::compiler_frontend::ast::statements::diagnostics::same_line_scope_sibling;
-use crate::compiler_frontend::ast::statements::functions::{
-    SignatureDefaultMode, SignatureTypeFallbackPolicy, deferred_callback_slots,
-    signature_member_to_declaration,
-};
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_initializer;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -61,7 +60,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, choices_control_flow, names_declarations, project_config, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, DiagnosticBag, DiagnosticToken, InvalidCollectionTypeReason,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidCollectionTypeReason,
     InvalidConfigReason, InvalidDeclarationReason, InvalidFallibleHandlingReason,
     TypeMismatchContext, ValueReceiverContext,
 };
@@ -74,7 +73,6 @@ use crate::compiler_frontend::declaration_syntax::build_config_contract::{
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
-use crate::compiler_frontend::declaration_syntax::r#struct::parse_struct_shell;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
@@ -95,19 +93,6 @@ use crate::compiler_frontend::value_mode::ValueMode;
 /// frozen file table. If that retained-table invariant fails, the error must reach module
 /// emission as `InfrastructureFailure`, not become an authored declaration diagnostic.
 type DeclarationResult<T> = Result<T, ExpressionParseError>;
-
-/// Inspect the first authored initializer token in canonical source coordinates.
-fn initializer_starts_with_type_parameter(source: &AstCursor, range: Option<TokenRange>) -> bool {
-    let Some(range) = range else {
-        return false;
-    };
-    matches!(
-        source
-            .canonical_token_ref_at(range.start())
-            .map(|token| token.tag()),
-        Some(TokenTag::TYPE_PARAMETER_BRACKET)
-    )
-}
 
 /// Classify a body-local constant initializer through the module's effective TIR views.
 ///
@@ -139,17 +124,8 @@ fn initializer_is_compile_time_constant(
 ///      runtime immutable bindings while registering locals.
 pub(crate) struct ResolvedDeclaration {
     pub(crate) declaration: Declaration,
-    pub(crate) statement_kind: ResolvedDeclarationStatementKind,
     pub(crate) is_compile_time_binding: bool,
     pub(crate) binding_span: Option<SourceSpan>,
-}
-
-/// Statement-level shape that declaration parsing discovered alongside the binding value.
-///
-/// WHAT: distinguishes ordinary bindings from struct-definition statements.
-pub(crate) enum ResolvedDeclarationStatementKind {
-    Variable,
-    StructDefinition(Vec<Declaration>),
 }
 
 /// Mutable interner tables shared by declaration lowering.
@@ -318,17 +294,6 @@ pub(crate) fn new_declaration(
             (syntax, qualified_name, const_values.value_count())
         };
 
-    // Heuristic: a leading type-parameter pipe after the binding marker indicates
-    // a struct or generic type definition, which uses type-like naming conventions.
-    let naming_kind = if initializer_starts_with_type_parameter(
-        token_stream,
-        declaration_syntax.initializer_range,
-    ) {
-        IdentifierNamingKind::TypeLike
-    } else {
-        IdentifierNamingKind::ValueLike
-    };
-
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
     let lowered = resolve_declaration_syntax(
         &declaration_syntax,
@@ -361,7 +326,7 @@ pub(crate) fn new_declaration(
     if let Some(warning) = naming_warning_for_identifier(
         symbol_id,
         declaration_syntax.span,
-        naming_kind,
+        IdentifierNamingKind::ValueLike,
         string_table,
     ) {
         context.emit_warning(warning);
@@ -377,6 +342,23 @@ pub(crate) fn new_declaration(
     // body-local path; restore the exact anchor here.
     declaration.binding_span = binding_span;
     if is_compile_time_binding && let Some(authored) = declaration.value.initializer() {
+        let authored = match constant_fold_initializer(
+            authored,
+            expression_builder,
+            const_values,
+            FoldServices::new(
+                string_table,
+                Some(context),
+                Some(context.external_package_registry.as_ref()),
+            ),
+            type_interner.environment(),
+            path_fork,
+        )
+        .map_err(TemplateError::from)?
+        {
+            ConstantFoldOutcome::Folded(root) | ConstantFoldOutcome::NotConstant(root) => root,
+            ConstantFoldOutcome::Refused { reason, .. } => return Err(reason.into_draft().into()),
+        };
         let content = resolve_const_expression_content(
             authored,
             expression_builder,
@@ -395,16 +377,8 @@ pub(crate) fn new_declaration(
         )?;
         declaration.value = DeclarationValue::Initializer(bound);
     }
-    let statement_kind = match &declaration.value {
-        DeclarationValue::StructDefinition(params) => {
-            ResolvedDeclarationStatementKind::StructDefinition(params.to_owned())
-        }
-        _ => ResolvedDeclarationStatementKind::Variable,
-    };
-
     Ok(NewDeclarationOutcome::Ready(ResolvedDeclaration {
         declaration,
-        statement_kind,
         is_compile_time_binding,
         binding_span,
     }))
@@ -412,7 +386,7 @@ pub(crate) fn new_declaration(
 
 /// Resolve a parsed declaration syntax into a fully typed `Declaration`.
 ///
-/// This is the main lowering path for body-local value and struct declarations.
+/// This is the main lowering path for value declarations.
 /// It resolves the declared type annotation, parses the initializer expression,
 /// validates type compatibility, and applies contextual coercion.
 /// Names the runtime storage position a declaration creates, or `None` when it is a constant.
@@ -535,7 +509,6 @@ pub fn resolve_declaration_syntax(
                     .map(|fv| &fv.visible_type_alias_names),
                 resolved_type_aliases: context.resolved_type_aliases.as_deref(),
                 generic_declarations_by_path: context.generic_declarations_by_path.as_deref(),
-                resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
                 type_environment: type_interner.environment_mut_for_derived_types(),
                 const_values,
                 visible_namespace_records: context
@@ -638,171 +611,188 @@ pub fn resolve_declaration_syntax(
         declaration_syntax.span,
     )?;
 
-    let parsed_initializer = match initializer_stream.current_tag() {
-        // A leading `|` opens a struct definition; parenthesized const records parse
-        // through the ordinary expression grammar below.
-        TokenTag::TYPE_PARAMETER_BRACKET => {
-            // Struct field defaults must be compile-time foldable, so they are parsed
-            // in a dedicated constant context.
-            let constant_context = ScopeContext::new_constant(qualified_name, context);
-            let mut field_warnings = DiagnosticBag::new();
-            let field_syntax = {
-                let (field_syntax, next_index) = {
-                    let mut declaration_cursor = initializer_stream.declaration_cursor();
-                    let field_syntax = parse_struct_shell(
-                        &mut declaration_cursor,
-                        string_table,
-                        &mut field_warnings,
-                        qualified_name,
-                        path_fork,
-                        &mut Vec::new(),
-                    )?;
-                    (field_syntax, declaration_cursor.position())
-                };
-                initializer_stream.set_position(next_index)?;
-                field_syntax
-            };
-            for warning in field_warnings.into_diagnostics() {
-                context.emit_warning(warning);
-            }
-            let source_owner = source_owner.ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "struct field defaults have no canonical source token owner",
+    let parsed_initializer = {
+        // Keep the canonical annotation TypeId beside the expression so
+        // compatibility and coercion use the semantic identity directly.
+        //
+        // Pass parse-time context only where syntax requires it, such as
+        // `none` and empty collection literals. Other expressions resolve
+        // their natural type before this declaration boundary validates and
+        // coerces them.
+        let declared_type_id = resolved_annotation.type_id;
+        let mut expression_type = declared_type_id
+            .map(|type_id| parse_expectation_for_type_id(type_id, type_interner.environment()))
+            .unwrap_or(ExpectedType::Infer);
+        let mut cast_target_context = declared_type_id
+            .map(|type_id| {
+                cast_target_context_for_type_id(
+                    type_id,
+                    type_interner.environment(),
+                    string_table,
+                    &*path_fork,
                 )
-            })?;
+            })
+            .unwrap_or(CastTargetContext::None);
 
-            // Check the whole field list before lowering so the first callback cannot hide a sibling.
-            let mut diagnostics = DiagnosticBag::new();
-            diagnostics.extend(deferred_callback_slots(&field_syntax));
-            if diagnostics.has_errors() {
-                return Err(ExpressionParseError::Diagnostics(diagnostics));
+        // The declaration owns its initializer's receiving context. An annotation is the
+        // only expected type. An omitted annotation infers one value from the initializer
+        // and never borrows an enclosing receiver's types, such as an outer value block's
+        // target or the function's result slots.
+        let expression_expected_results =
+            declared_type_id.map_or_else(Vec::new, |type_id| vec![type_id]);
+        let mut expression_context = context.new_child_expression(expression_expected_results);
+
+        // Body-local compile-time constants need the same constant-reference rules
+        // as top-level constants, but top-level header constants must keep their
+        // stronger `ConstantHeader` context for const-record coercion.
+        if declaration_syntax.binding_mode.is_compile_time() && !context.kind.is_constant_context()
+        {
+            expression_context.kind = ContextKind::Constant;
+            expression_context.mark_local_const_initializer(context);
+            if context.in_const_initializer_body() {
+                // An explicit local constant is itself a mandatory declaration, not an
+                // operand of the selected branch.
+                expression_context.close_const_initializer_body();
+            } else if context.has_const_functions() && !context.is_const_body() {
+                // Ordinary bodies already have the complete executable registry.
+                // Keep calls typed until the whole initializer can select them.
+                expression_context.retain_declaration_calls();
             }
+        } else {
+            expression_context.kind = context.kind.clone();
+        }
+        if constant_header && initializer_stream.current_tag() == TokenTag::IF {
+            expression_context.open_const_initializer_body();
+        }
 
-            let mut params = Vec::with_capacity(field_syntax.len());
-            for field in &field_syntax {
-                params.push(signature_member_to_declaration(
-                    field,
-                    source_owner,
-                    &constant_context,
+        let local_constant_resume = expression_context
+            .directive_frame_if(|frame| matches!(frame, DirectiveFrame::LocalConstant(..)));
+        let resuming_local_constant = local_constant_resume.is_some();
+        let expression = if let Some(DirectiveFrame::LocalConstant(value, position)) =
+            local_constant_resume
+        {
+            initializer_stream.set_position(position)?;
+            value
+        } else if let Some(value_block_result) = try_parse_value_block_at_receiver(
+            &mut initializer_stream,
+            &expression_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            &expression_context.expected_result_type_ids,
+            ValueReceiverKind::Declaration,
+            string_table,
+            path_fork,
+        ) {
+            match value_block_result {
+                Ok(ParsedReceiverValue::Complete(expression)) => expression,
+                // Keep the authored block until its numeric dependencies finish. A module
+                // constant completes its independent initializer here. A body-local runtime
+                // binding registers a continuation with its body root; other positions reject
+                // the deferral rather than dropping retained bodies.
+                Ok(ParsedReceiverValue::Retained(retained)) if constant_header => {
+                    let deferral = retained.into_deferral(&value_mode).take_numeric_deferral(
+                        "the value-block initializer of a module constant",
+                    )?;
+                    complete_numeric_initializer(
+                        deferral,
+                        DeferredExpressionServices {
+                            context: &expression_context,
+                            type_interner,
+                            expression_builder,
+                            const_values,
+                            string_table,
+                            path_fork,
+                        },
+                    )?
+                }
+                Ok(ParsedReceiverValue::Retained(retained)) => {
+                    let deferral = retained.into_deferral(&value_mode);
+                    if !retain_pending_origin {
+                        return Err(deferral.reject_at_boundary_without_numeric_retention(
+                            "the value-block initializer of a body-local declaration",
+                        ));
+                    }
+                    let deferral = deferral.take_numeric_deferral(
+                        "the value-block initializer of a body-local declaration",
+                    )?;
+                    ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
+                    let continuation = register_pending_declaration(
+                        context,
+                        type_interner,
+                        expression_builder,
+                        path_fork,
+                        qualified_name,
+                        declaration_syntax.span,
+                        binding_span,
+                        value_mode.to_owned(),
+                        declaration_syntax.binding_mode.is_mutable(),
+                        deferral.items,
+                        declared_type_id,
+                    )?;
+                    return Ok(DeclarationLowering::PendingNumeric(continuation));
+                }
+                Ok(ParsedReceiverValue::NeedsSlotInference { .. }) => {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "a declaration initializer receiver knows its slot types; a value \
+                             block cannot ask for slot inference",
+                    )
+                    .into());
+                }
+                Err(error) => {
+                    return Err(error.reject_at_boundary_without_numeric_retention(
+                        "the value-block initializer of a body-local declaration",
+                    ));
+                }
+            }
+        } else {
+            let mut input = ExpressionParseInput::ordinary(
+                ExpressionParseResources {
+                    token_stream: &mut initializer_stream,
+                    scope_context: &expression_context,
                     type_interner,
                     expression_builder,
                     const_values,
+                    expected_type: &mut expression_type,
+                    cast_target_context: &mut cast_target_context,
+                    value_mode: &value_mode,
                     string_table,
-                    SignatureTypeFallbackPolicy::StrictCapacity,
-                    SignatureDefaultMode::FoldNow,
                     path_fork,
-                    TypeMismatchContext::StructFieldDefault,
-                )?);
+                },
+                false,
+            )
+            .with_mismatch_context(TypeMismatchContext::Declaration);
+            if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
+                input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
             }
-
-            ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-            // A struct definition is nominal declaration syntax, never a foldable initializer.
-            if declaration_syntax.binding_mode.is_compile_time() {
-                return Err(choices_control_flow::compile_time_evaluation_error(
-                    CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                    path_fork.component(qualified_name),
-                    declaration_syntax.span,
-                )
-                .into());
+            if constant_header || declaration_syntax.binding_mode.is_compile_time() {
+                // A required initializer completes its retained arguments at this boundary.
+                input = input.with_numeric_deferral_owner();
             }
-            return Ok(DeclarationLowering::Ready(Declaration {
-                id: qualified_name,
-                type_id: resolved_annotation
-                    .type_id
-                    .unwrap_or(builtin_type_ids::NONE),
-                type_syntax: None,
-                value_mode,
-                value: DeclarationValue::StructDefinition(params),
-                binding_span: None,
-                config_contract,
-            }));
-        }
-
-        _ => {
-            // Keep the canonical annotation TypeId beside the expression so
-            // compatibility and coercion use the semantic identity directly.
-            //
-            // Pass parse-time context only where syntax requires it, such as
-            // `none` and empty collection literals. Other expressions resolve
-            // their natural type before this declaration boundary validates and
-            // coerces them.
-            let declared_type_id = resolved_annotation.type_id;
-            let mut expression_type = declared_type_id
-                .map(|type_id| parse_expectation_for_type_id(type_id, type_interner.environment()))
-                .unwrap_or(ExpectedType::Infer);
-            let mut cast_target_context = declared_type_id
-                .map(|type_id| {
-                    cast_target_context_for_type_id(
-                        type_id,
-                        type_interner.environment(),
-                        string_table,
-                        &*path_fork,
-                    )
-                })
-                .unwrap_or(CastTargetContext::None);
-
-            // The declaration owns its initializer's receiving context. An annotation is the
-            // only expected type. An omitted annotation infers one value from the initializer
-            // and never borrows an enclosing receiver's types, such as an outer value block's
-            // target or the function's result slots.
-            let expression_expected_results =
-                declared_type_id.map_or_else(Vec::new, |type_id| vec![type_id]);
-            let mut expression_context = context.new_child_expression(expression_expected_results);
-
-            // Body-local compile-time constants need the same constant-reference rules
-            // as top-level constants, but top-level header constants must keep their
-            // stronger `ConstantHeader` context for const-record coercion.
-            if declaration_syntax.binding_mode.is_compile_time()
-                && !context.kind.is_constant_context()
-            {
-                expression_context.kind = ContextKind::Constant;
-                expression_context.mark_local_const_initializer(context);
-                if context.in_const_initializer_body() {
-                    // An explicit local constant is itself a mandatory declaration, not an
-                    // operand of the selected branch.
-                    expression_context.close_const_initializer_body();
-                } else if context.has_const_functions() && !context.is_const_body() {
-                    // Ordinary bodies already have the complete executable registry.
-                    // Keep calls typed until the whole initializer can select them.
-                    expression_context.retain_declaration_calls();
+            if retain_pending_origin {
+                // The initializer is the position's whole authored syntax and it owns its
+                // deferred fragment, so completion may splice it verbatim at the body root.
+                input = input.with_numeric_deferral_owner();
+                if declared_type_id.is_none() {
+                    // Only an unannotated origin needs literal-only recipes retained: its
+                    // single static type is still being collected, so a later exact receiver
+                    // may still type the raw leaves. An explicit annotation already
+                    // establishes the literal materialisation at this declaration boundary
+                    // through the ordinary destination rules (a whole literal materialises
+                    // directly in F32/Byte/Dec without an integer intermediate), so retaining
+                    // it would only make the body-root pass re-derive the same type.
+                    input = input.with_retained_pending_numeric_fragment();
                 }
-            } else {
-                expression_context.kind = context.kind.clone();
             }
-            if constant_header && initializer_stream.current_tag() == TokenTag::IF {
-                expression_context.open_const_initializer_body();
-            }
-
-            let local_constant_resume = expression_context
-                .directive_frame_if(|frame| matches!(frame, DirectiveFrame::LocalConstant(..)));
-            let resuming_local_constant = local_constant_resume.is_some();
-            let expression = if let Some(DirectiveFrame::LocalConstant(value, position)) =
-                local_constant_resume
-            {
-                initializer_stream.set_position(position)?;
-                value
-            } else if let Some(value_block_result) = try_parse_value_block_at_receiver(
-                &mut initializer_stream,
-                &expression_context,
-                type_interner,
-                expression_builder,
-                const_values,
-                &expression_context.expected_result_type_ids,
-                ValueReceiverKind::Declaration,
-                string_table,
-                path_fork,
-            ) {
-                match value_block_result {
-                    Ok(ParsedReceiverValue::Complete(expression)) => expression,
-                    // Keep the authored block until its numeric dependencies finish. A module
-                    // constant completes its independent initializer here. A body-local runtime
-                    // binding registers a continuation with its body root; other positions reject
-                    // the deferral rather than dropping retained bodies.
-                    Ok(ParsedReceiverValue::Retained(retained)) if constant_header => {
-                        let deferral = retained.into_deferral(&value_mode).take_numeric_deferral(
-                            "the value-block initializer of a module constant",
-                        )?;
+            match create_expression_with_trailing_newline_policy(input) {
+                Ok(expression) => expression,
+                Err(error) => {
+                    if (constant_header || declaration_syntax.binding_mode.is_compile_time())
+                        && matches!(error, ExpressionParseError::NumericDeferral(_))
+                    {
+                        let deferral = error
+                            .take_numeric_deferral("a compile-time declaration initializer")?;
                         complete_numeric_initializer(
                             deferral,
                             DeferredExpressionServices {
@@ -814,17 +804,17 @@ pub fn resolve_declaration_syntax(
                                 path_fork,
                             },
                         )?
-                    }
-                    Ok(ParsedReceiverValue::Retained(retained)) => {
-                        let deferral = retained.into_deferral(&value_mode);
+                    } else {
                         if !retain_pending_origin {
-                            return Err(deferral.reject_at_boundary_without_numeric_retention(
-                                "the value-block initializer of a body-local declaration",
+                            // A compile-time or otherwise non-runtime initializer folds at this
+                            // declaration boundary; it can never retain an unresolved numeric
+                            // origin, and the boundary names the rejected position.
+                            return Err(error.reject_at_boundary_without_numeric_retention(
+                                "a compile-time or non-runtime declaration initializer",
                             ));
                         }
-                        let deferral = deferral.take_numeric_deferral(
-                            "the value-block initializer of a body-local declaration",
-                        )?;
+                        let deferral = error
+                            .take_numeric_deferral("the initializer of a body-local declaration")?;
                         ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
                         let continuation = register_pending_declaration(
                             context,
@@ -841,158 +831,60 @@ pub fn resolve_declaration_syntax(
                         )?;
                         return Ok(DeclarationLowering::PendingNumeric(continuation));
                     }
-                    Ok(ParsedReceiverValue::NeedsSlotInference { .. }) => {
-                        return Err(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "a declaration initializer receiver knows its slot types; a value \
-                             block cannot ask for slot inference",
-                        )
-                        .into());
-                    }
-                    Err(error) => {
-                        return Err(error.reject_at_boundary_without_numeric_retention(
-                            "the value-block initializer of a body-local declaration",
-                        ));
-                    }
                 }
-            } else {
-                let mut input = ExpressionParseInput::ordinary(
-                    ExpressionParseResources {
-                        token_stream: &mut initializer_stream,
-                        scope_context: &expression_context,
-                        type_interner,
-                        expression_builder,
-                        const_values,
-                        expected_type: &mut expression_type,
-                        cast_target_context: &mut cast_target_context,
-                        value_mode: &value_mode,
-                        string_table,
-                        path_fork,
-                    },
-                    false,
-                )
-                .with_mismatch_context(TypeMismatchContext::Declaration);
-                if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
-                    input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
-                }
-                if constant_header {
-                    // The header owns its numeric domain, including retained template operands.
-                    input = input.with_numeric_deferral_owner();
-                }
-                if retain_pending_origin {
-                    // The initializer is the position's whole authored syntax and it owns its
-                    // deferred fragment, so completion may splice it verbatim at the body root.
-                    input = input.with_numeric_deferral_owner();
-                    if declared_type_id.is_none() {
-                        // Only an unannotated origin needs literal-only recipes retained: its
-                        // single static type is still being collected, so a later exact receiver
-                        // may still type the raw leaves. An explicit annotation already
-                        // establishes the literal materialisation at this declaration boundary
-                        // through the ordinary destination rules (a whole literal materialises
-                        // directly in F32/Byte/Dec without an integer intermediate), so retaining
-                        // it would only make the body-root pass re-derive the same type.
-                        input = input.with_retained_pending_numeric_fragment();
-                    }
-                }
-                match create_expression_with_trailing_newline_policy(input) {
-                    Ok(expression) => expression,
-                    Err(error) => {
-                        if constant_header
-                            && matches!(error, ExpressionParseError::NumericDeferral(_))
-                        {
-                            let deferral =
-                                error.take_numeric_deferral("a module constant initializer")?;
-                            complete_numeric_initializer(
-                                deferral,
-                                DeferredExpressionServices {
-                                    context: &expression_context,
-                                    type_interner,
-                                    expression_builder,
-                                    const_values,
-                                    string_table,
-                                    path_fork,
-                                },
-                            )?
-                        } else {
-                            if !retain_pending_origin {
-                                // A compile-time or otherwise non-runtime initializer folds at this
-                                // declaration boundary; it can never retain an unresolved numeric
-                                // origin, and the boundary names the rejected position.
-                                return Err(error.reject_at_boundary_without_numeric_retention(
-                                    "a compile-time or non-runtime declaration initializer",
-                                ));
-                            }
-                            let deferral = error.take_numeric_deferral(
-                                "the initializer of a body-local declaration",
-                            )?;
-                            ensure_initializer_stream_ends(&mut initializer_stream, string_table)?;
-                            let continuation = register_pending_declaration(
-                                context,
-                                type_interner,
-                                expression_builder,
-                                path_fork,
-                                qualified_name,
-                                declaration_syntax.span,
-                                binding_span,
-                                value_mode.to_owned(),
-                                declaration_syntax.binding_mode.is_mutable(),
-                                deferral.items,
-                                declared_type_id,
-                            )?;
-                            return Ok(DeclarationLowering::PendingNumeric(continuation));
-                        }
-                    }
-                }
-            };
+            }
+        };
 
-            let expression = if expression_context.is_local_const_initializer()
-                && has_deferred_required_call(
+        let expression = if expression_context.is_local_const_initializer()
+            && has_deferred_required_call(expression.id(), expression_builder, &expression_context)?
+        {
+            // Only a local `#` waits for dependencies introduced by omitted fields. The
+            // enclosing executable's ordinary calls are not declaration-time directives.
+            if !resuming_local_constant
+                && (expression_context.schedules_required_calls()
+                    || expression_context.is_const_body())
+            {
+                let callees = required_const_dependencies(
                     expression.id(),
                     expression_builder,
                     &expression_context,
-                )? {
-                if expression_context.schedules_required_calls() && !resuming_local_constant {
-                    let callees = required_const_callees(
-                        expression.id(),
-                        expression_builder,
-                        &expression_context,
-                    )?;
-                    return Err(DirectiveWait::for_operand(
-                        callees,
-                        DirectiveFrame::LocalConstant(expression, initializer_stream.position()),
-                    ));
-                }
-                complete_required_const_calls(
-                    &expression_context,
-                    expression,
-                    type_interner.environment(),
-                    expression_builder,
-                    const_values,
-                    string_table,
                     path_fork,
-                )?
-            } else {
-                expression
-            };
-
-            if config_resolution_context && declaration_syntax.config_contract.is_some() {
-                // Config bootstrap validates the authored fallback itself. Do not let the
-                // declaration's explicit annotation coerce or reject the fallback first, because
-                // an explicit provider must not mask a malformed authored default.
-                expression
-            } else if let Some(declared_type_id) = declared_type_id {
-                // This is an explicit typed boundary: apply ordinary contextual coercions in
-                // one shared path.
-                coerce_expression_to_explicit_type_boundary(
-                    expression,
-                    declared_type_id,
-                    type_interner.environment(),
-                    TypeMismatchContext::Declaration,
-                    expression_builder,
-                )?
-            } else {
-                expression
+                )?;
+                return Err(DirectiveWait::for_operand(
+                    callees,
+                    DirectiveFrame::LocalConstant(expression, initializer_stream.position()),
+                ));
             }
+            complete_required_const_calls(
+                &expression_context,
+                expression,
+                type_interner.environment(),
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            )?
+        } else {
+            expression
+        };
+
+        if config_resolution_context && declaration_syntax.config_contract.is_some() {
+            // Config bootstrap validates the authored fallback itself. Do not let the
+            // declaration's explicit annotation coerce or reject the fallback first, because
+            // an explicit provider must not mask a malformed authored default.
+            expression
+        } else if let Some(declared_type_id) = declared_type_id {
+            // This is an explicit typed boundary: apply ordinary contextual coercions in
+            // one shared path.
+            coerce_expression_to_explicit_type_boundary(
+                expression,
+                declared_type_id,
+                type_interner.environment(),
+                TypeMismatchContext::Declaration,
+                expression_builder,
+            )?
+        } else {
+            expression
         }
     }
     .id();

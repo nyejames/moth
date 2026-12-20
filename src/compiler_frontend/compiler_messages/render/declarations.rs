@@ -19,7 +19,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidDeclarationView, InvalidSignatureMemberView, InvalidStructDefaultValueView,
     MissingDeclarationInitializerView, ReservedBuiltinNameView, ReservedNameCollisionView,
     TypeUsedAsValueView, UnknownNameView, UnknownNamespaceMemberView, UnknownTypeNameView,
-    UnknownValueNameView, ValueUsedAsTypeView, decode_invalid_declaration_reason,
+    UnknownValueNameView, UnsupportedRuntimeMemberView, ValueUsedAsTypeView,
+    decode_invalid_declaration_reason,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -30,13 +31,24 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::display::builtin_type_annotation_spellings;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 
+pub(crate) fn render_unsupported_runtime_member(
+    _diagnostic: &DiagnosticView<'_>,
+    facts: &UnsupportedRuntimeMemberView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let path = context.string_table.resolve(facts.path);
+    RenderedPayload {
+        message: format!(
+            "The constant member `{path}` cannot be materialised at runtime. Project a runtime-eligible member instead."
+        ),
+        guidance: Vec::new(),
+    }
+}
+
 pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberReason) -> String {
     match reason {
-        InvalidSignatureMemberReason::ChoicePayloadMutable => {
-            "Choice payload fields cannot be marked mutable.".to_string()
-        }
-        InvalidSignatureMemberReason::ChoicePayloadDefaultValue => {
-            "Choice payload fields cannot have default values.".to_string()
+        InvalidSignatureMemberReason::MutableField => {
+            "Fields cannot be marked mutable. Use a mutable parent or capture and mark the write with `~`.".to_string()
         }
         InvalidSignatureMemberReason::CompileTimeParameterDeferred => {
             "The '#' binding marker is not supported in parameter or field lists. Compile-time parameters are deferred.".to_string()
@@ -616,7 +628,7 @@ pub(crate) fn invalid_receiver_declaration_message(
                 .to_string()
         }
         Code::FieldNameConflict => {
-            "Struct declares both a field and a method with the same name.".to_string()
+            "A Custom Type cannot declare a field and a method with the same name.".to_string()
         }
         Code::DuplicateMethod => "Duplicate receiver method for this receiver and name.".to_string(),
         Code::DuplicateVisibleMethod => {

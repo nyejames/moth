@@ -1,9 +1,9 @@
-Status ::
+Status = (:
     Ready,
-    Loading |
+    Loading = (
         progress I32,
-    |,
-;
+    ),
+)
 
 status = Status::Loading(42)
 

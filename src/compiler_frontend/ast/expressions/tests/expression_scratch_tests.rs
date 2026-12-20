@@ -40,7 +40,6 @@ fn input<'p>(
         span: None,
         value_mode: ValueMode::ImmutableOwned,
         classification: ExpressionClassification {
-            const_record_state: ConstRecordState::RuntimeValue,
             contains_regular_division: false,
         },
         failure: None,
@@ -56,7 +55,6 @@ pub(crate) fn seed(builder: &mut AstExpressionBuilder, value: ConstValueId) -> O
             span: None,
             value_mode: ValueMode::ImmutableOwned,
             classification: ExpressionClassification {
-                const_record_state: ConstRecordState::RuntimeValue,
                 contains_regular_division: false,
             },
             failure: None,

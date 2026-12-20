@@ -10,6 +10,7 @@ use super::*;
 mod callable;
 mod canonical;
 mod nominal;
+pub(in crate::compiler_frontend::ast) use nominal::append_member_route;
 mod traits;
 pub(in crate::compiler_frontend::ast) mod values;
 

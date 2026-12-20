@@ -680,7 +680,7 @@ fn note_collection_items_are_rejected() {
 
 #[test]
 fn note_struct_field_default_is_rejected() {
-    assert_note_rejected_at_directive("Person = | name String = [$note: hi] |\n");
+    assert_note_rejected_at_directive("Person = ( name String = [$note: hi] )\n");
 }
 
 #[test]

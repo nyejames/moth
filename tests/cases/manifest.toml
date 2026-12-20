@@ -636,10 +636,10 @@ contract = "language.choices.payload_mutable_field_rejected"
 role = "primary"
 
 [[case]]
-id = "choice_payload_field_default_rejected"
-path = "choice_payload_field_default_rejected"
-tags = ["integration","diagnostics","choices"]
-contract = "language.choices.payload_field_default_rejected"
+id = "custom_type_payload_field_defaults"
+path = "custom_type_payload_field_defaults"
+tags = ["integration","language","choices"]
+contract = "language.custom_types.payload_field_defaults"
 role = "primary"
 
 [[case]]
@@ -1042,10 +1042,10 @@ contract = "language.choices.equality_incompatible_operand_types_rejected"
 role = "boundary"
 
 [[case]]
-id = "choice_equality_payload_unsupported_struct_rejected"
-path = "choice_equality_payload_unsupported_struct_rejected"
-tags = ["integration","diagnostics","choices","equality"]
-contract = "language.choices.equality_unsupported_payload_type_rejected"
+id = "custom_type_nested_field_equality"
+path = "custom_type_nested_field_equality"
+tags = ["integration","language","choices","equality"]
+contract = "language.custom_types.nested_field_equality"
 role = "primary"
 
 [[case]]
@@ -1053,7 +1053,7 @@ id = "choice_equality_payload_unsupported_collection_rejected"
 path = "choice_equality_payload_unsupported_collection_rejected"
 tags = ["integration","diagnostics","choices","equality"]
 contract = "language.choices.equality_unsupported_payload_type_rejected"
-role = "boundary"
+role = "primary"
 
 [[case]]
 id = "choice_equality_payload_unsupported_external_rejected"
@@ -2449,10 +2449,10 @@ contract = "language.dependencies.unresolved_namespaced_type_rejected"
 role = "primary"
 
 [[case]]
-id = "choice_variant_default_value_deferred"
-path = "choice_variant_default_value_deferred"
+id = "custom_type_payload_variant_default_rejected"
+path = "custom_type_payload_variant_default_rejected"
 tags = ["integration","diagnostics","choices"]
-contract = "language.choices.variant_default_value_deferred"
+contract = "language.custom_types.payload_variant_default_rejected"
 role = "primary"
 
 [[case]]
@@ -2512,10 +2512,10 @@ contract = "language.choices.imported_payload_match_capture"
 role = "boundary"
 
 [[case]]
-id = "choice_default_decl_deferred"
-path = "choice_default_decl_deferred"
+id = "custom_type_bare_variant_default_rejected"
+path = "custom_type_bare_variant_default_rejected"
 tags = ["integration","diagnostics","choices"]
-contract = "language.choices.default_declaration_deferred"
+contract = "language.custom_types.bare_variant_default_rejected"
 role = "primary"
 
 [[case]]
@@ -3751,17 +3751,17 @@ contract = "language.constants.body_local_struct_reference_rejected"
 role = "primary"
 
 [[case]]
-id = "body_local_struct_compile_time_rejected"
-path = "body_local_struct_compile_time_rejected"
+id = "custom_type_inline_missing_default_rejected"
+path = "custom_type_inline_missing_default_rejected"
 tags = ["integration", "diagnostics", "structs"]
-contract = "language.constants.body_local_struct_not_foldable"
+contract = "language.custom_types.inline_missing_default_rejected"
 role = "primary"
 
 [[case]]
-id = "top_level_struct_compile_time_rejected"
-path = "top_level_struct_compile_time_rejected"
+id = "custom_type_unused_payload_default_rejected"
+path = "custom_type_unused_payload_default_rejected"
 tags = ["integration", "diagnostics", "structs"]
-contract = "language.constants.top_level_struct_not_foldable"
+contract = "language.custom_types.unused_payload_default_rejected"
 role = "primary"
 
 [[case]]
@@ -14177,38 +14177,38 @@ contract = "language.constants.const_record_field_access_acceptance"
 role = "boundary"
 
 [[case]]
-id = "const_record_nested_field_value_rejected"
-path = "const_record_nested_field_value_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_nested_field_value"
+path = "custom_type_nested_field_value"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_used_as_value_rejected"
-path = "const_record_used_as_value_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
-role = "primary"
-
-[[case]]
-id = "const_record_passed_to_function_rejected"
-path = "const_record_passed_to_function_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_used_as_value"
+path = "custom_type_used_as_value"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_returned_rejected"
-path = "const_record_returned_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_passed_to_function"
+path = "custom_type_passed_to_function"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_in_collection_rejected"
-path = "const_record_in_collection_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_returned"
+path = "custom_type_returned"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
+role = "boundary"
+
+[[case]]
+id = "custom_type_in_collection"
+path = "custom_type_in_collection"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
@@ -14226,45 +14226,45 @@ contract = "language.constants.const_record_field_access_acceptance"
 role = "boundary"
 
 [[case]]
-id = "const_record_body_local_used_as_value_rejected"
-path = "const_record_body_local_used_as_value_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_body_local_used_as_value"
+path = "custom_type_body_local_used_as_value"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_projected_copy_anonymous_rejected"
-path = "const_record_projected_copy_anonymous_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_projected_copy_anonymous"
+path = "custom_type_projected_copy_anonymous"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_projected_copy_nominal_rejected"
-path = "const_record_projected_copy_nominal_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_projected_copy_nominal"
+path = "custom_type_projected_copy_nominal"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_imported_generic_copy_rejected"
-path = "const_record_imported_generic_copy_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_imported_generic_copy"
+path = "custom_type_imported_generic_copy"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_imported_nominal_copy_rejected"
-path = "const_record_imported_nominal_copy_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_imported_nominal_copy"
+path = "custom_type_imported_nominal_copy"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
-id = "const_record_whole_copy_rejected"
-path = "const_record_whole_copy_rejected"
-tags = ["integration", "constants", "const-records", "diagnostics"]
-contract = "language.constants.const_record_not_runtime_value_rejected"
+id = "custom_type_whole_copy"
+path = "custom_type_whole_copy"
+tags = ["integration", "constants", "custom-types"]
+contract = "language.custom_types.constant_materialisation"
 role = "boundary"
 
 [[case]]
@@ -16983,10 +16983,122 @@ contract = "language.constants.anonymous_const_record_collection_element_rejecte
 role = "primary"
 
 [[case]]
-id = "anonymous_const_record_body_local_empty_struct_success"
-path = "anonymous_const_record_body_local_empty_struct_success"
-tags = ["const-records"]
-contract = "language.constants.body_local_empty_struct_shell"
+id = "custom_type_generic_members"
+path = "custom_type_generic_members"
+tags = ["custom-types"]
+contract = "language.custom_types.generic_members"
+role = "primary"
+
+[[case]]
+id = "custom_type_generic_unused_hidden_rejected"
+path = "custom_type_generic_unused_hidden_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.generic_unused_hidden_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_constant_materialisation"
+path = "custom_type_constant_materialisation"
+tags = ["custom-types"]
+contract = "language.custom_types.constant_materialisation"
+role = "primary"
+
+[[case]]
+id = "custom_type_const_site_mismatch_rejected"
+path = "custom_type_const_site_mismatch_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.const_site_mismatch_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_nested_defaults"
+path = "custom_type_nested_defaults"
+tags = ["custom-types"]
+contract = "language.custom_types.nested_defaults"
+role = "primary"
+
+[[case]]
+id = "custom_type_derived_default_graph"
+path = "custom_type_derived_default_graph"
+tags = ["custom-types"]
+contract = "language.custom_types.derived_default_graph"
+role = "primary"
+
+[[case]]
+id = "custom_type_interpreted_default_graph"
+path = "custom_type_interpreted_default_graph"
+tags = ["custom-types"]
+contract = "language.custom_types.interpreted_default_graph"
+role = "primary"
+
+[[case]]
+id = "custom_type_default_callable_cycle_rejected"
+path = "custom_type_default_callable_cycle_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.custom_types.default_cycle"
+role = "boundary"
+
+[[case]]
+id = "custom_type_local_default_cycle_rejected"
+path = "custom_type_local_default_cycle_rejected"
+tags = ["custom-types", "diagnostics"]
+contract = "language.custom_types.default_cycle"
+role = "boundary"
+
+[[case]]
+id = "custom_type_callable_default_without_constants"
+path = "custom_type_callable_default_without_constants"
+tags = ["custom-types", "constants"]
+contract = "language.custom_types.callable_defaults"
+role = "primary"
+
+[[case]]
+id = "custom_type_default_cycle_rejected"
+path = "custom_type_default_cycle_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.default_cycle_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_payload_method_collision_rejected"
+path = "custom_type_payload_method_collision_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.payload_method_collision"
+role = "primary"
+
+[[case]]
+id = "custom_type_generic_group_rejected"
+path = "custom_type_generic_group_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.generic_group_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_unreceived_branch_rejected"
+path = "custom_type_unreceived_branch_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.unreceived_branch_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_unreceived_nested_empty_rejected"
+path = "custom_type_unreceived_nested_empty_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.unreceived_nested_empty_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_constant_payload_dot_rejected"
+path = "custom_type_constant_payload_dot_rejected"
+tags = ["custom-types"]
+contract = "language.custom_types.constant_payload_dot_rejected"
+role = "primary"
+
+[[case]]
+id = "custom_type_anonymous_identity"
+path = "custom_type_anonymous_identity"
+tags = ["custom-types"]
+contract = "language.custom_types.anonymous_identity"
 role = "primary"
 
 [[case]]
@@ -17018,10 +17130,10 @@ contract = "language.constants.anonymous_const_record_return_rejected"
 role = "primary"
 
 [[case]]
-id = "nominal_const_record_runtime_method_rejected"
-path = "nominal_const_record_runtime_method_rejected"
-tags = ["const", "const-records"]
-contract = "language.constants.nominal_const_record_runtime_method_rejected"
+id = "custom_type_nominal_runtime_method"
+path = "custom_type_nominal_runtime_method"
+tags = ["const", "custom-types"]
+contract = "language.custom_types.nominal_runtime_method"
 role = "primary"
 
 [[case]]

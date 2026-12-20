@@ -1,4 +1,4 @@
-Box = |items [I32]|
+Box = (items [I32])
 f {left [I32], right ~Box :
     keep = left.get(0) catch |error| {
         return

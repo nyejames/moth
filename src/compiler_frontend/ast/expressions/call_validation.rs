@@ -15,8 +15,8 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionConstructionFailure, ExpressionOperationView,
-    ExpressionView, OwnedExpr,
+    AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOperationView, ExpressionView,
+    OwnedExpr,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -270,18 +270,13 @@ pub(crate) enum ExpectedParameterType {
 
 /// Default content a call fills for an omitted parameter.
 ///
-/// WHAT: `Folded` is canonical constant content. `Authored` is a struct-field default expression
-/// that the strict struct pass has not folded yet.
-/// WHY: a struct default can name a module constant that is not yet published when the struct
-/// shell is built. Whether a default exists is the declaration's fact; fold state only chooses the
-/// representation.
+/// An early omission references the declaration rather than copying its initializer.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ParameterDefault {
     /// Canonical folded default; each omitting call receives a constant occurrence of it.
     Folded(ConstValueId),
-    /// Authored default expression. Each omitting call shares it; the enclosing constant folds it
-    /// in its own context.
-    Authored(ExprId),
+    /// Canonical field path, resolved when the declaration publishes its frozen default.
+    PendingField(PathId),
     /// An early const call may omit this slot. The callee's canonical default will be bound
     /// when its executable is ready, including when the default itself calls another method.
     PendingConst,
@@ -311,6 +306,8 @@ pub(crate) struct CallArgumentResolutionContext<'a> {
     pub(crate) path_fork: &'a PathInternerFork,
 }
 
+type MissingFieldName<'a> = dyn FnMut(usize, &mut StringTable) -> Option<StringId> + 'a;
+
 struct CallArgumentPolicyContext<'a> {
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
@@ -318,6 +315,7 @@ struct CallArgumentPolicyContext<'a> {
     type_environment: &'a TypeEnvironment,
     type_validation: CallTypeValidation<'a>,
     path_fork: &'a PathInternerFork,
+    missing_name: Option<&'a mut MissingFieldName<'a>>,
 }
 
 /// Builds one expectation per user-defined parameter declaration.
@@ -504,6 +502,33 @@ pub(crate) fn resolve_call_arguments(
             type_environment: context.type_environment,
             type_validation: CallTypeValidation::Validate(context.compatibility_cache),
             path_fork: context.path_fork,
+            missing_name: None,
+        },
+    )
+}
+
+/// Constructor-specific omission names are derived only when validation reaches a missing slot.
+pub(crate) fn resolve_constructor_arguments<'a>(
+    diagnostics: CallDiagnosticContext<'_>,
+    arguments: Vec<CallArgument<OwnedExpr>>,
+    expectations: &[ParameterExpectation],
+    span: Option<SourceSpan>,
+    context: CallArgumentResolutionContext<'a>,
+    missing_name: &'a mut MissingFieldName<'a>,
+) -> Result<Vec<CallArgument<OwnedExpr>>, CallValidationError> {
+    resolve_call_arguments_with_type_policy(
+        diagnostics,
+        arguments,
+        expectations,
+        span,
+        CallArgumentPolicyContext {
+            expression_builder: context.expression_builder,
+            const_values: context.const_values,
+            string_table: context.string_table,
+            type_environment: context.type_environment,
+            type_validation: CallTypeValidation::Validate(context.compatibility_cache),
+            path_fork: context.path_fork,
+            missing_name: Some(missing_name),
         },
     )
 }
@@ -545,6 +570,7 @@ pub(crate) fn resolve_call_arguments_shape_and_access(
             type_environment,
             type_validation: CallTypeValidation::Skip,
             path_fork,
+            missing_name: None,
         },
     )
 }
@@ -583,6 +609,7 @@ fn resolve_call_arguments_with_type_policy(
         type_environment,
         mut type_validation,
         path_fork,
+        mut missing_name,
     } = context;
 
     // Validation flow order is intentionally fixed:
@@ -602,8 +629,14 @@ fn resolve_call_arguments_with_type_policy(
                 increment_frontend_counter(FrontendCounter::CensusDefaultApplicationClones);
                 let defaulted = match default_value {
                     ParameterDefault::Folded(default_value) => {
+                        let target = match &expectation.expected_type {
+                            ExpectedParameterType::Known(type_id) => {
+                                Some((*type_id, type_environment))
+                            }
+                            _ => None,
+                        };
                         let default_value =
-                            const_values.instantiate_default(default_value, span)?;
+                            const_values.instantiate_default(default_value, target, span)?;
                         let metadata = const_values.metadata(default_value).ok_or_else(|| {
                             InfrastructureFailure::internal(
                                 CompilerStage::AstConstruction,
@@ -617,10 +650,21 @@ fn resolve_call_arguments_with_type_policy(
                             metadata.value_mode,
                         )?
                     }
-                    // Authored struct-field defaults are spliced as the authored expression. Only the
-                    // strict struct pass folds them and rejects any that stay unfolded, so a runtime
-                    // call never sees this variant.
-                    ParameterDefault::Authored(expression) => expression_builder.own(expression),
+                    ParameterDefault::PendingField(path) => {
+                        let ExpectedParameterType::Known(ty) = expectation.expected_type else {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Pending field omission has no resolved receiving type",
+                            )
+                            .into());
+                        };
+                        expression_builder.reference_with_type_id(
+                            path,
+                            ty,
+                            span,
+                            crate::compiler_frontend::value_mode::ValueMode::ImmutableOwned,
+                        )?
+                    }
                     ParameterDefault::PendingConst => continue,
                 };
                 expression_builder
@@ -653,7 +697,10 @@ fn resolve_call_arguments_with_type_policy(
             } else {
                 return Err(calls_data::invalid_call_shape(
                     InvalidCallShapeReason::MissingArgument {
-                        parameter_name: expectation.name,
+                        parameter_name: missing_name
+                            .as_mut()
+                            .and_then(|name| name(slot, string_table))
+                            .or(expectation.name),
                         parameter_index: slot,
                     },
                     Some(diagnostics.diagnostic_callee_name(string_table)),

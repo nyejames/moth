@@ -1,4 +1,4 @@
-User = | name String |
+User = ( name String )
 maybe_user User? = none
 
 if maybe_user {

@@ -2,8 +2,7 @@
 
 use super::artefact_emit::ModuleMaterialisationContext;
 use super::nominal_blueprints::{
-    MaterialisationTypeBlueprint, NominalMaterialisationBlueprint,
-    NominalMaterialisationDefinition, intern_generated_canonical_type,
+    MaterialisationTypeBlueprint, NominalMaterialisationBlueprint, intern_generated_canonical_type,
     intern_materialisation_type_blueprint,
 };
 use super::preparation_freeze::ModuleMaterialisationCapture;
@@ -1214,31 +1213,18 @@ impl ModuleMaterialisationCapture {
             retained_identities.sort();
             for identity in retained_identities {
                 let blueprint = &blueprints[&identity];
-                match &blueprint.definition {
-                    NominalMaterialisationDefinition::Struct { fields, .. } => {
-                        for field in fields {
-                            field.field_type.collect_nominal_identities(&mut discovered);
-                            if let Some(default) = &field.folded_default {
-                                default.visit_type_identities(&mut |identity| {
-                                    collect_reachable_nominal_identities(identity, &mut discovered);
-                                });
-                            }
-                        }
-                    }
-                    NominalMaterialisationDefinition::Choice { variants } => {
-                        for variant in variants {
-                            for field in &variant.payload_fields {
-                                field.field_type.collect_nominal_identities(&mut discovered);
-                                if let Some(default) = &field.folded_default {
-                                    default.visit_type_identities(&mut |identity| {
-                                        collect_reachable_nominal_identities(
-                                            identity,
-                                            &mut discovered,
-                                        );
-                                    });
-                                }
-                            }
-                        }
+                for field in blueprint.definition.fields.iter().chain(
+                    blueprint
+                        .definition
+                        .variants
+                        .iter()
+                        .flat_map(|variant| variant.payload_fields.iter()),
+                ) {
+                    field.field_type.collect_nominal_identities(&mut discovered);
+                    if let Some(default) = &field.folded_default {
+                        default.visit_type_identities(&mut |identity| {
+                            collect_reachable_nominal_identities(identity, &mut discovered);
+                        });
                     }
                 }
             }
@@ -1305,6 +1291,10 @@ impl ModuleMaterialisationCapture {
             .type_environment
             .nominal_path_bindings()
             .filter_map(|(path, type_id)| {
+                // Hidden children and literal sites travel as blueprints, never source bindings.
+                if self.type_environment.is_anonymous_custom_type(type_id) {
+                    return None;
+                }
                 let identity = self
                     .type_environment
                     .canonical_identity_for_type_id(type_id)?;

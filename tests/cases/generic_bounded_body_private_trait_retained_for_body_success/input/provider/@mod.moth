@@ -8,9 +8,9 @@ PUBLIC_LABEL = {
 }
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
 outer type T {value T  -> String:

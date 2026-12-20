@@ -43,7 +43,7 @@ fn accepted_float(name: &str, spelling: &str, type_name: &str, value: Value) -> 
     fixture(
         name,
         format!("value = Box(number = {spelling})"),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(float_type(type_name)),
         SourceExpectation::Accept,
         MonExpectation::Accept(box_value(value)),
@@ -61,7 +61,7 @@ fn rejected_float(
     fixture(
         name,
         literal.clone(),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(float_type(type_name)),
         source_invalid_number(
             NumberLiteralErrorReason::NonFiniteFixedFloat(scalar),
@@ -286,7 +286,7 @@ fn exact_float_identity_fixtures() -> Vec<ParityFixture> {
         fixture(
             "f64_identity_differs_from_f32",
             "value = FloatPair(unconstrained = 0.1, fixed = 0.1)",
-            "FloatPair = | unconstrained F64, fixed F32 |\n",
+            "FloatPair = ( unconstrained F64, fixed F32 )\n",
             pair_schema,
             SourceExpectation::Accept,
             MonExpectation::Accept(Value::Record(vec![(

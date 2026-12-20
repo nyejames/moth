@@ -38,6 +38,10 @@ impl<'a> ConstructorFieldView<'a> {
     pub(crate) fn authored_ordinal(self) -> Option<std::num::NonZeroU32> {
         self.record.authored_ordinal
     }
+    pub(crate) fn deferred_default(self) -> bool {
+        self.authored_ordinal().is_none()
+            && matches!(self.value().operation(), ExpressionOperationView::Reference(path) if path == self.name())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -160,6 +164,7 @@ pub(crate) struct PlaceView<'a> {
 pub(crate) enum PlaceProjectionView<'a> {
     Field {
         field: StringId,
+        common_index: u32,
         result_type: TypeId,
     },
     Index {
@@ -183,9 +188,15 @@ impl<'a> PlaceView<'a> {
             .expect("validated place range")]
         .iter()
         .map(move |p| match *p {
-            PlaceProjection::Field { field, result_type } => {
-                PlaceProjectionView::Field { field, result_type }
-            }
+            PlaceProjection::Field {
+                field,
+                common_index,
+                result_type,
+            } => PlaceProjectionView::Field {
+                field,
+                common_index,
+                result_type,
+            },
             PlaceProjection::Index { index, result_type } => PlaceProjectionView::Index {
                 index: owner.view(index).expect("validated place index"),
                 result_type,
@@ -200,6 +211,7 @@ pub(crate) enum ExpressionOperationView<'a> {
     FieldAccess {
         base: ExpressionView<'a>,
         field: StringId,
+        common_index: u32,
     },
     NumericUnary {
         operand: ExpressionView<'a>,
@@ -383,9 +395,14 @@ impl ExpressionStore {
                 id,
                 record: &o.places[id.index()],
             }),
-            ExpressionOp::FieldAccess { base, field } => V::FieldAccess {
+            ExpressionOp::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => V::FieldAccess {
                 base: child(base),
                 field,
+                common_index,
             },
             ExpressionOp::NumericUnary { operand, facts } => V::NumericUnary {
                 operand: child(operand),

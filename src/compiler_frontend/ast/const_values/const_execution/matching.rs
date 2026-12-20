@@ -95,11 +95,23 @@ impl ConstInterpreter<'_> {
                 if value_tag != tag {
                     return Ok(false);
                 }
+                // Captures currently carry payload-relative indices, while the live choice
+                // stores the common fields before the selected payload.
+                let type_id = self
+                    .constants
+                    .metadata(scrutinee.shape)
+                    .ok_or_else(missing_capture)?
+                    .type_id;
+                let common_count = self
+                    .types
+                    .fields_for(type_id)
+                    .ok_or_else(missing_capture)?
+                    .len();
                 for capture in captures {
                     self.bind_capture(
                         bindings,
                         scrutinee,
-                        capture.field_index,
+                        common_count + capture.field_index,
                         capture.binding_path,
                     )?;
                 }

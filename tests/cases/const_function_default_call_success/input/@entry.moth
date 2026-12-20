@@ -1,4 +1,4 @@
-Settings = |value I32|
+Settings = (value I32)
 settings #= Settings(1)
 
 one #{value I32 -> I32:

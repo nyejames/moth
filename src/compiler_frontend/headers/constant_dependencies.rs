@@ -303,7 +303,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                     constants_by_name.entry(name).or_default().push(path);
                 }
             }
-            HeaderKind::Struct { .. } | HeaderKind::Choice { .. } => {
+            HeaderKind::Custom { .. } => {
                 struct_or_choice_paths.insert(header.declaration_path);
             }
             HeaderKind::ConstTemplate { .. } => {}
@@ -334,7 +334,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                 header.kind,
                 HeaderKind::Constant { .. }
                     | HeaderKind::TypeAlias { .. }
-                    | HeaderKind::Struct { .. }
+                    | HeaderKind::Custom { .. }
                     | HeaderKind::ConstTemplate { .. }
             )
         {
@@ -448,11 +448,16 @@ pub(crate) fn add_constant_initializer_dependencies(
                     &[]
                 }
 
-                HeaderKind::Struct {
+                HeaderKind::Custom {
                     generic_parameters,
-                    fields,
+                    members,
                 } if generic_parameters.is_empty() => {
-                    for field in fields {
+                    for field in members.fields.iter_mut().chain(
+                        members
+                            .variants
+                            .iter_mut()
+                            .flat_map(|variant| &mut variant.fields),
+                    ) {
                         field.visit_type_annotations_mut(&mut |annotation| {
                             bind_local_type_uses(
                                 annotation,
@@ -880,7 +885,7 @@ fn classify_source_declaration_reference(
                     _path: *target_path,
                 }
             }
-            PublicDeclarationSemantics::Struct(_) | PublicDeclarationSemantics::Choice(_)
+            PublicDeclarationSemantics::Custom(_)
                 if reference.followed_by_call || reference.followed_by_choice_namespace =>
             {
                 ConstantReferenceResolution::ConstructorLikeSource {
@@ -957,10 +962,7 @@ fn is_nominal_constructor(
 
     // Fallback: generic declarations with struct/choice kinds are also constructors.
     if let Some(kind) = module_symbols.generic_declarations_by_path.get(target_path) {
-        return matches!(
-            kind,
-            GenericDeclarationKind::Struct | GenericDeclarationKind::Choice
-        );
+        return matches!(kind, GenericDeclarationKind::Custom);
     }
 
     false

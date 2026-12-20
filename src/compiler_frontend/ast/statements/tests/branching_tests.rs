@@ -601,7 +601,7 @@ fn comparison_peers_type_the_literal_in_binary_and_ordered_predicates() {
 #[test]
 fn choice_predicate_distinguishes_value_operands_from_contextual_variants() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "Response :: Ready, Failed |message String|;\n\
+        "Response = (:Ready, Failed = (message String))\n\
          make_response {text String -> Response: return Response::Failed(text) }\n\
          check {left Response, right Response, message String -> I32:\n\
              if left is right { return 1 }\n\
@@ -771,7 +771,7 @@ fn rejects_non_boolean_match_guard_with_type_error_metadata() {
 #[test]
 fn parses_choice_match_arms_with_bare_and_qualified_variants() {
     let (ast, _, _) = parse_single_file_ast(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
      current Status = Status::Ready\n\
      if current {\n\
          case Ready: io.line([: [\"ready\"]])\n\
@@ -840,7 +840,7 @@ fn guarded_choice_arms_warn_only_after_unguarded_coverage() {
         ),
     ] {
         let source = format!(
-            "Status :: Ready, Busy;\ncurrent Status = Status::Ready\nif current {{\n    {headers}\n    else: io.line(\"other\")\n}}\n"
+            "Status = (:Ready, Busy)\ncurrent Status = Status::Ready\nif current {{\n    {headers}\n    else: io.line(\"other\")\n}}\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         let NodeKind::Match { arms, default, .. } = &start_function_body(&ast)[1].kind else {
@@ -888,7 +888,7 @@ fn pending_choice_coverage_only_tracks_unguarded_variants() {
 #[test]
 fn parses_exhaustive_choice_match_without_else_marks_exhaustive_choice() {
     let (ast, _, _) = parse_single_file_ast(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
      current Status = Status::Ready\n\
      if current {\n\
          case Ready: io.line([: [\"ready\"]])\n\
@@ -1001,7 +1001,7 @@ fn rejects_malformed_colon_arm_as_unexpected_token() {
 #[test]
 fn malformed_case_is_reported_before_the_following_arm() {
     let sources = [
-        "Status :: Ready, Busy;\nhandle {s Status :\n    if s {\n        case Ready: io.line(\"ready\")\n        case Busy\n        else: io.line(\"other\")\n    }\n}\n",
+        "Status = (:Ready, Busy)\nhandle {s Status :\n    if s {\n        case Ready: io.line(\"ready\")\n        case Busy\n        else: io.line(\"other\")\n    }\n}\n",
         "work {:\n    value = 1\n    if value {\n        case 1: io.line(\"one\") -- déjà vu 🦋\n        case -1\n        case 2: io.line(\"two\")\n        else:\n    }\n}\n",
     ];
     for source in sources {
@@ -1022,7 +1022,7 @@ fn malformed_case_is_reported_before_the_following_arm() {
 #[test]
 fn capture_name_mismatch_with_alias_suggests_the_authored_binding() {
     let failure = parse_single_file_ast_diagnostic(
-        "Response :: Success, Err | message String |;\n\
+        "Response = (:Success, Err = ( message String ))\n\
          r Response = Response::Err(\"bad\")\n\
          if r {\n\
              case Err(text as msg): io.line(msg)\n\
@@ -1050,7 +1050,7 @@ fn rejects_choice_separator_gaps_in_qualified_match_patterns() {
         ("Status:: Ready", ChoiceVariantSeparatorGap::After),
     ] {
         let source = format!(
-            "Status :: Ready, Busy;\ncurrent Status = Status::Ready\nif current {{\n    case {pattern}: io.line([: [\"ready\"]])\n}}\n",
+            "Status = (:Ready, Busy)\ncurrent Status = Status::Ready\nif current {{\n    case {pattern}: io.line([: [\"ready\"]])\n}}\n",
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -1068,7 +1068,7 @@ fn rejects_choice_separator_gaps_in_qualified_match_patterns() {
 #[test]
 fn rejects_non_exhaustive_choice_match_without_else() {
     let failure = parse_single_file_ast_diagnostic(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
          current Status = Status::Ready\n\
          if current {\n\
              case Ready: io.line([: [\"ready\"]])\n\
@@ -1085,7 +1085,7 @@ fn rejects_non_exhaustive_choice_match_without_else() {
 #[test]
 fn rejects_guarded_choice_match_without_else() {
     let failure = parse_single_file_ast_diagnostic(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
          current Status = Status::Ready\n\
          if current {\n\
              case Ready if true: io.line([: [\"ready\"]])\n\
@@ -1570,7 +1570,7 @@ fn capture_collisions_use_duplicate_declaration_with_the_authored_local_label() 
             1,
         ),
         (
-            "Response :: Ready |amount I32|;\n\nholder {subject Response  -> I32:\n    amount = 1\n    return if subject {\n        case Ready(amount): then amount\n    }\n}\n",
+            "Response = (:Ready = (amount I32))\n\nholder {subject Response  -> I32:\n    amount = 1\n    return if subject {\n        case Ready(amount): then amount\n    }\n}\n",
             "amount",
             1,
             2,
@@ -1624,7 +1624,7 @@ fn capture_collisions_without_an_authored_binding_omit_the_label() {
             0,
         ),
         (
-            "Response :: Ready |io I32|;\n\nholder {subject Response  -> I32:\n    return if subject {\n        case Ready(io): then io\n    }\n}\n",
+            "Response = (:Ready = (io I32))\n\nholder {subject Response  -> I32:\n    return if subject {\n        case Ready(io): then io\n    }\n}\n",
             "io",
             1,
         ),
@@ -1681,7 +1681,7 @@ fn accepts_valid_scope_closer_layouts() {
         // CRLF and bare CR follow the same layout decisions as LF.
         "run {ready Bool  -> I32:\r\n    if ready { return 1\r\n    else: return 2 }\r\n}\r\n",
         "run {ready Bool  -> I32:\r    if ready { return 1\r    else: return 2 }\r}\r",
-        "Status :: Ready, Busy;\npick {status Status :\n    if status {\n        case Ready: return\n        else: return }\n}\n",
+        "Status = (:Ready, Busy)\npick {status Status :\n    if status {\n        case Ready: return\n        else: return }\n}\n",
         "choose {ready Bool  -> I32:\n    value = if ready {\n        then 1\n    else:\n        then 2\n    }\n    return value\n}\n",
         // A loop opened on its own line may close inline.
         "count {n I32 :\n    loop 0 to n { io.line(\"x\") }\n}\n",

@@ -1,6 +1,6 @@
-Cell = |
+Cell = (
     label String,
-|
+)
 
 prefix {s String  -> String:
     return [:[s]|]

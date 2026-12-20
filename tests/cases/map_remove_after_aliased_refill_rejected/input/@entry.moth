@@ -1,5 +1,5 @@
-Pair = |flags [Bool]|
-Two = |left [String = Pair], right [String = Pair]|
+Pair = (flags [Bool])
+Two = (left [String = Pair], right [String = Pair])
 probe {two ~Two  -> String, Error!:
     ~two.left.clear()
     ~two.right.set("k", Pair([true]))!

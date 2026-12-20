@@ -1,9 +1,9 @@
-Pair ::
-    Pair |
+Pair = (:
+    Pair = (
         left I32,
         right I32,
-    |,
-;
+    ),
+)
 
 p = Pair::Pair(1, 2)
 

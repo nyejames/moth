@@ -1,6 +1,6 @@
-Bucket = |
+Bucket = (
     value U8,
-|
+)
 
 next_u8 {calls ~I32, value U8  -> U8:
     ~calls += 1

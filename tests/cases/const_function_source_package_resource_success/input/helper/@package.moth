@@ -1,8 +1,8 @@
 $export
-Card = |
+Card = (
     body String,
     styles [String],
-|
+)
 
 $export
 make #{title String  -> Card:

@@ -798,11 +798,11 @@ fn rejects_config_named_support_type_declarations() {
     let cases = [
         (
             "struct",
-            "SupportType = |\n   value String,\n|\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "SupportType = (\n   value String,\n)\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
         ),
         (
             "choice",
-            "Mode ::\n    Ready,\n;\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "Mode = (:\n    Ready,\n)\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
         ),
         (
             "alias",

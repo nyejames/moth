@@ -1444,12 +1444,12 @@ fn with_fresh_call_receiver(run: impl FnOnce(FreshCallReceiver<'_, '_>)) {
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
     let fixture = PreparedHirFixture::new(
-        r#"Node = |flag Bool|
-Holder = |f Node, mark Bool|
-Outer = |child Holder|
-Pair = |left Holder, right Holder, tail Holder, branch Outer, peer Outer|
-Branch = |left Outer, right Outer|
-Spare = |mark Bool|
+        r#"Node = (flag Bool)
+Holder = (f Node, mark Bool)
+Outer = (child Holder)
+Pair = (left Holder, right Holder, tail Holder, branch Outer, peer Outer)
+Branch = (left Outer, right Outer)
+Spare = (mark Bool)
 probe {p ~Pair, h ~Holder, n ~Node, o ~Outer, b ~Branch, x ~Spare, y ~Holder, z ~Holder  -> Pair:
     return p
 }
@@ -3068,11 +3068,11 @@ fn fresh_projected_pin_preserves_open_address_after_source_replacement() {
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
     let fixture = PreparedHirFixture::new(
-        r#"Box = |tag I32|
-Holder = |f Box|
-TwoHolders = |left Holder, right Holder|
-Outer = |child TwoHolders|
-Pair = |branch Outer|
+        r#"Box = (tag I32)
+Holder = (f Box)
+TwoHolders = (left Holder, right Holder)
+Outer = (child TwoHolders)
+Pair = (branch Outer)
 replace_twice {target ~TwoHolders, amount I32  -> I32:
     ~target.left.f = Box(1)
     ~target.right.f = Box(2)

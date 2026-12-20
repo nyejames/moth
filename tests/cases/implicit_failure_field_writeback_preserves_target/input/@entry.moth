@@ -1,6 +1,6 @@
-Bucket = |
+Bucket = (
     level U8,
-|
+)
 
 nudge {box ~Bucket, step U8  -> U8:
     ~box.level += step

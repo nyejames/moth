@@ -555,6 +555,7 @@ impl FrontendProject {
                     capacity_estimate: Default::default(),
                     resolved_file_references: ResolvedFileReferenceTable::default(),
                     module_origin: None,
+                    source_module_origins: None,
                     public_source_trait_origins: Arc::default(),
                     build_config_values: Arc::new(Default::default()),
                     builder_root_slots,
@@ -780,7 +781,7 @@ fn uncalled_import_projects_provider_request_without_making_it_visible() {
     let fixture = ImportedCallFixture::new(
         r#"
 $export
-Request :: Query,;
+Request = (: Query,)
 
 $export
 accept {request Request  -> String:
@@ -836,7 +837,7 @@ accept {request Request  -> String:
     let identity = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
         provider.module_origin.clone(),
         "Request".to_owned(),
-        OriginTypeCategory::Choice,
+        OriginTypeCategory::Custom,
     ));
     assert_eq!(
         context
@@ -869,7 +870,7 @@ fn compiles_single_file_program_through_borrow_check() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "Point = |\n    value I32,\n|\npoint = Point(1)\nloop 0 to 2 |i| {\n    io.line([: [point.value]])\n}\n",
+            "Point = (\n    value I32,\n)\npoint = Point(1)\nloop 0 to 2 |i| {\n    io.line([: [point.value]])\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -2655,7 +2656,7 @@ fn function_reaches_error_return(hir: &HirModule, entry: BlockId) -> bool {
 #[test]
 fn implicit_failure_custom_contract_requires_explicit_mapping_even_with_other_error_return() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          area {left I32, right I32, invalid Bool  -> I32, Failure!:\n\
              if invalid {\n        return! Failure(\"invalid\")\n    }\n\
              return left * right\n}\n",
@@ -2683,7 +2684,7 @@ fn implicit_failure_custom_contract_requires_explicit_mapping_even_with_other_er
     assert_eq!(frozen_elided_call_hops(&messages), Some(0));
 
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          area {left I32, right I32  -> I32, Failure!:\n\
              result = left * right catch |err| {\n\
                  return! Failure(err.message)\n    }\n    return result\n}\n",
@@ -3111,7 +3112,7 @@ fn implicit_failure_catch_covers_private_operands_arguments_and_typed_call() {
 #[test]
 fn implicit_failure_catch_covers_receiver_evaluation_and_method_arguments() {
     let mut project = failure_project(
-        "Box = | value I32 |\n\
+        "Box = ( value I32 )\n\
          make {value I32  -> Box, Error!:\n    return Box(value)\n}\n\
          amount {this Box, extra I32  -> I32, Error!:\n    return extra\n}\n\
          total {left I32, right I32, offset I32  -> I32:\n\
@@ -3193,7 +3194,7 @@ fn implicit_failure_catch_accepts_multiple_builtin_errors_without_erasing_code_z
 #[test]
 fn implicit_failure_catch_accepts_one_custom_identity_without_numeric_failure() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          check {value Bool  -> Bool, Failure!:\n    return value\n}\n\
          recover {left Bool, right Bool  -> Bool:\n\
              value = check(left) and check(right) catch |err| {\n\
@@ -3225,7 +3226,7 @@ fn implicit_failure_catch_accepts_one_custom_identity_without_numeric_failure() 
 #[test]
 fn implicit_failure_custom_catch_accepts_known_infallible_private_operand() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          identity {value Bool  -> Bool:\n    return value\n}\n\
          check {value Bool  -> Bool, Failure!:\n    return value\n}\n\
          recover {left Bool, right Bool  -> Bool:\n\
@@ -3258,7 +3259,7 @@ fn implicit_failure_custom_catch_accepts_known_infallible_private_operand() {
 fn implicit_failure_custom_catch_projects_private_compatibility_checks_into_hir() {
     for protected in ["multiply(left, right)", "forward(left, right)"] {
         let mut project = failure_project(&format!(
-            "Failure = | message String |\n\
+            "Failure = ( message String )\n\
              multiply {{left I32, right I32  -> I32:\n    return left * right\n}}\n\
              forward {{left I32, right I32  -> I32:\n    return multiply(left, right)\n}}\n\
              load {{value I32  -> I32, Failure!:\n    return value\n}}\n\
@@ -3317,7 +3318,7 @@ fn implicit_failure_custom_catch_projects_private_compatibility_checks_into_hir(
 #[test]
 fn implicit_failure_custom_catch_reports_handler_compatibility_before_protected_work() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          helper_a {value I32  -> I32:\n    return value + 1\n}\n\
          helper_b {value I32  -> I32:\n    return value + 1\n}\n\
          load {value I32  -> I32, Failure!:\n    return value\n}\n\
@@ -3440,7 +3441,7 @@ fn implicit_failure_custom_catch_reports_handler_compatibility_before_protected_
 #[test]
 fn implicit_failure_catch_rejects_custom_numeric_and_distinct_typed_errors() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          load {value I32  -> I32, Failure!:\n    return value\n}\n\
          recover {left I32, right I32  -> I32:\n\
              return load(left) * right catch then 0\n}\n",
@@ -3459,7 +3460,7 @@ fn implicit_failure_catch_rejects_custom_numeric_and_distinct_typed_errors() {
     );
     for second_type in ["Other", "Error"] {
         let mut project = failure_project(&format!(
-            "Failure = | message String |\nOther = | message String |\n\
+            "Failure = ( message String )\nOther = ( message String )\n\
              first {{value Bool  -> Bool, Failure!:\n    return value\n}}\n\
              second {{value Bool  -> Bool, {second_type}!:\n    return value\n}}\n\
              recover {{left Bool, right Bool  -> Bool:\n\
@@ -3871,7 +3872,7 @@ fn implicit_failure_in_handler_goes_outward_not_back_into_its_own_catch() {
     ));
 
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          load {value I32  -> I32, Error!:\n    return value\n}\n\
          recover {left I32, right I32  -> I32, Failure!:\n\
              value = load(left) catch {\n        then left // right\n    }\n    return value\n}\n",
@@ -4162,7 +4163,7 @@ fn implicit_failure_error_alias_is_canonical_but_lookalike_is_not() {
     assert_catch_lowering_succeeds(&mut project, ast);
 
     let mut project = failure_project(
-        "Failure = | message String, code U32 = 0 |\n\
+        "Failure = ( message String, code U32 = 0 )\n\
          safe_product {left I32, right I32  -> I32, Failure!:\n    return left * right\n}\n",
     );
     let messages = project
@@ -4185,7 +4186,7 @@ fn implicit_failure_error_wrapper_struct_is_not_canonical() {
     // A struct that merely wraps builtin Error keeps its nominal identity: it must not
     // receive builtin treatment in the error slot, even though its only field is an Error.
     let mut project = failure_project(
-        "Wrapped = | inner Error |\n\
+        "Wrapped = ( inner Error )\n\
          safe_product {left I32, right I32  -> I32, Wrapped!:\n    return left * right\n}\n",
     );
     let messages = project
@@ -4214,7 +4215,7 @@ fn implicit_failure_error_wrapper_struct_is_not_canonical() {
     // The same wrapper must not unlock builtin mixing under catch either: a Wrapped-typed
     // producer alongside implicit failure stays a custom/implicit mix.
     let mut project = failure_project(
-        "Wrapped = | inner Error |\n\
+        "Wrapped = ( inner Error )\n\
          load {value I32  -> I32, Wrapped!:\n    return value\n}\n\
          recover {left I32, right I32  -> I32:\n\
              return load(left) * right catch |err| {\n\
@@ -4478,7 +4479,7 @@ fn implicit_failure_dormant_generic_contracts_validate_before_instantiation() {
     );
 
     let mut project = failure_api_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          product type T {marker T, left I32, right I32  -> I32, Failure!:\n\
              return left * right\n}\n",
     );
@@ -4524,7 +4525,7 @@ fn implicit_failure_range_loop_witnesses_retain_origin_labels() {
     for (scalar, end, zero) in [("I32", "10", "0"), ("F64", "10.0", "0.0")] {
         // Converged boundary: a custom error slot sees the HIR-projected contributor.
         let mut project = failure_api_project(&format!(
-            "Failure = | message String |\n\
+            "Failure = ( message String )\n\
              walk {{start {scalar}, step {scalar}  -> {scalar}, Failure!:\n\
                  loop start to {end} by step |value| {{\n        return value\n    }}\n\
                  return {zero}\n}}\n"
@@ -4833,7 +4834,7 @@ fn implicit_failure_self_recursive_back_edge_keeps_overflow_origin_at_both_bound
     //      multiplication origin instead of reporting only call hops.
     const HELPER: &str = "helper {value I32, ready Bool  -> I32:\n\
          if ready {\n        return helper(value, ready)\n    }\n    return value * 2\n}\n";
-    const FAILURE: &str = "Failure = | message String |\n";
+    const FAILURE: &str = "Failure = ( message String )\n";
     let concrete_source = format!(
         "{FAILURE}{HELPER}boundary {{value I32, ready Bool -> I32, Failure!:\n    return helper(value, ready)\n}}\n"
     );
@@ -4879,7 +4880,7 @@ fn implicit_failure_mutual_recursive_back_edge_keeps_overflow_origin_at_both_bou
     const HELPERS: &str = "first {value I32, ready Bool  -> I32:\n\
          if ready {\n        return second(value, ready)\n    }\n    return value * 2\n}\n\
          second {value I32, ready Bool  -> I32:\n    return first(value, ready)\n}\n";
-    const FAILURE: &str = "Failure = | message String |\n";
+    const FAILURE: &str = "Failure = ( message String )\n";
     let concrete_source = format!(
         "{FAILURE}{HELPERS}boundary {{value I32, ready Bool -> I32, Failure!:\n    return first(value, ready)\n}}\n"
     );
@@ -4921,7 +4922,7 @@ fn implicit_failure_origin_free_self_recursion_stays_infallible_at_concrete_boun
     // the concrete lane must agree through HIR summary convergence. The harness lowers plain
     // exports without public origins, so a custom error slot carries the concrete contract.
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          recurse {value I32  -> I32:\n    return recurse(value)\n}\n\
          boundary {value I32  -> I32, Failure!:\n    return recurse(value)\n}\n",
     );
@@ -4933,7 +4934,7 @@ fn implicit_failure_origin_free_self_recursion_stays_infallible_at_concrete_boun
 #[test]
 fn implicit_failure_dormant_custom_error_generic_receiver_uses_closed_trait_requirement_contract() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          DISPLAY_TEXT = {\n    display {This -> String}\n}\n\
          render type T is DISPLAY_TEXT {value T  -> String, Failure!:\n\
              return value.display()\n}\n",
@@ -5343,7 +5344,7 @@ fn implicit_failure_custom_slot_keeps_writeback_origin() {
     let mut project = failure_project(
         // The wider U16 callee keeps the write-back a genuine mixed-domain conversion whose
         // producer must still name the custom-slot witness.
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          risky {amount U16  -> U16, Error!:\n    wide U32 = amount + 200\n    return cast wide\n}\n\
          bump {extra U16  -> U8, Failure!:\n    total ~U8 = 250\n    ~total += risky(extra) catch then extra\n    return total\n}\n",
     );
@@ -5614,7 +5615,7 @@ fn implicit_failure_zero_success_host_catch_lowers_pending_numeric_argument() {
 fn implicit_failure_catches_keep_external_float_checks_on_function_boundary() {
     let mut project = failure_project(
         "@builder/test/default measure\n\
-         Failure = | message String |\n\
+         Failure = ( message String )\n\
          load {value F64  -> F64, Failure!:\n    return value\n}\n\
          recover {value F64  -> F64:\n\
              result = load(measure(value)) catch then 0.0\n    return result\n}\n",
@@ -5741,7 +5742,7 @@ fn implicit_failure_builtin_catch_lowers_numeric_get_and_set_arguments() {
 fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_contracts() {
     for (source, statement_index) in [
         (
-            "Box = | value I32 |\n\
+            "Box = ( value I32 )\n\
              touch {this Box  -> Error!:\n}\n\
              recover {box Box :\n    box.touch() catch {\n        io.line(\"fallback\")\n    }\n}\n",
             0,
@@ -5776,7 +5777,7 @@ fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_c
     }
 
     let mut project = failure_project(
-        "Box = | value I32 |\n\
+        "Box = ( value I32 )\n\
          touch {this Box  -> Error!:\n}\n\
          bad {box Box :\n    box.touch()\n}\n",
     );

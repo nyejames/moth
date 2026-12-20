@@ -1,4 +1,4 @@
-Graph = |text String, table [String = I32]|
+Graph = (text String, table [String = I32])
 run {seed String, branch Bool -> String:
     key = [..seed]
     graph = Graph(key, [key = 1])

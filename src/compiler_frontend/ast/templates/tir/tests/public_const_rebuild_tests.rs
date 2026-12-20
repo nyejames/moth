@@ -1324,7 +1324,7 @@ fn skipped_loop_aggregate_guard_projection_is_rejected() {
 #[test]
 fn local_open_initializer_publishes_its_ordered_run_once() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n\
         frame #[I32] = [:[divide(2)][from key]]\n\

@@ -1,4 +1,4 @@
-Row = |name String|
+Row = (name String)
 cells #String = [loop from [Row] |row|:<i style="[from style]">x</i>]
 $export
 bound #String = [cells:[Row(name = "a")][in style:[from style]]]

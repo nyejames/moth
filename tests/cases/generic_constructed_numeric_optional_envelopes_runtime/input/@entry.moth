@@ -1,23 +1,23 @@
 -- Generic struct and choice constructors keep raw optional payloads pending
 -- until exact U64 receivers select their type. Each path uses a distinct value.
 
-Slot type T = |value T?|
-Branch type T ::
-    Some |value T?|,
+Slot type T = (value T?)
+Branch type T = (:
+    Some = (value T?),
     Empty,
-;
-Packet type T = |value T|
+)
+Packet type T = (value T)
 WidePacket as Packet of U64
-CollectionSlot type T = |values [T?]|
-MapSlot type T = |values [String = T?]|
-ChoiceSlots type T ::
-    Some |values [T?]|,
+CollectionSlot type T = (values [T?])
+MapSlot type T = (values [String = T?])
+ChoiceSlots type T = (:
+    Some = (values [T?]),
     Empty,
-;
-NestedSlot type T = |values [[T?]]|
-NestedMapSlot type T = |values [String = [T?]]|
-Sibling type T = |value T?, marker U64|
-Tagged type T = |value T?, marker T|
+)
+NestedSlot type T = (values [[T?]])
+NestedMapSlot type T = (values [String = [T?]])
+Sibling type T = (value T?, marker U64)
+Tagged type T = (value T?, marker T)
 
 read_u64 {value U64  -> String:
     return cast value

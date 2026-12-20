@@ -1,10 +1,8 @@
-//! Anonymous const-record expression construction.
+//! Field-only literal sites without an established receiving type.
 //!
-//! WHAT: converts shared parenthesised named arguments into an ordinary folded record graph.
-//! WHY: shared argument parsing owns syntax and receiving rules; this module owns field identity
-//! and compile-time member-group classification. No runtime anonymous-record operation is created.
+//! The argument owner completes the values first. Only then can the site publish a closed
+//! nominal definition, shared by constant folding, projection and runtime materialisation.
 
-use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueField, ConstValueMetadata, ConstValuePayload, ConstValueStore,
@@ -17,16 +15,20 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ConstructorField, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, ConstValueKind,
-};
+use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
+use crate::compiler_frontend::ast::{LiteralDomain, ScopeContext};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
+use crate::compiler_frontend::datatypes::ids::NominalTypeId;
+use crate::compiler_frontend::semantic_identity::{
+    ConstSiteOrigin, ConstSiteOwner, OriginConstantId, OriginDeclarationId, OriginTypeId,
+};
 use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
-use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -64,19 +66,26 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
     // A projection must not discard another field's pending call. Keep the
     // typed constructor until the ordinary required-call rewrite has run.
     let mut retain = context.in_discarded_payload();
-    if context.retains_required_calls() && !retain {
-        let store = context.template_ir_store.borrow();
+    if !retain {
         for argument in &arguments {
-            if crate::compiler_frontend::ast::const_values::required_calls::has_required_call(
+            if crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
                 argument.value.id(),
                 expression_builder,
-                &store,
+                context,
             )? {
                 retain = true;
                 break;
             }
         }
     }
+    let (constant_owner, ordinal) = context.arena.borrow_mut().literal_site(record_span);
+    let path = path_fork
+        .try_intern_child(
+            constant_owner.unwrap_or(context.scope),
+            string_table.intern(&format!("<literal:{ordinal}>")),
+        )
+        .ok_or_else(token_lexical::logical_path_capacity)?;
+    let mut definitions = Vec::with_capacity(arguments.len());
     let mut fields = Vec::new();
     let mut operands = Vec::new();
     if retain {
@@ -104,8 +113,16 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         }
 
         let field_id = path_fork
-            .try_intern_child(PathId::ROOT, field_name)
+            .try_intern_child(path, field_name)
             .ok_or_else(token_lexical::logical_path_capacity)?;
+        let type_id = expression_builder
+            .view_owned(argument.value)?
+            .require_single(ValueReceiverContext::ConstructorArgument)?;
+        definitions.push(FieldDefinition {
+            name: field_id,
+            type_id,
+            span: binding_span,
+        });
         if retain {
             operands.push(ConstructorField {
                 name: field_id,
@@ -133,42 +150,73 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
             value,
         });
     }
+    let types = type_interner.environment_mut_for_derived_types();
+    let record_type_id = if let Some(id) = types.nominal_id_for_path(&path) {
+        types.type_id_for_nominal_id(id).ok_or_else(|| {
+            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "literal site lost its registered type",
+            )
+        })?
+    } else {
+        let id = types.register_literal_type(CustomTypeDefinition {
+            id: NominalTypeId(0),
+            path,
+            generic_parameters: None,
+            fields: definitions.into_boxed_slice(),
+            variants: Box::new([]),
+        });
+        let owner = match context
+            .file_value_resolution
+            .as_ref()
+            .and_then(|services| services.literal_domain.as_ref())
+        {
+            Some(LiteralDomain::Source {
+                origins,
+                public_paths,
+            }) => {
+                let module = origins.origin_for(record_span.source())?;
+                let source = origins.owned_source_for(record_span.source())?;
+                constant_owner
+                    .and_then(|owner| path_fork.component(owner).map(|name| (owner, name)))
+                    .zip(module)
+                    .map(|((path, name), module)| {
+                        let name = string_table.resolve(name).to_owned();
+                        if let Some(source) = source.filter(|_| !public_paths.contains(&path)) {
+                            ConstSiteOwner::PrivateConstant {
+                                source: source.clone(),
+                                name,
+                            }
+                        } else {
+                            ConstSiteOwner::Declaration(OriginDeclarationId::Constant(
+                                OriginConstantId::new(module.clone(), name),
+                            ))
+                        }
+                    })
+            }
+            Some(LiteralDomain::Generated(identity)) => {
+                Some(ConstSiteOwner::GeneratedFunction(identity.as_ref().clone()))
+            }
+            None => None,
+        };
+        if let Some(owner) = owner {
+            let origin = OriginTypeId::from_const_site(ConstSiteOrigin { owner, ordinal });
+            types.register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), id)?;
+        }
+        id
+    };
+    let span = Some(record_span);
     if retain {
         return Ok(expression_builder.struct_instance(
             operands,
-            type_interner.environment().anonymous_const_record_type(),
-            Some(record_span),
+            record_type_id,
+            span,
             ValueMode::ImmutableOwned,
-            true,
         )?);
     }
-    finish_record(
-        fields,
-        Some(record_span),
-        type_interner,
-        expression_builder,
-        const_values,
-    )
-}
-
-fn finish_record(
-    fields: Vec<ConstValueField>,
-    span: Option<SourceSpan>,
-    type_interner: &AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-) -> Result<OwnedExpr, ExpressionParseError> {
-    let record_type_id = type_interner.environment().anonymous_const_record_type();
     let mut metadata =
         ConstValueMetadata::resolved(record_type_id, span, ValueMode::ImmutableOwned);
-    metadata.const_record_state = ConstRecordState::ConstRecord;
     metadata.value_kind = ConstValueKind::Composite;
     let value = const_values.insert_value(metadata, ConstValuePayload::Record(fields))?;
-    let expression =
-        expression_builder.constant(value, record_type_id, span, ValueMode::ImmutableOwned)?;
-    let mut input = expression_builder
-        .view_owned(expression)?
-        .to_completed_input(expression_builder)?;
-    input.classification.const_record_state = ConstRecordState::ConstRecord;
-    Ok(expression_builder.commit_replacement(input)?)
+    Ok(expression_builder.constant(value, record_type_id, span, ValueMode::ImmutableOwned)?)
 }

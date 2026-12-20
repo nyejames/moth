@@ -1,7 +1,7 @@
-Person = |
+Person = (
     name String,
     age I32,
-|
+)
 
 show {person Person  -> String:
     return person.nam

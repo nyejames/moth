@@ -1,4 +1,4 @@
-Point = |
+Point = (
     value I32,
-|
+)
 constructed = Point(3) catch then Point(0)

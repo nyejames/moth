@@ -1972,8 +1972,8 @@ fn inactive_static_if_retained_method_on_concrete_field_publishes_no_request() {
     fs::write(
         dir.join("src/@entry.moth"),
         "enabled #= false\n\
-         Packet type T = | value T |\n\
-         Outer type T = | value T, packet Packet of I32 |\n\n\
+         Packet type T = ( value T )\n\
+         Outer type T = ( value T, packet Packet of I32 )\n\n\
          get type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
          peek type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
          make_outer type T {value T  -> Outer of T:\n    packet Packet of I32 = Packet(7)\n    return Outer(value, packet)\n}\n\n\
@@ -2491,18 +2491,18 @@ forward type T {value T  -> T:
     .expect("should write provider");
     fs::write(
         dir.join("types.moth"),
-        r#"Box type T = |
+        r#"Box type T = (
     value T,
-|
+)
 
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
-PrivateBox type T = |
+PrivateBox type T = (
     value T,
-|
+)
 "#,
     )
     .expect("should write shared nominal declarations");
@@ -2697,8 +2697,8 @@ combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:
         source_root.join("impl.moth"),
         r#"@provider LEFT_TEXT, RIGHT_TEXT, FIRST_TEXT, SECOND_TEXT
 
-Label = |text String|
-Box type T = |value T|
+Label = (text String)
+Box type T = (value T)
 
 left_text {this Label  -> String:
     return [:left=[this.text]]
@@ -2853,9 +2853,9 @@ fn generated_sidecars_remap_inherited_nominals_after_multi_module_publication() 
     fs::write(
         dir.join("provider/@mod.moth"),
         r#"$export
-RemoteMarker = |
+RemoteMarker = (
     value I32,
-|
+)
 
 $export
 seed {  -> I32:
@@ -3010,14 +3010,14 @@ fn generated_sidecars_reconstruct_hidden_facade_nominal_closure() {
     fs::write(
         dir.join("facade/provider/@mod.moth"),
         r#"$export
-Hidden = |
+Hidden = (
     value I32,
-|
+)
 
 $export
-Wrapper = |
+Wrapper = (
     hidden Hidden,
-|
+)
 
 $export
 make {  -> Wrapper:
@@ -3360,9 +3360,9 @@ fn later_materialisation_admits_frozen_private_ordered_authority() {
         helper.join("@mod.moth"),
         r#"
 $export
-Leaf = |n I32|
+Leaf = (n I32)
 $export
-Pair = |left Leaf, right Leaf|
+Pair = (left Leaf, right Leaf)
 writer {pair ~Pair  -> I32:
     ~pair.right.n = 17
     ~pair.left.n = 23
@@ -3563,7 +3563,7 @@ fn implicit_failure_later_generated_request_rejects_exported_function_without_er
 fn implicit_failure_later_generated_request_rejects_custom_error_function() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     assert_later_request_rejected(
-        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n$export\nFailure = |\n    message String,\n|\n\n$export\nproduct type T {marker T, left I32, right I32  -> I32, Failure!:\n    return multiply(left, right)\n}\n",
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n$export\nFailure = (\n    message String,\n)\n\n$export\nproduct type T {marker T, left I32, right I32  -> I32, Failure!:\n    return multiply(left, right)\n}\n",
         "@helper product\nresult = product(0, 2, 3) catch then 0\n",
         "invalid_fallible_handling.unhandled_builtin_failure_in_custom_error_function",
     );
@@ -4441,7 +4441,7 @@ fn paired_root_facade_warning_remaps_through_cached_adoption() {
         .expect("should write normal facade");
     fs::write(
         source_root.join("@package.moth"),
-        "mixedCase #= 2\nSupport_type :: bad_variant;\n",
+        "mixedCase #= 2\nSupport_type = (: bad_variant)\n",
     )
     .expect("should write support facade");
 
@@ -4692,11 +4692,59 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
     );
 }
 
-/// A public generic that imports a routed registered-package const function must fold that call
-/// when a different module instantiates the generic.
-///
-/// WHY: import projection recovers the const signature from the completed package registry during
-///      generated materialisation; without the registry the required call survives into HIR.
+#[test]
+fn private_same_named_const_sites_in_distinct_helpers_remain_distinct() {
+    let output = render_registered_packages_html(
+        &[(
+            "builder/test/private_sites",
+            PackageOrigin::Builder,
+            &[
+                (
+                    "@package.moth",
+                    "$export\n@first first_count\n$export\n@second second_count\n",
+                ),
+                (
+                    "first.moth",
+                    "settings #= (count = 1)\nfirst_count { -> I32:\n    return settings.count\n}\n",
+                ),
+                (
+                    "second.moth",
+                    "settings #= (count = 2)\nsecond_count { -> I32:\n    return settings.count\n}\n",
+                ),
+            ],
+        )],
+        "@builder/test/private_sites first_count, second_count\n~[:[first_count()],[second_count()]]\n",
+    );
+    assert_eq!(output, "1,2");
+}
+
+#[test]
+fn generated_generic_reconstructs_subset_of_imported_const_sites() {
+    let output = render_registered_packages_html(
+        &[
+            (
+                "builder/test/site_values",
+                PackageOrigin::Builder,
+                &[(
+                    "@package.moth",
+                    "$export\na #= (count = 1)\n$export\nb #= (count = 2)\n$export\nc #= (count = 3)\n",
+                )][..],
+            ),
+            (
+                "builder/test/site_generic",
+                PackageOrigin::Builder,
+                &[(
+                    "@package.moth",
+                    "@builder/test/site_values a, b, c\n$export\nsum type T {value T -> I32:\n    return b.count + c.count\n}\n",
+                )][..],
+            ),
+        ],
+        "@builder/test/site_generic sum\n~[:[sum(\"x\")]]\n",
+    );
+    assert_eq!(output, "5");
+}
+
+/// A public generic can fold a routed const import after cross-module materialisation.
 #[test]
 fn registered_package_generic_folds_a_routed_const_import_across_modules() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
@@ -5698,7 +5746,7 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
     let type_names = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
     let mut entry = String::from("@builder/test/genericburn describe\n\n");
     for name in type_names {
-        entry.push_str(&format!("{name} = |value I32|\n"));
+        entry.push_str(&format!("{name} = (value I32)\n"));
     }
     entry.push_str("\n~[:");
     for (index, name) in type_names.iter().enumerate() {

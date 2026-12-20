@@ -338,8 +338,8 @@ fn binding_names(seed: &DirectExportSeed) -> Vec<&str> {
 
 /// A public surface exercising every directly-defined public declaration category.
 const ALL_CATEGORIES_SOURCE: &str = "$export\nrender {button Button  -> String:\n    return button.label\n}\n\
-$export\nButton = | label String |\n\
-$export\nStatus :: Ready,\n;\n\
+$export\nButton = ( label String )\n\
+$export\nStatus = (: Ready,\n)\n\
 $export\nShape as I32\n\
 $export\ncount #= 1\n\
 $export\nDISPLAYABLE = {\n    show {This -> String}\n}\n";
@@ -361,7 +361,7 @@ fn directly_defined_public_exports_get_export_bindings_with_exact_category() {
         matches!(
             binding_for(&seed, "Button").origin(),
             OriginDeclarationId::Type(type_id)
-                if type_id.category() == OriginTypeCategory::Struct
+                if type_id.category() == OriginTypeCategory::Custom
         ),
         "a public struct must produce a struct type origin"
     );
@@ -369,7 +369,7 @@ fn directly_defined_public_exports_get_export_bindings_with_exact_category() {
         matches!(
             binding_for(&seed, "Status").origin(),
             OriginDeclarationId::Type(type_id)
-                if type_id.category() == OriginTypeCategory::Choice
+                if type_id.category() == OriginTypeCategory::Custom
         ),
         "a public choice must produce a choice type origin"
     );
@@ -816,7 +816,7 @@ fn two_publishing_hops_keep_original_origins_and_authored_provenance() {
     let type_origin = OriginDeclarationId::Type(OriginTypeId::new(
         provider_origin.clone(),
         "Counter".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     ));
     let constant_origin = OriginDeclarationId::Constant(OriginConstantId::new(
         provider_origin.clone(),
@@ -1253,7 +1253,7 @@ fn private_declarations_and_non_export_headers_are_excluded() {
 helper {value I32  -> I32:\n\
     return value\n\
 }\n\
-Inner = | x I32 |\n\
+Inner = ( x I32 )\n\
 $export\n\
 public_fn {x I32  -> I32:\n\
     return x\n\
@@ -1495,7 +1495,7 @@ fn struct_header_path(
     path_fork: &PathInternerFork,
 ) -> PathId {
     for header in headers {
-        if matches!(header.kind, HeaderKind::Struct { .. })
+        if matches!(header.kind, HeaderKind::Custom { .. })
             && path_fork
                 .try_component(header.declaration_path)
                 .map(|component| string_table.resolve(component) == name)
@@ -1593,7 +1593,7 @@ fn public_source_nominal_origin_index_includes_imported_provider_origin() {
     // validate its public declaration surface.
     let mut active_span_builder = ExtendedSpanBuilder::new();
     let active_output = prepare_active_root_with_role(
-        "$export\nLocal = | value I32 |\n",
+        "$export\nLocal = ( value I32 )\n",
         &active_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -1603,7 +1603,7 @@ fn public_source_nominal_origin_index_includes_imported_provider_origin() {
     .expect("a normal facade fixture should accept its `$export` declarations");
     let mut imported_span_builder = ExtendedSpanBuilder::new();
     let imported_output = prepare_active_root_with_role(
-        "$export\nImported = | value I32 |\n",
+        "$export\nImported = ( value I32 )\n",
         &imported_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -1690,7 +1690,7 @@ fn public_source_nominal_origin_index_includes_imported_provider_origin() {
         Some(&OriginTypeId::new(
             active_origin.clone(),
             "Local".to_owned(),
-            OriginTypeCategory::Struct
+            OriginTypeCategory::Custom
         )),
         "an active-root public struct must resolve to the active module origin"
     );
@@ -1702,7 +1702,7 @@ fn public_source_nominal_origin_index_includes_imported_provider_origin() {
         Some(&OriginTypeId::new(
             provider_origin.clone(),
             "Imported".to_owned(),
-            OriginTypeCategory::Struct
+            OriginTypeCategory::Custom
         )),
         "an imported public struct must resolve to its provider module origin, not the active \
          module origin"
@@ -1718,7 +1718,7 @@ fn public_source_nominal_origin_index_rejects_compilation_root_file_id() {
 
     let mut active_span_builder = ExtendedSpanBuilder::new();
     let active_output = prepare_active_root_with_role(
-        "$export\nLocal = | value I32 |\n",
+        "$export\nLocal = ( value I32 )\n",
         &active_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -1728,7 +1728,7 @@ fn public_source_nominal_origin_index_rejects_compilation_root_file_id() {
     .expect("a normal facade fixture should accept its `$export` declarations");
     let mut imported_span_builder = ExtendedSpanBuilder::new();
     let imported_output = prepare_active_root_with_role(
-        "$export\nImported = | value I32 |\n",
+        "$export\nImported = ( value I32 )\n",
         &imported_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -1809,7 +1809,7 @@ fn public_source_nominal_origin_index_skips_unowned_source_package_nominal() {
 
     let mut active_span_builder = ExtendedSpanBuilder::new();
     let active_output = prepare_active_root_with_role(
-        "$export\nLocal = | value I32 |\n",
+        "$export\nLocal = ( value I32 )\n",
         &active_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -1821,7 +1821,7 @@ fn public_source_nominal_origin_index_skips_unowned_source_package_nominal() {
     // origin map, so its table entry is None.
     let mut package_span_builder = ExtendedSpanBuilder::new();
     let package_output = prepare_active_root_with_role(
-        "$export\nPkg = | value I32 |\n",
+        "$export\nPkg = ( value I32 )\n",
         &package_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -1930,7 +1930,7 @@ fn public_source_nominal_origin_index_includes_alias_targeted_normal_file_nomina
     )
     .expect("a normal facade fixture should accept its `$export` declarations");
     let (impl_output, _span_builder) = prepare_single_file_with_fork(
-        "Counter = | count I32 |\n",
+        "Counter = ( count I32 )\n",
         &impl_path,
         &active_path,
         &mut string_table,
@@ -2002,7 +2002,7 @@ fn public_source_nominal_origin_index_includes_alias_targeted_normal_file_nomina
         Some(&OriginTypeId::new(
             module_origin.clone(),
             "Counter".to_owned(),
-            OriginTypeCategory::Struct
+            OriginTypeCategory::Custom
         )),
         "a privately-authored nominal exposed through a module-root public alias must resolve to its normal file's graph-derived module origin"
     );
@@ -2022,7 +2022,7 @@ fn public_source_nominal_origin_index_excludes_private_normal_file_nominal_witho
     // with no public export targeting it.
     let mut active_span_builder = ExtendedSpanBuilder::new();
     let active_output = prepare_active_root_with_role(
-        "$export\nLocal = | value I32 |\n",
+        "$export\nLocal = ( value I32 )\n",
         &active_path,
         ModuleRootRole::Normal,
         &mut string_table,
@@ -2031,7 +2031,7 @@ fn public_source_nominal_origin_index_excludes_private_normal_file_nominal_witho
     )
     .expect("a normal facade fixture should accept its `$export` declarations");
     let (impl_output, _span_builder) = prepare_single_file_with_fork(
-        "Counter = | count I32 |\n",
+        "Counter = ( count I32 )\n",
         &impl_path,
         &active_path,
         &mut string_table,

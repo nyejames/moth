@@ -43,7 +43,7 @@ fn accepted_number(
     fixture(
         name,
         literal,
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(schema_type),
         SourceExpectation::Accept,
         MonExpectation::Accept(box_expected(value)),
@@ -62,7 +62,7 @@ fn rejected_number(
     fixture(
         name,
         format!("value = Box(number = {spelling})"),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(schema_type),
         source,
         mon,

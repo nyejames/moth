@@ -15,7 +15,7 @@ use_constant #{value I32 = settings.
 }
 
 later #I32 = 7
-Settings = |answer I32|
+Settings = (answer I32)
 settings #= Settings(later)
 answer #I32 = use_constant()
 

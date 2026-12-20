@@ -18,20 +18,20 @@
 --    one: the authored field order is preserved and `mark_step` runs exactly
 --    once, which the mutable carrier observes after the constructor completes.
 
-CountBox = |
+CountBox = (
     amount U64,
-|
+)
 
 receive_u64 {value U64  -> String:
     return cast value
 }
 
-CodeChoice ::
-    Filled |
+CodeChoice = (:
+    Filled = (
         code U64,
-    |,
+    ),
     Empty,
-;
+)
 
 describe_code {chosen CodeChoice  -> String:
     if chosen {
@@ -47,10 +47,10 @@ mark_step {seen ~U32  -> U32:
     return 7
 }
 
-OrderedBox = |
+OrderedBox = (
     order U32,
     amount U64,
-|
+)
 
 -- 1. The nominal U64 field is this origin's only width constraint.
 pending = 4_294_967_296

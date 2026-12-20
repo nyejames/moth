@@ -24,8 +24,6 @@ use crate::compiler_frontend::canonical_type_identity::{
     GenericDeclarationOrigin, NominalOriginResolver,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CapacityResource;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -431,10 +429,6 @@ impl<N: MaterialisationNominalSource> FoldedValueMaterialiser
 {
     const IMPORT_STAGE: CompilerStage = CompilerStage::GenericMaterialisation;
 
-    fn field_path_exhausted(span: Option<SourceSpan>) -> ConstValueStoreError {
-        token_lexical::compiler_capacity_exceeded(CapacityResource::PathNodes, span).into()
-    }
-
     fn intern_resource_origin(
         &mut self,
         origin: &crate::compiler_frontend::paths::resource_identity::StableResourceOriginId,
@@ -539,6 +533,7 @@ pub(super) fn generated_file_value_resolution_services(
         module_resources,
         qualified_reference_targets,
         module_origin,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle,
     })

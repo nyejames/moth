@@ -213,10 +213,11 @@ pub(super) fn is_heap_value(
 
 /// Visit authored children in storage order, stopping on the first result.
 fn visit_construction_children<T>(
-    expressions: &HirExpressionStore,
+    context: &BorrowTransferContext<'_>,
     kind: &HirExpressionKind,
     mut visit: impl FnMut(FieldKey, HirValueId) -> Option<T>,
 ) -> Option<T> {
+    let expressions = context.expressions;
     match kind {
         HirExpressionKind::StructConstruct { fields, .. } => expressions
             .struct_fields(*fields)
@@ -227,14 +228,29 @@ fn visit_construction_children<T>(
             .iter()
             .find_map(|&value| visit(FieldKey::Elem, value)),
         HirExpressionKind::VariantConstruct {
+            carrier,
             variant_index,
             fields,
-            ..
-        } => expressions
-            .variant_fields(*fields)
-            .iter()
-            .enumerate()
-            .find_map(|(index, field)| visit(payload_key(*variant_index, index), field.value)),
+        } => {
+            let common = match carrier {
+                HirVariantCarrier::Choice { choice_id } => {
+                    &context.choices[choice_id.0 as usize].common_fields[..]
+                }
+                HirVariantCarrier::Option => &[],
+            };
+            expressions
+                .variant_fields(*fields)
+                .iter()
+                .enumerate()
+                .find_map(|(index, field)| {
+                    let key = if let Some(common_field) = common.get(index) {
+                        FieldKey::Field(common_field.id.0)
+                    } else {
+                        payload_key(*variant_index, index - common.len())
+                    };
+                    visit(key, field.value)
+                })
+        }
         HirExpressionKind::MapLiteral(entries) => {
             expressions.map_entries(*entries).iter().find_map(|entry| {
                 visit(FieldKey::MapKey, entry.key).or_else(|| visit(FieldKey::Elem, entry.value))
@@ -325,7 +341,7 @@ fn needs_allocation_facts(
         } => needs_allocation_facts(context, state, *source),
         kind if is_option_none(kind) => Ok(true),
         kind if kind.is_aggregate_construction() => {
-            visit_construction_children(context.expressions, kind, |_, child| {
+            visit_construction_children(context, kind, |_, child| {
                 match needs_allocation_facts(context, state, child) {
                     Ok(false) => None,
                     result => Some(result),
@@ -617,9 +633,9 @@ fn capture_construction(
         }
         Ok(())
     };
-    if let Some(error) = visit_construction_children(context.expressions, kind, |key, child| {
-        capture_child(key, child).err()
-    }) {
+    if let Some(error) =
+        visit_construction_children(context, kind, |key, child| capture_child(key, child).err())
+    {
         return Err(error);
     }
     if track_scalars && !values.materialise_contents {

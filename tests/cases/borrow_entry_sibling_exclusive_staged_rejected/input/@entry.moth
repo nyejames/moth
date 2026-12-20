@@ -1,5 +1,5 @@
-Leaf = |x I32, y I32|
-Pair = |left Leaf, right Leaf|
+Leaf = (x I32, y I32)
+Pair = (left Leaf, right Leaf)
 finish {a ~Leaf, n I32 :
     ~a.x = n
 }

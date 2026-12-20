@@ -92,7 +92,7 @@ fn existing_writes_require_a_prefix_for_direct_and_projected_targets() {
     for source in [
         "value ~= 1\nvalue = 2\n",
         "value ~= 1\nvalue += 2\n",
-        "Point = |\n    x I32 = 0,\n|\npoint ~= Point()\npoint.x += 1\n",
+        "Point = (\n    x I32 = 0,\n)\npoint ~= Point()\npoint.x += 1\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -147,12 +147,12 @@ fn missing_write_prefix_reports_authored_target_and_operator() {
 fn missing_field_write_prefix_names_the_complete_place() {
     for (source, target, root) in [
         (
-            "Point = |\n    x I32 = 0,\n|\npoint ~= Point()\npoint.x += 1\n",
+            "Point = (\n    x I32 = 0,\n)\npoint ~= Point()\npoint.x += 1\n",
             "point.x",
             "point",
         ),
         (
-            "Point = |\n    x I32 = 0,\n|\nShape = |\n    point Point,\n|\n\
+            "Point = (\n    x I32 = 0,\n)\nShape = (\n    point Point,\n)\n\
              café ~= Shape(Point())\ncafé.point.x += 1\n",
             "café.point.x",
             "café",
@@ -221,10 +221,10 @@ fn prefixed_pending_binding_writes_use_the_mutation_owner() {
 #[test]
 fn field_write_diagnostics_prioritise_immutable_ready_and_pending_roots() {
     for (declaration, prefix) in [
-        ("Point = |\n    x I32 = 0,\n|\npoint = Point()\n", ""),
-        ("Point = |\n    x I32 = 0,\n|\npoint = Point()\n", "~"),
-        ("Point type T = |x T|\npoint = Point(1)\n", ""),
-        ("Point type T = |x T|\npoint = Point(1)\n", "~"),
+        ("Point = (\n    x I32 = 0,\n)\npoint = Point()\n", ""),
+        ("Point = (\n    x I32 = 0,\n)\npoint = Point()\n", "~"),
+        ("Point type T = (x T)\npoint = Point(1)\n", ""),
+        ("Point type T = (x T)\npoint = Point(1)\n", "~"),
     ] {
         for operator_text in ["=", "+="] {
             let source = format!("{declaration}{prefix}point.x {operator_text} 2\n");
@@ -254,7 +254,7 @@ fn field_write_diagnostics_prioritise_immutable_ready_and_pending_roots() {
         }
     }
     let failure =
-        parse_single_file_ast_diagnostic("Point type T = |x T|\npoint ~= Point(1)\npoint.x = 2\n");
+        parse_single_file_ast_diagnostic("Point type T = (x T)\npoint ~= Point(1)\npoint.x = 2\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0044",
@@ -266,7 +266,7 @@ fn field_write_diagnostics_prioritise_immutable_ready_and_pending_roots() {
 fn receiver_field_write_prioritises_immutability_and_keeps_mutable_prefix_requirement() {
     for prefix in ["", "~"] {
         let source = format!(
-            "Point = |\n    x I32 = 0,\n|\nreset {{this Point :\n    {prefix}this.x += 1\n}}\n"
+            "Point = (\n    x I32 = 0,\n)\nreset {{this Point :\n    {prefix}this.x += 1\n}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -287,7 +287,7 @@ fn receiver_field_write_prioritises_immutability_and_keeps_mutable_prefix_requir
         );
     }
     let failure = parse_single_file_ast_diagnostic(
-        "Point = |\n    x I32 = 0,\n|\nreset {this ~Point :\n    this.x = 1\n}\n",
+        "Point = (\n    x I32 = 0,\n)\nreset {this ~Point :\n    this.x = 1\n}\n",
     );
     assert_ast_diagnostic(
         &failure,

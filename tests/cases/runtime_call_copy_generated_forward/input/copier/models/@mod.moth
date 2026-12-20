@@ -1,0 +1,2 @@
+$export
+Ledger = (scores [String = I32] : Active, Closed)

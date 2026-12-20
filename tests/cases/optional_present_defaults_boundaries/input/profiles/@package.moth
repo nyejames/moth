@@ -1,8 +1,8 @@
 
 $export
-PackageProfile = |
+PackageProfile = (
     name String? = "guest",
-|
+)
 
 $export
 package_greeting {name String? = "guest"  -> String:

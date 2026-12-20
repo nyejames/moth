@@ -1,7 +1,7 @@
 -- Bound floating precision stays deferred inside direct generic constructors
 -- until an exact F32 or F64 receiver selects the instance type.
 
-Packet type T = |value T|
+Packet type T = (value T)
 
 read_f32 {value F32  -> String:
     return cast value

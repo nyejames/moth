@@ -1,6 +1,6 @@
-Square = |
+Square = (
     side I32,
-|
+)
 
 make_square {  -> Square:
     return Square(3)

@@ -1,8 +1,8 @@
 @provider Box
 
-Plain = |
+Plain = (
     text String,
-|
+)
 
 bad = Box(Plain("no evidence"))
 

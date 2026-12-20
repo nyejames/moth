@@ -1,8 +1,8 @@
-CountBox = |
+CountBox = (
     count I32 = cast "8" catch {
         then 8
     },
-|
+)
 
 value = CountBox()
 

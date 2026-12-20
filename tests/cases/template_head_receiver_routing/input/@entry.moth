@@ -34,9 +34,9 @@ cell_groups {left_cell String, right_cell String -> String:
     return [:[td:[left_cell][right_cell]]/[td:[[..left_cell, ..right_cell]]]]
 }
 
-Letter = |
+Letter = (
     letter Char,
-|
+)
 
 need_i32 {value I32:}
 
@@ -334,7 +334,7 @@ folded_forwarded_length #I32 = retained_length([forwarded_replay:[1]])
 partial_replay #[[I32]] = [replay_with_dynamic_tail, [[1]]:[from]]
 runtime_partial_replay {n I32 -> [[I32]]: return [partial_replay:[[n]]]}
 runtime_forwarded_replay {n I32 -> [[I32]]: return [forwarded_replay:[n]]}
-ReplayRows = |left [I32], right [I32]|
+ReplayRows = (left [I32], right [I32])
 runtime_retained_length {source [[I32]] -> I32:
     left = source.get(0) catch then []
     right = source.get(1) catch then []
@@ -360,7 +360,7 @@ loop_replays #[[I32]] = [:[loop 0 to 2:[forwarded_replay:[1]]][from]]
 read_loop_replays {n I32 -> [[I32]]: return [loop_replays:[[n]]]}
 loop_routed_replays #[[I32]] = [:[loop 0 to 2:[forwarded_replay:[from]]]]
 read_loop_routed_replays {n I32 -> [[I32]]: return [loop_routed_replays:[n]]}
-ReplayIterations = |left [I32], same [I32], other [I32]|
+ReplayIterations = (left [I32], same [I32], other [I32])
 observe_loop_replay {source [[I32]] -> String:
     left = source.get(0) catch then []
     same = source.get(1) catch then []

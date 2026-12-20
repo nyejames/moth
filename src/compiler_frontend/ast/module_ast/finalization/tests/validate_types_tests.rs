@@ -8,7 +8,6 @@ use crate::compiler_frontend::ast::ast_nodes::{
 use crate::compiler_frontend::ast::expressions::expression::CollectionExpressionType;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOp;
 use crate::compiler_frontend::ast::expressions::expression_store::SuccessShape;
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -116,26 +115,14 @@ fn invalid_string_expression(
     span: Option<SourceSpan>,
 ) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            TypeId(9999),
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, TypeId(9999), span, ValueMode::ImmutableOwned)
         .expect("fixture row")
         .id()
 }
 
 fn orphan_bool_expression(builder: &mut AstExpressionBuilder) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            TypeId(9999),
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, TypeId(9999), None, ValueMode::ImmutableOwned)
         .expect("fixture row")
         .id()
 }
@@ -833,13 +820,7 @@ fn invalid_bool_expression(
     span: Option<SourceSpan>,
 ) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            TypeId(9999),
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, TypeId(9999), span, ValueMode::ImmutableOwned)
         .expect("fixture row")
         .id()
 }
@@ -995,7 +976,6 @@ fn bool_reference(expressions: &mut AstExpressionBuilder) -> ExprId {
             builtin_type_ids::BOOL,
             None,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("fixture leaf")
         .id()

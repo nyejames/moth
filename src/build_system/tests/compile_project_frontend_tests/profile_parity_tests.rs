@@ -735,7 +735,7 @@ package_graph #{shared Bool  -> [[I32]]:
 }
 
 $export
-GraphSource = |shared Bool|
+GraphSource = (shared Bool)
 
 graph #{this GraphSource  -> [[I32]]:
     return private_graph(this.shared)
@@ -879,7 +879,7 @@ relay #{value String  -> String:
     return value
 }
 
-Caption = |text String|
+Caption = (text String)
 
 render #{this Caption  -> String:
     return relay(this.text)

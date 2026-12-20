@@ -835,10 +835,10 @@ fn fresh_layout_checks_count_only_qualified_recipes() {
 }
 
 const FRESH_SOURCE: &str = r#"
-Box = |tag I32|
-OtherBox = |tag I32|
-Holder = |f Box, g OtherBox|
-OtherHolder = |f OtherBox, g Box|
+Box = (tag I32)
+OtherBox = (tag I32)
+Holder = (f Box, g OtherBox)
+OtherHolder = (f OtherBox, g Box)
 writer {a ~Holder, b ~Holder :
     ~a.f = Box(1)
     ~b.g = OtherBox(2)

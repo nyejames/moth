@@ -6,23 +6,23 @@
 -- equality and inequality. Each dimension is named and independently observable
 -- through one top-level runtime output event.
 
-Inner ::
-    A | value I32 |,
+Inner = (:
+    A = ( value I32 ),
     B,
-;
+)
 
-Outer ::
+Outer = (:
     First,
     Second,
-    Word | text String |,
-    Count | numeric_value I32 |,
-    Wrapped | inner Inner |,
-;
+    Word = ( text String ),
+    Count = ( numeric_value I32 ),
+    Wrapped = ( inner Inner ),
+)
 
-OptionalPayload ::
-    Present | value String? |,
+OptionalPayload = (:
+    Present = ( value String? ),
     Empty,
-;
+)
 
 word_suffix String = "x"
 

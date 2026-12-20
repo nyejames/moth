@@ -1,1 +1,1 @@
-Label :: Text;
+Label = (: Text)

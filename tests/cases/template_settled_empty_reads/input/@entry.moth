@@ -22,7 +22,7 @@ runtime_nested {show Bool -> String:
     return [:[wrap, loop 0 to 1:[[open:]][if show:extra]]/[wrap, loop 0 to 1:[([open:])][if show:extra]]/[wrap, loop 0 to 1:[[imported.open:]][if show:extra]]/[wrap, loop 0 to 1:[([forwarded.open:])][if show:extra]]]
 }
 
-TextPair = |direct String, nested [String]|
+TextPair = (direct String, nested [String])
 
 observe #{value TextPair -> I32:
     owned ~= copy value

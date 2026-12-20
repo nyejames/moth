@@ -13,12 +13,15 @@ use super::artefact_emit::{
 };
 use super::nominal_blueprints::{
     intern_generated_canonical_type, materialised_nominal_declaration, materialised_struct_fields,
+    materialised_variant_shells,
 };
 use super::stable_types::{
     ConstFunctionArtefact, GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
     import_canonical_folded_value,
 };
-use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
+use crate::compiler_frontend::ast::ast_nodes::{
+    ChoiceVariant, Declaration, DeclarationShell, DeclarationValue,
+};
 use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstBodyPreparationError, ConstBodyReferenceScope, ConstFunctionExecutable,
     executable_for_const_declaration,
@@ -544,6 +547,7 @@ struct MaterialisedConstRow<'rows> {
 struct MaterialisedProviderClosure<'rows> {
     rows: Vec<MaterialisedConstRow<'rows>>,
     struct_fields: Rc<FxHashMap<PathId, Vec<Declaration>>>,
+    variants: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     type_aliases: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
 }
 
@@ -559,6 +563,7 @@ fn register_materialised_const_rows<'rows>(
 ) -> Result<MaterialisedProviderClosure<'rows>, InfrastructureFailure> {
     let mut materialised_rows = Vec::with_capacity(rows.len());
     let mut struct_fields = FxHashMap::default();
+    let mut variants = FxHashMap::default();
     let mut type_aliases = FxHashMap::default();
     for row in rows {
         if target
@@ -569,12 +574,13 @@ fn register_materialised_const_rows<'rows>(
         }
         let signature = install_materialised_function_signature(row, target)?;
         register_materialised_type_aliases(row, &mut type_aliases, target)?;
-        register_materialised_nominals(row, &mut struct_fields, target)?;
+        register_materialised_nominals(row, &mut struct_fields, &mut variants, target)?;
         materialised_rows.push(MaterialisedConstRow { row, signature });
     }
     Ok(MaterialisedProviderClosure {
         rows: materialised_rows,
         struct_fields: Rc::new(struct_fields),
+        variants: Rc::new(variants),
         type_aliases: Rc::new(type_aliases),
     })
 }
@@ -614,6 +620,7 @@ fn register_materialised_type_aliases(
 fn register_materialised_nominals(
     row: &ConstFunctionArtefact,
     resolved_struct_fields: &mut FxHashMap<PathId, Vec<Declaration>>,
+    variants: &mut FxHashMap<PathId, Vec<ChoiceVariant>>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), InfrastructureFailure> {
     for nominal in &row.nominals {
@@ -656,6 +663,28 @@ fn register_materialised_nominals(
                     format!("Published const nominal fields could not be materialised: {error:?}"),
                 )
             })?;
+            if !blueprint.definition.variants.is_empty() {
+                let shells = materialised_variant_shells(
+                    type_id,
+                    target.type_environment,
+                    blueprint,
+                    row,
+                    &mut services,
+                    target.string_table,
+                    target.path_fork,
+                )
+                .map_err(|error| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "Published const nominal variants could not be materialised: {error:?}"
+                        ),
+                    )
+                })?;
+                if let Some(path) = target.type_environment.nominal_path(type_id) {
+                    variants.entry(*path).or_insert(shells);
+                }
+            }
             if let (Some(fields), Some(struct_path)) =
                 (fields, target.type_environment.nominal_path(type_id))
             {
@@ -670,6 +699,78 @@ fn register_materialised_nominals(
             .is_none()
         {
             append_materialised_declaration(target, declaration)?;
+        }
+    }
+    // Descendants have no source-visible nominal row but own independent defaults.
+    let mut identities = row.nominal_blueprints.keys().collect::<Vec<_>>();
+    identities.sort();
+    for identity in identities {
+        let blueprint = &row.nominal_blueprints[identity];
+        let type_id = intern_generated_canonical_type(
+            identity,
+            target.type_environment,
+            target.external_package_registry,
+            row,
+            target.string_table,
+            target.path_fork,
+        )
+        .map_err(|error| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("Published const descendant could not be materialised: {error:?}"),
+            )
+        })?;
+        let Some(path) = target.type_environment.nominal_path(type_id).copied() else {
+            continue;
+        };
+        let mut services = GeneratedValueMaterialisationServices {
+            external_registry: target.external_package_registry,
+            template_ir_store: target.template_ir_store,
+            module_resources: materialisation_module_resources(target.file_value_resolution),
+            const_values: target.const_values,
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) = resolved_struct_fields.entry(path)
+        {
+            let fields = materialised_struct_fields(
+                type_id,
+                target.type_environment,
+                blueprint,
+                row,
+                &mut services,
+                target.string_table,
+                target.path_fork,
+            )
+            .map_err(|error| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!(
+                        "Published const descendant fields could not be materialised: {error:?}"
+                    ),
+                )
+            })?;
+            if let Some(fields) = fields {
+                entry.insert(fields);
+            }
+        }
+        if !blueprint.definition.variants.is_empty() && !variants.contains_key(&path) {
+            let shells = materialised_variant_shells(
+                type_id,
+                target.type_environment,
+                blueprint,
+                row,
+                &mut services,
+                target.string_table,
+                target.path_fork,
+            )
+            .map_err(|error| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!(
+                        "Published const descendant variants could not be materialised: {error:?}"
+                    ),
+                )
+            })?;
+            variants.insert(path, shells);
         }
     }
     Ok(())
@@ -880,6 +981,7 @@ fn materialise_const_executable(
                 .module_origin
                 .clone()
                 .or_else(|| services.module_origin.clone()),
+            literal_domain: None,
             public_source_trait_origins: Arc::clone(&services.public_source_trait_origins),
             frozen_identity_handle: materialised_body.frozen_identity_handle.clone(),
         })
@@ -907,6 +1009,7 @@ fn materialise_const_executable(
     .with_const_function_executables(Rc::clone(target.const_function_executables))
     .with_resolved_module_constants(Rc::clone(target.resolved_constants))
     .with_resolved_struct_fields_by_path(Rc::clone(&closure.struct_fields))
+    .with_choice_variant_shells_by_path(Rc::clone(&closure.variants))
     .with_resolved_type_aliases(Rc::clone(&closure.type_aliases))
     .with_source_file_scope(source_file)
     .with_declaring_file_id(source_id)

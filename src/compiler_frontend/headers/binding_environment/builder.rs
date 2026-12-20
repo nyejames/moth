@@ -776,8 +776,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         let receiver_methods = match &declaration.semantics {
-            PublicDeclarationSemantics::Struct(structure) => Some(&structure.receiver_methods),
-            PublicDeclarationSemantics::Choice(choice) => Some(&choice.receiver_methods),
+            PublicDeclarationSemantics::Custom(custom) => Some(&custom.receiver_methods),
             _ => None,
         };
         if let Some(receiver_methods) = receiver_methods {
@@ -866,26 +865,14 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             };
 
             match &declaration.semantics {
-                PublicDeclarationSemantics::Struct(structure) => {
+                PublicDeclarationSemantics::Custom(custom) => {
                     record
                         .type_members
                         .insert(name, NamespaceTypeMember::SourceDeclaration(target.clone()));
                     self.register_imported_receiver_methods(
                         file_visibility,
                         &local_path,
-                        &structure.receiver_methods,
-                        provider_id,
-                        namespace_span,
-                    )?;
-                }
-                PublicDeclarationSemantics::Choice(choice) => {
-                    record
-                        .type_members
-                        .insert(name, NamespaceTypeMember::SourceDeclaration(target.clone()));
-                    self.register_imported_receiver_methods(
-                        file_visibility,
-                        &local_path,
-                        &choice.receiver_methods,
+                        &custom.receiver_methods,
                         provider_id,
                         namespace_span,
                     )?;
@@ -2085,8 +2072,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 .into());
             }
             PublicDeclarationSemantics::Function(_)
-            | PublicDeclarationSemantics::Struct(_)
-            | PublicDeclarationSemantics::Choice(_)
+            | PublicDeclarationSemantics::Custom(_)
             | PublicDeclarationSemantics::Constant(_) => {}
         }
 
@@ -2098,8 +2084,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         )?;
 
         let receiver_methods = match &declaration.semantics {
-            PublicDeclarationSemantics::Struct(structure) => Some(&structure.receiver_methods),
-            PublicDeclarationSemantics::Choice(choice) => Some(&choice.receiver_methods),
+            PublicDeclarationSemantics::Custom(custom) => Some(&custom.receiver_methods),
             _ => None,
         };
         if let Some(receiver_methods) = receiver_methods {

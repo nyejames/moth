@@ -8,9 +8,9 @@ double #{value I32  -> I32:
 capacity #I32 = 2
 Names as [capacity String]
 
-Point = |
+Point = (
     x I32 = 0,
-|
+)
 
 length {this Point  -> I32:
     return this.x

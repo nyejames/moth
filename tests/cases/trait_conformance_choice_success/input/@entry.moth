@@ -2,10 +2,10 @@ STATE_TEXT = {
     text {This -> String}
 }
 
-Status ::
+Status = (:
     Ready,
     Busy,
-;
+)
 
 text {this Status  -> String:
     result ~= "unknown"

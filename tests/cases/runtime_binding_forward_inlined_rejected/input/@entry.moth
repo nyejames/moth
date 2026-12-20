@@ -1,4 +1,4 @@
-Cell = |value I32|
+Cell = (value I32)
 
 slot ~= 1
 incoming ~= Cell(2)

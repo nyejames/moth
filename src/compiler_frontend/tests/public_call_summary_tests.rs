@@ -9,11 +9,16 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
+use crate::compiler_frontend::datatypes::definitions::{
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::ids::{FieldId, StructId};
+use crate::compiler_frontend::hir::module::{
+    HirChoice, HirChoiceCommonField, HirChoiceField, HirChoiceVariant,
+};
 use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
@@ -26,6 +31,7 @@ use crate::compiler_frontend::semantic_identity::{
     StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringId;
 
 use super::super::public_call_summary::typed::{
     BindingPost, CellPort, CellPost, Coverage, Derivation, EntryPort, ExportPort, FamilyPort,
@@ -532,7 +538,7 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
     let provider_type = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
         module("provider"),
         "Record".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     ));
     let shared = PublicCallParameterAccess::Shared;
     let draft = PublicInterfaceDraft {
@@ -2421,6 +2427,60 @@ fn field_ordinals_resolve_to_the_consumer_local_hir_ids() {
             .hir_child(record, &consumer_types, &consumer_layouts, &[])
             .is_none()
     );
+    let variant_name = StringId::from_index(0);
+    let (_, mixed) = consumer_types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(1),
+        path: PathId::ROOT,
+        generic_parameters: None,
+        fields: Box::new([FieldDefinition {
+            name: PathId::ROOT,
+            type_id: member,
+            span: None,
+        }]),
+        variants: Box::new([CustomVariantDefinition {
+            name: variant_name,
+            tag: 0,
+            payload: Box::new([FieldDefinition {
+                name: PathId::ROOT,
+                type_id: padding,
+                span: None,
+            }]),
+            span: None,
+        }]),
+    });
+    let choices = [HirChoice {
+        frontend_type_id: mixed,
+        common_fields: vec![HirChoiceCommonField {
+            id: FieldId(73),
+            name: variant_name,
+            ty: member,
+        }],
+        variants: vec![HirChoiceVariant {
+            name: variant_name,
+            fields: vec![HirChoiceField {
+                name: variant_name,
+                ty: padding,
+            }],
+        }],
+    }];
+    assert!(matches!(
+        CallField::Field(0).hir_child(mixed, &consumer_types, &[], &choices),
+        Some((CallFieldHir::Field(73), ty)) if ty == member
+    ));
+    assert!(matches!(
+        CallField::Payload { variant: 0, field: 0 }
+            .hir_child(mixed, &consumer_types, &[], &choices),
+        Some((CallFieldHir::Payload { variant: 0, field: 0 }, ty)) if ty == padding
+    ));
+    assert!(matches!(
+        CallField::Field(0).hir_child(mixed, &consumer_types, &[], &[]),
+        Some((CallFieldHir::UnmaterializedField(0), ty)) if ty == member
+    ));
+    assert!(matches!(
+        CallField::Payload { variant: 0, field: 0 }
+            .hir_child(mixed, &consumer_types, &[], &[]),
+        Some((CallFieldHir::Payload { variant: 0, field: 0 }, ty)) if ty == padding
+    ));
     assert!(
         CallEndpoint::hir(member, &consumer_types)
             .unwrap()

@@ -6,9 +6,9 @@ B = {
     req {This -> String}
 }
 
-Wrapper = |
+Wrapper = (
     value String,
-|
+)
 
 req {this Wrapper  -> String:
     return this.value

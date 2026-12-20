@@ -1696,8 +1696,10 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
 
     let signatures = Rc::downgrade(&builder.context().resolved_function_signatures_by_path);
     let fields = Rc::downgrade(&builder.context().resolved_struct_fields_by_path);
+    let variants = Rc::downgrade(&builder.context().choice_variant_shells_by_path);
     assert!(signatures.upgrade().is_some());
     assert!(fields.upgrade().is_some());
+    assert!(variants.upgrade().is_some());
 
     let prepared = builder
         .detach(
@@ -1729,6 +1731,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     assert!(!build_result.ast.nodes.is_empty());
     assert!(signatures.upgrade().is_none());
     assert!(fields.upgrade().is_none());
+    assert!(variants.upgrade().is_none());
     let (declaring_context, template_index) = retained
         .declaring_context_for_identity(identity.declaration())
         .expect("stable generic syntax survives capture release");
@@ -3667,6 +3670,7 @@ fn prepare_closure_fixture_for_origin(
         .expect("private callable and nominal identities should install");
     let signatures = Rc::downgrade(&builder.context().resolved_function_signatures_by_path);
     let fields = Rc::downgrade(&builder.context().resolved_struct_fields_by_path);
+    let variants = Rc::downgrade(&builder.context().choice_variant_shells_by_path);
     let preparation = builder
         .finish_preparation(
             &build_result.ast.const_values,
@@ -3677,6 +3681,7 @@ fn prepare_closure_fixture_for_origin(
     drop(build_result);
     assert!(signatures.upgrade().is_none());
     assert!(fields.upgrade().is_none());
+    assert!(variants.upgrade().is_none());
     preparation
 }
 
@@ -3735,7 +3740,7 @@ fn generated_private_trait_requirement_retains_provider_request() {
     let (provider_build, provider_paths, provider_strings) =
         parse_single_file_ast_build_result_with_path(
             r#"
-Request :: Query,;
+Request = (:Query,)
 
 HANDLER = {
     handle {This, request Request -> String}
@@ -3771,7 +3776,7 @@ show type T {value T  -> T:
         prepare_closure_fixture_for_origin(provider_build, &provider_paths, &provider_origin);
     let identity = closure_request(&provider, "show");
     let (requester_build, mut paths, mut strings) =
-        parse_single_file_ast_build_result("Request = |other Bool|\n")
+        parse_single_file_ast_build_result("Request = (other Bool)\n")
             .expect("the independent requester should build");
     let requester = prepare_closure_fixture(requester_build, &paths);
 
@@ -3827,7 +3832,7 @@ show type T {value T  -> T:
         CanonicalTypeIdentity::ModulePrivateNominal(ModulePrivateNominalIdentity::new(
             provider_origin,
             "provider/@mod.moth/Request".to_owned(),
-            OriginTypeCategory::Choice,
+            OriginTypeCategory::Custom,
         ));
     assert_eq!(
         context
@@ -3869,9 +3874,9 @@ show type T {value T  -> T:
 #[test]
 fn callable_only_nominal_signature_retains_private_blueprint() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "Packet = |text String|\n",
-        "make {  -> Packet:\n    return Packet(text = \"retained\")\n}\n",
-        "draw type T {value T  -> String:\n    return make().text\n}\n",
+        "Packet = (details = (text String))\n",
+        "make {  -> Packet:\n    return Packet(details = (text = \"retained\"))\n}\n",
+        "draw type T {value T  -> String:\n    return make().details.text\n}\n",
     ))
     .expect("private callable nominal source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -3897,9 +3902,15 @@ fn callable_only_nominal_signature_retains_private_blueprint() {
             .any(|binding| binding.visible_name == "make"),
         "the generic body must retain its selected helper name",
     );
+    let child = artefact.nominal_blueprints.keys().find(|identity| matches!(identity,
+        CanonicalTypeIdentity::ModulePrivateNominal(origin) if !origin.member_route().is_empty()
+    )).expect("the callable result retains its private inline child");
     assert!(
-        !artefact.nominal_blueprints.is_empty(),
-        "make's result contract must retain the otherwise unnamed Packet blueprint"
+        !artefact
+            .nominals
+            .iter()
+            .any(|binding| &binding.identity == child),
+        "the inline child must not gain a source declaration"
     );
     let mut generated_paths = path_fork.fork_source().fork_for_module();
     let materialised = materialise_closure_request(
@@ -4286,6 +4297,7 @@ fn parse_closure_files(files: &[(&str, &str)]) -> (AstBuildResult, PathInternerF
                 capacity_estimate: Default::default(),
                 resolved_file_references: ResolvedFileReferenceTable::default(),
                 module_origin: None,
+                source_module_origins: None,
                 public_source_trait_origins: Arc::default(),
                 build_config_values: Arc::new(Default::default()),
                 builder_root_slots: None,
@@ -4337,7 +4349,7 @@ fn lower_closure_request(
 #[test]
 fn callable_only_choice_signature_retains_private_hir_shell() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "Signal ::\n    Ready,\n    Waiting,\n;\n",
+        "Signal = (:\n    Ready,\n    Waiting,\n)\n",
         "make {  -> Signal:\n    return Signal::Ready\n}\n",
         "draw type T {value T  -> Bool:\n    return make() is make()\n}\n",
     ))
@@ -4401,7 +4413,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             "label.moth",
             concat!(
                 "DISPLAY_TEXT = {\n    display {This -> String}\n}\n",
-                "Label = |text String|\n",
+                "Label = (text String)\n",
                 "display {this Label  -> String:\n    return this.text\n}\n",
                 "Label must DISPLAY_TEXT\n",
             ),
@@ -4410,7 +4422,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             "box.moth",
             concat!(
                 "@label DISPLAY_TEXT\n",
-                "Box type T is DISPLAY_TEXT = |value T|\n",
+                "Box type T is DISPLAY_TEXT = (value T)\n",
                 "display type T is DISPLAY_TEXT {this Box of T  -> String:\n",
                 "    return this.value.display()\n}\n",
                 "Box must DISPLAY_TEXT\n",
@@ -4454,7 +4466,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
         })
         .expect("Box retains its aligned generic display method");
     let box_origin =
-        OriginTypeId::new(origin.clone(), "Box".to_owned(), OriginTypeCategory::Struct);
+        OriginTypeId::new(origin.clone(), "Box".to_owned(), OriginTypeCategory::Custom);
     let method_origin =
         OriginFunctionId::new_receiver(origin.clone(), "display".to_owned(), box_origin.clone());
     builder

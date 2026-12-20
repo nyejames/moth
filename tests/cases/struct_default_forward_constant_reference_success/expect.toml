@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "struct_default_forward_constant_reference n=3"
+rendered_output_exact = "struct_default_forward_constant_reference n=3 3 3 projection=3 arithmetic=7"

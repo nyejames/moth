@@ -1292,6 +1292,72 @@ fn synthetic_single_file_missing_package_keeps_its_authored_diagnostic_span() {
 }
 
 #[test]
+fn synthetic_single_file_distinguishes_anonymous_constants_in_private_helpers() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let fixture = EntryFixture::new(
+        "@first first_count\n@second second_count\n@left settings as left_settings\n@right settings as right_settings\n~[:[first_count()],[second_count()],[left_settings.count],[right_settings.count]]\n",
+        false,
+    );
+    for (name, count) in [("first", 1), ("second", 2)] {
+        fs::write(fixture.directory.path().join(format!("src/{name}.moth")),
+            format!("settings #= (count = {count})\n{name}_count {{ -> I32:\n    return settings.count\n}}\n")).unwrap();
+    }
+    for (name, count) in [("left", 3), ("right", 4)] {
+        let directory = fixture.directory.path().join(format!("src/{name}"));
+        fs::create_dir(&directory).expect("should create facade directory");
+        fs::write(
+            directory.join("@mod.moth"),
+            format!("$export\nsettings #= (count = {count})\n"),
+        )
+        .expect("should write facade");
+    }
+    let mut case = success_test_case(BackendId::Html, output_expectation("1,2,3,4"));
+    case.entry_path = fixture.entry.clone();
+    case.fixture_root = fixture.directory.path().to_path_buf();
+    let result = execute_test_case(&case);
+    assert!(
+        result.passed,
+        "{:?} {:?}",
+        result.failure_reason, result.messages
+    );
+}
+
+#[test]
+fn exported_provider_alias_names_only_its_exact_generic_specialisation() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (argument, should_succeed) in [("String", true), ("I32", false)] {
+        let fixture = EntryFixture::new("", true);
+        let root = fixture.directory.path().join("src");
+        fs::create_dir(root.join("provider")).expect("should create provider");
+        fs::write(
+            root.join("provider/@mod.moth"),
+            "$export\nBox type T = (value T)\n$export\nStringBox as Box of String\n",
+        )
+        .expect("should write provider");
+        fs::write(
+            root.join("@mod.moth"),
+            format!(
+                "@provider Box\n$export\n@provider StringBox as PublicBox\n$export\ninspect {{value Box of {argument} -> Box of {argument}:\n    return value\n}}\n"
+            ),
+        )
+        .expect("should write consumer facade");
+        let mut surface = BuilderSurface::with_mandatory_core();
+        let result = fixture.try_frontend_with_surface(&mut surface);
+        if should_succeed {
+            expect_success_with_warnings(result);
+        } else {
+            let reports = expect_diagnosed(result);
+            assert!(
+                reports
+                    .iter_severity(DiagnosticSeverity::Error)
+                    .any(|(_, diagnostic)| diagnostic.descriptor().code == "MOTH-RULE-0082"),
+                "a different generic instance must remain private"
+            );
+        }
+    }
+}
+
+#[test]
 fn synthetic_start_builtin_propagation_and_arithmetic_execute_directory_and_single_file() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for directory_entry in [true, false] {
@@ -1391,7 +1457,7 @@ fn synthetic_start_custom_error_diagnostics_render_after_worker_drop() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for directory_entry in [true, false] {
         let fixture = EntryFixture::new(
-            "Failure = | message String |\n\
+            "Failure = ( message String )\n\
              load {  -> String, Failure!:\n    return! Failure(\"custom\")\n}\n\
              value = load()!\n~[:[value]]\n",
             directory_entry,

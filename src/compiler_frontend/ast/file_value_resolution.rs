@@ -383,6 +383,7 @@ pub(crate) fn resolve_file_value(
                     content_declaration(context, *logical_path, path_fork, string_table)?;
                 reference_expression_from_declaration(
                     declaration,
+                    None,
                     context,
                     expression_builder,
                     const_values,

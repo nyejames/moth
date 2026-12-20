@@ -1,6 +1,6 @@
-SmallError = |
+SmallError = (
     message String,
-|
+)
 
 inner {fail Bool  -> I32, SmallError!:
     if fail {

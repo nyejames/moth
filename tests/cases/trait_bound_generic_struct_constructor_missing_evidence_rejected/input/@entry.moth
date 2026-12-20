@@ -2,13 +2,13 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-Plain = |
+Plain = (
     text String,
-|
+)
 
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 bad = Box(Plain("no evidence"))
 

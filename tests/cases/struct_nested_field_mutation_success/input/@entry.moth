@@ -1,10 +1,10 @@
-Inner = |
+Inner = (
     value I32,
-|
+)
 
-Outer = |
+Outer = (
     inner Inner,
-|
+)
 
 render_nested_mutation {  -> String:
     wrapper ~= Outer(Inner(1))

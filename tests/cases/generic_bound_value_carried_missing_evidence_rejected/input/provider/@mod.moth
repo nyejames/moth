@@ -4,9 +4,9 @@ LABELED = {
 }
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
 make_label {text String  -> Label:

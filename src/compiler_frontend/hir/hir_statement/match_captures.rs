@@ -12,7 +12,6 @@
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
 use crate::compiler_frontend::ast::statements::match_patterns::{MatchArm, MatchPattern};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_rewrite::rewrite_expression_bottom_up;
@@ -344,9 +343,9 @@ impl<'a> HirBuilder<'a> {
 
     pub(super) fn choice_id_for_scrutinee_type(
         &mut self,
-        nominal_path: &PathId,
+        _nominal_path: &PathId,
         scrutinee_type_id: TypeId,
-        span: &Option<SourceSpan>,
+        _span: &Option<SourceSpan>,
     ) -> Result<ChoiceId, HirConstructionFailure> {
         if !self
             .type_environment
@@ -359,20 +358,7 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
-        let generic_key = match self
-            .type_environment
-            .type_id_to_type_identity_key(scrutinee_type_id)
-        {
-            Some(TypeIdentityKey::GenericInstance(key)) => Some(key),
-            _ => None,
-        };
-
-        match generic_key {
-            Some(key) => {
-                self.resolve_or_register_generic_choice(&key, nominal_path, scrutinee_type_id, span)
-            }
-            None => self.resolve_choice_id(nominal_path),
-        }
+        self.choice_id_for_type(scrutinee_type_id)
     }
 }
 

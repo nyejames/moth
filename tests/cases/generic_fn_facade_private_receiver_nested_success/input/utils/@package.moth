@@ -1,6 +1,6 @@
-PrivateBox type T is DISPLAY_TEXT = |
+PrivateBox type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 private_label type T is DISPLAY_TEXT {this PrivateBox of T  -> String:
     return this.value.display()

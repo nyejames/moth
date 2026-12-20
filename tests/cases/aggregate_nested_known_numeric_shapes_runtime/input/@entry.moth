@@ -1,11 +1,11 @@
 -- Known nested collection, map, and optional fields keep their concrete shape while
 -- numeric leaves in the unannotated bindings receive U64 from the Packet field types.
 
-Packet = |
+Packet = (
     rows [[U64]],
     names [String = U64],
     maybe [U64]?,
-|
+)
 
 read_packet {packet Packet  -> String:
     first_row = packet.rows.get(0) catch {

@@ -238,22 +238,22 @@ take_holder {value Holder of Dec4  -> Dec4:
 
 Money as Dec4
 
-Holder type T = |
+Holder type T = (
     value T,
-|
+)
 
-Amount ::
-    Present |value Dec4|,
+Amount = (:
+    Present = (value Dec4),
     Empty,
-;
+)
 
-Point = |
+Point = (
     x Dec4,
-|
+)
 
-StructDefault = |
+StructDefault = (
     x Dec4 = 0.1 + 0.2,
-|
+)
 
 whole Dec4 = 1 + 1
 fraction Dec4 = 0.1 + 0.2

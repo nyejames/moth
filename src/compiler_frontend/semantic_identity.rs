@@ -684,7 +684,7 @@ pub(crate) fn portable_relative_logical_path_from(
 /// build-local handles and absolute paths out prevents process-local indexes from leaking across
 /// module boundaries or into persistent artefacts. Identity changes when the module origin or the
 /// module-relative source file path changes, and is otherwise independent of checkout root.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct StableOwnedSourceIdentity {
     module_origin: StableModuleOriginIdentity,
     relative_source_path: String,
@@ -734,14 +734,37 @@ impl StableOwnedSourceIdentity {
 
 /// The semantic category of one exported source type that receives a stable origin identity.
 ///
-/// Struct, choice and transparent alias are distinguished so changing a declaration's category
-/// changes its origin identity: a struct and a transparent alias with the same defining name in
-/// the same module are distinct exported declarations and must not share an [`OriginTypeId`].
+/// Custom Types and transparent aliases with the same name are distinct declarations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum OriginTypeCategory {
-    Struct,
-    Choice,
+    Custom,
     TransparentAlias,
+}
+
+/// One semantic step from a Custom Type to a declaration-owned anonymous field type.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum CustomTypeMemberRouteSegment {
+    CommonField(String),
+    VariantField { variant: String, field: String },
+}
+
+/// The stable declaration or concrete generated materialisation owning a const literal.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ConstSiteOwner {
+    Declaration(OriginDeclarationId),
+    PrivateConstant {
+        source: StableOwnedSourceIdentity,
+        name: String,
+    },
+    GeneratedFunction(GeneratedFunctionIdentity),
+}
+
+/// Stable semantic location of a required-const literal, not a source offset.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ConstSiteOrigin {
+    pub(crate) owner: ConstSiteOwner,
+    /// Postorder among literal sites in this owner, independent of source positions.
+    pub(crate) ordinal: u32,
 }
 
 /// Distinguishes a free function from a receiver method for stable function origin identity.
@@ -769,9 +792,13 @@ pub(crate) enum FunctionOriginKind {
 /// declaration's name, category or module alters identity while cosmetic moves do not.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct OriginTypeId {
-    module_origin: StableModuleOriginIdentity,
+    // Member paths and generic applications clone their origin. Share the immutable
+    // module key rather than embedding its strings in every canonical type and call port.
+    module_origin: std::sync::Arc<StableModuleOriginIdentity>,
     defining_name: String,
     category: OriginTypeCategory,
+    member_route: Vec<CustomTypeMemberRouteSegment>,
+    const_site: Option<Box<ConstSiteOrigin>>,
 }
 
 impl OriginTypeId {
@@ -786,10 +813,50 @@ impl OriginTypeId {
         category: OriginTypeCategory,
     ) -> Self {
         Self {
-            module_origin,
+            module_origin: module_origin.into(),
             defining_name,
             category,
+            member_route: Vec::new(),
+            const_site: None,
         }
+    }
+
+    /// Construct a hidden type owned by one required-const literal site.
+    pub(crate) fn from_const_site(site: ConstSiteOrigin) -> Self {
+        let (module_origin, defining_name) = match &site.owner {
+            ConstSiteOwner::Declaration(owner) => (owner.module_origin(), owner.defining_name()),
+            ConstSiteOwner::PrivateConstant { source, name } => {
+                (source.module_origin(), name.as_str())
+            }
+            ConstSiteOwner::GeneratedFunction(owner) => (
+                owner.declaration().module_origin(),
+                owner.declaration().defining_name(),
+            ),
+        };
+        Self {
+            module_origin: module_origin.clone().into(),
+            defining_name: defining_name.to_owned(),
+            category: OriginTypeCategory::Custom,
+            member_route: Vec::new(),
+            const_site: Some(Box::new(site)),
+        }
+    }
+
+    /// The required-const literal site, absent for a named declaration.
+    pub(crate) fn const_site(&self) -> Option<&ConstSiteOrigin> {
+        self.const_site.as_deref()
+    }
+
+    /// Append a semantic member step without introducing a source-visible binding.
+    pub(crate) fn with_member(&self, member: CustomTypeMemberRouteSegment) -> Self {
+        let mut origin = self.clone();
+        origin.member_route.push(member);
+        origin
+    }
+
+    /// The ordered route from the named declaration to this hidden type.
+    pub(crate) fn member_route(&self) -> &[CustomTypeMemberRouteSegment] {
+        &self.member_route
     }
 
     /// The owning module origin identity.

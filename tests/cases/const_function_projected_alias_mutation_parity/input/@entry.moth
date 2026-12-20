@@ -1,6 +1,6 @@
-Point = |
+Point = (
     values [I32],
-|
+)
 
 const_alias #{  -> I32:
     root ~= Point(values = [1])
@@ -33,7 +33,7 @@ runtime_copy {  -> I32:
 }
 
 -- Both result slots retain the same child even though each outer result is fresh.
-Pair = |left Point, right Point|
+Pair = (left Point, right Point)
 
 shared_results #{  -> Point, Point:
     values ~= [1]

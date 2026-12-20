@@ -1,0 +1,11 @@
+Palette = (
+    red String = "red",
+    green String = "green",
+)
+
+palette #= Palette()
+
+items = [palette]
+first = items.get(0) catch { then Palette("missing", "missing") }
+
+~[:[first.red]]

@@ -1,4 +1,4 @@
-Box = |child [I32]|
+Box = (child [I32])
 
 mutate_copy {items [I32]  -> I32:
     box ~= Box(child = copy items)

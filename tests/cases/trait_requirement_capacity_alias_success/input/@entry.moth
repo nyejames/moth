@@ -5,9 +5,9 @@ NAMED = {
     names {This -> Names}
 }
 
-Person = |
+Person = (
     name String,
-|
+)
 
 names {this Person  -> Names:
     return [this.name]

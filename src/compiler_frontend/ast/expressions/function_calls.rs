@@ -941,7 +941,14 @@ fn const_composite_argument_kind(
         }
         ExpressionOperationView::Struct { fields }
         | ExpressionOperationView::Choice { fields, .. } => {
-            if all_constant(&mut fields.iter().map(|field| field.value()))? {
+            // Omitted slots are required constants checked by the declaration scheduler.
+            // Only supplied operands can make this constructor runtime-dependent.
+            if all_constant(
+                &mut fields
+                    .iter()
+                    .filter(|field| !field.deferred_default())
+                    .map(|field| field.value()),
+            )? {
                 Ok(ConstValueKind::Composite)
             } else {
                 Ok(ConstValueKind::NonConst)

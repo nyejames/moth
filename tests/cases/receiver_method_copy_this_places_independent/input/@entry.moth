@@ -1,6 +1,6 @@
-Bucket = |
+Bucket = (
     values [I32],
-|
+)
 
 snapshot {this Bucket  -> Bucket:
     return copy this

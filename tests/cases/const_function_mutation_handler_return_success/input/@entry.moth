@@ -1,9 +1,9 @@
 -- A catch handler `return` during a mutation argument leaves the const function. The mutation
 -- must not consume the handler's return value as an argument or write its target.
 
-Row = |
+Row = (
     cells [I32],
-|
+)
 
 render #{cells [I32]  -> String:
     return [: [loop cells |cell|:[cell];] ]

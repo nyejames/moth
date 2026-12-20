@@ -11,7 +11,6 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
-use crate::compiler_frontend::ast::expressions::expression::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
@@ -25,7 +24,6 @@ use crate::compiler_frontend::ast::place_access::{
 use crate::compiler_frontend::ast::statements::fallible_handling::resume_catch_expression;
 use crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_const_template_reference;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -155,10 +153,6 @@ impl StoredTemplateUse {
 
     pub(crate) fn at_reference(token_stream: &AstCursor<'_>, use_site: Self) -> Self {
         use_site.at_operand_boundary(token_stream, token_stream.position() + 1)
-    }
-
-    pub(crate) fn projects_through_groups(self, token_stream: &AstCursor<'_>) -> bool {
-        self.groups != 0 && self.at_completed_operand(token_stream) == Self::PROJECTION_BASE
     }
 
     pub(crate) fn at_completed_operand(self, token_stream: &AstCursor<'_>) -> Self {
@@ -374,6 +368,7 @@ pub(crate) fn materialize_constant_template_expression(
 )]
 pub(crate) fn reference_expression_from_declaration(
     reference_arg: &Declaration,
+    receiver: Option<TypeId>,
     context: &ScopeContext,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
@@ -425,43 +420,36 @@ pub(crate) fn reference_expression_from_declaration(
     let default = folded
         .filter(|&id| matches!(const_values.payload(id), Some(ConstValuePayload::String(_))))
         .or(default);
-    let const_record_state = match (initializer, default) {
-        (Some(id), _) => {
-            expression_builder
-                .view(id)?
-                .classification()
-                .const_record_state
-        }
-        (_, Some(id)) => {
-            const_values
-                .metadata(id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "declaration default outside constant owner",
-                    )
-                })?
-                .const_record_state
-        }
-        _ => ConstRecordState::RuntimeValue,
+    // Keep aggregate bindings as references until a complete field path is known. This
+    // permits selecting a supported child without materialising unsupported siblings.
+    let aggregate_binding = folded.or(default).is_some_and(|id| {
+        matches!(
+            const_values.payload(id),
+            Some(ConstValuePayload::Record(_) | ConstValuePayload::Choice { .. })
+        )
+    }) || if let Some(id) = initializer {
+        matches!(
+            expression_builder.view(id)?.operation(),
+            ExpressionOperationView::Struct { .. }
+        )
+    } else {
+        false
     };
 
     if resolve_constant {
         if context.is_unresolved_constant_placeholder(reference_arg) {
-            let placeholder_type_id = context
-                .expected_result_type_ids
-                .first()
-                .copied()
+            // A nested constructor argument receives its own slot, not the outer default's type.
+            let placeholder_type_id = receiver
+                .or_else(|| context.expected_result_type_ids.first().copied())
                 .unwrap_or(reference_arg.type_id);
             return Ok(expression_builder.reference_with_type_id(
                 reference_arg.id,
                 placeholder_type_id,
                 base_span,
                 ValueMode::ImmutableOwned,
-                const_record_state,
             )?);
         }
-        if const_record_state != ConstRecordState::ConstRecord
+        if !aggregate_binding
             && let Some(initializer) = initializer
             && !default.is_some_and(|id| {
                 matches!(const_values.payload(id), Some(ConstValuePayload::String(_)))
@@ -474,9 +462,7 @@ pub(crate) fn reference_expression_from_declaration(
             input.value_mode = ValueMode::ImmutableOwned;
             return Ok(expression_builder.commit_replacement(input)?);
         }
-        if const_record_state != ConstRecordState::ConstRecord
-            && let Some(default) = default
-        {
+        if !aggregate_binding && let Some(default) = default {
             // WHY: an imported template constant keeps only its stable projection. A constant
             //      reference rebuilds it as a `Template` so head and slot routing see template
             //      semantics. Every other payload stays a plain constant.
@@ -527,7 +513,6 @@ pub(crate) fn reference_expression_from_declaration(
         } else {
             reference_arg.value_mode
         },
-        const_record_state,
     )?)
 }
 
@@ -549,6 +534,7 @@ fn receiver_reference_node(
         kind: NodeKind::ExpressionStatement(
             reference_expression_from_declaration(
                 reference_arg,
+                None,
                 context,
                 expression_builder,
                 const_values,
@@ -1175,6 +1161,7 @@ pub(crate) fn parse_field_access_expression_with_receiver_access(
 
     let receiver_expression = reference_expression_from_declaration(
         base_arg,
+        None,
         context,
         expression_builder,
         const_values,

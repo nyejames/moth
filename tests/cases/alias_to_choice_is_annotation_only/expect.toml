@@ -1,4 +1,5 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0037"]
+diagnostic_codes = ["MOTH-RULE-0029"]
+message_contains = ["An alias cannot construct or qualify a Custom Type"]

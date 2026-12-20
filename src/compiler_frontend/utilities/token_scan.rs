@@ -1187,15 +1187,6 @@ impl<'a> RetainedDelimiters<'a> {
         self.open.is_empty()
     }
 
-    pub(crate) fn previous_significant_tag(&self) -> Option<TokenTag> {
-        self.previous
-    }
-
-    pub(crate) fn current_brace_scope(&self) -> Option<TokenIndex> {
-        let opening = self.open.last()?.token;
-        (opening.tag() == TokenTag::OPEN_CURLY).then(|| opening.index())
-    }
-
     /// A complete bracket is one operand regardless of its nested code or raw body.
     pub(crate) fn record_bracket_operand(&mut self) {
         self.previous = Some(TokenTag::TEMPLATE_CLOSE);

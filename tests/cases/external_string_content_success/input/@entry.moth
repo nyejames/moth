@@ -6,6 +6,6 @@ letters [Char] = ['λ', '🙂']
 chars_result [Char] = string_content.echo(letters)
 ~[:external_string_content_success [result][template_result]/[chars_result]]
 
-TextBox = |text String|
+TextBox = (text String)
 kept = TextBox(letters)
 ~[:[string_content.echo(kept.text)]]

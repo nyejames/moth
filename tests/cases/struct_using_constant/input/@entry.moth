@@ -1,11 +1,11 @@
 const_message #= "Hello World!"
 u64_max #U64 = 18_446_744_073_709_551_615
 
-Basic = |
+Basic = (
     nothing String,
     complex_const String = const_message,
     full_range U64 = u64_max,
-|
+)
 
 basic = Basic(nothing = "required")
 

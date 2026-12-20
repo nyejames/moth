@@ -1,5 +1,5 @@
-Cell = |n I32|
-Pair = |left Cell, right Cell|
+Cell = (n I32)
+Pair = (left Cell, right Cell)
 outer {pr ~Pair  -> I32:
     r = pr.right
     ~pr.left.n = 9

@@ -18,7 +18,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     CastFacts, ExprId, ExpressionOperationView, LogicalOperator, SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
-    CastHandling, ConstRecordState, ConstValueKind, FallibleExpressionHandling, FallibleHandling,
+    CastHandling, ConstValueKind, FallibleExpressionHandling, FallibleHandling,
     ResolvedCastEvidence,
 };
 use crate::compiler_frontend::ast::statements::body_expr_stmt::is_expression_statement;
@@ -59,6 +59,80 @@ use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass, FixedScalarValue};
 use moth_lexical::numeric::grammar::NumericLiteralSign;
 use moth_lexical::numeric::precision::BinaryFloatPrecision;
+
+#[test]
+fn folded_choice_equality_compares_common_payload_and_tag() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let owner = paths
+        .try_intern_portable_path("Status", &mut strings)
+        .expect("nominal path");
+    let common = paths
+        .try_intern_portable_path("Status/source", &mut strings)
+        .expect("common field");
+    let payload = paths
+        .try_intern_portable_path("Status/Failed/code", &mut strings)
+        .expect("payload field");
+    let mut store = ConstValueStore::default();
+    let yes = store
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .expect("true");
+    let no = store
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(false), None)
+        .expect("false");
+    let mut choice = |tag, source, code| {
+        store
+            .insert_resolved(
+                builtin_type_ids::BOOL,
+                ConstValuePayload::Choice {
+                    nominal_path: owner,
+                    tag,
+                    fields: vec![
+                        ConstValueField {
+                            name: common,
+                            value: source,
+                        },
+                        ConstValueField {
+                            name: payload,
+                            value: code,
+                        },
+                    ],
+                },
+                None,
+            )
+            .expect("choice")
+    };
+    let base = choice(0, yes, no);
+    let equal = choice(0, yes, no);
+    let different_common = choice(0, no, no);
+    let different_payload = choice(0, yes, yes);
+    let different_tag = choice(1, yes, no);
+    store
+        .stage_values(
+            |candidate| -> Result<Option<ConstValueId>, ConstantFoldError> {
+                for (other, expected) in [
+                    (equal, true),
+                    (different_common, false),
+                    (different_payload, false),
+                    (different_tag, false),
+                ] {
+                    assert_eq!(
+                        folded_aggregate_equality(
+                            candidate,
+                            base,
+                            other,
+                            None,
+                            &mut strings,
+                            None,
+                        )?,
+                        Some(expected)
+                    );
+                }
+                Ok(None)
+            },
+        )
+        .expect("comparison succeeds");
+}
 
 #[test]
 fn folding_handled_expressions_preserves_zero_and_multiple_success_shapes() {
@@ -296,7 +370,7 @@ impl FoldFixture {
         mode: ValueMode,
     ) -> ExprId {
         self.builder
-            .reference_with_type_id(path, type_id, span, mode, ConstRecordState::RuntimeValue)
+            .reference_with_type_id(path, type_id, span, mode)
             .expect("test reference should construct")
             .id()
     }

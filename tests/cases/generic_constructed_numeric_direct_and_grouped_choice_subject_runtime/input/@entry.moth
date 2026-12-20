@@ -1,11 +1,11 @@
-Outcome type T ::
-    Some |value T, label String|,
+Outcome type T = (:
+    Some = (value T, label String),
     Empty,
-;
-Delivery ::
-    Ready |value U64|,
+)
+Delivery = (:
+    Ready = (value U64),
     Waiting,
-;
+)
 read_u64 {value U64  -> String:
     return cast value
 }

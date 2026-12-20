@@ -45,7 +45,6 @@ use crate::compiler_frontend::ast::receiver_methods::free_function_receiver_meth
 use crate::compiler_frontend::ast::statements::body_expr_stmt::{
     is_expression_statement, push_statement_expression, statement_match_expression_body_diagnostic,
 };
-use crate::compiler_frontend::ast::statements::declarations::ResolvedDeclarationStatementKind;
 use crate::compiler_frontend::ast::statements::declarations::{
     NewDeclarationOutcome, new_declaration,
 };
@@ -1104,6 +1103,19 @@ pub(crate) fn parse_symbol_statement(
     // Declaration shape takes precedence over visible-name expression dispatch.
     let next = token_stream.peek_next_tag();
     if matches!(next, Some(TokenTag::OPEN_CURLY | TokenTag::TYPE))
+        || (!prefixed
+            && next == Some(TokenTag::ASSIGN)
+            && token_stream
+                .token_ref_at_offset(2)
+                .is_some_and(|token| token.tag() == TokenTag::OPEN_PARENTHESIS)
+            && crate::compiler_frontend::headers::starts_custom_members(
+                (3..).map_while(|offset| {
+                    token_stream
+                        .token_ref_at_offset(offset)
+                        .map(|token| token.tag())
+                }),
+                false,
+            ))
         || (next == Some(TokenTag::HASH)
             && token_stream
                 .token_ref_at_offset(2)
@@ -1580,28 +1592,14 @@ pub(crate) fn parse_symbol_statement(
     };
 
     let declaration = resolved_declaration.declaration;
-    let statement_kind = resolved_declaration.statement_kind;
     let is_compile_time_binding = resolved_declaration.is_compile_time_binding;
     let declaration_span = resolved_declaration.binding_span;
 
-    // Lift struct definitions to the statement level. Other bindings stay ordinary declarations.
-    match statement_kind {
-        ResolvedDeclarationStatementKind::StructDefinition(params) => {
-            draft.push_node(AstNode {
-                kind: NodeKind::StructDefinition(declaration.id, params),
-                span: declaration_span,
-                scope: context.scope,
-            });
-        }
-
-        ResolvedDeclarationStatementKind::Variable => {
-            draft.push_node(AstNode {
-                kind: NodeKind::VariableDeclaration(declaration.to_owned()),
-                span: declaration_span,
-                scope: context.scope,
-            });
-        }
-    }
+    draft.push_node(AstNode {
+        kind: NodeKind::VariableDeclaration(declaration.to_owned()),
+        span: declaration_span,
+        scope: context.scope,
+    });
 
     if is_compile_time_binding {
         context.add_compile_time_var(declaration, declaration_span, path_fork);

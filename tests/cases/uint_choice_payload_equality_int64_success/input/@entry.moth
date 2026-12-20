@@ -1,9 +1,9 @@
 -- U64 equality above the signed range under the I64/U64 domain: choice
 -- payloads, optional wrapping and scalar comparison all stay exact where
 -- a signed reinterpretation would fail.
-Holder ::
-    Single | value U64 |,
-;
+Holder = (:
+    Single = ( value U64 ),
+)
 
 chosen Holder = Holder::Single(18446744073709551615)
 same = chosen is Holder::Single(18446744073709551615)

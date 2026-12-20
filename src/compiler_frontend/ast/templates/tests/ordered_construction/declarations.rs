@@ -26,7 +26,7 @@ fn typed_slot_defaults_complete_once_before_application() {
             (frame, method)
         };
         let source = format!(
-            "Record = |value I32|\n{first}{second}\
+            "Record = (value I32)\n{first}{second}\
             a #[I32] = [frame:]\nb #[I32] = [frame:[in key:]]\n\
             both #[I32] = [:[a][b][a]]\nresult = both\n"
         );
@@ -42,7 +42,7 @@ fn typed_slot_defaults_complete_once_before_application() {
 
 #[test]
 fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         echo #{n I32 -> I32: return n}\n\
         take #{a I32, b [I32], c I32 -> I32: return a + b.length() + c}\n\
         read #{v [I32] = [[:[2][from k = [Record(4).number()]]]:] -> I32: return v.length()}\n\
@@ -56,7 +56,7 @@ fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
 
 #[test]
 fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         frame #[I32] = [:[1][from key = [Record(3).number()]]]\n\
         base #I32 = 7\n\
         number #{this Record -> I32: return base}\n\
@@ -65,7 +65,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1, 7]);
     for key in ["key", "other"] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
             out #[I32] = [[:[1][from key = [Record(0).number()]]]:[in {key}:]]\n\
             number #{{this Record -> I32: return 6 // this.value}}\n"
         );
@@ -76,7 +76,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
             Some("compile_time_evaluation_error.divide_by_zero"),
         );
     }
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         frame #[I32] = [:[from key = [Record(3).number()]]]\n\
         number #{this Record -> I32: return [frame:].length()}\n";
     let failure = parse_single_file_ast_diagnostic(source);
@@ -87,7 +87,7 @@ fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
 fn nested_default_resumes_after_a_completed_method_receiver() {
     for base in ["Record(2)", "(Record(2))", "Record(1).next()"] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
             score #{{this Record, items [I32] -> I32: return this.value + items.length()}}\n\
             next #{{this Record -> Record: return Record(this.value + 1)}}\n\
             answer #I32 = {base}.score([[:[3][from x = [Record(2).number()]]]:])\n\
@@ -122,7 +122,7 @@ fn nested_default_completes_before_selected_arguments_in_both_schedules() {
                     overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
                     take #{{a I32, b [I32] -> I32: return a + b.length()}}\n\
                     use_items {{a I32, b [I32] -> I32: return a + b.length()}}\n\
-                    Pair = |a I32, b [I32]|\n{consumer}\n"
+                    Pair = (a I32, b [I32])\n{consumer}\n"
                 );
                 let failure = parse_single_file_ast_diagnostic(&source);
                 assert_ast_diagnostic(
@@ -147,7 +147,7 @@ fn nested_default_resumes_range_bounds_and_collection_steps() {
         (format!("record.text by {size}:[9]"), &[9, 9, 9][..], 2),
     ] {
         let source = format!(
-            "Record = |value I32|\n\
+            "Record = (value I32)\n\
             size #{{v [I32] -> I32: return v.length()}}\n\
             items #[I32] = [5, 6, 7]\n\
             stride #I32 = 1\nrecord #= (text = \"abcde\")\n\
@@ -170,7 +170,7 @@ fn nested_default_resumes_range_bounds_and_collection_steps() {
 
 #[test]
 fn nested_default_in_non_collection_loop_reports_adjacent_identifier() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         size #{v [I32] -> I32: return v.length()}\n\
         out #[I32] = [loop size([[:[1][from k = [Record(2).number()]]]:]) stride:[9]]\n\
         number #{this Record -> I32: return this.value}\n";
@@ -197,7 +197,7 @@ fn pending_guard_cannot_become_a_head_receiver() {
 
 #[test]
 fn nested_default_resumes_each_parameter_once() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         read #{a [I32] = [[:[1][from k = [Record(4).number()]]]:], \
         b [I32] = [[:[2][from k = [Record(5).number()]]]:] -> [I32]: return [:[a][b]]}\n\
         answer #[I32] = read()\n\
@@ -335,7 +335,7 @@ fn deferred_edges_do_not_see_later_locals_during_numeric_completion() {
 
 #[test]
 fn nested_default_completes_before_its_body() {
-    let source = "Record = |value I32|\n\
+    let source = "Record = (value I32)\n\
         rows #String = [:<b title=\"[from hint = Record(1).label()]\">a</b>]\n\
         label #{this Record -> String: return \"t\"}\n\
         out #String = [rows:]\nresult = out\n";
@@ -351,7 +351,7 @@ fn nested_default_completes_before_its_body() {
 fn declaration_fields_complete_before_projection_in_authored_order() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         let header = format!(
-            "{methods}Pair = |first I32, second I32|\n\
+            "{methods}Pair = (first I32, second I32)\n\
             divide #{{n I32 -> I32: return 6 // n}}\n\
             overflow #{{n I32 -> I32: return 2147483647 + n}}\n"
         );
@@ -375,7 +375,7 @@ fn declaration_fields_complete_before_projection_in_authored_order() {
             assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
         }
         let source = format!(
-            "{methods}Box = |x I32 = 1|\n\
+            "{methods}Box = (x I32 = 1)\n\
             make #{{n I32 -> Box: return Box(6 // n)}}\n\
             out #I32 = (child = make(2)).child.x\nresult = out\n"
         );
@@ -404,7 +404,7 @@ fn declaration_fields_complete_before_projection_in_authored_order() {
 
 #[test]
 fn staged_const_method_contributes_an_ordered_member() {
-    let source = "Counter = |count I32|\nscore #{this Counter -> I32: return this.count }\nvalues #[I32] = [:[Counter(2).score()]]\nresult = values\n";
+    let source = "Counter = (count I32)\nscore #{this Counter -> I32: return this.count }\nvalues #[I32] = [:[Counter(2).score()]]\nresult = values\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[2]);
 }
@@ -493,7 +493,7 @@ fn forwarded_sibling_preserves_hidden_calls_and_its_own_defaults() {
 
 #[test]
 fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
-    let declarations = "Record = |value I32|\n\
+    let declarations = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n\
         frame #[I32] = [:[divide(2)][if false:[from key]]]\n";
@@ -505,7 +505,7 @@ fn selected_declaration_keeps_receivers_when_only_the_schema_survives() {
 
 #[test]
 fn selected_declaration_keeps_text_slot_boundaries() {
-    let declarations = "Record = |value I32|\n\
+    let declarations = "Record = (value I32)\n\
         number #{this Record -> I32: return this.value}\n\
         divide #{n I32 -> I32: return 6 // n}\n";
     for output in ["String", "[64 Char]"] {

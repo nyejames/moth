@@ -1,1 +1,1 @@
-Node :: Branch | child Node |, Other | value Missing |;
+Node = (: Branch = ( child Node ), Other = ( value Missing ))

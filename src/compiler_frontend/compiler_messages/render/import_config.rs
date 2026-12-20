@@ -14,7 +14,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
     MothTemplateInputsShareNoCommonAncestorView, UnsupportedExternalExtensionView,
     UnsupportedSourceFileKindView,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::ConstRecordUsedAsValueView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidCompileTimePathView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidDependencyClauseView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
@@ -64,7 +63,7 @@ pub(crate) fn invalid_config_message(
             "`@config.moth` does not support trait incompatibility declarations. Use ordinary source files for trait metadata.".to_owned()
         }
         InvalidConfigReason::NamedTypeUnsupported => {
-            "`@config.moth` cannot project named structs, choices or type aliases as folded values. Declare record-valued helpers as anonymous const records first, then reference them by name.".to_owned()
+            "`@config.moth` cannot project named Custom Types or type aliases as folded values. Declare anonymous constant helpers first, then reference them by name.".to_owned()
         }
         InvalidConfigReason::MutableBindingUnsupported => {
             "`@config.moth` settings must be immutable constant declarations. Use `name #= value`.".to_owned()
@@ -1009,29 +1008,6 @@ pub(crate) fn render_dependency_namespace_used_as_value(
             facts.record_name,
             context.string_table,
         ),
-        guidance: Vec::new(),
-    }
-}
-
-pub(crate) fn const_record_used_as_value_message(
-    record_name: StringId,
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let name = string_table.resolve(record_name);
-    format!(
-        "Records are compile-time field records and cannot be used as values.\n\
-         They are used to group named fields, module dependencies, and compile-time members.\n\
-         Access a field instead, for example `{name}.member`.",
-    )
-}
-
-pub(crate) fn render_const_record_used_as_value(
-    _diagnostic: &DiagnosticView<'_>,
-    facts: &ConstRecordUsedAsValueView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: const_record_used_as_value_message(facts.record_name, context.string_table),
         guidance: Vec::new(),
     }
 }

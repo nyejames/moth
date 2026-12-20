@@ -14,30 +14,30 @@ constant_default {name String? = guest  -> String:
     return show_optional(name)
 }
 
-DefaultProfile = |
+DefaultProfile = (
     name String? = guest,
-|
+)
 
-InnerProfile = |
+InnerProfile = (
     name String? = guest,
-|
+)
 
-OuterProfile = |
+OuterProfile = (
     inner InnerProfile,
-|
+)
 
 render_generic type T {value T, name String? = guest  -> String:
     return show_optional(name)
 }
 
-GenericProfile type T = |
+GenericProfile type T = (
     value T,
     name String? = guest,
-|
+)
 
-NamedProfile = |
+NamedProfile = (
     name String,
-|
+)
 
 label {this NamedProfile, greeting String? = guest  -> String:
     return [:[show_optional(greeting)]-[this.name]]

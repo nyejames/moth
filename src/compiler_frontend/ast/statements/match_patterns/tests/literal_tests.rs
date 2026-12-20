@@ -67,29 +67,16 @@ fn folded_pattern_retains_occurrence_metadata_without_an_expression_edge() {
 
 #[test]
 fn runtime_pattern_value_keeps_a_remappable_expression_edge() {
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::symbols::path_interner::PathId;
     use crate::compiler_frontend::value_mode::ValueMode;
 
     let mut builder = AstExpressionBuilder::new().unwrap();
     let type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let original = builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            type_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, type_id, None, ValueMode::ImmutableOwned)
         .unwrap();
     let replacement = builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            type_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, type_id, None, ValueMode::ImmutableOwned)
         .unwrap();
     let value = PatternValue::from_expression(builder.view_owned(original).unwrap()).unwrap();
     assert!(matches!(value.kind, PatternValueKind::Runtime(id) if id == original.id()));

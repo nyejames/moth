@@ -2,9 +2,9 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -12,10 +12,10 @@ display {this Label  -> String:
 
 Label must DISPLAY_TEXT
 
-Maybe type T is DISPLAY_TEXT ::
-    Some | value T |,
+Maybe type T is DISPLAY_TEXT = (:
+    Some = ( value T ),
     Missing,
-;
+)
 
 label type T is DISPLAY_TEXT {this Maybe of T  -> String:
     return "maybe"

@@ -6,10 +6,10 @@ also_first #= also.first
 inner #= (x = 3)
 nested #= (inner = inner)
 x_value #= nested.inner.x
-Size = |
+Size = (
     width I32,
     height I32,
-|
+)
 settings #= (
     window = (
         title = "Strategy",

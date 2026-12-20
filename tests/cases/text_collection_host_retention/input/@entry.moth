@@ -1,6 +1,6 @@
 @fixture.js install_key_fixture, make_handle, read_handle, start_cell_count, stop_cell_count, fail_with_message
 @provider preserve_text, id_generic, wrap_generic
-Pair = |left String, right String|
+Pair = (left String, right String)
 observe {-> String, Error!:
     install_key_fixture()
     input ~= io.input.new()!
@@ -56,7 +56,7 @@ shared #String = const_repeated("Hi")
 distinct #String = const_spread("Hi", "Hi")
 ~[:[shared]|[repeated("Hi")]|[distinct]|[spread_local("Hi", "Hi")]|[spread_linked("Hi", "Hi")]]
 
-Cell = |text String|
+Cell = (text String)
 observed_length {text String -> I32:
     box = Cell(text)
     return box.text.length()

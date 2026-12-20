@@ -2,7 +2,7 @@
 -- aliases, and receives multi-result catches on both the success and recovery paths, including
 -- from inside another handler. Composite slots and statically selected blocks also execute.
 
-Point = |x I32, y I32|
+Point = (x I32, y I32)
 
 pair #{value I32  -> I32, I32:
     return value, value + 1

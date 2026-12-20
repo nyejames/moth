@@ -1,4 +1,4 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 flip {slot ~Status -> Bool:
     ~slot = Status::Busy
     return true

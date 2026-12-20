@@ -104,9 +104,9 @@ fn typed_ast_retains_ordinary_no_error_return_boundary() {
     let (build, paths, strings) = parse_single_file_ast_build_result(
         "selected #= false
 
-LocalError ::
+LocalError = (:
     Rejected,
-;
+)
 
 ordinary {  -> I32:
     if selected {

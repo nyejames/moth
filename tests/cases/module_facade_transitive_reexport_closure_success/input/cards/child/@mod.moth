@@ -1,12 +1,12 @@
 $export
-HiddenLabel = |
+HiddenLabel = (
     text String,
-|
+)
 
 $export
-PublicCard = |
+PublicCard = (
     label HiddenLabel,
-|
+)
 
 $export
 make_card {text String  -> PublicCard:

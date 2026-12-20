@@ -741,9 +741,9 @@ fn fast_compound_write_back_contributes_no_recoverable_failure_fact() {
 #[test]
 fn fast_projected_place_write_back_stores_the_conversion_result() {
     let hir = lower_source(
-        "Box = |\n\
+        "Box = (\n\
          \x20   value I8,\n\
-         |\n\
+         )\n\
          \n\
          $fast_math\n\
          bump {box ~Box, increment I16 :\n\

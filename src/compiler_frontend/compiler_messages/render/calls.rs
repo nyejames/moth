@@ -596,11 +596,6 @@ pub(crate) fn invalid_receiver_call_message(
         InvalidReceiverCallReason::MustUseParentheses => {
             format!("{method_text} is a receiver method and must be called with parentheses.")
         }
-        InvalidReceiverCallReason::ConstRecordNoRuntimeCalls => {
-            format!(
-                "Const records are data-only and do not support runtime method calls like {method_text}."
-            )
-        }
         InvalidReceiverCallReason::ConstSignatureDependencyUnresolved => {
             format!("Const method {method_text} has a signature whose compile-time dependencies are still unresolved.")
         }
@@ -839,6 +834,9 @@ pub(crate) fn invalid_copy_target_message(reason: InvalidCopyTargetReason) -> St
         }
         InvalidCopyTargetReason::MutableMarkerNotAllowed => {
             "`copy` does not take `~`. Copy the existing binding or field projection without the access marker.".to_string()
+        }
+        InvalidCopyTargetReason::NonCopyableType => {
+            "This value's type is not copyable. Every common field and every possible variant payload must be copyable, including inactive variants. Copy an eligible field instead.".to_string()
         }
     }
 }

@@ -7,7 +7,7 @@
 
 use super::builder::{AstModuleEnvironmentBuilder, CachedReceiverCatalog, DeclarationPassLanes};
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
-use crate::compiler_frontend::ast::const_values::required_calls::required_const_callees;
+use crate::compiler_frontend::ast::const_values::required_calls::required_const_dependencies;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
@@ -203,7 +203,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let signature_context = self
             .environment_header_scope(header, string_table)
             .with_file_visibility(Arc::clone(&visibility))
-            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
+            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
         let unresolved_signature = {
             let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
                 InfrastructureFailure::internal(
@@ -493,7 +494,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
         let annotation = match &parameter.kind {
             SignatureMemberKind::DeclaredType(annotation) => annotation,
-            SignatureMemberKind::Callback(_) => return Ok(()),
+            SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(()),
         };
         if !generic_parameters.is_empty()
             || parameter.value_mode.is_mutable()
@@ -520,8 +521,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if validate_source_receiver_method_declaration(
             &receiver,
             &self.header_source_path(header),
-            &self.struct_source_by_path,
-            &self.choice_source_by_path,
+            &self.nominal_source_by_path,
             parameter.span,
         )
         .is_err()
@@ -613,7 +613,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut scope = self
             .environment_header_scope(header, strings)
             .with_file_visibility(visibility)
-            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
+            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
         scope.schedule_declaration_calls();
         Ok(scope)
     }
@@ -719,10 +720,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .insert(member.id, Some(root));
                 root
             };
-            dependencies.extend(required_const_callees(
+            dependencies.extend(required_const_dependencies(
                 expression,
                 &self.context.expression_builder,
                 &scope,
+                self.path_fork,
             )?);
         }
         for warning in scope.take_emitted_warnings() {
@@ -857,9 +859,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut catalog = build_receiver_method_catalog(BuildReceiverMethodCatalogInput {
             sorted_headers,
             resolved_function_signatures_by_path: &self.resolved_function_signatures_by_path,
-            struct_fields_by_path: &self.resolved_struct_fields_by_path,
-            struct_source_by_path: &self.struct_source_by_path,
-            choice_source_by_path: &self.choice_source_by_path,
+            type_environment: &self.type_environment,
+            nominal_source_by_path: &self.nominal_source_by_path,
             source_file_by_symbol_path: &self.module_symbols.canonical_source_by_symbol_path,
             path_fork: &*self.path_fork,
             string_table,
@@ -1141,10 +1142,7 @@ fn collect_type_parameter_ids_from_type_id(
         }
 
         Some(
-            TypeDefinition::Builtin(..)
-            | TypeDefinition::Custom(..)
-            | TypeDefinition::External(..)
-            | TypeDefinition::AnonymousConstRecordMarker,
+            TypeDefinition::Builtin(..) | TypeDefinition::Custom(..) | TypeDefinition::External(..),
         )
         | None => {}
     }

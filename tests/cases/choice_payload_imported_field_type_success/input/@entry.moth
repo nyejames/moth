@@ -1,6 +1,6 @@
 @types Label
 
-Response :: Err | message Label |, Success;
+Response = (: Err = ( message Label ), Success)
 
 use_choice {r Response  -> String:
     if r {

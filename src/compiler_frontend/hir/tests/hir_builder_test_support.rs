@@ -3,6 +3,7 @@
 //! WHAT: exposes extra builder utilities needed only by HIR unit tests.
 //! WHY: tests need direct access to internal builder state without widening the production API.
 
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
@@ -18,7 +19,6 @@ use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, TypeId as FrontendTypeId};
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, owned_folded_string_from_const_string,
@@ -271,7 +271,10 @@ impl<'a> HirBuilder<'a> {
             crate::compiler_frontend::datatypes::ids::TypeId,
         )>,
     ) {
-        self.structs_by_name.insert(name, struct_id);
+        self.nominals_by_type.insert(
+            frontend_type_id,
+            crate::compiler_frontend::hir::hir_expression::types::HirNominalId::Struct(struct_id),
+        );
         self.side_table.bind_struct_name(struct_id, name);
 
         let mut hir_fields = Vec::with_capacity(fields.len());
@@ -334,7 +337,7 @@ impl<'a> HirBuilder<'a> {
     pub(crate) fn test_register_nominal_choice_type(
         &mut self,
         path: PathId,
-        variants: &[crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant],
+        variants: &[crate::compiler_frontend::ast::ast_nodes::ChoiceVariant],
     ) -> FrontendTypeId {
         let variant_definitions = variants
             .iter()

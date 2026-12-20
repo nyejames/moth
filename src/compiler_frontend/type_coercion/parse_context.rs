@@ -109,7 +109,9 @@ pub(crate) fn parse_expectation_for_type_id(
     target_id: TypeId,
     type_environment: &TypeEnvironment,
 ) -> ExpectedType {
-    if type_environment.is_option(target_id) {
+    if type_environment.is_option(target_id)
+        || type_environment.custom_type_for(target_id).is_some()
+    {
         return ExpectedType::Known(target_id);
     }
 

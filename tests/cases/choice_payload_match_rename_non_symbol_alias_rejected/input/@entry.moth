@@ -1,9 +1,9 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 response = Response::Err("bad")
 

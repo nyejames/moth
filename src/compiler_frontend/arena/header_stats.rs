@@ -5,9 +5,7 @@
 //! WHY: these counts are policy-only seeds for capacity heuristics; they never affect
 //!      diagnostics, ordering, lowering, type identity, or emitted artifacts.
 
-use crate::compiler_frontend::declaration_syntax::choice::{
-    ChoiceVariantPayloadSyntax, ChoiceVariantSyntax,
-};
+use crate::compiler_frontend::declaration_syntax::custom_type::CustomTypeSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureMemberKind,
     SignatureMemberSyntax,
@@ -77,32 +75,26 @@ impl HeaderStats {
             } => {
                 self.functions += 1;
                 self.generic_parameters += generic_parameters.parameters.len();
-                self.signature_members += function_signature_member_count(signature);
+                self.signature_members +=
+                    function_signature_member_count(signature, &mut self.choice_variants);
             }
 
             HeaderKind::Constant { .. } => {
                 self.constants += 1;
             }
 
-            HeaderKind::Struct {
+            HeaderKind::Custom {
                 generic_parameters,
-                fields,
+                members,
             } => {
-                self.structs += 1;
-                self.generic_parameters += generic_parameters.parameters.len();
-                self.signature_members += member_count(fields);
-            }
-
-            HeaderKind::Choice {
-                generic_parameters,
-                variants,
-            } => {
-                self.choices += 1;
-                self.generic_parameters += generic_parameters.parameters.len();
-                self.choice_variants += variants.len();
-                for variant in variants {
-                    self.signature_members += variant.payload_field_count();
+                if members.variants.is_empty() {
+                    self.structs += 1;
+                } else {
+                    self.choices += 1;
                 }
+                self.generic_parameters += generic_parameters.parameters.len();
+                self.signature_members +=
+                    custom_type_member_count(members, &mut self.choice_variants);
             }
 
             HeaderKind::TypeAlias { .. } => {
@@ -120,8 +112,10 @@ impl HeaderStats {
             HeaderKind::Trait { declaration } => {
                 self.traits += 1;
                 for requirement in &declaration.requirements {
-                    self.signature_members +=
-                        function_signature_member_count(&requirement.signature);
+                    self.signature_members += function_signature_member_count(
+                        &requirement.signature,
+                        &mut self.choice_variants,
+                    );
                 }
             }
 
@@ -138,17 +132,23 @@ impl HeaderStats {
     }
 }
 
-fn function_signature_member_count(signature: &FunctionSignatureSyntax) -> usize {
-    member_count(&signature.parameters) + signature.ordinary_return_slots().len()
+fn function_signature_member_count(
+    signature: &FunctionSignatureSyntax,
+    variants: &mut usize,
+) -> usize {
+    member_count(&signature.parameters, variants) + signature.ordinary_return_slots().len()
 }
 
-fn member_count(members: &[SignatureMemberSyntax]) -> usize {
+fn member_count(members: &[SignatureMemberSyntax], variants: &mut usize) -> usize {
     let mut count = members.len();
     for member in members {
         match &member.kind {
             SignatureMemberKind::DeclaredType(_) => {}
+            SignatureMemberKind::Inline(members) => {
+                count += custom_type_member_count(members, variants)
+            }
             SignatureMemberKind::Callback(callback) => {
-                count += member_count(&callback.parameters);
+                count += member_count(&callback.parameters, variants);
                 if let FunctionReturnContractSyntax::Returns(slots) = &callback.return_contract {
                     count += slots.len();
                 }
@@ -158,19 +158,11 @@ fn member_count(members: &[SignatureMemberSyntax]) -> usize {
     count
 }
 
-/// Trait extension to count payload fields without leaking variant internals.
-///
-/// WHAT: hides the choice-variant payload shape behind one numeric question.
-/// WHY: keeps `HeaderStats` from depending on the full variant-payload enum.
-trait ChoiceVariantFieldCount {
-    fn payload_field_count(&self) -> usize;
-}
-
-impl ChoiceVariantFieldCount for ChoiceVariantSyntax {
-    fn payload_field_count(&self) -> usize {
-        match &self.payload {
-            ChoiceVariantPayloadSyntax::Unit => 0,
-            ChoiceVariantPayloadSyntax::Record { fields } => member_count(fields),
-        }
+fn custom_type_member_count(members: &CustomTypeSyntax, variants: &mut usize) -> usize {
+    *variants += members.variants.len();
+    let mut count = member_count(&members.fields, variants);
+    for variant in &members.variants {
+        count += member_count(&variant.fields, variants);
     }
+    count
 }

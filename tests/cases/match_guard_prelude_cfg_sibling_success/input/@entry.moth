@@ -8,7 +8,7 @@ probe {answer Bool -> Bool:
     return answer
 }
 
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 count_guard {count ~I32, answer Bool -> Bool:
     ~count += 1

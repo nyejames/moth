@@ -1,5 +1,5 @@
-Failure = | message String |
-Other = | message String |
+Failure = ( message String )
+Other = ( message String )
 
 first {value Bool  -> Bool, Failure!:
     return value

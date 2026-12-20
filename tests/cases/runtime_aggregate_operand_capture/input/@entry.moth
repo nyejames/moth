@@ -1,7 +1,7 @@
-Holder = |count I32, items [I32]|
-Captured = |before Bool, snapshot [I32], after Bool|
-Choice :: Captured |before Bool, snapshot [I32], after Bool|, Empty;
-Retained = |items [I32], token I32, peer [I32]|
+Holder = (count I32, items [I32])
+Captured = (before Bool, snapshot [I32], after Bool)
+Choice = (: Captured = (before Bool, snapshot [I32], after Bool), Empty)
+Retained = (items [I32], token I32, peer [I32])
 
 replace {holder ~Holder  -> Bool:
     ~holder = Holder(3, [4, 5, 6])

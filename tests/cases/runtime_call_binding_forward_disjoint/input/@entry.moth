@@ -1,4 +1,4 @@
-Cell = |value I32|
+Cell = (value I32)
 
 set_from {dest ~I32, source ~I32 :
     ~dest = source

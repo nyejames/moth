@@ -1,8 +1,8 @@
 -- Qualified choice arms in start body must not be misclassified as duplicate declarations.
-Status ::
+Status = (:
     Ready,
     Waiting,
-;
+)
 
 current Status = Status::Ready
 

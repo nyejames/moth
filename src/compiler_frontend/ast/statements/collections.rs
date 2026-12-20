@@ -42,6 +42,7 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::validate_map_key_type;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, templates, token_lexical, types_borrows_targets,
 };
@@ -2572,6 +2573,13 @@ fn build_collection_expression(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
 ) -> CollectionParseResult<OwnedExpr> {
+    if collection_context.is_none()
+        && type_interner
+            .environment()
+            .exposes_anonymous_type(element_type_id)
+    {
+        return Err(names_declarations::anonymous_type_boundary(span).into());
+    }
     let (collection_type_id, fixed_capacity) = match collection_context {
         Some(expected) => (Some(expected.collection_type_id), expected.fixed_capacity),
         None => (None, None),
@@ -2605,6 +2613,13 @@ fn build_map_expression(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
 ) -> CollectionParseResult<OwnedExpr> {
+    if map_context.is_none()
+        && [key_type_id, value_type_id]
+            .into_iter()
+            .any(|ty| type_interner.environment().exposes_anonymous_type(ty))
+    {
+        return Err(names_declarations::anonymous_type_boundary(span).into());
+    }
     let map_type_id = map_context.and_then(|context| context.map_type_id);
     Ok(expression_builder.map_literal_with_type_id(
         expression_builder.own_slice(&entries),

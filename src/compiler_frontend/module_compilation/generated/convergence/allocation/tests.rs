@@ -800,7 +800,7 @@ fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) 
     let widen = matches!(delivery, WriterDelivery::Widen);
     let first = matches!(delivery, WriterDelivery::First);
     let fixture = PreparedHirFixture::new(if first {
-        "Holder = |items [I32]|\n\
+        "Holder = (items [I32])\n\
          relay {holder ~Holder, source [I32], count ~I32  -> I32:\n    return writer(~holder, source, ~count)\n}\n\
          writer {holder ~Holder, source [I32], count ~I32  -> I32:\n    ~holder.items = source\n    ~count = 6\n    return 5\n}\n"
     } else if widen {

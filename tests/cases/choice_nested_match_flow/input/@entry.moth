@@ -1,5 +1,5 @@
-Status :: Ready, Busy, Offline;
-Phase :: Start, Run, End;
+Status = (: Ready, Busy, Offline)
+Phase = (: Start, Run, End)
 
 status Status = Status::Busy
 phase Phase = Phase::Run

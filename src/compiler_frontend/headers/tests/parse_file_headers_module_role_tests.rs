@@ -12,7 +12,7 @@ use crate::compiler_frontend::semantic_identity::ModuleRootFiles;
 fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(
-            "$export\nButton = | label String |\n~[ Button(\"ignored\") ]\n",
+            "$export\nButton = ( label String )\n~[ Button(\"ignored\") ]\n",
             "src/@mod.moth",
             "src/@entry.moth",
         ),
@@ -31,7 +31,7 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
 
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(
-            "$export\nButton = | label String |\n",
+            "$export\nButton = ( label String )\n",
             "src/@mod.moth",
             "src/@entry.moth",
         ),
@@ -48,7 +48,8 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
     );
     assert_eq!(headers.entry_runtime_fragment_count, 0);
     assert!(headers.headers.iter().any(|header| {
-        matches!(header.kind, HeaderKind::Struct { .. }) && header.export_mode.is_public()
+        matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())
+            && header.export_mode.is_public()
     }));
 
     // API-only roots have no start-body AST consumer, so preparation must diagnose an
@@ -123,7 +124,7 @@ fn api_only_normal_root_rejects_const_root_fragments() {
 fn reached_root_keeps_export_surface_without_start() {
     let headers = expect_header_success(
         parse_single_file_headers_with_reached_role(
-            "$export\nButton = | label String |\n",
+            "$export\nButton = ( label String )\n",
             "src/widgets/@mod.moth",
             FileRole::ReachedApiFacadeRoot(ModuleRootRole::Normal),
         ),
@@ -142,7 +143,7 @@ fn reached_root_keeps_export_surface_without_start() {
     assert_eq!(headers.entry_runtime_fragment_count, 0);
     assert!(
         headers.headers.iter().any(|header| {
-            matches!(header.kind, HeaderKind::Struct { .. }) && header.export_mode.is_public()
+            matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()) && header.export_mode.is_public()
         }),
         "a reached facade still parses its export surface"
     );
@@ -717,7 +718,7 @@ fn choice_payload_retains_source_owned_ordering_hint_for_later_wire_type() {
     let file_path = PathBuf::from("src/@entry.moth");
     // Keep the path fork that owns the hint and declaration IDs.
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "Route :: Closed, Open |line Wire|;\nWire = |label String|\n",
+        "Route = (: Closed, Open = (line Wire))\nWire = (label String)\n",
         &file_path,
         &file_path,
         &mut string_table,
@@ -727,13 +728,13 @@ fn choice_payload_retains_source_owned_ordering_hint_for_later_wire_type() {
     let route_header = output
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Choice { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty()))
         .expect("expected Route choice header");
     let wire_path = output
         .headers
         .iter()
         .find_map(|header| {
-            if !matches!(header.kind, HeaderKind::Struct { .. }) {
+            if !matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()) {
                 return None;
             }
             let name = path_fork.component(header.declaration_path)?;
@@ -755,7 +756,7 @@ fn function_error_return_retains_local_ordering_hint_for_named_type() {
     // WHY: final `T!` error slots are part of the declaration surface. Their named types must
     // participate in local declaration ordering before AST resolves function signatures.
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "AppError = |message String|\nparse {  -> I32, AppError!:\n    return 1\n}\n",
+        "AppError = (message String)\nparse {  -> I32, AppError!:\n    return 1\n}\n",
     );
 
     let parse_header = headers

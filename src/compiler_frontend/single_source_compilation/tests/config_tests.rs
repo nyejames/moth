@@ -404,7 +404,7 @@ fn rejects_config_local_nominal_values_with_structured_diagnostics() {
         ConfigCompilationRequest {
             authored_path: Path::new("project/@config.moth"),
             file_id: SourceId::COMPILATION_ROOT,
-            source_code: "Inner = |\n    x I32,\n|\nOuter = |\n    inner Inner,\n|\nouter #= Outer(Inner(1))\n",
+            source_code: "Inner = (\n    x I32,\n)\nOuter = (\n    inner Inner,\n)\nouter #= Outer(Inner(1))\n",
             style_directives: &style_directives,
             binding_packages: &surface.binding_packages,
             build_config_inputs: &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),

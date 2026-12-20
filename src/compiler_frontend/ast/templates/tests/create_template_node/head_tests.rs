@@ -8,7 +8,6 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateConstValueKind, TemplateSegmentOrigin, TemplateType,
@@ -196,13 +195,7 @@ fn const_required_option_capture_template_with_direct_tir(
     let span = None;
 
     let capture_reference = expression_builder
-        .reference_with_type_id(
-            capture_path,
-            inner_type_id,
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(capture_path, inner_type_id, span, ValueMode::ImmutableOwned)
         .expect("capture reference should build")
         .id();
 

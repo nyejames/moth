@@ -1,2 +1,2 @@
-Shared = |value I32|
+Shared = (value I32)
 Alias as Shared

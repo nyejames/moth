@@ -1,4 +1,4 @@
-Record type T = |pending T, fixed U64|
+Record type T = (pending T, fixed U64)
 read_u64 {value U64  -> String:
     return cast value
 }

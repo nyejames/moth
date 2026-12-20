@@ -1,7 +1,7 @@
 -- Shared place operands are read where they are written. Later operands that
 -- leave those roots alone keep the call accepted, and the earlier operand
 -- observes its value from before the later operand ran.
-Holder = |items [I32]|
+Holder = (items [I32])
 
 inspect {items [I32], count I32  -> I32:
     return items.length() * 10 + count

@@ -6,7 +6,6 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -21,18 +20,19 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
+use super::top_level_classifier::{
+    SymbolStatementStart, classify_symbol_statement_start_at_source,
+};
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
-use crate::compiler_frontend::declaration_syntax::choice::parse_choice_shell as parse_choice_header_payload;
+use crate::compiler_frontend::declaration_syntax::custom_type::parse_custom_type_shell;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
 use crate::compiler_frontend::declaration_syntax::generic_parameters::parse_generic_parameter_list_after_type_keyword;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    SignatureDependency, SignatureMemberSyntax, is_wrong_callback_closer,
-    parse_function_signature_syntax_with_evaluation,
+    SignatureDependency, SignatureMemberSyntax, parse_function_signature_syntax_with_evaluation,
 };
 
-use crate::compiler_frontend::declaration_syntax::r#struct::parse_struct_shell;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, TypeAnnotationContext, TypeLineBreaks,
     collect_capacity_references_in_parsed_ref, for_each_named_type_in_parsed_ref,
@@ -55,7 +55,7 @@ use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
 };
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerBuilder};
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
@@ -182,12 +182,6 @@ fn cursor_span(cursor: &TokenCursor<'_>, fallback: SourceSpan) -> SourceSpan {
 // Dispatches on the marker or syntax following the declaration name and delegates to kind-specific
 // helpers where they exist, or captures body source ranges directly for simpler cases.
 //
-// Dispatch summary:
-//   `{` / `#{`                   → callable head + body range capture
-//   `=`  (Assign)                → trait or struct shell
-//   `::` (DoubleColon)           → choice/union variants
-//   `#`  (Hash)                  → compile-time constant binding
-//   `must` / `must not`          → conformance/incompatibility
 pub(super) fn create_header(
     full_name: PathId,
     cursor: &mut TokenCursor<'_>,
@@ -481,59 +475,55 @@ pub(super) fn create_header(
             .into());
         }
 
-        // `=` only creates a declaration header for struct shells. Runtime top-level
-        // `name = value` stays in the entry body outside `@config.moth`.
-        TokenTag::ASSIGN => {
-            if next_tag == Some(TokenTag::TYPE_PARAMETER_BRACKET) {
-                ensure_not_keyword_shadow_identifier(
-                    declaration_name,
-                    Some(name_span),
-                    context.string_table,
-                )?;
-                emit_header_naming_warning(
-                    context.warnings,
-                    declaration_name,
-                    Some(name_span),
-                    IdentifierNamingKind::TypeLike,
-                    context.string_table,
-                );
-                cursor.advance();
-                let (fields, cursor_position) = {
-                    let mut declaration_cursor = DeclarationCursor::new(*cursor);
-                    let fields = parse_struct_shell(
-                        &mut declaration_cursor,
-                        context.string_table,
-                        context.warnings,
-                        full_name,
-                        context.path_fork,
-                        context.pending_defaults,
-                    )?;
-                    let cursor_position = declaration_cursor.canonical_cursor().position();
-                    (fields, cursor_position)
-                };
-                set_cursor_position(
-                    cursor,
-                    cursor_position,
-                    "struct declaration cursor handoff exceeded its source owner",
-                )?;
-                // Collect strict type edges from field types only (no default-expression edges).
-                for field in &fields {
-                    collect_member_type_ordering_hints(
-                        field,
-                        &generic_parameters,
-                        full_name,
-                        context,
-                        &mut local_ordering_hints,
-                        &mut capacity_references,
-                    )?;
-                }
-
-                kind = HeaderKind::Struct {
-                    generic_parameters,
-                    fields,
-                };
+        TokenTag::ASSIGN
+            if !generic_parameters.is_empty()
+                || classify_symbol_statement_start_at_source(
+                    cursor.source_tokens(),
+                    cursor.position().index(),
+                ) == SymbolStatementStart::Custom =>
+        {
+            ensure_not_keyword_shadow_identifier(
+                declaration_name,
+                Some(name_span),
+                context.string_table,
+            )?;
+            emit_header_naming_warning(
+                context.warnings,
+                declaration_name,
+                Some(name_span),
+                IdentifierNamingKind::TypeLike,
+                context.string_table,
+            );
+            cursor.advance();
+            let mut shell = DeclarationCursor::new(*cursor);
+            let members = parse_custom_type_shell(
+                &mut shell,
+                context.string_table,
+                context.warnings,
+                full_name,
+                context.path_fork,
+                context.pending_defaults,
+            )?;
+            *cursor = shell.canonical_cursor();
+            if let Some(closer) = cursor.parser_previous() {
+                check_header_closer(cursor, closer.source_span())?;
             }
+            for field in members.all_fields() {
+                collect_member_type_ordering_hints(
+                    field,
+                    &generic_parameters,
+                    full_name,
+                    context,
+                    &mut local_ordering_hints,
+                    &mut capacity_references,
+                )?;
+            }
+            kind = HeaderKind::Custom {
+                generic_parameters,
+                members,
+            };
         }
+        TokenTag::ASSIGN => {}
         // `#` (Hash): compile-time constant declaration `name #= value` or `name #Type = value`.
         TokenTag::HASH => {
             ensure_not_keyword_shadow_identifier(
@@ -561,65 +551,6 @@ pub(super) fn create_header(
 
             kind = HeaderKind::Constant {
                 declaration: constant_header,
-            };
-        }
-
-        // `::` (DoubleColon): choice/union declaration `name :: VariantA | VariantB | ...`
-        TokenTag::DOUBLE_COLON => {
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
-            emit_header_naming_warning(
-                context.warnings,
-                declaration_name,
-                Some(name_span),
-                IdentifierNamingKind::TypeLike,
-                context.string_table,
-            );
-
-            let (choice_header, cursor_position) = {
-                let mut declaration_cursor = DeclarationCursor::new(*cursor);
-                let choice_header = parse_choice_header_payload(
-                    &mut declaration_cursor,
-                    full_name,
-                    context.path_fork,
-                    context.string_table,
-                    context.warnings,
-                    context.pending_defaults,
-                )?;
-                let cursor_position = declaration_cursor.canonical_cursor().position();
-                (choice_header, cursor_position)
-            };
-            set_cursor_position(
-                cursor,
-                cursor_position,
-                "choice declaration cursor handoff exceeded its source owner",
-            )?;
-
-            // Collect strict type edges from payload field types.
-            for variant in &choice_header {
-                if let crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Record {
-                    fields,
-                } = &variant.payload
-                {
-                    for field in fields {
-                        collect_member_type_ordering_hints(
-                            field,
-                            &generic_parameters,
-                            full_name,
-                            context,
-                            &mut local_ordering_hints,
-                            &mut capacity_references,
-                        )?;
-                    }
-                }
-            }
-
-            kind = HeaderKind::Choice {
-                generic_parameters,
-                variants: choice_header,
             };
         }
 
@@ -839,33 +770,6 @@ fn empty_token_range(
     })
 }
 
-/// Probe only structurally ambiguous body-local records. The ordinary AST pass still owns valid
-/// records; no member paths, warnings or retained defaults from the probe are published.
-fn diagnose_body_local_callback_closer(
-    mut cursor: TokenCursor<'_>,
-    opening: TokenIndex,
-    string_table: &mut StringTable,
-) -> HeaderDispatchResult<Option<DiagnosticDraft>> {
-    set_cursor_position(&mut cursor, opening, "body-local record opener")?;
-    let mut scratch_paths = PathInternerBuilder::new().fork_source().fork_for_module();
-    match parse_struct_shell(
-        &mut DeclarationCursor::new(cursor),
-        string_table,
-        &mut DiagnosticBag::new(),
-        PathId::ROOT,
-        &mut scratch_paths,
-        &mut Vec::new(),
-    ) {
-        Err(HeaderParseFailure::Diagnostic(diagnostic))
-            if diagnostic.code() == "MOTH-SYNTAX-0012" =>
-        {
-            Ok(Some(diagnostic))
-        }
-        Err(failure @ HeaderParseFailure::Infrastructure(_)) => Err(failure),
-        _ => Ok(None),
-    }
-}
-
 /// Consume the callable's own `}` and retain only the body after the signature colon.
 /// The body parser owns statement layout, arm boundaries and nested declaration syntax.
 pub(super) fn capture_function_body_range_from_cursor(
@@ -885,8 +789,6 @@ pub(super) fn capture_function_body_range_from_cursor(
 
     let body_start = cursor.position();
     let mut delimiters = RetainedDelimiters::function_body(opening);
-    let mut record_opening = None;
-    let mut callback_error = None;
     let body_closer = loop {
         let current = cursor.current().ok_or_else(|| {
             internal_header_dispatch_error("Function body capture exceeded its source owner.", None)
@@ -906,15 +808,13 @@ pub(super) fn capture_function_body_range_from_cursor(
         }
 
         if tag == TokenTag::EOF {
-            if let Some(diagnostic) = callback_error.or_else(|| {
-                delimiters.unclosed_diagnostic(
-                    source,
-                    body_start,
-                    current.index(),
-                    Some(current.source_span()),
-                    string_table,
-                )
-            }) {
+            if let Some(diagnostic) = delimiters.unclosed_diagnostic(
+                source,
+                body_start,
+                current.index(),
+                Some(current.source_span()),
+                string_table,
+            ) {
                 return Err(diagnostic.into());
             }
             return Err(internal_header_dispatch_error(
@@ -924,36 +824,6 @@ pub(super) fn capture_function_body_range_from_cursor(
             .into());
         }
 
-        // A malformed record callback could steal any enclosing statement's `}`. Track the
-        // record's brace owner so capture pipes inside the callback cannot end the record.
-        if callback_error.is_none()
-            && (tag == TokenTag::CLOSE_CURLY || is_wrong_callback_closer(tag))
-            && let Some(scope) = delimiters.current_brace_scope()
-        {
-            match record_opening {
-                Some((record, owner)) if scope != owner && is_wrong_callback_closer(tag) => {
-                    record_opening = None;
-                    callback_error =
-                        diagnose_body_local_callback_closer(*cursor, record, string_table)?;
-                }
-                Some((_, owner))
-                    if scope == owner
-                        && matches!(
-                            tag,
-                            TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::CLOSE_CURLY
-                        ) =>
-                {
-                    record_opening = None;
-                }
-                None if tag == TokenTag::TYPE_PARAMETER_BRACKET
-                    && delimiters.previous_significant_tag() == Some(TokenTag::ASSIGN) =>
-                {
-                    record_opening = Some((current.index(), scope));
-                }
-                _ => {}
-            }
-        }
-
         cursor.advance();
         delimiters.step(current, *cursor);
         if delimiters.is_top_level() {
@@ -961,9 +831,6 @@ pub(super) fn capture_function_body_range_from_cursor(
         }
     };
 
-    if let Some(diagnostic) = callback_error {
-        return Err(diagnostic.into());
-    }
     check_header_closer(cursor, body_closer.source_span())?;
     TokenRange::try_new_for(source, body_start, body_closer.index()).map_err(|error| {
         HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(

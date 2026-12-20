@@ -1,5 +1,5 @@
 -- A closing brace can follow the last statement or another closing brace on its line.
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 MARKER = {
 }

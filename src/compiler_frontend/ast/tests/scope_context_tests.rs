@@ -280,7 +280,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             ValueReceiverKind::Declaration,
         ));
         let template = value_block.new_template_parsing_context();
-        let constant = ScopeContext::new_constant(scope, &template);
         for child in [
             context.clone(),
             branch,
@@ -289,7 +288,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             expression,
             value_block,
             template,
-            constant,
         ] {
             let inherited = child
                 .enclosing_callable
@@ -373,48 +371,6 @@ fn new_child_control_flow_increments_loop_depth_for_loop_kind() {
     assert_eq!(
         branch_context.loop_depth, 1,
         "entering a Branch scope must not change loop_depth"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// new_constant — inherits parent visibility gate
-// ---------------------------------------------------------------------------
-
-#[test]
-fn new_constant_inherits_parent_visibility_gate() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let scope = empty_scope(&mut path_fork, &mut string_table);
-    let mut context = ScopeContext::new_for_tests(
-        ContextKind::Function,
-        scope.to_owned(),
-        Rc::new(TopLevelDeclarationTable::new(
-            vec![],
-            &PathInternerFork::empty(),
-        )),
-        Arc::new(ExternalPackageRegistry::new()),
-        0,
-    );
-
-    let mut visibility_gate = FxHashSet::default();
-    let gated_path = path_fork
-        .try_intern_components(&[string_table.intern("gated")])
-        .expect("test path fits");
-    visibility_gate.insert(gated_path.to_owned());
-    context = context.with_visible_declarations(Arc::new(visibility_gate));
-
-    let constant_scope = path_fork
-        .try_intern_components(&[string_table.intern("const_scope")])
-        .expect("test path fits");
-    let constant_context = ScopeContext::new_constant(constant_scope, &context);
-
-    assert!(
-        constant_context
-            .visible_declaration_ids
-            .as_ref()
-            .unwrap()
-            .contains(&gated_path),
-        "new_constant must inherit the parent's visibility gate"
     );
 }
 

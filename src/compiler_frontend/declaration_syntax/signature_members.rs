@@ -1,11 +1,12 @@
 //! Retained callable heads and shared record and trait member parsing.
 //!
-//! WHAT: parses function parameters, function returns, struct fields, and choice payload fields
+//! WHAT: parses function parameters, function returns, common fields and variant payload fields
 //! into syntax shells that preserve declared types, nested callbacks and default token ranges.
 //! WHY: header parsing owns declaration-shell discovery, but AST owns type resolution and
 //! expression parsing. Keeping this module AST-free preserves that stage boundary.
 
 use super::DeclarationCursor;
+use super::custom_type::{CustomTypeSyntax, parse_custom_type_nested};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -89,7 +90,12 @@ impl SignatureMemberContext {
             Self::CallbackParameter | Self::TraitCallbackParameter | Self::TraitRequirement => {
                 matches!(tag, TokenTag::ARROW | TokenTag::CLOSE_CURLY)
             }
-            Self::StructField | Self::ChoicePayloadField => tag == TokenTag::TYPE_PARAMETER_BRACKET,
+            Self::StructField | Self::ChoicePayloadField => {
+                matches!(
+                    tag,
+                    TokenTag::CLOSE_PARENTHESIS | TokenTag::COLON | TokenTag::EOF
+                )
+            }
         }
     }
 
@@ -125,6 +131,7 @@ pub struct SignatureMemberSyntax {
 pub enum SignatureMemberKind {
     DeclaredType(ParsedTypeRef),
     Callback(Box<CallbackSlotSyntax>),
+    Inline(Box<CustomTypeSyntax>),
 }
 
 /// A head-only contract and its receiving slot's authored retention permission.
@@ -253,6 +260,15 @@ impl SignatureMemberSyntax {
         visit: &mut impl FnMut(SignatureDependency<'_>) -> Result<(), E>,
     ) -> Result<(), E> {
         match &self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                for field in custom
+                    .fields
+                    .iter()
+                    .chain(custom.variants.iter().flat_map(|variant| &variant.fields))
+                {
+                    field.visit_dependencies(visit)?;
+                }
+            }
             SignatureMemberKind::DeclaredType(annotation) => {
                 visit(SignatureDependency::Type(annotation))?;
                 if let Some(default) = self.default {
@@ -278,6 +294,16 @@ impl SignatureMemberSyntax {
         visit: &mut impl FnMut(&'a mut ParsedTypeRef),
     ) {
         match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                for field in custom.fields.iter_mut().chain(
+                    custom
+                        .variants
+                        .iter_mut()
+                        .flat_map(|variant| &mut variant.fields),
+                ) {
+                    field.visit_type_annotations_mut(visit);
+                }
+            }
             SignatureMemberKind::DeclaredType(annotation) => visit(annotation),
             SignatureMemberKind::Callback(callback) => {
                 for parameter in &mut callback.parameters {
@@ -298,6 +324,16 @@ impl SignatureMemberSyntax {
         visit: &mut impl FnMut(&mut SignatureDefaultTokens) -> Result<(), E>,
     ) -> Result<(), E> {
         match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                for field in custom.fields.iter_mut().chain(
+                    custom
+                        .variants
+                        .iter_mut()
+                        .flat_map(|variant| &mut variant.fields),
+                ) {
+                    field.visit_defaults_mut(visit)?;
+                }
+            }
             SignatureMemberKind::DeclaredType(_) => {
                 if let Some(default) = &mut self.default {
                     visit(default)?;
@@ -317,6 +353,7 @@ impl SignatureMemberSyntax {
     /// Source-owned default ranges are identity-qualified and need no remap.
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
         match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => custom.remap_string_ids(remap),
             SignatureMemberKind::DeclaredType(annotation) => annotation.remap_string_ids(remap),
             SignatureMemberKind::Callback(callback) => {
                 for parameter in &mut callback.parameters {
@@ -343,6 +380,7 @@ impl SignatureMemberSyntax {
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.id = remap.get(self.id);
         match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => custom.remap_path_ids(remap),
             SignatureMemberKind::DeclaredType(_) => {}
             SignatureMemberKind::Callback(callback) => {
                 for parameter in &mut callback.parameters {
@@ -364,6 +402,9 @@ impl SignatureMemberSyntax {
             ));
         }
         match &self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                custom.validate_required_source_prefixes(provisional_source_file, path_fork)?;
+            }
             SignatureMemberKind::DeclaredType(_) => {}
             SignatureMemberKind::Callback(callback) => {
                 for parameter in &callback.parameters {
@@ -477,7 +518,7 @@ pub(super) struct SignatureMemberParseOutputs<'a> {
     pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
 }
 
-/// Parses callable and trait head members or pipe-delimited fields, leaving their terminator in place.
+/// Parses callable and trait head members or parenthesised fields, leaving their terminator in place.
 pub(super) fn parse_signature_members_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
@@ -705,7 +746,7 @@ pub(super) fn parse_signature_members_syntax(
             }
 
             TokenTag::COMMA => {
-                if member_context.braced() && expecting_member {
+                if expecting_member {
                     return Err(names_declarations::invalid_signature_member(
                         InvalidSignatureMemberReason::ExpectedParameter,
                         current_source_span(token_stream),
@@ -713,14 +754,6 @@ pub(super) fn parse_signature_members_syntax(
                     .into());
                 }
                 token_stream.advance();
-                if !member_context.braced()
-                    && token_stream.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET
-                {
-                    return Err(
-                        token_lexical::unexpected_trailing_comma(current_source_span(token_stream))
-                            .into(),
-                    );
-                }
                 expecting_member = true;
             }
 
@@ -886,6 +919,16 @@ fn parse_signature_member_syntax(
 
     let mut value_mode = ValueMode::ImmutableOwned;
     if token_stream.current_tag() == TokenTag::MUTABLE {
+        if matches!(
+            member_context,
+            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+        ) {
+            return Err(names_declarations::invalid_signature_member(
+                InvalidSignatureMemberReason::MutableField,
+                current_source_span(token_stream),
+            )
+            .into());
+        }
         token_stream.advance();
         value_mode = ValueMode::MutableOwned;
     }
@@ -898,17 +941,33 @@ fn parse_signature_member_syntax(
         .into());
     }
 
-    if member_context == SignatureMemberContext::ChoicePayloadField
-        && value_mode == ValueMode::MutableOwned
-    {
-        return Err(names_declarations::invalid_signature_member(
-            InvalidSignatureMemberReason::ChoicePayloadMutable,
-            current_source_span(token_stream),
-        )
-        .into());
-    }
-
     token_stream.skip_newlines();
+
+    if matches!(
+        member_context,
+        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+    ) && token_stream.current_tag() == TokenTag::ASSIGN
+    {
+        token_stream.advance();
+        token_stream.skip_newlines();
+        if token_stream.current_tag() != TokenTag::OPEN_PARENTHESIS {
+            return Err(super::declaration_shell_token_error(token_stream, string_table)?.into());
+        }
+        let custom = parse_custom_type_nested(
+            token_stream,
+            string_table,
+            outputs,
+            full_name,
+            callback_depth + 1,
+        )?;
+        return Ok(SignatureMemberSyntax {
+            id: full_name,
+            value_mode,
+            kind: SignatureMemberKind::Inline(Box::new(custom)),
+            default: None,
+            span: member_span,
+        });
+    }
 
     if token_stream.current_tag() == TokenTag::OPEN_CURLY && !allow_reserved_this {
         let callback = parse_callback_slot(
@@ -928,16 +987,19 @@ fn parse_signature_member_syntax(
         });
     }
 
-    let type_annotation = parse_type_annotation_cursor(
-        token_stream,
-        type_annotation_context_for_member(member_context),
-        string_table,
-        if member_context.braced() {
-            TypeLineBreaks::Whitespace
-        } else {
-            TypeLineBreaks::Significant
-        },
-    )?;
+    let type_annotation = if matches!(
+        member_context,
+        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+    ) {
+        super::type_syntax::parse_field_type_annotation_cursor(token_stream, string_table)?
+    } else {
+        parse_type_annotation_cursor(
+            token_stream,
+            type_annotation_context_for_member(member_context),
+            string_table,
+            TypeLineBreaks::Whitespace,
+        )?
+    };
     if member_context.braced() {
         token_stream.skip_newlines();
     }
@@ -959,14 +1021,6 @@ fn parse_signature_member_syntax(
                 )
                 .into());
             }
-            if member_context == SignatureMemberContext::ChoicePayloadField {
-                return Err(names_declarations::invalid_signature_member(
-                    InvalidSignatureMemberReason::ChoicePayloadDefaultValue,
-                    current_source_span(token_stream),
-                )
-                .into());
-            }
-
             Some(collect_member_default_range(
                 token_stream,
                 string_table,
@@ -1201,9 +1255,7 @@ fn collect_member_default_range(
 ) -> SignatureMemberParseResult<TokenRange> {
     // A member/EOF boundary before any expression token is a missing default, not an empty
     // one, so report it here rather than letting a newline reach the infrastructure lane.
-    if member_context.braced() {
-        token_stream.skip_newlines();
-    }
+    token_stream.skip_newlines();
     let first = token_stream.current_tag();
     if member_context.ends_default(first)
         || matches!(
@@ -1220,7 +1272,7 @@ fn collect_member_default_range(
 
     let start = token_stream.canonical_cursor().position();
     let mut depth = NestingDepth::default();
-    let callable = member_context.braced();
+    let callable = true;
     let mut run_start = start;
     let mut first_run = None;
     let mut previous = None;

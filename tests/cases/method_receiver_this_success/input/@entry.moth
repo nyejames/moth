@@ -1,7 +1,7 @@
-Vector2 = |
+Vector2 = (
     x F64,
     y F64,
-|
+)
 
 reset {this ~Vector2 :
     ~this.x = 0.0

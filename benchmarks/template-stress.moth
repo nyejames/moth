@@ -193,11 +193,11 @@ large_template #= [:
 ]
 
 -- Runtime template construction
-TemplateConfig = |
+TemplateConfig = (
     title String,
     sections I32,
     depth I32,
-|
+)
 
 build_nested {depth I32  -> String:
     if depth is 0 {

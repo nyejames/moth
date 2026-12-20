@@ -1,9 +1,9 @@
 capacity #I32 = 4
 
-Buffer = |
+Buffer = (
     items [4 I32] = [],
     named_items [capacity I32] = [],
-|
+)
 
 render_struct_field {  -> String:
     buffer ~= Buffer()

@@ -1,6 +1,6 @@
-Point = |
+Point = (
     value I32 = 1,
-|
+)
 
 point ~= Point()
 read = point.must

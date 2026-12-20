@@ -1,6 +1,6 @@
-Box = |
+Box = (
     value I32,
-|
+)
 
 scaled {this Box, factor I32  -> I32:
     return this.value + factor + 2147483647

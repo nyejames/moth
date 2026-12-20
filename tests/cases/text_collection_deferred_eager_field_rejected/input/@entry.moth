@@ -1,6 +1,6 @@
 @donor asset
 
-Box = |content String|
+Box = (content String)
 box #Box = Box(asset)
 result #String = [loop box.content |ch|:[ch]]
 ~[:[result]]

@@ -19,7 +19,9 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::semantic_identity::StableModuleOriginIdentity;
+use crate::compiler_frontend::semantic_identity::{
+    StableModuleOriginIdentity, StableOwnedSourceIdentity,
+};
 use crate::compiler_frontend::source::{SourceDatabase, SourceId};
 
 use rustc_hash::FxHashMap;
@@ -39,6 +41,8 @@ use std::path::PathBuf;
 /// its prepared modules; single-file compilation uses a separate synthetic table.
 pub(crate) struct SourceModuleOriginTable {
     origins: Vec<Option<StableModuleOriginIdentity>>,
+    owned_sources: Vec<Option<StableOwnedSourceIdentity>>,
+    synthetic: bool,
 }
 
 impl SourceModuleOriginTable {
@@ -65,7 +69,41 @@ impl SourceModuleOriginTable {
             })
             .collect();
 
-        Self { origins }
+        let owned_sources = vec![None; source_files.iter().count()];
+        Self {
+            origins,
+            owned_sources,
+            synthetic: false,
+        }
+    }
+
+    /// Attach the source identities already owned by the graph's source index.
+    pub(crate) fn with_owned_sources(
+        mut self,
+        source_files: &SourceDatabase,
+        sources: &FxHashMap<PathBuf, StableOwnedSourceIdentity>,
+    ) -> Self {
+        self.owned_sources = source_files
+            .iter()
+            .map(|slot| {
+                slot.canonical_os_path
+                    .as_ref()
+                    .and_then(|path| sources.get(&**path))
+                    .cloned()
+            })
+            .collect();
+        self
+    }
+
+    pub(crate) fn owned_source_for(
+        &self,
+        source_id: SourceId,
+    ) -> Result<Option<&StableOwnedSourceIdentity>, InfrastructureFailure> {
+        self.origin_for(source_id)?;
+        Ok(self.owned_sources[source_id
+            .physical_index()
+            .expect("validated physical source")]
+        .as_ref())
     }
 
     /// Build the table for single-file compilation from the one synthetic normal-module origin.
@@ -78,7 +116,40 @@ impl SourceModuleOriginTable {
     ) -> Self {
         let origins = source_files.iter().map(|_| Some(origin.clone())).collect();
 
-        Self { origins }
+        let owned_sources = vec![None; source_files.iter().count()];
+        Self {
+            origins,
+            owned_sources,
+            synthetic: true,
+        }
+    }
+
+    pub(crate) fn is_synthetic(&self) -> bool {
+        self.synthetic
+    }
+
+    /// A flattened unit shares a module origin, not a private declaration namespace.
+    /// Use the selected source's canonical root, never a rendered path or discovery index.
+    pub(crate) fn with_synthetic_sources(
+        mut self,
+        sources: &SourceDatabase,
+        root: &std::path::Path,
+    ) -> Result<Self, InfrastructureFailure> {
+        for ((slot, origin), owned) in sources
+            .iter()
+            .zip(&self.origins)
+            .zip(&mut self.owned_sources)
+        {
+            if let (Some(path), Some(origin)) = (&slot.canonical_os_path, origin)
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                *owned = Some(StableOwnedSourceIdentity::from_relative_source_path(
+                    origin.clone(),
+                    relative,
+                )?);
+            }
+        }
+        Ok(self)
     }
 
     /// Resolve the owning stable module origin for one physical source identity.

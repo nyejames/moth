@@ -26,7 +26,7 @@ fn theme_variants() -> Vec<Variant> {
 }
 
 fn theme_declaration() -> &'static str {
-    "Theme ::\n    Ready,\n    Pair | first I32, second I32 |,\n;\n"
+    "Theme = (:\n    Ready,\n    Pair = ( first I32, second I32 ),\n)\n"
 }
 
 fn theme_schema() -> Schema {
@@ -174,7 +174,7 @@ fn choice_fixtures() -> Vec<ParityFixture> {
         fixture(
             "wrong_choice_qualifier_with_matching_variant_shape",
             wrong_qualifier.clone(),
-            "Theme :: Ready;\nOtherTheme :: Ready;\n",
+            "Theme = (: Ready)\nOtherTheme = (: Ready)\n",
             theme_schema(),
             SourceExpectation::AcceptObserved(Value::Record(vec![(
                 "status".into(),
@@ -192,7 +192,8 @@ fn choice_fixtures() -> Vec<ParityFixture> {
         )
         .with_outcome_difference("schema-versus-source-identity"),
     );
-    let typed_declarations = "Theme :: Ready;\nOtherTheme :: Ready;\nHolder = | status Theme |\n";
+    let typed_declarations =
+        "Theme = (: Ready)\nOtherTheme = (: Ready)\nHolder = ( status Theme )\n";
     let typed_source = format!("{typed_declarations}data = Holder({wrong_qualifier})\n");
     fixtures.push(
         fixture(

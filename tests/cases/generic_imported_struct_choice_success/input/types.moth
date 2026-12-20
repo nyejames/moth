@@ -1,8 +1,8 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-ResultShape type T, E ::
-    Ok | value T |,
-    Err | error E |,
-;
+ResultShape type T, E = (:
+    Ok = ( value T ),
+    Err = ( error E ),
+)

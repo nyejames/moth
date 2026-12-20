@@ -232,7 +232,7 @@ fn parses_collection_literal_items() {
 #[test]
 fn ordinary_bracket_keeps_nested_assignments_at_their_own_depth() {
     let (ast, _, _) = parse_single_file_ast(
-        "Entry = |value I32|\nentries = [Entry(value = 8)]\nmaps = [[\"key\" = 8]]\n",
+        "Entry = (value I32)\nentries = [Entry(value = 8)]\nmaps = [[\"key\" = 8]]\n",
     );
     for node in start_function_body(&ast) {
         let NodeKind::VariableDeclaration(declaration) = &node.kind else {
@@ -828,7 +828,7 @@ fn oversized_equality_run_keeps_its_operator_kind_and_first_token() {
 
 #[test]
 fn unsupported_bracket_operands_keep_current_grammar_diagnostics() {
-    for source in ["items = {1, 2}\n", "items = #[1]\n"] {
+    for source in ["load {: items = {1, 2}}\n", "load {: items = #[1]}\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     }
@@ -935,7 +935,7 @@ fn assert_spread_operator_diagnostic(source: &str, operator: &str, code: &str, r
 
 #[test]
 fn parses_multiline_inferred_collection_literal_with_constructor_items() {
-    let source = "Entry = |\n    value I32,\n|\n\nrender {  -> String:\n    entries = [\n        Entry(1),\n        Entry(2),\n    ]\n    return [:[entries.length()]]\n}\n";
+    let source = "Entry = (\n    value I32,\n)\n\nrender {  -> String:\n    entries = [\n        Entry(1),\n        Entry(2),\n    ]\n    return [:[entries.length()]]\n}\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &path_fork, &string_table, "render");
 
@@ -986,7 +986,7 @@ fn infers_collection_element_type_from_non_empty_literal() {
 #[test]
 fn parses_empty_collection_with_explicit_element_type() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("Reading = |\n    value F64,\n|\n\nreadings ~[Reading] = []\n");
+        parse_single_file_ast("Reading = (\n    value F64,\n)\n\nreadings ~[Reading] = []\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(readings_decl) = &body[0].kind else {

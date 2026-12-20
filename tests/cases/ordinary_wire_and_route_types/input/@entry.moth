@@ -1,6 +1,6 @@
-Route :: Closed, Open | line Wire |;
+Route = (: Closed, Open = ( line Wire ))
 
-Wire = | label String |
+Wire = ( label String )
 
 render_route {route Route  -> String:
     if route {

@@ -3,15 +3,21 @@
 //! The declaration scheduler follows each executable's own edges separately. Effective TIR
 //! sites and expression children are read from the same owners that will execute them.
 
+use super::ConstValueStore;
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplateTirReference, TirView, walk_tir_view_expression_payloads,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::type_mismatch;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::type_coercion::compatibility::is_type_compatible;
 use rustc_hash::FxHashSet;
 use std::ops::ControlFlow;
 
@@ -33,21 +39,30 @@ impl From<TemplateTirReference> for ConstDependencyRoot {
     }
 }
 
-pub(crate) fn required_const_callees(
+/// Dependencies of a routed initializer include pending constants introduced by omitted defaults.
+pub(crate) fn required_const_dependencies(
     root: ExprId,
     expressions: &AstExpressionBuilder,
     context: &ScopeContext,
+    paths: &PathInternerFork,
 ) -> Result<Vec<PathId>, InfrastructureFailure> {
-    let mut callees = Vec::new();
+    let mut dependencies = Vec::new();
     let mut seen = FxHashSet::default();
     let store = context.template_ir_store.borrow();
-    let _ = visit_required_calls(root.into(), expressions, &store, |path| {
-        if seen.insert(path) {
-            callees.push(path);
-        }
-        ControlFlow::Continue(())
-    })?;
-    Ok(callees)
+    let _ = visit_required_calls(
+        root.into(),
+        expressions,
+        &store,
+        Some((context, Some(paths))),
+        false,
+        |path| {
+            if seen.insert(path) {
+                dependencies.push(path);
+            }
+            ControlFlow::Continue(())
+        },
+    )?;
+    Ok(dependencies)
 }
 
 pub(crate) fn has_deferred_required_call(
@@ -55,10 +70,19 @@ pub(crate) fn has_deferred_required_call(
     expressions: &AstExpressionBuilder,
     context: &ScopeContext,
 ) -> Result<bool, InfrastructureFailure> {
-    if !context.retains_required_calls() {
+    let scheduled = context.schedules_required_calls() || context.is_const_body();
+    if !scheduled && !context.retains_required_calls() {
         return Ok(false);
     }
-    has_required_call(root, expressions, &context.template_ir_store.borrow())
+    Ok(visit_required_calls(
+        root.into(),
+        expressions,
+        &context.template_ir_store.borrow(),
+        scheduled.then_some((context, None)),
+        true,
+        |_| ControlFlow::Break(()),
+    )?
+    .is_break())
 }
 
 pub(crate) fn has_required_call(
@@ -67,8 +91,10 @@ pub(crate) fn has_required_call(
     store: &TemplateIrStore,
 ) -> Result<bool, InfrastructureFailure> {
     Ok(
-        visit_required_calls(root.into(), expressions, store, |_| ControlFlow::Break(()))?
-            .is_break(),
+        visit_required_calls(root.into(), expressions, store, None, false, |_| {
+            ControlFlow::Break(())
+        })?
+        .is_break(),
     )
 }
 
@@ -76,8 +102,85 @@ fn visit_required_calls(
     root: ConstDependencyRoot,
     expressions: &AstExpressionBuilder,
     store: &TemplateIrStore,
+    pending_constants: Option<(&ScopeContext, Option<&PathInternerFork>)>,
+    stop_at_deferred_default: bool,
     mut visit: impl FnMut(PathId) -> ControlFlow<()>,
 ) -> Result<ControlFlow<()>, InfrastructureFailure> {
+    visit_required_expressions(root, expressions, store, |view| {
+        if stop_at_deferred_default
+            && let ExpressionOperationView::Struct { fields }
+            | ExpressionOperationView::Choice { fields, .. } = view.operation()
+            && fields.iter().any(|field| field.deferred_default())
+        {
+            return ControlFlow::Break(());
+        }
+        if let Some(call) = view.operation().source_const_call()
+            && visit(call.path).is_break()
+        {
+            return ControlFlow::Break(());
+        }
+        if let Some((context, paths)) = pending_constants {
+            let path = match view.operation() {
+                ExpressionOperationView::Reference(path) => Some(path),
+                ExpressionOperationView::Copy(place) => Some(place.metadata().root),
+                _ => None,
+            };
+            if let Some(path) = path
+                && let Some(owner) = match paths {
+                    Some(paths) => context.pending_value_owner(path, paths),
+                    None => context.pending_module_constant(&path).then_some(path),
+                }
+                && visit(owner).is_break()
+            {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    })
+}
+
+/// Forward references take a provisional type from the receiving slot. Check even
+/// skipped operands once declarations have published, without evaluating those operands.
+pub(crate) fn validate_default_references(
+    root: ExprId,
+    expressions: &AstExpressionBuilder,
+    context: &ScopeContext,
+    constants: &ConstValueStore,
+    types: &TypeEnvironment,
+) -> Result<(), ExpressionParseError> {
+    let result = visit_required_expressions(
+        root.into(),
+        expressions,
+        &context.template_ir_store.borrow(),
+        |view| {
+            if let ExpressionOperationView::Reference(path) = view.operation()
+                && let Some(value) = context.prepared_module_constant_value(&path, constants)
+                && let Some(metadata) = constants.metadata(value)
+                && let Some(expected) = view.success_shape().single()
+                && !is_type_compatible(expected, metadata.type_id, types)
+            {
+                return ControlFlow::Break(type_mismatch(
+                    expected,
+                    metadata.type_id,
+                    TypeMismatchContext::StructFieldDefault,
+                    view.span(),
+                ));
+            }
+            ControlFlow::Continue(())
+        },
+    )?;
+    match result {
+        ControlFlow::Break(error) => Err(error.into()),
+        ControlFlow::Continue(()) => Ok(()),
+    }
+}
+
+fn visit_required_expressions<B>(
+    root: ConstDependencyRoot,
+    expressions: &AstExpressionBuilder,
+    store: &TemplateIrStore,
+    mut visit: impl FnMut(ExpressionView<'_>) -> ControlFlow<B>,
+) -> Result<ControlFlow<B>, InfrastructureFailure> {
     let mut work = Vec::new();
     let mut visited = FxHashSet::default();
     let mut next = Some(root);
@@ -91,10 +194,8 @@ fn visit_required_calls(
                 {
                     continue;
                 }
-                if let Some(call) = view.operation().source_const_call()
-                    && visit(call.path).is_break()
-                {
-                    return Ok(ControlFlow::Break(()));
+                if let ControlFlow::Break(result) = visit(view) {
+                    return Ok(ControlFlow::Break(result));
                 }
                 view.visit_child_ids(&mut |child| work.push(child.into()))?;
                 let ExpressionOperationView::Template(template) = view.operation() else {

@@ -425,7 +425,7 @@ fn ordered_const_copy_preserves_its_independent_row() {
 fn ordered_const_functions_read_module_constants_and_const_record_fields() {
     for (declaration, operand) in [
         ("row #[I32] = [1, 2]\n", "row"),
-        ("Box = |items [I32]|\nbox #Box = Box([1, 2])\n", "box.items"),
+        ("Box = (items [I32])\nbox #Box = Box([1, 2])\n", "box.items"),
     ] {
         let source = format!(
             "{declaration}make #{{ -> [[I32]]: return [{operand}:[[0]]] }}\nitems #[[I32]] = make()\nresult = items\n"
@@ -460,13 +460,13 @@ fn eager_ordered_loop_ingests_rows_after_substituting_the_counter() {
 
 #[test]
 fn eager_ordered_head_and_body_ingest_record_constructors() {
-    let source = "Item = |value I32|\nitems #[Item] = [Item(4):[Item(5)]]\nresult = items\n";
+    let source = "Item = (value I32)\nitems #[Item] = [Item(4):[Item(5)]]\nresult = items\n";
     assert_folded_record_values(source, &[4, 5]);
 }
 
 #[test]
 fn eager_ordered_loop_ingests_a_custom_type_list() {
-    let source = "Item = |value I32|\nitems #[Item] = [loop 0 to 2 |i|:[[Item(i), Item(i + 10)]]]\nresult = items\n";
+    let source = "Item = (value I32)\nitems #[Item] = [loop 0 to 2 |i|:[[Item(i), Item(i + 10)]]]\nresult = items\n";
     assert_folded_record_values(source, &[0, 10, 1, 11]);
 }
 

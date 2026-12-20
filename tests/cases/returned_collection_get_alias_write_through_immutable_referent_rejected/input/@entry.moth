@@ -3,7 +3,7 @@
 -- the immutable referent's storage. Replacing the stored field would be legal; in-place mutation
 -- is the operation that touches the immutable origin.
 
-Pair = | first [I32] |
+Pair = ( first [I32] )
 
 first {rows [[I32]]  -> [I32], Error!:
     return rows.get(0)!

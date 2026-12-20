@@ -1,5 +1,5 @@
-Inner = |values [I32]|
-Outer = |inner Inner|
+Inner = (values [I32])
+Outer = (inner Inner)
 
 stale #{  -> I32:
     root ~= Outer(Inner([1]))

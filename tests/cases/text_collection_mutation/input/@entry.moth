@@ -1,6 +1,6 @@
-Box = |text String|
-Pair = |left String, right String|
-Retained = |text String, list [String], map [I32 = String]|
+Box = (text String)
+Pair = (left String, right String)
+Retained = (text String, list [String], map [I32 = String])
 
 const_pair #{text String -> String:
     pair = Pair(text, text)
@@ -411,7 +411,7 @@ const_error_write_through #{index I32 -> Bool:
     }
     return false
 }
-KeyGraph = |text String, table [String = I32]|
+KeyGraph = (text String, table [String = I32])
 last_map_use {seed String -> String:
     key = [..seed]
     graph = KeyGraph(key, [key = 1])
@@ -450,7 +450,7 @@ clear_after_edit {seed String -> String:
     ~owned.table.clear()
     return [:[owned.table.contains(seed)]/[owned.table.length]/[owned.text]]
 }
-CountedGraph = |text String, count ~I32, table [String = I32]|
+CountedGraph = (text String, count I32, table [String = I32])
 increment_count {graph ~CountedGraph:
     ~graph.count += 1
 }

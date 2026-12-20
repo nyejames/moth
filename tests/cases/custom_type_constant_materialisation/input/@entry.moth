@@ -1,0 +1,11 @@
+Cell = (count I32)
+Pair = (left Cell, right Cell)
+child #= Cell(2)
+shared #= Pair(child, child)
+distinct #= Pair(Cell(2), Cell(2))
+first ~= shared
+other = shared
+separate ~= distinct
+~first.left.count = 5
+~separate.left.count = 8
+~[:[first.right.count] [other.left.count] [separate.right.count] [shared.left.count]]

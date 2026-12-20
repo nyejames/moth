@@ -1,8 +1,8 @@
 @utils DISPLAY_TEXT, make
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text

@@ -23,7 +23,6 @@ use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression::CollectionExpressionType;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{
@@ -917,7 +916,6 @@ fn runtime_contribution_constness_propagates_option_capture_bindings() {
             string_type_id,
             None,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("test capture reference should construct")
         .id();

@@ -1,10 +1,10 @@
-Box type A = |
+Box type A = (
     value A,
-|
+)
 
-Label = |
+Label = (
     text String,
-|
+)
 
 label type A {this Box of A  -> A:
     return this.value

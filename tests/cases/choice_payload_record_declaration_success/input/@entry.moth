@@ -1,4 +1,4 @@
-Response :: Err | message String |, Success;
+Response = (: Err = ( message String ), Success)
 
 use_choice {r Response  -> String:
     if r {

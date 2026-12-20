@@ -165,6 +165,7 @@ fn test_file_value_resolution_services(
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
         module_origin: None,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     })

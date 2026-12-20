@@ -49,9 +49,9 @@ float_add_assign {  -> F64:
     return value
 }
 
-Box = |
+Box = (
     value F64,
-|
+)
 
 large_whole F64 = 18_446_744_073_709_551_615
 same_value F64 = 18_446_744_073_709_551_615.0

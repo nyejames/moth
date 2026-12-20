@@ -1,5 +1,5 @@
-Box = |items [I32]|
-Holder = |boxes [Box]|
+Box = (items [I32])
+Holder = (boxes [Box])
 
 guard {dest ~Box, incoming [I32], skip Bool  -> I32, Error!:
     if skip {

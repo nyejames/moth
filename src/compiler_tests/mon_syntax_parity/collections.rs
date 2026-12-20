@@ -15,7 +15,7 @@ use super::support::{
 
 fn map_source(map_literal: &str, key_type: &str, value_type: &str) -> String {
     format!(
-        "MapHolder = | items [{key_type} = {value_type}] |\n\
+        "MapHolder = ( items [{key_type} = {value_type}] )\n\
          data = MapHolder(items = {map_literal})\n"
     )
 }
@@ -53,7 +53,7 @@ fn schema_rejected_map_fixture(
     key_type: SchemaType,
     map_value: &str,
 ) -> ParityFixture {
-    let declarations = format!("MapHolder = | items [{key_type_name} = I32] |\n");
+    let declarations = format!("MapHolder = ( items [{key_type_name} = I32] )\n");
     fixture(
         name,
         format!("items = {map_value}"),
@@ -107,7 +107,7 @@ fn map_fixtures() -> Vec<ParityFixture> {
     ));
 
     let fixed_map = "{5 = 10, 255 = 20}";
-    let fixed_source = "MapHolder = | items [U8 = I32] |\n\
+    let fixed_source = "MapHolder = ( items [U8 = I32] )\n\
 entries [U8 = I32] = [5 = 10, 255 = 20]\n\
 data = MapHolder(items = entries)\n"
         .to_owned();
@@ -209,7 +209,7 @@ data = MapHolder(items = entries)\n"
             )])),
         )
         .with_source_override(concat!(
-            "MapHolder = | scores [String = I32] |\n",
+            "MapHolder = ( scores [String = I32] )\n",
             "scores [String = I32] = [=]\n",
             "data = MapHolder(scores = scores)\n",
         ))
@@ -231,8 +231,8 @@ fn collection_fixtures() -> Vec<ParityFixture> {
         }),
     };
 
-    let source = "Cell = | value I32 |\n\
-         CollectionHolder = | scalars [I32], cells [Cell], nested [[I32]] |\n\
+    let source = "Cell = ( value I32 )\n\
+         CollectionHolder = ( scalars [I32], cells [Cell], nested [[I32]] )\n\
          data = CollectionHolder(scalars = [1, -2, 3], cells = [Cell(value = 4), Cell(value = 5)], nested = [[1, 2], [3]])\n";
     let fixture = fixture(
         "scalar_record_and_nested_collections",

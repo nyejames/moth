@@ -1,6 +1,6 @@
 @beta Beta
 
-Alpha = |v I32|
+Alpha = (v I32)
 
 get_beta #{  -> Beta:
     return Beta(11)

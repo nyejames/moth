@@ -2,7 +2,7 @@
 -- invented to satisfy catch metadata. Independent error and success parameters
 -- stay distinct, and an unconstrained error still uses the ordinary I32 default.
 
-Packet type T = |value T|
+Packet type T = (value T)
 
 fail_value type T, E {fallback T, err E  -> T, E!:
     return! err

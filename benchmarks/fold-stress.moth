@@ -175,26 +175,26 @@ fact_line #= [: Fact 10: [fact10]]
 digest_line #= [: Super digest: [super_digest]]
 
 -- Const record creation
-Point = | x I32, y I32 |
+Point = ( x I32, y I32 )
 origin #= Point(0, 0)
 point_a #= Point(100, 200)
 point_b #= Point(a1, a2)
 
-RetrySettings = |
+RetrySettings = (
     max_retries I32,
     timeout_ms I32,
     cache_size I32,
-|
+)
 default_config #= RetrySettings(3, 5000, 1000)
 custom_config #= RetrySettings(fact5, fact6 * 100, fact7 * 10)
 
-Range = | min I32, max I32 |
+Range = ( min I32, max I32 )
 range_1 #= Range(0, 100)
 range_2 #= Range(a1, m1)
 range_3 #= Range(fib5, fib10)
 
 -- Nested const records
-Box = | width I32, height I32 |
+Box = ( width I32, height I32 )
 box1 #= Box(100, 200)
 box2 #= Box(a1 * 2, a2 * 3)
 

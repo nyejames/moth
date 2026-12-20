@@ -6,7 +6,7 @@
 table_local #String = [$html:<table>[loop from [String] |line|:[line]]</table>]
 row_local #String = [$html:<tr>[loop from [String] |item|:[item]]</tr>]
 cell_local #String = [$html:<td style="[from style]">[from]</td>]
-LocalPerson = |name String|
+LocalPerson = (name String)
 people_local #String = [loop
     from [LocalPerson] |person, index|:[index];]
 keep_local #[LocalPerson] = [:[loop from [LocalPerson] |person|:[person]]]

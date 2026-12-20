@@ -568,7 +568,7 @@ fn inactive_assertion_keeps_private_call_facts_after_ast_release() {
 fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release() {
     let (pending, summaries, expected, private_span, error_path, type_environment) = {
         let (ast, path_fork, string_table) = parse_single_file_ast(
-            "Failure = | message String |\n\
+            "Failure = ( message String )\n\
              operand type T {value T  -> T:\n    return value\n}\n\
              load {value I32  -> I32, Failure!:\n    return value\n}\n\
              recover {value I32  -> I32:\n    return load(operand(value)) catch then 0\n}\n",
@@ -644,7 +644,7 @@ fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release(
 #[test]
 fn authored_dead_tail_collects_validation_obligations_only() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          flaky type T {value T, divisor I32  -> I32:\n    return divisor\n}\n\
          load type T {value T  -> I32, Failure!:\n    return 1\n}\n\
          text type T {value T  -> T:\n    return value\n}\n\
@@ -1578,7 +1578,6 @@ fn classifier_walks_a_4096_deep_runtime_arithmetic_chain_on_a_1_mib_stack() {
     use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
     use crate::compiler_frontend::ast::expressions::eval_expression::result_type::resolved_operation;
     use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
     use crate::compiler_frontend::symbols::path_interner::PathId;
     use crate::compiler_frontend::value_mode::ValueMode;
@@ -1608,13 +1607,7 @@ fn classifier_walks_a_4096_deep_runtime_arithmetic_chain_on_a_1_mib_stack() {
             let mut constants = ConstValueStore::default();
             let mut builder = AstExpressionBuilder::new().unwrap();
             let mut root = builder
-                .reference_with_type_id(
-                    PathId::ROOT,
-                    u64_type,
-                    None,
-                    ValueMode::ImmutableOwned,
-                    ConstRecordState::RuntimeValue,
-                )
+                .reference_with_type_id(PathId::ROOT, u64_type, None, ValueMode::ImmutableOwned)
                 .expect("the runtime leaf is complete");
             for _ in 0..DEPTH {
                 let one = builder
@@ -2113,7 +2106,6 @@ fn template_collection_loop_step_failure_follows_the_header_operand_evaluation()
     //       runtime value.
     // WHY: a template loop evaluates its source and step before the zero guard, so the source
     //      contributor must precede the synthesized `InvalidLoopStep` contributor.
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::symbols::path_interner::PathId;
 
     let mut constants = ConstValueStore::default();
@@ -2139,7 +2131,6 @@ fn template_collection_loop_step_failure_follows_the_header_operand_evaluation()
             i32_type,
             Some(step_span),
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("the dynamic step is complete")
         .id();

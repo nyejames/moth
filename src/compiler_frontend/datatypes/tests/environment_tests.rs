@@ -45,38 +45,38 @@ fn builtin_seeding_creates_all_expected_ids() {
     let env = TypeEnvironment::new();
     let builtins = env.builtins();
 
-    assert_eq!(
-        env.type_kind(builtins.bool),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env.type_kind(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env.type_kind(builtin_type_ids::fixed_scalar(FixedScalar::F64)),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env.type_kind(builtins.string),
-        Some(super::super::queries::TypeKind::Constructed)
-    );
-    assert_eq!(
-        env.type_kind(builtins.char),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env.type_kind(builtins.range),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env.type_kind(builtins.none),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env.type_kind(builtin_type_ids::fixed_scalar(FixedScalar::U32)),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
+    assert!(matches!(
+        env.get(builtins.bool),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env.get(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env.get(builtin_type_ids::fixed_scalar(FixedScalar::F64)),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env.get(builtins.string),
+        Some(TypeDefinition::Constructed(_))
+    ));
+    assert!(matches!(
+        env.get(builtins.char),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env.get(builtins.range),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env.get(builtins.none),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env.get(builtin_type_ids::fixed_scalar(FixedScalar::U32)),
+        Some(TypeDefinition::Builtin(_))
+    ));
 }
 
 #[test]
@@ -88,14 +88,14 @@ fn fresh_environments_seed_matching_builtin_ids() {
     // Fixed scalars have no per-environment handle, so the agreement is checked
     // through the deterministic id itself.
     let i32_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    assert_eq!(
-        env_a.type_kind(i32_id),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
-    assert_eq!(
-        env_b.type_kind(i32_id),
-        Some(super::super::queries::TypeKind::Builtin)
-    );
+    assert!(matches!(
+        env_a.get(i32_id),
+        Some(TypeDefinition::Builtin(_))
+    ));
+    assert!(matches!(
+        env_b.get(i32_id),
+        Some(TypeDefinition::Builtin(_))
+    ));
 }
 
 #[test]
@@ -461,10 +461,7 @@ fn custom_shapes_have_distinct_identities_and_split_member_lookup() {
     ] {
         assert_eq!(env.nominal_id_for_path(&path), Some(nominal));
         assert_eq!(env.nominal_path_by_id(nominal), Some(&path));
-        assert_eq!(
-            env.type_kind(type_id),
-            Some(super::super::queries::TypeKind::Custom)
-        );
+        assert!(matches!(env.get(type_id), Some(TypeDefinition::Custom(_))));
     }
 
     let point_fields = env
@@ -1208,6 +1205,59 @@ fn option_interning_is_deterministic() {
 }
 
 #[test]
+fn copy_eligibility_checks_inactive_payloads_and_nested_containers() {
+    let mut env = TypeEnvironment::new();
+    let mut table = StringTable::new();
+    let mut paths = PathInternerBuilder::new();
+    let response_path = test_path(&mut paths, &mut table, "Response");
+    let common_path = test_path(&mut paths, &mut table, "code");
+    let payload_path = test_path(&mut paths, &mut table, "handle");
+    let scalar = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let opaque = env.intern_external(ExternalTypeId(42));
+    let nested = env.intern_option(opaque);
+    let callback = env.intern_function(FunctionTypeKey {
+        parameters: Box::new([]),
+        return_contract: (CallableReturnShape::from_slots([], None)).into(),
+    });
+    let (_, response) = env.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: response_path,
+        generic_parameters: None,
+        fields: vec![FieldDefinition {
+            name: common_path,
+            type_id: scalar,
+            span: None,
+        }]
+        .into_boxed_slice(),
+        variants: vec![
+            CustomVariantDefinition {
+                name: table.intern("Ready"),
+                tag: 0,
+                payload: Box::new([]),
+                span: None,
+            },
+            CustomVariantDefinition {
+                name: table.intern("Failed"),
+                tag: 1,
+                payload: vec![FieldDefinition {
+                    name: payload_path,
+                    type_id: nested,
+                    span: None,
+                }]
+                .into_boxed_slice(),
+                span: None,
+            },
+        ]
+        .into_boxed_slice(),
+    });
+    assert!(env.supports_explicit_copy(scalar));
+    assert!(!env.supports_explicit_copy(opaque));
+    assert!(!env.supports_explicit_copy(nested));
+    assert!(!env.supports_explicit_copy(callback));
+    assert!(!env.supports_explicit_copy(response));
+}
+
+#[test]
 fn runtime_equality_query_accepts_supported_scalar_types() {
     let env = TypeEnvironment::new();
 
@@ -1225,7 +1275,7 @@ fn runtime_equality_query_accepts_supported_scalar_types() {
 }
 
 #[test]
-fn runtime_equality_query_rejects_unsupported_non_choice_types() {
+fn runtime_equality_accepts_empty_custom_types_but_not_collections_functions_or_externals() {
     let mut env = TypeEnvironment::new();
     let mut table = StringTable::new();
     let mut path_builder = PathInternerBuilder::new();
@@ -1251,7 +1301,7 @@ fn runtime_equality_query_rejects_unsupported_non_choice_types() {
     });
     let external_type_id = env.intern_external(ExternalTypeId(42));
 
-    assert!(!env.supports_runtime_equality(struct_type_id));
+    assert!(env.supports_runtime_equality(struct_type_id));
     assert!(!env.supports_runtime_equality(collection_type_id));
     assert!(!env.supports_runtime_equality(function_type_id));
     assert!(!env.supports_runtime_equality(external_type_id));
@@ -2191,41 +2241,4 @@ fn generated_forks_remap_inherited_names_across_sibling_and_nested_layers() {
         );
         assert_eq!(fields[0].span, Some(source_span));
     }
-}
-
-#[test]
-fn anonymous_const_record_marker_is_interned_once_and_is_not_a_struct() {
-    let env = TypeEnvironment::new();
-    let table = StringTable::new();
-
-    let marker = env.anonymous_const_record_type();
-
-    assert!(matches!(
-        env.get(marker),
-        Some(TypeDefinition::AnonymousConstRecordMarker)
-    ));
-    assert_eq!(env.anonymous_const_record_type(), marker);
-    assert_eq!(
-        env.type_kind(marker),
-        Some(crate::compiler_frontend::datatypes::queries::TypeKind::AnonymousConstRecordMarker)
-    );
-    assert!(env.fields_for(marker).is_none());
-    assert!(env.custom_type_for(marker).is_none());
-    assert_eq!(
-        display_type(marker, &env, &table, &empty_path_table()),
-        "anonymous const record"
-    );
-}
-
-#[test]
-fn generated_fork_shares_the_anonymous_const_record_marker() {
-    let env = TypeEnvironment::new();
-    let marker = env.anonymous_const_record_type();
-
-    let fork = env.fork_for_generated();
-    assert_eq!(fork.anonymous_const_record_type(), marker);
-    assert!(matches!(
-        fork.get(marker),
-        Some(TypeDefinition::AnonymousConstRecordMarker)
-    ));
 }

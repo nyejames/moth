@@ -6,7 +6,7 @@ use super::alias_projection;
 use super::frozen_syntax::MaterialisedBody;
 use super::nominal_blueprints::{
     intern_generated_canonical_type, intern_materialisation_type_blueprint,
-    materialised_nominal_declaration, materialised_struct_fields,
+    materialised_nominal_declaration, materialised_struct_fields, materialised_variant_shells,
 };
 use super::semantic_closure::{StableSemanticClosure, install_private_semantic_closure};
 use super::sidecar_build::{GeneratedSidecarRequest, emit_materialised_sidecar};
@@ -615,8 +615,8 @@ impl GenericTemplateArtefact {
             .resolved_struct_fields_by_path
             .extend(builtin_manifest.resolved_struct_fields_by_path);
         module_symbols
-            .struct_source_by_path
-            .extend(builtin_manifest.struct_source_by_path);
+            .nominal_source_by_path
+            .extend(builtin_manifest.nominal_source_by_path);
         module_symbols
             .folded_defaults_by_field_path
             .extend(builtin_manifest.folded_defaults_by_field_path);
@@ -792,14 +792,11 @@ impl GenericTemplateArtefact {
                 .is_some()
             {
                 Some(match environment.type_environment.get(type_id) {
-                    Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
-                        GenericDeclarationKind::Choice
-                    }
-                    Some(TypeDefinition::Custom(_)) => GenericDeclarationKind::Struct,
+                    Some(TypeDefinition::Custom(_)) => GenericDeclarationKind::Custom,
                     _ => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::GenericMaterialisation,
-                            "Materialised generic nominal has no struct or choice definition",
+                            "Materialised generic nominal has no Custom Type definition",
                         )
                         .into());
                     }
@@ -835,6 +832,24 @@ impl GenericTemplateArtefact {
                 Rc::make_mut(&mut lookups.resolved_struct_fields_by_path)
                     .insert(generated_nominal_path, fields);
             }
+            if !lookups
+                .choice_variant_shells_by_path
+                .contains_key(&generated_nominal_path)
+                && let Some(blueprint) = self.nominal_blueprints.get(&nominal.identity)
+                && !blueprint.definition.variants.is_empty()
+            {
+                let variants = materialised_variant_shells(
+                    type_id,
+                    &mut environment.type_environment,
+                    blueprint,
+                    self,
+                    services,
+                    string_table,
+                    path_fork,
+                )?;
+                Rc::make_mut(&mut lookups.choice_variant_shells_by_path)
+                    .insert(generated_nominal_path, variants);
+            }
             if lookups.declaration_table.get_by_path(&local_path).is_none() {
                 append_materialised_declaration(
                     lookups,
@@ -845,6 +860,61 @@ impl GenericTemplateArtefact {
                     )?,
                     path_fork,
                 )?;
+            }
+        }
+
+        // Hidden descendants have no source binding, but their defaults are still needed
+        // when a retained body constructs a value through its enclosing field.
+        let mut identities = self.nominal_blueprints.keys().collect::<Vec<_>>();
+        identities.sort();
+        for identity in identities {
+            let blueprint = &self.nominal_blueprints[identity];
+            let type_id = intern_generated_canonical_type(
+                identity,
+                &mut environment.type_environment,
+                services.external_registry,
+                self,
+                string_table,
+                path_fork,
+            )
+            .map_err(|error| {
+                const_store_error_into_prepared_failure(
+                    error,
+                    string_table,
+                    Some(&environment.type_environment),
+                )
+            })?;
+            let Some(path) = environment.type_environment.nominal_path(type_id).copied() else {
+                continue;
+            };
+            let lookups = Rc::get_mut(&mut environment.lookups)
+                .expect("AST environment lookups are uniquely owned before materialisation");
+            if !lookups.resolved_struct_fields_by_path.contains_key(&path)
+                && let Some(fields) = materialised_struct_fields(
+                    type_id,
+                    &mut environment.type_environment,
+                    blueprint,
+                    self,
+                    services,
+                    string_table,
+                    path_fork,
+                )?
+            {
+                Rc::make_mut(&mut lookups.resolved_struct_fields_by_path).insert(path, fields);
+            }
+            if !blueprint.definition.variants.is_empty()
+                && !lookups.choice_variant_shells_by_path.contains_key(&path)
+            {
+                let variants = materialised_variant_shells(
+                    type_id,
+                    &mut environment.type_environment,
+                    blueprint,
+                    self,
+                    services,
+                    string_table,
+                    path_fork,
+                )?;
+                Rc::make_mut(&mut lookups.choice_variant_shells_by_path).insert(path, variants);
             }
         }
 
@@ -957,8 +1027,6 @@ impl GenericTemplateArtefact {
                     }
                 };
                 Rc::make_mut(&mut lookups.resolved_module_constants).insert(declaration_id);
-                Rc::make_mut(&mut lookups.declaration_semantics)
-                    .register_materialised_constant(local_path);
                 continue;
             }
             if alias_projection::restore_generated_local_alias(
@@ -1097,8 +1165,6 @@ impl GenericTemplateArtefact {
                     CallableEvaluation::Runtime,
                 )?;
             }
-            Rc::make_mut(&mut lookups.declaration_semantics)
-                .register_materialised_function(method_path);
             lookups.imported_functions_by_local_path.insert(
                 method_path,
                 AstImportedFunctionContract {
@@ -1442,8 +1508,6 @@ impl GenericTemplateArtefact {
                     path_fork,
                 )?;
             }
-            Rc::make_mut(&mut lookups.declaration_semantics)
-                .register_materialised_function(nested_path);
         }
         if materialised_self_body.is_some() {
             return Err(InfrastructureFailure::internal(
@@ -1513,6 +1577,43 @@ impl GenericTemplateArtefact {
                 continue;
             };
             if definition.has_variants() {
+                if let Some(blueprint) = self.nominal_blueprints.get(identity) {
+                    let lookups = Rc::get_mut(&mut environment.lookups).expect(
+                        "AST environment lookups are uniquely owned before materialisation",
+                    );
+                    if !lookups
+                        .resolved_struct_fields_by_path
+                        .contains_key(&nominal_path)
+                        && let Some(fields) = materialised_struct_fields(
+                            type_id,
+                            &mut environment.type_environment,
+                            blueprint,
+                            self,
+                            services,
+                            string_table,
+                            path_fork,
+                        )?
+                    {
+                        Rc::make_mut(&mut lookups.resolved_struct_fields_by_path)
+                            .insert(nominal_path, fields);
+                    }
+                    if !lookups
+                        .choice_variant_shells_by_path
+                        .contains_key(&nominal_path)
+                    {
+                        let variants = materialised_variant_shells(
+                            type_id,
+                            &mut environment.type_environment,
+                            blueprint,
+                            self,
+                            services,
+                            string_table,
+                            path_fork,
+                        )?;
+                        Rc::make_mut(&mut lookups.choice_variant_shells_by_path)
+                            .insert(nominal_path, variants);
+                    }
+                }
                 if !environment
                     .lookups
                     .imported_choice_definitions
@@ -1868,7 +1969,6 @@ impl super::stable_types::StableCallableBinding {
                 evaluation: CallableEvaluation::Runtime,
             },
         );
-        Rc::make_mut(&mut lookups.declaration_semantics).register_materialised_function(local_path);
         Ok(AstImportedFunctionContract {
             target: self.target.materialise(local_path),
             summary: self.summary.clone(),

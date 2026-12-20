@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 
 load {  -> String, Failure!:
     return! Failure("closed")

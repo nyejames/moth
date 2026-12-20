@@ -1,4 +1,4 @@
-Box = |items [I32]|
+Box = (items [I32])
 wrap {items [I32]  -> Box:
     return Box(items)
 }

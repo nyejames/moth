@@ -850,24 +850,13 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             };
 
             match &declaration.semantics {
-                PublicDeclarationSemantics::Struct(structure) => {
+                PublicDeclarationSemantics::Custom(custom) => {
                     type_members
                         .insert(export_name, NamespaceTypeMember::SourceDeclaration(target));
                     self.register_imported_receiver_methods(
                         file_visibility,
                         &local_path,
-                        &structure.receiver_methods,
-                        provider_id,
-                        span,
-                    )?;
-                }
-                PublicDeclarationSemantics::Choice(choice) => {
-                    type_members
-                        .insert(export_name, NamespaceTypeMember::SourceDeclaration(target));
-                    self.register_imported_receiver_methods(
-                        file_visibility,
-                        &local_path,
-                        &choice.receiver_methods,
+                        &custom.receiver_methods,
                         provider_id,
                         span,
                     )?;
@@ -1021,7 +1010,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             .get(symbol_path)
         {
             match kind {
-                GenericDeclarationKind::Struct | GenericDeclarationKind::Choice => {
+                GenericDeclarationKind::Custom => {
                     return SymbolKind::Type;
                 }
                 GenericDeclarationKind::Function => return SymbolKind::Value,

@@ -1,7 +1,7 @@
-Point = |
+Point = (
     x I32 = cast 'A',
     y I32,
-|
+)
 
 value = Point(y = 5)
 

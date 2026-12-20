@@ -1,4 +1,4 @@
-Beta = |v I32|
+Beta = (v I32)
 
 label #{this Beta  -> I32:
     return this.v

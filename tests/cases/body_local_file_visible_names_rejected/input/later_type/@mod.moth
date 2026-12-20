@@ -3,4 +3,4 @@ local_binding {  -> I32:
     return LaterRecord
 }
 
-LaterRecord = |value I32|
+LaterRecord = (value I32)

@@ -1,9 +1,9 @@
-AlertLevel ::
+AlertLevel = (:
     Ok,
     Watch,
     Warning,
     Critical,
-;
+)
 
 format_level {level AlertLevel  -> String:
     if level {

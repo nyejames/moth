@@ -2,10 +2,10 @@
 
 Scores as [String = I32]
 
-Person = |
+Person = (
     name String,
     scores [String = I32],
-|
+)
 
 get_score {p Person, key String  -> I32:
     return p.scores.get(key) catch {

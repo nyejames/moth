@@ -74,7 +74,7 @@ fn both_alias_presentations_reject_a_read_that_the_slot_accepts() {
 #[test]
 fn inspecting_an_optional_call_result_does_not_read_its_retained_payload() {
     for source in [
-        r#"Link = |items [I32]|
+        r#"Link = (items [I32])
 id {holder ~Link  -> Link?:
     return holder
 }

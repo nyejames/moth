@@ -1,0 +1,15 @@
+Cell = (count I32 = 1)
+Pair = (left Cell, right Cell)
+Holder = (first Pair = Pair(cell, cell), second Pair = Pair(cell, cell))
+make #{ -> Holder: return Holder()}
+read #{ holder Holder -> I32: return holder.first.left.count }
+render #{ -> String: return [:[read(Holder())]] }
+rendered #= render()
+first #= make()
+second #= make()
+cell #= Cell()
+a ~= first
+b = second
+~a.first.left.count = 7
+~a.second.right.count = 9
+~[:[a.first.left.count] [a.first.right.count] [a.second.left.count] [a.second.right.count] [b.first.left.count] [b.second.right.count] [cell.count] [rendered]]

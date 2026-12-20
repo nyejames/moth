@@ -23,12 +23,11 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidDependencyClauseReason, InvalidSignatureMemberReason, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
 };
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    SignatureDefaultView, SignatureMemberSyntax,
+    SignatureDefaultView, SignatureDependency, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -166,17 +165,6 @@ fn diagnostic_has_family<View: FamilyView>(view: &DiagnosticView<'_>) -> bool {
     view.family_view::<View>().is_some()
 }
 
-/// The related-site role a scope-layout diagnostic must attach.
-///
-/// WHAT: distinguishes the active opener from the legal closer that a later token conflicts with.
-/// WHY: header tests assert label roles and spans directly, so a swapped role or wrong token
-///      cannot hide behind an assertion that only counts labels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExpectedScopeLayoutLabel {
-    OpenerStartsHere,
-    EarlierCloser,
-}
-
 /// Assert the first header diagnostic is one exact scope-layout report.
 ///
 /// WHAT: checks the stable code, typed reason, primary token and every related label role/span.
@@ -188,7 +176,7 @@ fn assert_scope_layout_diagnostic(
     case: &str,
     reason_key: &str,
     primary_span: SourceSpan,
-    expected_labels: &[(ExpectedScopeLayoutLabel, SourceSpan)],
+    expected_closer: SourceSpan,
 ) {
     let errors = match outcome {
         HeaderTestOutcome::Headers(headers) => panic!(
@@ -222,37 +210,23 @@ fn assert_scope_layout_diagnostic(
         "{case}: primary span is not the offending token"
     );
 
-    let labels = diagnostic.durable_labels().collect::<Vec<_>>();
-    assert_eq!(
-        labels.len(),
-        expected_labels.len(),
+    let mut labels = diagnostic.durable_labels();
+    let label = labels
+        .next()
+        .expect("scope-layout diagnostic needs a closer label");
+    assert!(
+        labels.next().is_none(),
         "{case}: unexpected related-label count"
     );
-    for (label, (expected_role, expected_span)) in labels.iter().zip(expected_labels) {
-        let role_matches = match expected_role {
-            ExpectedScopeLayoutLabel::OpenerStartsHere => {
-                matches!(label.message, DurableLabelMessage::ScopeOpenerStartsHere)
-            }
-            ExpectedScopeLayoutLabel::EarlierCloser => {
-                matches!(label.message, DurableLabelMessage::ScopeCloserBeforeThis)
-            }
-        };
-        assert!(
-            role_matches,
-            "{case}: unexpected label role {:?}",
-            label.message
-        );
-        let span = match label.site {
-            SiteRef::Local(span) => span,
-            SiteRef::Absent | SiteRef::Foreign { .. } => {
-                panic!("{case}: the related scope site should bind local authored source")
-            }
-        };
-        assert_eq!(
-            &span, expected_span,
-            "{case}: label bound to the wrong site"
-        );
-    }
+    assert!(
+        matches!(label.message, DurableLabelMessage::ScopeCloserBeforeThis),
+        "{case}: unexpected label role {:?}",
+        label.message
+    );
+    assert!(
+        matches!(label.site, SiteRef::Local(span) if span == expected_closer),
+        "{case}: label bound to the wrong site"
+    );
 }
 
 fn find_diagnostic_family<View: FamilyView>(
@@ -996,6 +970,55 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
         !capacity_names.contains(&"MyType"),
         "element type name must not be treated as a capacity value reference"
     );
+}
+
+#[test]
+fn custom_inline_and_payload_capacities_bind_in_authored_order() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let file = PathBuf::from("src/test.moth");
+    let source = "size #= 3\nShape = (child = (items [size I32], cb {values [size I32]}) : Ready = (nested = (items [size I32])))\n";
+    let (output, mut spans) =
+        prepare_single_file_with_fork(source, &file, &file, &mut strings, &mut paths);
+    let headers = prepare_and_bind_headers_result(
+        vec![output],
+        std::slice::from_mut(&mut spans),
+        &ExternalPackageRegistry::new(),
+        ExternalImportSourceResolutions::default(),
+        None,
+        &mut strings,
+        &mut paths,
+    )
+    .expect("custom capacity references should bind");
+    let header = headers
+        .headers
+        .iter()
+        .find(|header| matches!(header.kind, HeaderKind::Custom { .. }))
+        .expect("custom header");
+    let mut bindings = Vec::new();
+    header
+        .kind
+        .visit_member_lists(|members| {
+            for member in members {
+                member.visit_dependencies(&mut |dependency| {
+                    if let SignatureDependency::Type(ParsedTypeRef::Collection {
+                        fixed_capacity:
+                            Some(ParsedCollectionCapacity::BareConstant { local_binding, .. }),
+                        ..
+                    }) = dependency
+                    {
+                        bindings.push(*local_binding);
+                    }
+                    Ok::<_, std::convert::Infallible>(())
+                })?;
+            }
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap_or_else(|never| match never {});
+    assert_eq!(bindings.len(), 3);
+    assert!(bindings[0].is_some());
+    assert_eq!(bindings[0], bindings[1]);
+    assert_eq!(bindings[1], bindings[2]);
 }
 
 fn prepare_source_contract_syntax(source: &str) -> Result<PreparedHeaderSyntax, DiagnosticBag> {

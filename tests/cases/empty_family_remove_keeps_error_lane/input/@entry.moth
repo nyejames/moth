@@ -1,4 +1,4 @@
-Pair = |flags [Bool]|
+Pair = (flags [Bool])
 
 edit {item ~Pair  -> String:
     ~item.flags = [true]

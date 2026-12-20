@@ -8,5 +8,5 @@ code = "MOTH-RULE-0029"
 reason = "invalid_choice_variant.recursive_declaration"
 path = "input/@entry.moth"
 line = 1
-column = 18
+column = 22
 count = 1

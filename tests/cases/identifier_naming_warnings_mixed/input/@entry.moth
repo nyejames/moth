@@ -5,10 +5,10 @@ badFunc {Wire I32, Route String :
     io.line([:former parameter names [BadLocal]/[Route]])
 }
 
-person_record = |
+person_record = (
     name String,
-|
+)
 
-status_value :: Ok, not_ok;
+status_value = (: Ok, not_ok)
 
 badFunc(3, "five")

@@ -1,4 +1,4 @@
-Graph = |text String, table [String = I32]|
+Graph = (text String, table [String = I32])
 observe {tab [String = I32], name String -> Bool:
      return tab.contains(name)
  }

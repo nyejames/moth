@@ -68,6 +68,7 @@ unit_code! {
         FunctionCall = 2,
         NonPlace = 3,
         MutableMarkerNotAllowed = 4,
+        NonCopyableType = 5,
     }
 }
 
@@ -110,7 +111,6 @@ unit_code! {
     impl InvalidReceiverCallReason {
         CalledAsFreeFunction = 1,
         MustUseParentheses = 2,
-        ConstRecordNoRuntimeCalls = 3,
         MutableReceiverMissingMarker = 4,
         ImmutableReceiverMutableMethod = 5,
         NonPlaceReceiverMutableMethod = 6,

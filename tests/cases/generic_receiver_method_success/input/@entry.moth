@@ -1,6 +1,6 @@
-Box type A = |
+Box type A = (
     value A,
-|
+)
 
 combine type A {this Box of A
 , first I32, second I32  -> I32:

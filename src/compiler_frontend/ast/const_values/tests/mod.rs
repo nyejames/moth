@@ -8,7 +8,6 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -74,7 +73,6 @@ impl Fixture {
                 builtin_type_ids::fixed_scalar(FixedScalar::I32),
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference")
             .id()
@@ -225,7 +223,6 @@ fn reference_to_known_const_resolves() {
             builtin_type_ids::fixed_scalar(FixedScalar::F64),
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference")
         .id();

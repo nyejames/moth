@@ -123,7 +123,7 @@ fn reports_invalid_match_pattern_forms_as_permanent_rule_errors() {
         },
         InvalidMatchPatternCase {
             name: "choice payload wildcard capture",
-            source: "Result :: Ok, Err | message String |;\n\nresult = Result::Err(\"bad\")\nif result {\n    case Err(_): io.line([: [\"err\"]])\n}\n",
+            source: "Result = (:Ok, Err = ( message String ))\n\nresult = Result::Err(\"bad\")\nif result {\n    case Err(_): io.line([: [\"err\"]])\n}\n",
             expected_reason: InvalidMatchPatternReason::WildcardNotSupported,
         },
     ];
@@ -426,7 +426,7 @@ fn reports_multi_bind_with_unsupported_rhs_forms_rejected() {
         },
         MultiBindUnsupportedRhsCase {
             name: "field access",
-            source: "Thing = |\n    x I32,\n    y I32,\n|\nthing ~= Thing(1, 2)\na, b = thing.x\n",
+            source: "Thing = (\n    x I32,\n    y I32,\n)\nthing ~= Thing(1, 2)\na, b = thing.x\n",
         },
     ];
 
@@ -485,7 +485,7 @@ fn reports_reserved_trait_keywords_outside_trait_syntax() {
         },
         ReservedTraitKeywordCase {
             name: "must postfix member",
-            source: "Point = |\n    value I32 = 1,\n|\n\npoint ~= Point()\nvalue = point.must\n",
+            source: "Point = (\n    value I32 = 1,\n)\n\npoint ~= Point()\nvalue = point.must\n",
             expected_reason: InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
         },
     ];
@@ -1068,8 +1068,8 @@ second {  -> I32:
 fn callback_slot_diagnostic_batches_obey_module_allowance_in_headers_and_bodies() {
     let function_head = "f {first {nested {}}, second {}, third {}: }\n";
     let local_record = "\
+Local = (first {nested {x I32 = (cast \"4\") catch |failure| { then 4 }}}, second {}, third {})
 f {:
-    Local = |first {nested {x I32 = (cast \"4\") catch |failure| { then 4 }}}, second {}, third {}|
 }
 ";
     for source in [function_head, local_record] {
@@ -1105,9 +1105,8 @@ f {:
 }
 
 #[test]
-fn callback_diagnostics_share_allowance_with_prior_failed_bodies() {
-    let source =
-        "earlier {-> I32: return missing}\nlater {:\n    Local = |first {}, second {}|\n}\n";
+fn distinct_body_diagnostics_share_allowance_with_prior_failed_bodies() {
+    let source = "earlier {-> I32: return missing}\nlater {:\n    value = Bool(true)\n}\nlast {: return another_missing}\n";
     let (result, stops) = parse_single_file_ast_diagnostic_with_policy(
         source,
         recovery_policy(Some(2), GENEROUS_WORK_ALLOWANCE),
@@ -1116,7 +1115,7 @@ fn callback_diagnostics_share_allowance_with_prior_failed_bodies() {
         &result,
         &[
             ("MOTH-RULE-0034", expected_source_span(source, "missing")),
-            ("MOTH-DEFERRED-0001", expected_source_span(source, "first")),
+            ("MOTH-RULE-0046", expected_source_span(source, "Bool")),
         ],
     );
     assert_eq!(stops, DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE);

@@ -1,14 +1,14 @@
-Status ::
+Status = (:
     Ready,
     Waiting,
-;
+)
 
-Response ::
+Response = (:
     Ok,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 display {maybe_name String?  -> String:
     name = if maybe_name is |name| {

@@ -15,7 +15,9 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirProjection;
-use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
+use crate::compiler_frontend::hir::expressions::{
+    HirExpressionKind, HirMapOp, HirVariantCarrier, ValueKind,
+};
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_side_table::{
     CallOperandDispatch, CallOperandStage, CallOperandStageKind, HirLocalOriginKind,
@@ -945,9 +947,24 @@ impl<'a> FunctionProblemBuilder<'a> {
                     .get(index)
                     .copied()
             }
-            HirExpressionKind::VariantConstruct { fields, .. } => (index
-                < expressions.variant_fields(*fields).len())
-            .then_some(ProjectionElem::FixedIndex(index as u32)),
+            HirExpressionKind::VariantConstruct {
+                carrier, fields, ..
+            } => {
+                if index >= expressions.variant_fields(*fields).len() {
+                    return None;
+                }
+                let common = match carrier {
+                    HirVariantCarrier::Choice { choice_id } => {
+                        &self.module.choices[choice_id.0 as usize].common_fields[..]
+                    }
+                    HirVariantCarrier::Option => &[],
+                };
+                Some(if let Some(field) = common.get(index) {
+                    ProjectionElem::Field(field.id.0)
+                } else {
+                    ProjectionElem::FixedIndex((index - common.len()) as u32)
+                })
+            }
             HirExpressionKind::MapLiteral(entries) => (index
                 < 2 * expressions.map_entries(*entries).len())
             .then_some(ProjectionElem::MapEntry),

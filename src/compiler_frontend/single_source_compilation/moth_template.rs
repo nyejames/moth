@@ -733,6 +733,7 @@ fn fold_template_semantics(
                 module_resources: Rc::clone(&module_resources),
                 qualified_reference_targets,
                 module_origin,
+                literal_domain: None,
                 public_source_trait_origins: Arc::default(),
                 frozen_identity_handle,
             })

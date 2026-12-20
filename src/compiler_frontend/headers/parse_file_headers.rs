@@ -673,10 +673,7 @@ fn validate_prelude_declaration_shells(
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => Some(generic_parameters),
             _ => None,

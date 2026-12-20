@@ -1,10 +1,10 @@
-Response ::
+Response = (:
     Success,
-    Pending |
+    Pending = (
         retry_count I32,
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Pending(3, "waiting")
 

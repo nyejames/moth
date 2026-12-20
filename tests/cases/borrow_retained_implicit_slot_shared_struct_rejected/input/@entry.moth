@@ -1,5 +1,5 @@
-Cell = |n I32|
-Holder = |c Cell|
+Cell = (n I32)
+Holder = (c Cell)
 f {b ~Cell, h ~Holder :
     t ~= Cell(1)
     ~h.c = t

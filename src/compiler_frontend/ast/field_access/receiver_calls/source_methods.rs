@@ -249,20 +249,6 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
         .into());
     }
 
-    if evaluation == CallableEvaluation::Runtime
-        && receiver_node.expression_is_const_record_value(expression_builder)?
-    {
-        return Err(calls_data::invalid_receiver_call(
-            InvalidReceiverCallReason::ConstRecordNoRuntimeCalls,
-            None,
-            Some(member_name),
-            None,
-            None,
-            member_span,
-        )
-        .into());
-    }
-
     if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
         return Err(calls_data::invalid_receiver_call(
             InvalidReceiverCallReason::MustUseParentheses,

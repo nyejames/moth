@@ -1,7 +1,7 @@
-Entry = |
+Entry = (
     name String,
     count I32,
-|
+)
 
 render_multiline_collection {  -> String:
     entries = [

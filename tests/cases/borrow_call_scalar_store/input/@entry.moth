@@ -1,4 +1,4 @@
-Saved = |item I32|
+Saved = (item I32)
 store {dst ~Saved, item I32 :
     ~dst.item = item
 }

@@ -334,6 +334,7 @@ pub(super) fn build_module(
     module.regions = vec![HirRegion::lexical(RegionId(0), None)];
     module.choices = vec![HirChoice {
         frontend_type_id: TypeId(0),
+        common_fields: vec![],
         variants: vec![],
     }];
 

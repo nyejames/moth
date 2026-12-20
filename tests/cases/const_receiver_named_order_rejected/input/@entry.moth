@@ -1,4 +1,4 @@
-Point = |x I32|
+Point = (x I32)
 
 first_failure #{  -> I32:
     assert(false, "first parameter")

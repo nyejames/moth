@@ -560,6 +560,7 @@ fn run_semantic_stages(
         &mut warnings,
         resolved_file_references,
         Some(module_origin.clone()),
+        source_module_origins,
         std::sync::Arc::clone(&public_source_trait_origins),
         #[cfg(feature = "timers")]
         timing_context,
@@ -1242,6 +1243,7 @@ fn build_ast_with_registered_types(
     warnings: &mut Vec<DiagnosticDraft>,
     resolved_file_references: ResolvedFileReferenceTable,
     module_origin: Option<StableModuleOriginIdentity>,
+    source_module_origins: Arc<SourceModuleOriginTable>,
     public_source_trait_origins: std::sync::Arc<
         rustc_hash::FxHashMap<
             crate::compiler_frontend::symbols::path_interner::PathId,
@@ -1258,6 +1260,7 @@ fn build_ast_with_registered_types(
             capacity_estimate,
             resolved_file_references,
             module_origin,
+            source_module_origins: Some(source_module_origins),
             public_source_trait_origins,
             build_config_values: Arc::clone(&context.build_config_values),
             builder_root_slots: context.builder_root_slots,
@@ -1285,8 +1288,7 @@ fn record_header_counters(headers: &BoundModuleHeaders) {
                 header.kind,
                 HeaderKind::Function { .. }
                     | HeaderKind::Constant { .. }
-                    | HeaderKind::Struct { .. }
-                    | HeaderKind::Choice { .. }
+                    | HeaderKind::Custom { .. }
                     | HeaderKind::TypeAlias { .. }
             )
         })

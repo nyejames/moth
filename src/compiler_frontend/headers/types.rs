@@ -13,9 +13,7 @@ use crate::compiler_frontend::compiler_messages::{DependencyClauseKind, Diagnost
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::build_config_contract::SourceBuildConfigContract;
-use crate::compiler_frontend::declaration_syntax::choice::{
-    ChoiceVariantPayloadSyntax, ChoiceVariantSyntax,
-};
+use crate::compiler_frontend::declaration_syntax::custom_type::CustomTypeSyntax;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, PendingSignatureDefault,
@@ -285,13 +283,9 @@ pub enum HeaderKind {
     Constant {
         declaration: DeclarationSyntax,
     },
-    Struct {
+    Custom {
         generic_parameters: GenericParameterList,
-        fields: Vec<SignatureMemberSyntax>,
-    },
-    Choice {
-        generic_parameters: GenericParameterList,
-        variants: Vec<ChoiceVariantSyntax>,
+        members: CustomTypeSyntax,
     },
     TypeAlias {
         target: ParsedTypeRef,
@@ -347,12 +341,10 @@ impl HeaderKind {
     ) -> Result<(), E> {
         match self {
             Self::Function { signature, .. } => visit(&signature.parameters)?,
-            Self::Struct { fields, .. } => visit(fields)?,
-            Self::Choice { variants, .. } => {
-                for variant in variants {
-                    if let ChoiceVariantPayloadSyntax::Record { fields } = &variant.payload {
-                        visit(fields)?;
-                    }
+            Self::Custom { members, .. } => {
+                visit(&members.fields)?;
+                for variant in &members.variants {
+                    visit(&variant.fields)?;
                 }
             }
             Self::Trait { declaration } => {
@@ -376,12 +368,10 @@ impl HeaderKind {
     ) -> Result<(), E> {
         match self {
             Self::Function { signature, .. } => visit(&mut signature.parameters)?,
-            Self::Struct { fields, .. } => visit(fields)?,
-            Self::Choice { variants, .. } => {
-                for variant in variants {
-                    if let ChoiceVariantPayloadSyntax::Record { fields } = &mut variant.payload {
-                        visit(fields)?;
-                    }
+            Self::Custom { members, .. } => {
+                visit(&mut members.fields)?;
+                for variant in &mut members.variants {
+                    visit(&mut variant.fields)?;
                 }
             }
             Self::Trait { declaration } => {
@@ -827,8 +817,7 @@ impl HeaderKind {
     pub fn is_authored_public_export_declaration(&self) -> bool {
         match self {
             HeaderKind::Function { .. }
-            | HeaderKind::Struct { .. }
-            | HeaderKind::Choice { .. }
+            | HeaderKind::Custom { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::Trait { .. } => true,
             HeaderKind::Constant { declaration } => declaration.config_contract.is_none(),
@@ -860,24 +849,12 @@ impl HeaderKind {
                 declaration.remap_string_ids(remap);
             }
 
-            HeaderKind::Struct {
+            HeaderKind::Custom {
                 generic_parameters,
-                fields,
+                members,
             } => {
                 generic_parameters.remap_string_ids(remap);
-                for field in fields {
-                    field.remap_string_ids(remap);
-                }
-            }
-
-            HeaderKind::Choice {
-                generic_parameters,
-                variants,
-            } => {
-                generic_parameters.remap_string_ids(remap);
-                for variant in variants {
-                    variant.remap_string_ids(remap);
-                }
+                members.remap_string_ids(remap);
             }
 
             HeaderKind::TypeAlias { target } => {
@@ -912,16 +889,7 @@ impl HeaderKind {
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         match self {
             HeaderKind::Function { signature, .. } => signature.remap_path_ids(remap),
-            HeaderKind::Struct { fields, .. } => {
-                for field in fields {
-                    field.remap_path_ids(remap);
-                }
-            }
-            HeaderKind::Choice { variants, .. } => {
-                for variant in variants {
-                    variant.remap_path_ids(remap);
-                }
-            }
+            HeaderKind::Custom { members, .. } => members.remap_path_ids(remap),
             HeaderKind::Trait { declaration } => declaration.remap_path_ids(remap),
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
@@ -941,18 +909,8 @@ impl HeaderKind {
             HeaderKind::Function { signature, .. } => {
                 signature.validate_required_source_prefixes(provisional_source_file, path_fork)
             }
-            HeaderKind::Struct { fields, .. } => {
-                for field in fields {
-                    field.validate_required_source_prefix(provisional_source_file, path_fork)?;
-                }
-                Ok(())
-            }
-            HeaderKind::Choice { variants, .. } => {
-                for variant in variants {
-                    variant
-                        .validate_required_source_prefixes(provisional_source_file, path_fork)?;
-                }
-                Ok(())
+            HeaderKind::Custom { members, .. } => {
+                members.validate_required_source_prefixes(provisional_source_file, path_fork)
             }
             HeaderKind::Trait { declaration } => {
                 declaration.validate_required_source_prefixes(provisional_source_file, path_fork)
@@ -993,36 +951,18 @@ impl HeaderKind {
                 rebind_declaration_source_identity(declaration, file_id);
             }
 
-            HeaderKind::Struct {
+            HeaderKind::Custom {
                 generic_parameters,
-                fields,
+                members,
             } => {
                 generic_parameters.rebind_source_identity(file_id);
-                for field in fields {
-                    rebind_signature_member_source_identity(
-                        field,
-                        file_id,
-                        provisional_source_file,
-                        logical_path,
-                        path_fork,
-                    )?;
-                }
-            }
-
-            HeaderKind::Choice {
-                generic_parameters,
-                variants,
-            } => {
-                generic_parameters.rebind_source_identity(file_id);
-                for variant in variants {
-                    rebind_choice_variant_source_identity(
-                        variant,
-                        file_id,
-                        provisional_source_file,
-                        logical_path,
-                        path_fork,
-                    )?;
-                }
+                rebind_custom_type_source_identity(
+                    members,
+                    file_id,
+                    provisional_source_file,
+                    logical_path,
+                    path_fork,
+                )?;
             }
 
             HeaderKind::TypeAlias { target } => {
@@ -1144,6 +1084,15 @@ fn rebind_signature_member_source_identity(
         SignatureMemberKind::DeclaredType(annotation) => {
             rebind_parsed_type_ref_source_identity(annotation, file_id)
         }
+        SignatureMemberKind::Inline(members) => {
+            rebind_custom_type_source_identity(
+                members,
+                file_id,
+                provisional_source_file,
+                logical_path,
+                path_fork,
+            )?;
+        }
         SignatureMemberKind::Callback(callback) => {
             callback.opening = SourceSpan::new(file_id, callback.opening.local());
             callback.closing = SourceSpan::new(file_id, callback.closing.local());
@@ -1227,19 +1176,25 @@ fn rebind_trait_declaration_source_identity(
     Ok(())
 }
 
-fn rebind_choice_variant_source_identity(
-    variant: &mut ChoiceVariantSyntax,
+fn rebind_custom_type_source_identity(
+    members: &mut CustomTypeSyntax,
     file_id: SourceId,
     provisional_source_file: PathId,
     logical_path: PathId,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), InfrastructureFailure> {
-    rebind_source_span(&mut variant.span, file_id);
-    if let crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Record {
-        fields,
-    } = &mut variant.payload
-    {
-        for field in fields {
+    for field in &mut members.fields {
+        rebind_signature_member_source_identity(
+            field,
+            file_id,
+            provisional_source_file,
+            logical_path,
+            path_fork,
+        )?;
+    }
+    for variant in &mut members.variants {
+        rebind_source_span(&mut variant.span, file_id);
+        for field in &mut variant.fields {
             rebind_signature_member_source_identity(
                 field,
                 file_id,
@@ -2690,23 +2645,12 @@ fn validate_header_kind(
         HeaderKind::Constant { declaration } => {
             validate_declaration_syntax(declaration, file_id, source_tokens)?;
         }
-        HeaderKind::Struct {
+        HeaderKind::Custom {
             generic_parameters,
-            fields,
+            members,
         } => {
             validate_generic_parameters(generic_parameters, file_id)?;
-            for field in fields {
-                validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
-            }
-        }
-        HeaderKind::Choice {
-            generic_parameters,
-            variants,
-        } => {
-            validate_generic_parameters(generic_parameters, file_id)?;
-            for variant in variants {
-                validate_choice_variant(variant, file_id, source_file, path_fork, source_tokens)?;
-            }
+            validate_custom_type(members, file_id, source_file, path_fork, source_tokens)?;
         }
         HeaderKind::TypeAlias { target } => {
             validate_parsed_type_ref(target, file_id)?;
@@ -2797,6 +2741,9 @@ fn validate_signature_member(
         SignatureMemberKind::DeclaredType(annotation) => {
             validate_parsed_type_ref(annotation, file_id)?
         }
+        SignatureMemberKind::Inline(members) => {
+            validate_custom_type(members, file_id, source_file, path_fork, source_tokens)?;
+        }
         SignatureMemberKind::Callback(callback) => {
             validate_source_span(Some(callback.opening), file_id, "callback opening brace")?;
             validate_source_span(Some(callback.closing), file_id, "callback closing brace")?;
@@ -2842,22 +2789,20 @@ fn validate_signature_member(
     }
 }
 
-fn validate_choice_variant(
-    variant: &ChoiceVariantSyntax,
+fn validate_custom_type(
+    members: &CustomTypeSyntax,
     file_id: SourceId,
     source_file: PathId,
     path_fork: &PathInternerFork,
     source_tokens: Option<&SourceTokens>,
 ) -> Result<(), InfrastructureFailure> {
-    validate_source_span(variant.span, file_id, "choice variant")?;
-    match &variant.payload {
-        crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Unit => {}
-        crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Record {
-            fields,
-        } => {
-            for field in fields.iter() {
-                validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
-            }
+    for field in &members.fields {
+        validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
+    }
+    for variant in &members.variants {
+        validate_source_span(variant.span, file_id, "custom variant")?;
+        for field in &variant.fields {
+            validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
         }
     }
     Ok(())

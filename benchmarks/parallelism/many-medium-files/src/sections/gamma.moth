@@ -1,4 +1,4 @@
-GammaCard = | title String, body String |
+GammaCard = ( title String, body String )
 
 render_gamma {  -> String:
     card = GammaCard("Gamma", "This case is large enough to exercise parallel file production.")

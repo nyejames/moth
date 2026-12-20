@@ -1,6 +1,6 @@
-PrivateData = |
+PrivateData = (
     value String,
-|
+)
 
 $export
 render {data PrivateData  -> String:

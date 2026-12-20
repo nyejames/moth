@@ -14,7 +14,6 @@ use crate::compiler_frontend::ast::expressions::expression_rewrite::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CompletedOperation, ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
@@ -170,7 +169,6 @@ fn bool_reference_expression(
             builtin_type_ids::BOOL,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("bool reference expression should construct")
         .id()

@@ -33,18 +33,18 @@ receive_u64 {value U64  -> String:
     return cast value
 }
 
-Reader = |
+Reader = (
     meter U64,
     step U64,
-|
+)
 
-Meter = |
+Meter = (
     amount U64,
-|
+)
 
-Batch = |
+Batch = (
     values [U64],
-|
+)
 
 find_meter {this Reader, id I32  -> Meter?:
     if id is 0 {

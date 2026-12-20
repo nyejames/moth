@@ -1,6 +1,6 @@
 -- Compile-time constant with an explicit type.
 
-Record = |value I32|
+Record = (value I32)
 
 pair #{-> Record, I32, Record:
     return Record(20), 2, Record(20)

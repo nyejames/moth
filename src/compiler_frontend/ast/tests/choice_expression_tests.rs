@@ -22,7 +22,7 @@ use crate::compiler_frontend::tests::parse_support::{
 #[test]
 fn resolves_choice_variant_expressions_with_choice_types() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
      echo_status {status Status  -> Status:\n\
          return status\n\
      }\n\
@@ -129,7 +129,7 @@ fn resolves_choice_variant_expressions_with_choice_types() {
 #[test]
 fn reports_unknown_choice_variant_with_targeted_diagnostic() {
     let failure = parse_single_file_ast_diagnostic(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
          value = Status::Unknown\n",
     );
     assert_ast_diagnostic(
@@ -142,7 +142,7 @@ fn reports_unknown_choice_variant_with_targeted_diagnostic() {
 #[test]
 fn reports_spacing_after_choice_separator_without_variant_text() {
     assert_choice_separator_gap(
-        "Status :: Ready, Busy;\nvalue = Status::\n",
+        "Status = (:Ready, Busy)\nvalue = Status::\n",
         ChoiceVariantSeparatorGap::After,
     );
 }
@@ -150,7 +150,7 @@ fn reports_spacing_after_choice_separator_without_variant_text() {
 #[test]
 fn rejects_line_break_or_comment_before_choice_separator() {
     for reference in ["Status\n::Ready", "Status -- note\n::Ready"] {
-        let source = format!("Status :: Ready;\nvalue = {reference}\n");
+        let source = format!("Status = (:Ready)\nvalue = {reference}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -168,10 +168,10 @@ fn rejects_line_break_or_comment_before_choice_separator() {
 #[test]
 fn generic_choice_application_in_value_position_is_a_type_annotation() {
     let source = r#"
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
 value = Maybe of I32
 "#;
@@ -217,7 +217,7 @@ fn rejects_choice_separator_gaps_in_expressions() {
             ChoiceVariantSeparatorGap::After,
         ),
     ] {
-        let source = format!("Status :: Ready;\nvalue = {constructor}\n");
+        let source = format!("Status = (:Ready)\nvalue = {constructor}\n");
         assert_choice_separator_gap(&source, expected_gap);
     }
 }
@@ -225,7 +225,7 @@ fn rejects_choice_separator_gaps_in_expressions() {
 #[test]
 fn rejects_newline_after_choice_separator_in_function_body() {
     assert_choice_separator_gap(
-        "Status :: Ready;\n\
+        "Status = (:Ready)\n\
          make {  -> Status:\n\
              return Status::\n\
                  Ready\n\

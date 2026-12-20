@@ -1,4 +1,4 @@
-Beta = |value I32|
+Beta = (value I32)
 
 step #{this Beta, extra I32 = increment  -> I32:
     return this.value + extra

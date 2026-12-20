@@ -4,8 +4,11 @@
 //! namespace records.
 //! WHY: identifier tokens fan out into the largest number of semantic cases and need isolated handling.
 
-use super::choice_constructor::parse_choice_construct;
+use super::call_validation::CallDiagnosticName;
 use super::constructor_views::ParsedConstructorExpression;
+use super::custom_type_constructor::{
+    CustomConstructorInput, CustomConstructorSyntax, parse_custom_constructor,
+};
 use super::error::ExpressionParseError;
 use super::expression_rpn::ExpressionRpnItem;
 use super::expression_store::AstExpressionBuilder;
@@ -20,7 +23,6 @@ use super::parse_expression_dispatch::{
     push_pending_numeric_binding, stream_is_boundary_leading,
 };
 use super::source_function_calls::{SourceCallableMemberInput, parse_source_callable_member};
-use super::struct_instance::{StructConstructorParseInput, parse_struct_constructor_expression};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
@@ -39,11 +41,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, NameNamespace,
-    TypeUsedAsValueReason,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidAssignmentTargetReason,
+    NameNamespace, TypeUsedAsValueReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{ExternalConstantDef, ExternalFunctionDef};
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -64,6 +68,7 @@ pub(super) fn parse_identifier_or_call(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
+    construction_receiver: Option<TypeId>,
     stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
@@ -173,6 +178,7 @@ pub(super) fn parse_identifier_or_call(
             expression,
             allow_boundary_catch,
             expected_result_evidence_allowed,
+            construction_receiver,
             stored_template_use,
             string_table,
             path_fork,
@@ -294,6 +300,24 @@ pub(super) fn parse_identifier_or_call(
     if is_core_cast_trait_name(string_table.resolve(identifier)) {
         return Err(generics_traits_api::trait_name_used_as_type(
             identifier,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
+
+    if matches!(
+        token_stream.peek_next_tag(),
+        Some(TokenTag::OPEN_PARENTHESIS | TokenTag::DOUBLE_COLON)
+    ) && context.file_visibility.as_ref().is_some_and(|visibility| {
+        visibility
+            .visible_type_alias_names
+            .contains_key(&identifier)
+    }) {
+        return Err(choices_control_flow::invalid_choice_variant(
+            crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::AliasConstructor,
+            Some(identifier),
+            None,
+            vec![],
             Some(token_stream.current_span()),
         )
         .into());
@@ -462,40 +486,59 @@ pub(super) fn lower_resolved_declaration_expression(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
+    construction_receiver: Option<TypeId>,
     stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
-    // Struct constructors are parsed before constant-reference checks.
-    // This keeps `x #= MyStruct(...)` on the constructor path so const
-    // record coercion can validate field values instead of rejecting the
-    // struct symbol itself as a non-constant reference.
-    if token_stream.peek_next_tag() == Some(TokenTag::OPEN_PARENTHESIS)
-        && let Some(struct_constructor) = context.source_struct_constructor(
-            declaration,
-            type_interner.environment(),
-            expression_builder,
-            const_values,
-        )?
-    {
-        match parse_struct_constructor_expression(
-            token_stream,
-            StructConstructorParseInput {
-                struct_path: &struct_constructor.struct_path,
-                struct_name: identifier,
-                fields: struct_constructor.fields,
-                struct_value_mode: struct_constructor.struct_value_mode,
-                type_id: struct_constructor.type_id,
-            },
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-        )? {
-            ParsedConstructorExpression::Value(struct_instance) => {
-                push_expression_operand(
+    // A nominal binding grants constructor syntax. A value or transparent alias with
+    // the same canonical TypeId does not, including when reached through an import.
+    if matches!(
+        token_stream.peek_next_tag(),
+        Some(TokenTag::OPEN_PARENTHESIS | TokenTag::DOUBLE_COLON)
+    ) {
+        if matches!(
+            declaration.value,
+            DeclarationValue::Shell(DeclarationShell::TypeAlias)
+        ) {
+            return Err(choices_control_flow::invalid_choice_variant(
+                crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::AliasConstructor,
+                Some(identifier), None, vec![], Some(token_stream.current_span()),
+            ).into());
+        }
+        if matches!(
+            declaration.value,
+            DeclarationValue::Shell(DeclarationShell::Custom)
+        ) {
+            let nominal_path = *type_interner
+                .environment()
+                .nominal_path(declaration.type_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Custom Type binding has no canonical nominal path",
+                    )
+                })?;
+            let input = CustomConstructorInput {
+                type_id: declaration.type_id,
+                nominal_path,
+                diagnostic_name: CallDiagnosticName::Interned(identifier),
+                value_mode: declaration.value_mode,
+                syntax: CustomConstructorSyntax::Named {
+                    receiver: construction_receiver,
+                },
+            };
+            match parse_custom_constructor(
+                token_stream,
+                input,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                path_fork,
+                string_table,
+            )? {
+                ParsedConstructorExpression::Value(value) => push_expression_operand(
                     token_stream,
                     context,
                     type_interner,
@@ -504,58 +547,13 @@ pub(super) fn lower_resolved_declaration_expression(
                     string_table,
                     expression,
                     allow_boundary_catch,
-                    struct_instance,
+                    value,
                     path_fork,
-                )?;
+                )?,
+                ParsedConstructorExpression::RetainedOperand(item) => expression.push(item),
             }
-            // A constructor whose numeric-dependent arguments were retained takes its
-            // authored operand position as one pending item; the enclosing fragment either
-            // completes where it was parsed or defers to the body root with this item in
-            // place, so the constructor resumes exactly once at its original position.
-            ParsedConstructorExpression::RetainedOperand(item) => expression.push(item),
+            return Ok(());
         }
-
-        return Ok(());
-    }
-
-    // Only an immediate `::` or following symbol begins a choice constructor. A newline or
-    // comment after the type name belongs to the existing separator diagnostic path.
-    if context.is_source_choice_declaration(declaration, expression_builder, const_values)?
-        && matches!(
-            token_stream.peek_next_tag(),
-            Some(TokenTag::DOUBLE_COLON | TokenTag::SYMBOL)
-        )
-    {
-        match parse_choice_construct(
-            token_stream,
-            declaration,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-        )? {
-            ParsedConstructorExpression::Value(choice_value) => {
-                push_expression_operand(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    expression,
-                    allow_boundary_catch,
-                    choice_value,
-                    path_fork,
-                )?;
-            }
-            // A payload constructor whose numeric-dependent arguments were retained takes
-            // its authored operand position as one pending item and resumes once at the root.
-            ParsedConstructorExpression::RetainedOperand(item) => expression.push(item),
-        }
-
-        return Ok(());
     }
 
     if token_stream.peek_next_tag() == Some(TokenTag::DOUBLE_COLON) {
@@ -568,13 +566,37 @@ pub(super) fn lower_resolved_declaration_expression(
         .into());
     }
 
+    if matches!(
+        declaration.value,
+        DeclarationValue::Shell(DeclarationShell::Custom)
+    ) && token_stream.peek_next_tag() == Some(TokenTag::SYMBOL)
+        && type_interner
+            .environment()
+            .custom_type_for(declaration.type_id)
+            .is_some_and(|definition| definition.has_variants())
+    {
+        token_stream.advance();
+        let found = token_stream
+            .current_diagnostic_token(string_table)
+            .map_err(|error| {
+                InfrastructureFailure::malformed_token_projection(
+                    "variant separator diagnostic",
+                    error,
+                )
+            })?;
+        return Err(token_lexical::expected_token_from_projections(
+            DiagnosticToken::from_static_tag(TokenTag::DOUBLE_COLON),
+            found,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
+
     // Type declarations live in the type namespace. Constructor and variant syntax above are
     // the only expression-position routes that may start from a nominal type name.
     if matches!(
         declaration.value,
-        DeclarationValue::Shell(
-            DeclarationShell::Struct | DeclarationShell::Choice | DeclarationShell::TypeAlias
-        )
+        DeclarationValue::Shell(DeclarationShell::Custom | DeclarationShell::TypeAlias)
     ) {
         // Generic `of` applications are type annotations. The type-application parser lives
         // on DeclarationCursor and yields ParsedTypeRef, not TypeId, so this expression
@@ -587,11 +609,16 @@ pub(super) fn lower_resolved_declaration_expression(
                 .as_ref()
                 .and_then(|declarations| declarations.get(&declaration.id))
             {
-                Some(GenericDeclarationKind::Struct) => {
-                    TypeUsedAsValueReason::GenericStructApplication
-                }
-                Some(GenericDeclarationKind::Choice) => {
-                    TypeUsedAsValueReason::GenericChoiceApplication
+                Some(GenericDeclarationKind::Custom) => {
+                    if type_interner
+                        .environment()
+                        .custom_type_for(declaration.type_id)
+                        .is_some_and(|definition| definition.has_variants())
+                    {
+                        TypeUsedAsValueReason::GenericChoiceApplication
+                    } else {
+                        TypeUsedAsValueReason::GenericStructApplication
+                    }
                 }
                 Some(GenericDeclarationKind::Function) | None => {
                     TypeUsedAsValueReason::BareTypeName
@@ -692,6 +719,7 @@ pub(super) fn lower_resolved_declaration_expression(
             let reference_span = Some(token_stream.current_span());
             let reference_expression = reference_expression_from_declaration(
                 declaration,
+                construction_receiver,
                 context,
                 expression_builder,
                 const_values,
@@ -758,6 +786,7 @@ fn parse_this_reference(
     let reference_span = Some(token_stream.current_span());
     let reference_expression = reference_expression_from_declaration(
         receiver_declaration,
+        None,
         context,
         expression_builder,
         const_values,

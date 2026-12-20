@@ -3,10 +3,10 @@
 default_size #= 10
 Size as I32
 
-Frozen type T = |
+Frozen type T = (
     value T,
     size I32 = default_size,
-|
+)
 
 private_helper {value Size = default_size  -> Size:
     return value

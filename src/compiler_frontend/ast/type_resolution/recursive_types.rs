@@ -1,6 +1,5 @@
 //! Recursive generic, runtime layout and non-generic payload self-reference checks.
 
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::type_resolution::TypeResolutionResult;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -93,8 +92,6 @@ fn collect_runtime_struct_dependencies(
     type_environment: &TypeEnvironment,
     dependencies: &mut FxHashSet<PathId>,
 ) {
-    // The caller walks only common fields, never variant payloads. Nominal paths
-    // without entries in that graph do not contribute edges.
     let mut pending = vec![type_id];
     let mut visited = FxHashSet::default();
     while let Some(type_id) = pending.pop() {
@@ -119,9 +116,8 @@ fn collect_runtime_struct_dependencies(
     }
 }
 
-/// Reject runtime struct cycles that would make concrete layout impossible to lower.
-pub(crate) fn validate_no_recursive_runtime_structs(
-    struct_fields_by_path: &FxHashMap<PathId, Vec<Declaration>>,
+/// Traverse common and payload members of each registered definition once, including inline types.
+pub(crate) fn validate_no_recursive_custom_types(
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
 ) -> TypeResolutionResult<()> {
@@ -134,7 +130,7 @@ pub(crate) fn validate_no_recursive_runtime_structs(
     let mut ancestors = Vec::new();
     let mut active = FxHashMap::default();
     let mut completed = FxHashSet::default();
-    for &root in struct_fields_by_path.keys() {
+    for (root, _) in type_environment.nominal_path_bindings() {
         pending.push(Visit::Enter(root));
         while let Some(visit) = pending.pop() {
             let Visit::Enter(current) = visit else {
@@ -147,7 +143,16 @@ pub(crate) fn validate_no_recursive_runtime_structs(
             if completed.contains(&current) {
                 continue;
             }
-            let fields = &struct_fields_by_path[&current];
+            let Some(id) = type_environment
+                .nominal_id_for_path(&current)
+                .and_then(|nominal| type_environment.type_id_for_nominal_id(nominal))
+            else {
+                crate::compiler_bug!(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "registered Custom Type has no type handle"
+                );
+            };
+            let mut fields = type_environment.all_custom_fields(id);
             if let Some(&index) = active.get(&current) {
                 let cycle = ancestors[index..]
                     .iter()
@@ -157,7 +162,7 @@ pub(crate) fn validate_no_recursive_runtime_structs(
                             .expect("runtime struct cycle paths must have final components")
                     })
                     .collect();
-                let cycle_span = fields.first().and_then(|field| field.binding_span);
+                let cycle_span = fields.next().and_then(|field| field.span);
                 return Err(names_declarations::invalid_declaration(
                     InvalidDeclarationReason::RecursiveRuntimeStruct { cycle },
                     None,
@@ -176,12 +181,7 @@ pub(crate) fn validate_no_recursive_runtime_structs(
                     type_environment,
                     &mut dependencies,
                 );
-                pending.extend(
-                    dependencies
-                        .into_iter()
-                        .filter(|path| struct_fields_by_path.contains_key(path))
-                        .map(Visit::Enter),
-                );
+                pending.extend(dependencies.into_iter().map(Visit::Enter));
             }
             pending[edge_start..].reverse();
         }

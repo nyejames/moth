@@ -1,5 +1,5 @@
-AuditBox = |audit_child Leaf|
-Leaf = |item I32|
+AuditBox = (audit_child Leaf)
+Leaf = (item I32)
 f {metric ~Leaf :
     ~metric.item = metric.item + 1
 }

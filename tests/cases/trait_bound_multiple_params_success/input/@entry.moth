@@ -6,13 +6,13 @@ HAS_NAME = {
     name {This -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
-Badge = |
+Badge = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text

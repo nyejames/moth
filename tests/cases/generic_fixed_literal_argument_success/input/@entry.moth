@@ -1,15 +1,15 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-Pair type L, R = |
+Pair type L, R = (
     numeric_value L,
     label R,
-|
+)
 
-Maybe type T ::
-    Some | value T |,
-;
+Maybe type T = (:
+    Some = ( value T ),
+)
 
 boxed_positional #Box of U8 = Box(200)
 boxed_named #Box of U8 = Box(value = 255)

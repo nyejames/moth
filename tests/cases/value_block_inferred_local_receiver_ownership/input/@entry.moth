@@ -1,13 +1,13 @@
 -- Unannotated locals infer their type from their own produced values. The
 -- enclosing function's result slots belong only to real function exits.
 
-Role ::
+Role = (:
     Worker,
     Sentinel,
     Scout,
-;
+)
 
-Summary = | label String, role Role, size I32 |
+Summary = ( label String, role Role, size I32 )
 
 role_name {role Role  -> String:
     return if role {

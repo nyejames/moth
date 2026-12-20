@@ -2,12 +2,12 @@ val #= DefaultPair()
 omitted #= Box(z = 30, y = 20)
 supplied #= Box(z = 90, x = 70, y = 80)
 
-DefaultPair = |
+DefaultPair = (
     x I32 = 1,
     y I32 = 2,
-|
+)
 
-Box = |x I32 = 1, y I32, z I32|
+Box = (x I32 = 1, y I32, z I32)
 
 assert(omitted.x is 1)
 assert(omitted.y is 20)

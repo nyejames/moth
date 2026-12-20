@@ -11,9 +11,9 @@
 @u32_max_error.js wide_u32_max_code
 @core/time timestamp_from_unix_milliseconds, to_iso_string
 
-CodeBox = |
-    code ~U32,
-|
+CodeBox = (
+    code U32,
+)
 
 fill_zero {box ~CodeBox :
     ~box.code = 0

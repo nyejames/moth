@@ -1,1 +1,1 @@
-Editor = |title String, on_edit {text String -> String}|
+Editor = (title String, on_edit {text String -> String})

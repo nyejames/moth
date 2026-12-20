@@ -263,12 +263,12 @@ fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_reb
 render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
     return \"ok\"\n\
 }}\n\
-Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = |\n\
+Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = (\n\
     value {parameter_name},\n\
-|\n\
-State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
-    Ready | value {parameter_name} |,\n\
-;\n"
+)\n\
+State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\n\
+    Ready = (value {parameter_name}),\n\
+)\n"
     );
     let canonical = PathBuf::from("generic-anchor-spans.moth");
     let mut strings = StringTable::new();
@@ -331,12 +331,13 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
                 HeaderKind::Function {
                     generic_parameters, ..
                 } => (0, generic_parameters),
-                HeaderKind::Struct {
-                    generic_parameters, ..
-                } => (1, generic_parameters),
-                HeaderKind::Choice {
-                    generic_parameters, ..
-                } => (2, generic_parameters),
+                HeaderKind::Custom {
+                    generic_parameters,
+                    members,
+                } => (
+                    if members.variants.is_empty() { 1 } else { 2 },
+                    generic_parameters,
+                ),
                 _ => continue,
             };
             if generic_parameters.parameters.is_empty() {

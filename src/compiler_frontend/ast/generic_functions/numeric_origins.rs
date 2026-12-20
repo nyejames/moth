@@ -229,6 +229,7 @@ pub(crate) struct GenericNominalShapeInput<'a, 'b> {
     pub(crate) declared_fields: &'a [ConstructorField],
     pub(crate) arguments: &'a [DeferredCallArgument],
     pub(crate) seeded_bindings: &'a GenericTypeBindings,
+    pub(crate) allow_open_inherited: bool,
     pub(crate) context: &'a ScopeContext,
     pub(crate) type_interner: &'a mut AstTypeInterner<'b>,
     pub(crate) expression_builder: &'a AstExpressionBuilder,
@@ -253,6 +254,7 @@ pub(crate) fn link_generic_nominal_result_shape(
         declared_fields,
         arguments,
         seeded_bindings,
+        allow_open_inherited,
         context,
         type_interner,
         expression_builder,
@@ -346,7 +348,7 @@ pub(crate) fn link_generic_nominal_result_shape(
 
     // Missing parameters are the ordinary inference error, matching the immediate constructor lane.
     let missing = linker.unbound_parameter_names();
-    if !missing.is_empty() {
+    if !missing.is_empty() && !allow_open_inherited {
         return Err(invalid_generic_instantiation(
             Some(diagnostic_name.diagnostic_callee_name(string_table)),
             InvalidGenericInstantiationReason::CannotInferArguments {
@@ -357,6 +359,23 @@ pub(crate) fn link_generic_nominal_result_shape(
         .into());
     }
 
+    if allow_open_inherited {
+        // An unsolved inherited parameter is a declaration placeholder, not inference evidence.
+        // Its parent supplies the concrete receiver before the child recipe completes.
+        for &(parameter, _) in &linker.parameters {
+            if !linker.is_bound(parameter) {
+                let type_id = linker
+                    .environment
+                    .type_id_for_generic_parameter(parameter)
+                    .ok_or_else(|| infrastructure("inherited parameter has no canonical type"))?;
+                let shape = linker.state.intern_shape(KnownShape::Concrete {
+                    type_id,
+                    span: call_span,
+                })?;
+                linker.shape_bindings.insert(parameter, shape);
+            }
+        }
+    }
     linker.complete_type_parameter_shapes()?;
     let shape = linker.envelope(declared_self)?;
     Ok(shape)
@@ -397,11 +416,30 @@ impl NumericSignatureLinker<'_> {
         if !self.environment.contains_generic_parameter(declared) {
             return;
         }
-        let _ = self.environment.try_collect_type_parameter_bindings_typeid(
+        if !self.environment.contains_generic_parameter(actual) {
+            let _ = self.environment.try_collect_type_parameter_bindings_typeid(
+                declared,
+                actual,
+                &mut self.type_bindings,
+            );
+            return;
+        }
+        let mut evidence = GenericTypeBindings::new();
+        if self.environment.try_collect_type_parameter_bindings_typeid(
             declared,
             actual,
-            &mut self.type_bindings,
-        );
+            &mut evidence,
+        ) != Ok(true)
+        {
+            return;
+        }
+        for &(parameter, _) in &self.parameters {
+            if let Some(type_id) = evidence.get(parameter)
+                && self.environment.bare_generic_parameter(type_id) != Some(parameter)
+            {
+                let _ = self.type_bindings.insert_consistent(parameter, type_id);
+            }
+        }
     }
 
     /// Whether this origin's value fills one declared optional layer inside `bind_shape`.
@@ -552,6 +590,11 @@ impl NumericSignatureLinker<'_> {
     ///
     /// A refused join leaves the pair separate; completion coercion reports it against each side.
     fn bind_shape_parameter(&mut self, parameter: GenericParameterId, shape: KnownShapeId) {
+        if let KnownShape::Concrete { type_id, .. } = self.state.shape(shape)
+            && self.environment.bare_generic_parameter(type_id) == Some(parameter)
+        {
+            return;
+        }
         match self.shape_bindings.get(&parameter).copied() {
             None => {
                 self.shape_bindings.insert(parameter, shape);
@@ -930,16 +973,16 @@ fn envelope_shape(
     state.intern_declared_substitution(declared, &edges)
 }
 
-/// Project one declared struct field through a declared-substitution origin's bindings.
+/// Project one declared common field through a declared-substitution origin's bindings.
 ///
-/// WHAT: finds the named field on the declared struct, or on the base struct of a generic
+/// WHAT: finds the named common field on the declared Custom Type, or on the base of a generic
 ///       instance. A generic instance first substitutes its arguments for the base parameters.
 ///       The field's type then envelopes through `range`, keeping its generic, non-numeric, and
 ///       capacity facts and its authored span.
 /// WHY: a retained `origin.field` must not collapse to an ordinary field read before its numeric
 ///      origin settles.
-/// MUST NOT: report visibility or member errors. A missing field, or an owner that is not a
-///      struct, returns `None` so the ordinary field finisher still owns those diagnostics.
+/// MUST NOT: report visibility or member errors. A missing field or non-Custom Type owner
+///      returns `None` so the ordinary field finisher still owns those diagnostics.
 /// MUST NOT: accept choice payload fields. Choice payloads project through `declared_choice_payload_shape`.
 pub(crate) fn declared_field_shape(
     state: &mut NumericConstructionState,
@@ -962,9 +1005,6 @@ pub(crate) fn declared_field_shape(
             }
             _ => return Ok(None),
         };
-        if !definition.is_field_only() {
-            return Ok(None);
-        }
         let Some(field) = definition
             .fields
             .iter()

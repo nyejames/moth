@@ -1,4 +1,4 @@
-Status :: Ready, Busy, Offline;
+Status = (: Ready, Busy, Offline)
 
 label_for {current Status  -> String:
     return if current {

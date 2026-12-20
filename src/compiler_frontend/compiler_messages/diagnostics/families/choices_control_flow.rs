@@ -87,13 +87,14 @@ unit_code! {
     impl InvalidChoiceVariantReason {
         EmptyRecordBody = 1,
         RecursiveDeclaration = 2,
-        ConstructorStyleNotSupported = 3,
-        PayloadShorthandNotSupported = 4,
-        UnexpectedSeparator = 5,
         MissingVariants = 6,
         UnknownVariant = 7,
         UnitVariantWithParentheses = 8,
         UnitVariantAsConstructor = 9,
+        FieldOnlyQualifier = 11,
+        MissingVariant = 12,
+        AliasConstructor = 13,
+        UnreceivedVariant = 14,
         PayloadVariantMissingArguments = 10,
     }
 }

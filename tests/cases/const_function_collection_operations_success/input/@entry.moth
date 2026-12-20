@@ -1,9 +1,9 @@
 -- Const bodies read collection length and indexed values, handle an out-of-range fallback,
 -- grow fixed collections within capacity, and mutate a collection stored in a record field.
 
-Bag = |
+Bag = (
     items [I32],
-|
+)
 
 render #{values [I32]  -> String:
     return [: [loop values |value|:[value];] ]

@@ -251,6 +251,13 @@ where
             .register_nominal_path_alias(binding.local_path, type_id)
             .map_err(PreparedFailure::from)?;
     }
+    if let Some(services) = &mut phase_context.file_value_resolution {
+        Rc::make_mut(services).literal_domain = Some(
+            crate::compiler_frontend::ast::module_ast::scope_context::LiteralDomain::Generated(
+                Rc::new(identity.clone()),
+            ),
+        );
+    }
     let mut value_services = GeneratedValueMaterialisationServices {
         external_registry: phase_context.external_package_registry.as_ref(),
         template_ir_store: &phase_context.template_ir_store,

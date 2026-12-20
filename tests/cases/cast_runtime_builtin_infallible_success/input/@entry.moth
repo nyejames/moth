@@ -50,7 +50,7 @@ msg = as_string_error(err)
 
 ~[: runtime infallible casts: [ratio_text]|[count]|[pi]|[flag]|[letter]|[code]|[err.message]|[msg]]
 
-ErrorTextPair = |left String, right String|
+ErrorTextPair = (left String, right String)
 pair = ErrorTextPair(err.message, err.message)
 cloned ~= copy pair
 ~cloned.left.push('!')

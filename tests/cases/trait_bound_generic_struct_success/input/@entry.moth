@@ -2,9 +2,9 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -12,9 +12,9 @@ display {this Label  -> String:
 
 Label must DISPLAY_TEXT
 
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 LabelBox as Box of Label
 

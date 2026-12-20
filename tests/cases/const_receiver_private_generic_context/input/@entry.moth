@@ -1,6 +1,6 @@
 @utils compute
 
-Local = |value I32|
+Local = (value I32)
 
 read_value #{this Local  -> I32:
     return this.value

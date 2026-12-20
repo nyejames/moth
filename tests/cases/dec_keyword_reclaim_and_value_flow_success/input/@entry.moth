@@ -3,14 +3,14 @@
 -- lowercase `number` binds a value, while the Dec spellings carry the exact
 -- decimal values through the same flow.
 
-Number type T = |
+Number type T = (
     value T,
-|
+)
 
-Price ::
-    Number |value Dec2|,
+Price = (:
+    Number = (value Dec2),
     Zero,
-;
+)
 
 held Number of Dec2 = Number(1.25)
 held_value Dec2 = held.value

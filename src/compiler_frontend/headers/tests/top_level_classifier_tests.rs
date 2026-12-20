@@ -25,6 +25,17 @@ fn classify_after(tags: Vec<TokenTag>) -> SymbolStatementStart {
 }
 
 #[test]
+fn empty_parentheses_are_a_custom_shell_before_name_validation() {
+    let classification = classify_after(vec![
+        TokenTag::ASSIGN,
+        TokenTag::OPEN_PARENTHESIS,
+        TokenTag::CLOSE_PARENTHESIS,
+    ]);
+    assert_eq!(classification, SymbolStatementStart::Custom);
+    assert!(classification.starts_header_declaration());
+}
+
+#[test]
 fn runtime_binding_is_a_statement_but_not_a_header_declaration() {
     let classification = classify_after(vec![TokenTag::ASSIGN]);
     assert!(classification.starts_statement_after_dependency_selection());

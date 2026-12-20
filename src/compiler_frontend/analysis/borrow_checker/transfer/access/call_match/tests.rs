@@ -1160,7 +1160,7 @@ fn absorbed_permission_guard_does_not_restrict_a_writable_heap_copy() {
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
     let fixture = PreparedHirFixture::new(
-        "Pair = |flags [Bool]|\nprobe {item ~Pair  -> Pair:\n    return copy item\n}",
+        "Pair = (flags [Bool])\nprobe {item ~Pair  -> Pair:\n    return copy item\n}",
     );
     let module = &fixture.hir;
     let projection = fixture.type_projection();
@@ -1346,7 +1346,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer::access) fn 
                 "fresh-receiver",
             )),
             "Box".into(),
-            OriginTypeCategory::Struct,
+            OriginTypeCategory::Custom,
         )),
         fields: Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool)]),
     });

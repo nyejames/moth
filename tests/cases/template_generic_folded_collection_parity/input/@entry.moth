@@ -1,4 +1,4 @@
-Duo = |left [I32], right [I32]|
+Duo = (left [I32], right [I32])
 
 literal type T {ignored T -> [[I32]]:
     row #[I32] = [4]

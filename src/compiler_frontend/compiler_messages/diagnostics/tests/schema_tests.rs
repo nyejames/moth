@@ -534,26 +534,12 @@ fn output_folder_collision_rendering_preserves_both_authored_spellings() {
 
 #[test]
 fn invalid_scope_layout_pins_codes_reason_keys_and_messages() {
-    let cases = [
-        (
-            InvalidScopeLayoutReason::MultilineCloserAfterCode,
-            2,
-            "invalid_scope_layout.multiline_closer_after_code",
-            "`;` closes a scope, not a statement. Place this closer on its own line, after the scope's body.",
-        ),
-        (
-            InvalidScopeLayoutReason::ContentAfterCloser,
-            3,
-            "invalid_scope_layout.content_after_closer",
-            "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.",
-        ),
-        (
-            InvalidScopeLayoutReason::AdditionalCloserOnLine,
-            4,
-            "invalid_scope_layout.additional_closer_on_line",
-            "Only one scope closer may end a line. Remove this `;` if it is extra, or move it to its own line if it closes an outer scope.",
-        ),
-    ];
+    let cases = [(
+        InvalidScopeLayoutReason::ContentAfterCloser,
+        3,
+        "invalid_scope_layout.content_after_closer",
+        "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.",
+    )];
 
     assert_eq!(INVALID_SCOPE_LAYOUT.descriptor.code, "MOTH-SYNTAX-0041");
     assert_eq!(INVALID_SCOPE_LAYOUT.word_count(), 1);
@@ -617,11 +603,6 @@ fn unclosed_source_scope_pins_constructs_reason_keys_and_messages() {
             SourceScopeConstruct::MatchBlock,
             "unclosed_source_scope.match_block",
             "This match block is never closed. Add `}` after its body.",
-        ),
-        (
-            SourceScopeConstruct::ChoiceDeclaration,
-            "unclosed_source_scope.choice_declaration",
-            "This choice declaration is never closed. Add `;` on its own line after its variants.",
         ),
         (
             SourceScopeConstruct::TraitDeclaration,

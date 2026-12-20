@@ -1536,7 +1536,7 @@ fn public_receiver_method_constraint_bits_are_published() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nBox = |\n    value I32,\n|\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
+            "$export\nBox = (\n    value I32,\n)\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
         ),
     ];
     let compiled = compile_fixture(&files);

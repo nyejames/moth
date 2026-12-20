@@ -1,6 +1,6 @@
-Label = |
+Label = (
     text String,
-|
+)
 
 read_text {label Label  -> String:
     return label.text

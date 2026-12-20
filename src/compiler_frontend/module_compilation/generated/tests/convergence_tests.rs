@@ -2985,7 +2985,7 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
         outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
         forward type T {marker T, value I32, ready Bool  -> I32:\n\
             return outer(value, ready)\n}\n\
-        Failure = | message String |\n\
+        Failure = ( message String )\n\
         message type T {value T  -> T:\n    return value\n}\n\
         check {value String :\n    assert(true, message(value))\n}\n\
         operand type T {value T  -> T:\n    return value\n}\n\
@@ -3436,7 +3436,7 @@ fn generated_body_validates_admitted_alias_entries() {
 #[test]
 fn generated_call_keeps_retained_path_authority() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -3484,9 +3484,9 @@ io.line([:[items.length()]])
 fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
     use crate::compiler_frontend::public_call_summary::typed::ScalarSource;
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = r#"Leaf = |item I32|
-Source = |inner Leaf|
-Target = |item I32|
+    const SOURCE: &str = r#"Leaf = (item I32)
+Source = (inner Leaf)
+Target = (item I32)
 put type T {dst ~Target, src Source, marker T :
     ~dst.item = src.inner.item
 }
@@ -3563,7 +3563,7 @@ fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites
     let assertion_source = "message type T {marker T, value I32  -> String:\n\
         number = value * 2\n    return \"unused\"\n}\n\
         check {value String :\n    assert(true, message(value, 1))\n}\ncheck(\"safe\")\n";
-    let catch_source = "Failure = | message String |\n\
+    let catch_source = "Failure = ( message String )\n\
         operand type T {marker T, value I32  -> I32:\n    return value * 2\n}\n\
         load {value I32  -> I32, Failure!:\n    return value\n}\n\
         recover {value I32  -> I32:\n\
@@ -4597,7 +4597,7 @@ fn private_lane_handler_widens_result_topology_through_generated_caller() {
     use crate::compiler_frontend::tests::borrow_fixture_support::summarize_prepared_call_allocations;
     use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 
-    const DECLARATIONS: &str = r#"Pair = |left [I32], right [I32]|
+    const DECLARATIONS: &str = r#"Pair = (left [I32], right [I32])
 
 late {value I32  -> I32:
     return value + 2147483647
@@ -4727,7 +4727,7 @@ select {flag Bool, a [I32], b [I32], value I32  -> Pair:
 
 #[test]
 fn private_lane_refresh_handles_a_write_through_a_newly_reachable_holder() {
-    const SOURCE: &str = r#"Holder = |items [I32]|
+    const SOURCE: &str = r#"Holder = (items [I32])
 
 produce {value I32  -> Holder:
     total = value + 2147483647

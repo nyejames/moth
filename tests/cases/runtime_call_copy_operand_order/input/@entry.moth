@@ -1,4 +1,4 @@
-Holder = |items [I32]|
+Holder = (items [I32])
 
 replace {holder ~Holder  -> I32:
     ~holder = Holder([4, 5, 6])

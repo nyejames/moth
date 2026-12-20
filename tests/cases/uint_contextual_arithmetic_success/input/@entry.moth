@@ -101,9 +101,9 @@ render_uint_text {value U32  -> String:
     return [:[value]]
 }
 
-Point = |
+Point = (
     x U32,
-|
+)
 
 count U32 = 1 + 2
 large U32 = 3_000_000_000 + 1

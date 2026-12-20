@@ -48,12 +48,19 @@ impl ScopeFrameId {
 ///      traverse during name resolution.
 pub(crate) struct ScopeArena {
     frames: Vec<ScopeFrame>,
+    pub(super) constant_owner: Option<PathId>,
+    // The span only recognises repeat visits in this parse. Only the ordinal leaves the arena.
+    literal_sites: FxHashMap<SourceSpan, u32>,
 }
 
 impl ScopeArena {
     /// Build an empty arena.
     pub(crate) fn new() -> Self {
-        Self { frames: Vec::new() }
+        Self {
+            frames: Vec::new(),
+            constant_owner: None,
+            literal_sites: FxHashMap::default(),
+        }
     }
 
     /// Build an arena with pre-allocated frame storage.
@@ -70,7 +77,20 @@ impl ScopeArena {
             add_frontend_counter(FrontendCounter::ScopeArenaCapacity, allocated_capacity);
         }
 
-        Self { frames }
+        Self {
+            frames,
+            constant_owner: None,
+            literal_sites: FxHashMap::default(),
+        }
+    }
+
+    pub(crate) fn literal_site(&mut self, span: SourceSpan) -> (Option<PathId>, u32) {
+        // There cannot be more distinct openings than tokens in this source.
+        let next = self.literal_sites.len() as u32;
+        (
+            self.constant_owner,
+            *self.literal_sites.entry(span).or_insert(next),
+        )
     }
 
     /// Allocate a root frame with a pre-allocated declaration buffer.

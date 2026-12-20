@@ -1,6 +1,6 @@
-DomainError ::
+DomainError = (:
     Missing,
-;
+)
 
 three {  -> I32:
     return 1 + 2

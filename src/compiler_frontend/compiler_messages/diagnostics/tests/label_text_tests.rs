@@ -78,7 +78,6 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
         LabelMessageCode::BUILTIN_WRITE_BACK_ORIGIN,
         LabelMessageCode::MISSING_EXPORT_DECLARATION,
         LabelMessageCode::EXTERNAL_IMPORT_SITE,
-        LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
         LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS,
     ],
     render: None,
@@ -154,7 +153,7 @@ fn label_cases(
         ),
         (
             LabelDraftMessage::InnerBlockCloser,
-            "this `;` closed the inner block".to_owned(),
+            "this `}` closed the inner block".to_owned(),
         ),
         (
             LabelDraftMessage::GenericInstantiationBodySite,
@@ -220,12 +219,8 @@ fn label_cases(
             "imported here".to_owned(),
         ),
         (
-            LabelDraftMessage::ScopeOpenerStartsHere,
-            "the scope opened here".to_owned(),
-        ),
-        (
             LabelDraftMessage::ScopeCloserBeforeThis,
-            "this `;` closed the scope".to_owned(),
+            "the scope closed here".to_owned(),
         ),
     ]
 }

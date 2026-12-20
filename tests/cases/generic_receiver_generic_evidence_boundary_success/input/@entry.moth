@@ -1,8 +1,8 @@
 @provider DISPLAY_TEXT, Box
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text

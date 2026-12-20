@@ -44,8 +44,8 @@ pub(crate) struct ConstructorField {
 }
 
 impl ConstructorField {
-    /// Build views from real AST struct-field declarations (base, non-generic case).
-    pub(crate) fn from_struct_declarations(declarations: &[Declaration]) -> Vec<ConstructorField> {
+    /// Build views from AST field declarations, retaining authored or completed defaults.
+    pub(crate) fn from_declarations(declarations: &[Declaration]) -> Vec<ConstructorField> {
         // One view per FIELD, not per constructor definition or call.
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(
@@ -60,11 +60,10 @@ impl ConstructorField {
                 // Presence comes from the declaration; fold state only chooses the representation.
                 default_value: match &declaration.value {
                     DeclarationValue::Default(value) => Some(ParameterDefault::Folded(*value)),
-                    DeclarationValue::Initializer(expression) => {
-                        Some(ParameterDefault::Authored(*expression))
+                    DeclarationValue::PendingDefault | DeclarationValue::Initializer(_) => {
+                        Some(ParameterDefault::PendingField(declaration.id))
                     }
-                    DeclarationValue::StructDefinition(_)
-                    | DeclarationValue::Absent
+                    DeclarationValue::Absent
                     | DeclarationValue::PendingConstant
                     | DeclarationValue::Shell(_) => None,
                 },
@@ -72,10 +71,8 @@ impl ConstructorField {
             .collect()
     }
 
-    /// Build views from choice payload field definitions (no defaults).
-    pub(crate) fn from_choice_payload_fields(
-        field_definitions: &[FieldDefinition],
-    ) -> Vec<ConstructorField> {
+    /// Build views from semantic definitions where no declaration defaults are available.
+    pub(crate) fn from_definitions(field_definitions: &[FieldDefinition]) -> Vec<ConstructorField> {
         #[cfg(feature = "benchmark_counters")]
         add_frontend_counter(
             FrontendCounter::CensusConstructorFieldViewsCreated,

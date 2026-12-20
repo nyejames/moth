@@ -1,7 +1,7 @@
 -- One constructor parameter shared by two fields keeps one numeric origin.
 -- The exact receiver for either field selects the shared canonical instance.
 
-Pair type T = |left T, right T|
+Pair type T = (left T, right T)
 
 read_u64 {value U64  -> String:
     return cast value

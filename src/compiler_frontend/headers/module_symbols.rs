@@ -129,8 +129,7 @@ pub(crate) struct ModuleRootBoundary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GenericDeclarationKind {
     Function,
-    Struct,
-    Choice,
+    Custom,
 }
 
 /// Dense module-local identity assigned when Stage 3 finalises declaration order.
@@ -163,8 +162,7 @@ pub(crate) struct OrderedSemanticDeclaration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OrderedSemanticDeclarationKind {
     TypeAlias,
-    Struct,
-    Choice,
+    Custom,
     Constant,
     Trait,
     Function,
@@ -264,7 +262,7 @@ pub(crate) struct ModuleSymbols {
     pub(crate) builtin_visible_symbol_paths: FxHashSet<PathId>,
     pub(crate) builtin_struct_ast_nodes: Vec<AstNode>,
     pub(crate) resolved_struct_fields_by_path: FxHashMap<PathId, Vec<Declaration>>,
-    pub(crate) struct_source_by_path: FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
     pub(crate) folded_defaults_by_field_path: FxHashMap<PathId, PublicFoldedValue>,
 
     // Receiver-method paths detected during header parsing.
@@ -437,7 +435,7 @@ impl ModuleSymbols {
             builtin_visible_symbol_paths: FxHashSet::default(),
             builtin_struct_ast_nodes: Vec::new(),
             resolved_struct_fields_by_path: FxHashMap::default(),
-            struct_source_by_path: FxHashMap::default(),
+            nominal_source_by_path: FxHashMap::default(),
             folded_defaults_by_field_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
             const_method_ordering_dependencies: None,
@@ -495,8 +493,7 @@ fn ordered_semantic_declaration_kind(
 ) -> Option<OrderedSemanticDeclarationKind> {
     match header_kind {
         HeaderKind::TypeAlias { .. } => Some(OrderedSemanticDeclarationKind::TypeAlias),
-        HeaderKind::Struct { .. } => Some(OrderedSemanticDeclarationKind::Struct),
-        HeaderKind::Choice { .. } => Some(OrderedSemanticDeclarationKind::Choice),
+        HeaderKind::Custom { .. } => Some(OrderedSemanticDeclarationKind::Custom),
         HeaderKind::Constant { .. } => Some(OrderedSemanticDeclarationKind::Constant),
         HeaderKind::Trait { .. } => Some(OrderedSemanticDeclarationKind::Trait),
         HeaderKind::Function { .. } => Some(OrderedSemanticDeclarationKind::Function),
@@ -523,21 +520,12 @@ fn declaration_from_header(header: &Header) -> Option<Declaration> {
             declaration,
             header.name_span,
         )),
-        HeaderKind::Struct { .. } => Some(Declaration {
+        HeaderKind::Custom { .. } => Some(Declaration {
             id: header.declaration_path,
             type_id: builtin_type_ids::NONE,
             type_syntax: None,
             value_mode: ValueMode::ImmutableReference,
-            value: DeclarationValue::Shell(DeclarationShell::Struct),
-            binding_span: header.name_span,
-            config_contract: None,
-        }),
-        HeaderKind::Choice { .. } => Some(Declaration {
-            id: header.declaration_path,
-            type_id: builtin_type_ids::NONE,
-            type_syntax: None,
-            value_mode: ValueMode::ImmutableReference,
-            value: DeclarationValue::Shell(DeclarationShell::Choice),
+            value: DeclarationValue::Shell(DeclarationShell::Custom),
             binding_span: header.name_span,
             config_contract: None,
         }),

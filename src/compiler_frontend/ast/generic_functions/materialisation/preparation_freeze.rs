@@ -20,7 +20,7 @@ use super::visibility::{
     StableVisibleDeclaration,
 };
 use crate::compiler_frontend::ast::AstImportedFunctionContract;
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstExecutionMeter, ConstValueId, ConstValueStore,
 };
@@ -38,7 +38,7 @@ use crate::compiler_frontend::ast::type_resolution::{
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
     ExportedGenericParameterIdentity, GenericDeclarationOrigin, ModulePrivateNominalIdentity,
-    ModulePrivateTraitIdentity,
+    ModulePrivateTraitIdentity, custom_member_route,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
@@ -109,6 +109,7 @@ pub(crate) struct ModuleMaterialisationCapture {
     // Stable projection borrows the completed lookup owners only until detach consumes capture.
     // Generated builds reconstruct fresh AST tables from the detached canonical facts.
     pub(crate) resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
+    pub(crate) choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     pub(crate) resolved_function_signatures_by_path:
         Rc<FxHashMap<PathId, ResolvedFunctionSignature>>,
     pub(crate) generic_function_templates_by_path: FxHashMap<PathId, GenericFunctionTemplate>,
@@ -2140,9 +2141,16 @@ impl ModuleMaterialisationCapture {
         let nominal_types = self
             .nominal_type_ids_by_path
             .iter()
-            .map(|(path, type_id)| (*path, *type_id))
+            .map(|(path, type_id)| {
+                let base_type = self
+                    .type_environment
+                    .nominal_id_for_path(path)
+                    .and_then(|nominal| self.type_environment.type_id_for_nominal_id(nominal))
+                    .unwrap_or(*type_id);
+                (*path, base_type)
+            })
             .collect::<Vec<_>>();
-        for (path, type_id) in nominal_types {
+        for &(path, type_id) in &nominal_types {
             if self
                 .type_environment
                 .canonical_identity_for_type_id(type_id)
@@ -2161,10 +2169,7 @@ impl ModuleMaterialisationCapture {
                 continue;
             }
             let category = match self.type_environment.get(type_id) {
-                Some(TypeDefinition::Custom(definition)) if definition.has_variants() => {
-                    OriginTypeCategory::Choice
-                }
-                Some(TypeDefinition::Custom(_)) => OriginTypeCategory::Struct,
+                Some(TypeDefinition::Custom(_)) => OriginTypeCategory::Custom,
                 _ => continue,
             };
             let defining_path = {
@@ -2180,6 +2185,56 @@ impl ModuleMaterialisationCapture {
                 CanonicalTypeIdentity::ModulePrivateNominal(identity.clone()),
                 type_id,
             )?;
+        }
+
+        // Hidden descendants have no source binding; inherit the root origin and member route.
+        for &(_, type_id) in &nominal_types {
+            if self
+                .type_environment
+                .canonical_identity_for_type_id(type_id)
+                .is_some()
+            {
+                continue;
+            }
+            let Some(TypeDefinition::Custom(custom)) = self.type_environment.get(type_id) else {
+                continue;
+            };
+            let Some((root, route)) = custom_member_route(
+                custom.id,
+                &self.type_environment,
+                path_fork,
+                &self.string_table,
+            ) else {
+                continue;
+            };
+            let Some(root_type) = self.type_environment.type_id_for_nominal_id(root) else {
+                continue;
+            };
+            let Some(root_identity) = self
+                .type_environment
+                .canonical_identity_for_type_id(root_type)
+            else {
+                continue;
+            };
+            let identity = match root_identity {
+                CanonicalTypeIdentity::SourceNominal(origin) => {
+                    CanonicalTypeIdentity::SourceNominal(
+                        route.into_iter().fold(origin.clone(), |origin, segment| {
+                            origin.with_member(segment)
+                        }),
+                    )
+                }
+                CanonicalTypeIdentity::ModulePrivateNominal(origin) => {
+                    CanonicalTypeIdentity::ModulePrivateNominal(
+                        route.into_iter().fold(origin.clone(), |origin, segment| {
+                            origin.with_member(segment)
+                        }),
+                    )
+                }
+                _ => continue,
+            };
+            self.type_environment
+                .register_canonical_identity(identity, type_id)?;
         }
 
         let private_traits = self
@@ -2367,6 +2422,7 @@ impl ModuleMaterialisationCapture {
             imported_functions_by_local_path: lookups.imported_functions_by_local_path.clone(),
             // Completed immutable tables keep the environment's existing `Rc` owner.
             resolved_struct_fields_by_path: Rc::clone(&lookups.resolved_struct_fields_by_path),
+            choice_variant_shells_by_path: Rc::clone(&lookups.choice_variant_shells_by_path),
             resolved_function_signatures_by_path: Rc::clone(
                 &lookups.resolved_function_signatures_by_path,
             ),
@@ -2457,8 +2513,7 @@ fn summary_free_receiver_origins(
     let mut origins = FxHashSet::default();
     for record in declaration_closure {
         let methods = match &record.semantics {
-            PublicDeclarationSemantics::Struct(structure) => &structure.receiver_methods,
-            PublicDeclarationSemantics::Choice(choice) => &choice.receiver_methods,
+            PublicDeclarationSemantics::Custom(custom) => &custom.receiver_methods,
             _ => continue,
         };
         for method in methods {

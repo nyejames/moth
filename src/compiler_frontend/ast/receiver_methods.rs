@@ -8,7 +8,6 @@
 //! user-defined struct or choice declaration. Builtin, imported, and external receiver types use
 //! free functions or builder-owned external metadata instead of source-authored receiver methods.
 
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::ResolvedFunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -21,6 +20,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -140,9 +140,8 @@ pub(crate) struct BuildReceiverMethodCatalogInput<'a> {
     pub(crate) sorted_headers: &'a [Header],
     pub(crate) resolved_function_signatures_by_path:
         &'a FxHashMap<PathId, ResolvedFunctionSignature>,
-    pub(crate) struct_fields_by_path: &'a FxHashMap<PathId, Vec<Declaration>>,
-    pub(crate) struct_source_by_path: &'a FxHashMap<PathId, PathId>,
-    pub(crate) choice_source_by_path: &'a FxHashMap<PathId, PathId>,
+    pub(crate) type_environment: &'a TypeEnvironment,
+    pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) source_file_by_symbol_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) path_fork: &'a PathInternerFork,
     pub(crate) string_table: &'a StringTable,
@@ -200,16 +199,12 @@ pub(crate) fn free_function_receiver_method_call_error(
 pub(super) fn validate_source_receiver_method_declaration(
     receiver: &ReceiverKey,
     method_source_file: &PathId,
-    struct_source_by_path: &FxHashMap<PathId, PathId>,
-    choice_source_by_path: &FxHashMap<PathId, PathId>,
+    nominal_source_by_path: &FxHashMap<PathId, PathId>,
     span: Option<SourceSpan>,
 ) -> Result<(), DiagnosticDraft> {
     match receiver {
         ReceiverKey::Custom(path) => {
-            let Some(source_file) = struct_source_by_path
-                .get(path)
-                .or_else(|| choice_source_by_path.get(path))
-            else {
+            let Some(source_file) = nominal_source_by_path.get(path) else {
                 return Err(invalid_receiver_declaration(
                     InvalidReceiverDeclarationReason::UnknownStructTarget,
                     span,
@@ -295,23 +290,16 @@ pub(crate) fn build_receiver_method_catalog(
         validate_source_receiver_method_declaration(
             receiver,
             &method_source_file,
-            input.struct_source_by_path,
-            input.choice_source_by_path,
+            input.nominal_source_by_path,
             header.name_span,
         )?;
 
-        // ----------------------------
-        //  Validate common field name conflicts
-        // ----------------------------
-        if let ReceiverKey::Custom(receiver_path) = receiver
+        // A method belongs to the whole type, so even an inactive payload reserves its names.
+        if let Some(parameter) = resolved_signature.signature.parameters.first()
             && input
-                .struct_fields_by_path
-                .get(receiver_path)
-                .is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|field| input.path_fork.component(field.id) == Some(method_name))
-                })
+                .type_environment
+                .all_custom_fields(parameter.type_id)
+                .any(|field| input.path_fork.component(field.name) == Some(method_name))
         {
             return Err(invalid_receiver_declaration(
                 InvalidReceiverDeclarationReason::FieldNameConflict,

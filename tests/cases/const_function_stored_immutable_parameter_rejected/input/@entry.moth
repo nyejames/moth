@@ -1,4 +1,4 @@
-Holder = |values [I32]|
+Holder = (values [I32])
 
 invalid #{input [I32]  -> I32:
     holder ~= Holder(input)

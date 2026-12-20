@@ -1,13 +1,13 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-    Pending |
+    ),
+    Pending = (
         retry_count I32,
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Pending(3, message = "waiting")
 if r {

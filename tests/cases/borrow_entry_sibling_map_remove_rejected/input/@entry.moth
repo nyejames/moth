@@ -1,4 +1,4 @@
-H = | a [String = [I32]], b [String = [I32]] |
+H = ( a [String = [I32]], b [String = [I32]] )
 f {h ~H  -> I32:
     v = h.b.get("k") catch {
         return 0

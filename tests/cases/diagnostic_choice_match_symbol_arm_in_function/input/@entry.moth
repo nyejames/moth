@@ -1,6 +1,6 @@
 -- A variant arm without a colon is diagnosed there, not at the function's closer.
 -- The following fallback still starts its own arm.
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 pick {s Status :
     if s {

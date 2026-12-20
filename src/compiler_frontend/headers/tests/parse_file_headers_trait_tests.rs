@@ -495,10 +495,7 @@ fn trait_closer_trailing_code_reports_the_first_trailing_token() {
         "trait closer trailing code",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "io", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, "}", 0),
-        )],
+        source_span_for(source, "}", 0),
     );
 }
 

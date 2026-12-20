@@ -15,7 +15,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
-    self, InvalidAssignmentTargetView, UnknownTypeNameView,
+    self, InvalidAssignmentTargetView, MissingAnonymousReceiverView, UnknownTypeNameView,
+    UnsupportedRuntimeMemberView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -213,6 +214,42 @@ fn assert_rendered_diagnostic_hides_internal_names(rendered: &str) {
             "renderer leaked internal name '{internal_name}' in: {rendered}",
         );
     }
+}
+
+#[test]
+fn anonymous_receiver_and_runtime_member_diagnostics_keep_their_type_reasons() {
+    let mut string_table = StringTable::new();
+    let path = string_table.intern("settings.renderer");
+
+    let missing = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::missing_anonymous_receiver(None)),
+        None,
+    );
+    let view = missing
+        .first()
+        .expect("missing receiver diagnostic compacts");
+    assert!(view.family_view::<MissingAnonymousReceiverView>().is_some());
+    let message =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+    assert!(message.contains("MOTH-TYPE-0006"), "{message}");
+    assert!(message.contains("established receiving type"), "{message}");
+
+    let unsupported = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::unsupported_runtime_member(path, None)),
+        None,
+    );
+    let view = unsupported
+        .first()
+        .expect("unsupported member diagnostic compacts");
+    assert!(view.family_view::<UnsupportedRuntimeMemberView>().is_some());
+    let message =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+    assert!(message.contains("MOTH-TYPE-0007"), "{message}");
+    assert!(message.contains("`settings.renderer`"), "{message}");
+    assert!(
+        message.contains("cannot be materialised at runtime"),
+        "{message}"
+    );
 }
 
 fn render_invalid_call_shape(
@@ -968,11 +1005,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             names_declarations::invalid_signature_member(
-                InvalidSignatureMemberReason::ChoicePayloadDefaultValue,
+                InvalidSignatureMemberReason::MutableField,
                 None,
             ),
-            "Choice payload fields cannot have default values.",
-            "ChoicePayloadDefaultValue",
+            "Fields cannot be marked mutable. Use a mutable parent or capture and mark the write with `~`.",
+            "MutableField",
         ),
         (
             names_declarations::invalid_signature_member(
@@ -1198,13 +1235,8 @@ fn invalid_expression_renderers_keep_structured_reason_prose() {
             "ExtensionlessFileValue",
         ),
         (
-            InvalidExpressionReason::EmptyRuntimeAnonymousRecord,
-            "Empty anonymous records are outside the initial runtime surface.",
-            "EmptyRuntimeAnonymousRecord",
-        ),
-        (
             InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-            "Each const-record parameter needs a value. Write `name = value`.",
+            "Each anonymous literal field needs a value. Write `name = value`.",
             "AnonymousRecordFieldNotNamed",
         ),
         (
@@ -2462,26 +2494,6 @@ fn unneeded_mutable_marker_tells_author_to_remove_it() {
     assert!(
         message.contains("Remove the `~` from this call."),
         "{message}"
-    );
-}
-
-#[test]
-fn const_record_runtime_call_renders_current_source_term() {
-    let mut string_table = StringTable::new();
-    let message = render_invalid_receiver_call(
-        &mut string_table,
-        InvalidReceiverCallReason::ConstRecordNoRuntimeCalls,
-        "length",
-        Some(ReceiverCallKind::SourceMethod),
-        None,
-    );
-    assert!(
-        message.contains("Const records are data-only"),
-        "current `const record` term required: {message}"
-    );
-    assert!(
-        !message.contains("const struct record"),
-        "stale terminology: {message}"
     );
 }
 

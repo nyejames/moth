@@ -1077,6 +1077,9 @@ fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> So
             other => SourceTypeIdentity::Other(format!("builtin {other:?}")),
         },
         TypeDefinition::Custom(definition) => {
+            if context.ast.type_environment.is_const_site_type(type_id) {
+                return SourceTypeIdentity::AnonymousRecord;
+            }
             let name = path_component_text(definition.path, context);
             if definition.is_field_only() {
                 SourceTypeIdentity::Struct(name)
@@ -1084,7 +1087,6 @@ fn source_type_identity(type_id: TypeId, context: &ObservationContext<'_>) -> So
                 SourceTypeIdentity::Choice(name)
             }
         }
-        TypeDefinition::AnonymousConstRecordMarker => SourceTypeIdentity::AnonymousRecord,
         TypeDefinition::Constructed(definition) => match &definition.constructor {
             TypeConstructor::Builtin(BuiltinTypeConstructor::Collection { .. }) => {
                 SourceTypeIdentity::Collection

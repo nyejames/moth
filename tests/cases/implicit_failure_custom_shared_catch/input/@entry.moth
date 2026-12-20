@@ -1,7 +1,7 @@
-DomainFailure = |
+DomainFailure = (
     detail String,
     marker I32,
-|
+)
 
 left_producer {hit Bool  -> I32, DomainFailure!:
     if hit {

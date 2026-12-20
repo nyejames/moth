@@ -42,7 +42,7 @@ pub(crate) fn trait_origin(name: &str) -> OriginTraitId {
 }
 
 pub(crate) fn struct_origin(name: &str) -> OriginTypeId {
-    OriginTypeId::new(module_origin(), name.to_owned(), OriginTypeCategory::Struct)
+    OriginTypeId::new(module_origin(), name.to_owned(), OriginTypeCategory::Custom)
 }
 
 pub(crate) fn trait_binding(name: &str) -> ExportBinding {
@@ -140,7 +140,7 @@ pub(crate) fn free_function_origin(name: &str) -> OriginFunctionId {
 }
 
 pub(crate) fn choice_origin(name: &str) -> OriginTypeId {
-    OriginTypeId::new(module_origin(), name.to_owned(), OriginTypeCategory::Choice)
+    OriginTypeId::new(module_origin(), name.to_owned(), OriginTypeCategory::Custom)
 }
 
 pub(crate) fn struct_root(
@@ -149,11 +149,14 @@ pub(crate) fn struct_root(
     fields: Vec<Declaration>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> ResolvedPublicTypeRoot {
-    ResolvedPublicTypeRoot {
-        path: path(name, string_table, path_fork),
-        kind: ResolvedPublicTypeRootKind::Struct { type_id, fields },
-    }
+) -> (ResolvedPublicTypeRoot, Vec<Declaration>) {
+    (
+        ResolvedPublicTypeRoot {
+            path: path(name, string_table, path_fork),
+            kind: ResolvedPublicTypeRootKind::Custom { type_id },
+        },
+        fields,
+    )
 }
 
 pub(crate) fn receiver_entry(

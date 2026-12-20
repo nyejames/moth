@@ -81,7 +81,7 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
         fixture(
             "nominal_payload_newline_after_equals",
             payload_after_equals,
-            "Box = | inner I32 |\n",
+            "Box = ( inner I32 )\n",
             Schema::record(vec![Field::required(
                 "box",
                 SchemaType::Struct {
@@ -121,7 +121,7 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
     fixtures.push(fixture(
         "nominal_payload_crlf",
         payload_literal.clone(),
-        "inner #= 1\nBox = | inner I32 |\n",
+        "inner #= 1\nBox = ( inner I32 )\n",
         Schema::record(vec![Field::required(
             "box",
             SchemaType::Struct {
@@ -250,7 +250,7 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
             fixture(
                 format!("nominal_payload_label_before_equals_{whitespace_name}"),
                 nominal_literal,
-                "Box = | inner I32 |\n",
+                "Box = ( inner I32 )\n",
                 Schema::record(vec![Field::required(
                     "box",
                     SchemaType::Struct {
@@ -271,7 +271,7 @@ fn named_entry_fixtures() -> Vec<ParityFixture> {
         fixtures.push(fixture(
             format!("choice_payload_label_before_equals_{whitespace_name}"),
             choice_literal,
-            "Theme ::\n    Ready,\n    Pair | first I32, second I32 |,\n;\n",
+            "Theme = (:\n    Ready,\n    Pair = ( first I32, second I32 ),\n)\n",
             Schema::record(vec![Field::required(
                 "status",
                 SchemaType::Choice {

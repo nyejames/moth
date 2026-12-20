@@ -3,21 +3,12 @@
 //! WHAT: defines statement node shapes and temporary statement-side place nodes.
 //! WHY: parser output, HIR lowering, and frontend finalization need one authoritative AST surface
 //! while expression internals stay owned by `ast/expressions`.
-//!
-//! ## Diagnostic boundary
-//!
-//! `InfrastructureFailure` in this module means an internal compiler invariant or setup failure only.
-//! Source-authored syntax, type, and rule failures flow through diagnostic drafts.
 
 use crate::compiler_frontend::ast::const_values::ConstValueId;
-use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, PlaceId,
-};
+use crate::compiler_frontend::ast::expressions::expression_store::{ExprId, PlaceId};
 use crate::compiler_frontend::ast::generic_functions::IfGenericRequestRanges;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::statements::match_patterns::{MatchArm, MatchPattern};
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -26,7 +17,35 @@ use crate::compiler_frontend::declaration_syntax::build_config_contract::BuildCo
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::value_mode::ValueMode;
+
+#[derive(Clone, Debug)]
+pub struct ChoiceVariant {
+    pub id: StringId,
+    pub payload: ChoiceVariantPayload,
+    /// Exact authored variant-name span, when this shell still has its source identity.
+    ///
+    /// Header/import/materialisation boundaries use `None` when no owning source exists.
+    pub span: Option<SourceSpan>,
+}
+
+impl ChoiceVariant {
+    pub(crate) fn fields(&self) -> &[Declaration] {
+        match &self.payload {
+            ChoiceVariantPayload::Unit => &[],
+            ChoiceVariantPayload::Record { fields } => fields,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum ChoiceVariantPayload {
+    /// Unit variant with no payload fields.
+    Unit,
+    /// Record payload: `Variant = (field Type, ...)`.
+    Record { fields: Vec<Declaration> },
+}
 
 #[derive(Debug, Clone)]
 pub struct Declaration {
@@ -57,12 +76,11 @@ pub enum DeclarationValue {
     Initializer(ExprId),
     /// Folded content owned by the callable or field-default contract, not an executable root.
     Default(ConstValueId),
-    /// Nominal definition data, never a first-class semantic expression.
-    StructDefinition(Vec<Declaration>),
     /// A caller or control-flow owner supplies the binding value.
     Absent,
-    /// An authored constant-header value awaiting folding. Struct field defaults never use this
-    /// variant; they stay `Initializer` until the strict member pass folds them.
+    /// This field can be omitted before its declaration-owned initializer has been typed.
+    PendingDefault,
+    /// An authored constant-header value awaiting folding.
     PendingConstant,
     /// An identity-only declaration whose semantic contract lives in its owning table.
     Shell(DeclarationShell),
@@ -71,8 +89,7 @@ pub enum DeclarationValue {
 #[derive(Debug, Clone)]
 pub enum DeclarationShell {
     Function { receiver: Option<ReceiverKey> },
-    Struct,
-    Choice,
+    Custom,
     TypeAlias,
 }
 
@@ -88,8 +105,8 @@ impl DeclarationValue {
         match self {
             Self::Initializer(expression) => Some(*expression),
             Self::Default(_)
-            | Self::StructDefinition(_)
             | Self::Absent
+            | Self::PendingDefault
             | Self::PendingConstant
             | Self::Shell(_) => None,
         }
@@ -99,20 +116,10 @@ impl DeclarationValue {
         match self {
             Self::Initializer(expression) => Some(expression),
             Self::Default(_)
-            | Self::StructDefinition(_)
             | Self::Absent
+            | Self::PendingDefault
             | Self::PendingConstant
             | Self::Shell(_) => None,
-        }
-    }
-
-    pub fn is_const_record_value(
-        &self,
-        expressions: &AstExpressionBuilder,
-    ) -> Result<bool, InfrastructureFailure> {
-        match self.initializer() {
-            Some(id) => Ok(expressions.view(id)?.is_const_record_value()),
-            None => Ok(false),
         }
     }
 }
@@ -429,16 +436,12 @@ fn push_declarations<'a>(stack: &mut Vec<ExpressionVisit<'a>>, declarations: &'a
     }
 }
 
-fn visit_declaration_expressions<'a>(
-    declaration: &'a Declaration,
-    stack: &mut Vec<ExpressionVisit<'a>>,
-    visitor: &mut dyn FnMut(ExprId),
-) {
+fn visit_declaration_expressions(declaration: &Declaration, visitor: &mut dyn FnMut(ExprId)) {
     match &declaration.value {
         DeclarationValue::Initializer(expression) => visitor(*expression),
-        DeclarationValue::StructDefinition(fields) => push_declarations(stack, fields),
         DeclarationValue::Default(_)
         | DeclarationValue::Absent
+        | DeclarationValue::PendingDefault
         | DeclarationValue::PendingConstant
         | DeclarationValue::Shell(_) => {}
     }
@@ -544,7 +547,7 @@ fn visit_node_expressions<'a>(
             }
         }
         NodeKind::VariableDeclaration(declaration) => {
-            visit_declaration_expressions(declaration, stack, visitor);
+            visit_declaration_expressions(declaration, visitor);
         }
         NodeKind::NeverCall(call) => {
             if let Some((receiver, _)) = call.receiver {
@@ -574,16 +577,15 @@ fn push_declarations_mut<'a>(
     }
 }
 
-fn visit_declaration_expressions_mut<'a>(
-    declaration: &'a mut Declaration,
-    stack: &mut Vec<ExpressionVisitMut<'a>>,
+fn visit_declaration_expressions_mut(
+    declaration: &mut Declaration,
     visitor: &mut dyn FnMut(&mut ExprId),
 ) {
     match &mut declaration.value {
         DeclarationValue::Initializer(expression) => visitor(expression),
-        DeclarationValue::StructDefinition(fields) => push_declarations_mut(stack, fields),
         DeclarationValue::Default(_)
         | DeclarationValue::Absent
+        | DeclarationValue::PendingDefault
         | DeclarationValue::PendingConstant
         | DeclarationValue::Shell(_) => {}
     }
@@ -686,7 +688,7 @@ fn visit_node_expressions_mut<'a>(
             }
         }
         NodeKind::VariableDeclaration(declaration) => {
-            visit_declaration_expressions_mut(declaration, stack, visitor);
+            visit_declaration_expressions_mut(declaration, visitor);
         }
         NodeKind::NeverCall(call) => {
             if let Some((receiver, _)) = &mut call.receiver {
@@ -766,7 +768,7 @@ impl AstNode {
                     visit_node_expressions_mut(node, &mut stack, visitor)
                 }
                 ExpressionVisitMut::Declaration(declaration) => {
-                    visit_declaration_expressions_mut(declaration, &mut stack, visitor)
+                    visit_declaration_expressions_mut(declaration, visitor)
                 }
                 ExpressionVisitMut::Pattern(pattern) => pattern.visit_expression_ids_mut(visitor),
                 ExpressionVisitMut::Expression(expression) => visitor(expression),
@@ -830,7 +832,7 @@ impl AstNode {
             match item {
                 ExpressionVisit::Node(_) => {}
                 ExpressionVisit::Declaration(declaration) => {
-                    visit_declaration_expressions(declaration, &mut stack, visitor)
+                    visit_declaration_expressions(declaration, visitor)
                 }
                 ExpressionVisit::Pattern(pattern) => pattern.visit_expression_ids(visitor),
                 ExpressionVisit::Expression(expression) => visitor(expression),
@@ -847,46 +849,11 @@ impl AstNode {
             match item {
                 ExpressionVisit::Node(node) => visit_node_expressions(node, &mut stack, visitor),
                 ExpressionVisit::Declaration(declaration) => {
-                    visit_declaration_expressions(declaration, &mut stack, visitor)
+                    visit_declaration_expressions(declaration, visitor)
                 }
                 ExpressionVisit::Pattern(pattern) => pattern.visit_expression_ids(visitor),
                 ExpressionVisit::Expression(expression) => visitor(expression),
             }
-        }
-    }
-}
-
-impl AstNode {
-    /// Returns whether this expression-shaped node represents a const-record value.
-    ///
-    /// WHAT: receiver-call validation needs to distinguish an actual const-record
-    /// value from an exported struct's nominal `TypeId`.
-    /// WHY: exported structs share the same canonical type identity for runtime
-    /// and const-record values; the const-record call restriction is value-level,
-    /// so it must inspect the explicit `ConstRecordState` on the expression rather
-    /// than branching on the declaration's canonical type identity.
-    pub fn expression_is_const_record_value(
-        &self,
-        expressions: &AstExpressionBuilder,
-    ) -> Result<bool, InfrastructureFailure> {
-        match &self.kind {
-            NodeKind::VariableDeclaration(declaration) => {
-                declaration.value.is_const_record_value(expressions)
-            }
-            NodeKind::ExpressionStatement(expression) => {
-                Ok(expressions.view(*expression)?.is_const_record_value())
-            }
-
-            // Non-expression nodes — compiler invariant violation.
-            // This path should never be reached from well-formed AST; it indicates a bug in
-            // an earlier stage that allowed a non-expression node into expression context.
-            _ => Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "AST invariant: tried to inspect the const-record value state of a non-expression AST node: {:?}",
-                    self.kind
-                ),
-            )),
         }
     }
 }

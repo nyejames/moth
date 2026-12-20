@@ -757,10 +757,15 @@ fn discover_all_modules_in_boundary(
             // Construct one immutable source-origin table for this project or package boundary.
             // Prepared module payloads retain only cloned `Arc` handles, never per-module origin
             // rows.
-            let origins = Arc::new(SourceModuleOriginTable::from_graph_ownership(
-                source_files,
-                &source_origin_lookup,
-            ));
+            let origins = Arc::new(
+                SourceModuleOriginTable::from_graph_ownership(source_files, &source_origin_lookup)
+                    .with_owned_sources(
+                        source_files,
+                        &project_module_graph.build_owned_source_identity_lookup(
+                            directory_dependency_resolution.source_tree_index(),
+                        ),
+                    ),
+            );
             drop(source_origin_lookup);
             origins
         }

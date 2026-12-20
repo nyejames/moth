@@ -360,7 +360,22 @@ pub(super) fn classify_expression_const_evaluable_with_nested_template(
             ..lane
         };
         let start = pending.len();
-        expression.visit_children(|child| pending.push((child, child_lane)));
+        match operation {
+            V::Struct { fields } | V::Choice { fields, .. } => {
+                for field in fields.iter() {
+                    // The declaration scheduler validates and publishes omitted slots before
+                    // execution. They are not source reads of a runtime binding.
+                    if field.deferred_default()
+                        && live
+                        && (lane.required_casts || lane.named_operands)
+                    {
+                        continue;
+                    }
+                    pending.push((field.value(), child_lane));
+                }
+            }
+            _ => expression.visit_children(|child| pending.push((child, child_lane))),
+        }
         pending[start..].reverse();
     }
     Ok(evaluable)

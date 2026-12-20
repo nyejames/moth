@@ -306,8 +306,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             };
             if !self.imported_type_ids_by_origin.contains_key(type_origin)
                 || !matches!(
-                    record.semantics,
-                    PublicDeclarationSemantics::Struct(_) | PublicDeclarationSemantics::Choice(_)
+                    &record.semantics,
+                    PublicDeclarationSemantics::Custom(custom) if !custom.receiver_methods.is_empty()
                 )
                 || !bound_type_origins.insert(type_origin.clone())
             {
@@ -335,11 +335,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 continue;
             };
             let (methods, generic_parameter_surfaces) = match &record.semantics {
-                PublicDeclarationSemantics::Struct(structure) => {
-                    (&structure.receiver_methods, &structure.generic_parameters)
-                }
-                PublicDeclarationSemantics::Choice(choice) => {
-                    (&choice.receiver_methods, &choice.generic_parameters)
+                PublicDeclarationSemantics::Custom(custom) => {
+                    (&custom.receiver_methods, &custom.generic_parameters)
                 }
                 _ => continue,
             };
@@ -351,8 +348,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 continue;
             };
             let receiver = match receiver_origin.category() {
-                crate::compiler_frontend::semantic_identity::OriginTypeCategory::Struct
-                | crate::compiler_frontend::semantic_identity::OriginTypeCategory::Choice => {
+                crate::compiler_frontend::semantic_identity::OriginTypeCategory::Custom => {
                     let path = self
                         .type_environment
                         .custom_type_for(receiver_type_id)

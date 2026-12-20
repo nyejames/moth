@@ -14,14 +14,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
 use crate::compiler_frontend::compiler_messages::render::{
-    render_const_record_used_as_value, render_deferred_feature, render_duplicate_declaration,
-    render_identifier_naming_convention, render_invalid_assignment_target,
-    render_invalid_declaration, render_invalid_signature_member,
+    render_deferred_feature, render_duplicate_declaration, render_identifier_naming_convention,
+    render_invalid_assignment_target, render_invalid_declaration, render_invalid_signature_member,
     render_invalid_struct_default_value, render_invalid_type_annotation,
     render_missing_declaration_initializer, render_reserved_builtin_name,
     render_reserved_name_collision, render_title_only, render_type_used_as_value,
     render_unknown_name, render_unknown_namespace_member, render_unknown_type_name,
-    render_unknown_value_name, render_value_used_as_type,
+    render_unknown_value_name, render_unsupported_runtime_member, render_value_used_as_type,
 };
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, DiagnosticCompoundAssignmentOperator, DiagnosticSeverity,
@@ -359,10 +358,8 @@ unit_code! {
         NegatedMatchPattern = 3,
         NamedPayloadPatternAssignment = 4,
         NestedPayloadPattern = 5,
-        ChoiceVariantDefaultValue = 6,
         GenericReceiverMethod = 7,
         DeclaredRegion = 8,
-        RuntimeAnonymousRecord = 11,
         CallbackSlot = 12,
         Channels = 13,
     }
@@ -382,12 +379,8 @@ impl DeferredFeatureCode {
                 (Self::NamedPayloadPatternAssignment, None)
             }
             DeferredFeatureReason::NestedPayloadPattern => (Self::NestedPayloadPattern, None),
-            DeferredFeatureReason::ChoiceVariantDefaultValue => {
-                (Self::ChoiceVariantDefaultValue, None)
-            }
             DeferredFeatureReason::GenericReceiverMethod => (Self::GenericReceiverMethod, None),
             DeferredFeatureReason::DeclaredRegion => (Self::DeclaredRegion, None),
-            DeferredFeatureReason::RuntimeAnonymousRecord => (Self::RuntimeAnonymousRecord, None),
             DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
             DeferredFeatureReason::Channels => (Self::Channels, None),
         }
@@ -402,10 +395,8 @@ impl DeferredFeatureCode {
                 DeferredFeatureReason::NamedPayloadPatternAssignment
             }
             Self::NestedPayloadPattern => DeferredFeatureReason::NestedPayloadPattern,
-            Self::ChoiceVariantDefaultValue => DeferredFeatureReason::ChoiceVariantDefaultValue,
             Self::GenericReceiverMethod => DeferredFeatureReason::GenericReceiverMethod,
             Self::DeclaredRegion => DeferredFeatureReason::DeclaredRegion,
-            Self::RuntimeAnonymousRecord => DeferredFeatureReason::RuntimeAnonymousRecord,
             Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
             Self::Channels => DeferredFeatureReason::Channels,
         })
@@ -422,8 +413,7 @@ unit_code! {
 
 unit_code! {
     impl InvalidSignatureMemberReason {
-        ChoicePayloadMutable = 1,
-        ChoicePayloadDefaultValue = 2,
+        MutableField = 1,
         CompileTimeParameterDeferred = 3,
         ThisNotAllowed = 4,
         TraitReceiverMustBeThis = 6,
@@ -996,18 +986,50 @@ diagnostic_family! {
 }
 
 diagnostic_family! {
-    CONST_RECORD_USED_AS_VALUE {
-        internal: 3068,
-        stable: "MOTH-RULE-0068",
-        category: DiagnosticCategory::Rule,
+    ANONYMOUS_TYPE_BOUNDARY {
+        internal: 2008,
+        stable: "MOTH-TYPE-0008",
+        category: DiagnosticCategory::Type,
         severity: DiagnosticSeverity::Error,
-        title: "Const record used as value",
-        facts: [record_name: StringFact],
+        title: "An anonymous type cannot be inferred as a collection element, map entry or generic argument. Use a named Custom Type instead.",
+        facts: [],
         labels: [],
         extra: None,
-        ctor: generated const_record_used_as_value,
-        view: ConstRecordUsedAsValueView,
-        render: render_const_record_used_as_value,
+        ctor: generated anonymous_type_boundary,
+        view: AnonymousTypeBoundaryView,
+        render: render_title_only,
+    }
+}
+
+diagnostic_family! {
+    UNSUPPORTED_RUNTIME_MEMBER {
+        internal: 2007,
+        stable: "MOTH-TYPE-0007",
+        category: DiagnosticCategory::Type,
+        severity: DiagnosticSeverity::Error,
+        title: "Constant member cannot be materialised at runtime",
+        facts: [path: StringFact],
+        labels: [],
+        extra: None,
+        ctor: generated unsupported_runtime_member,
+        view: UnsupportedRuntimeMemberView,
+        render: render_unsupported_runtime_member,
+    }
+}
+
+diagnostic_family! {
+    MISSING_ANONYMOUS_RECEIVER {
+        internal: 2006,
+        stable: "MOTH-TYPE-0006",
+        category: DiagnosticCategory::Type,
+        severity: DiagnosticSeverity::Error,
+        title: "Runtime anonymous literal requires an established receiving type",
+        facts: [],
+        labels: [],
+        extra: None,
+        ctor: generated missing_anonymous_receiver,
+        view: MissingAnonymousReceiverView,
+        render: render_title_only,
     }
 }
 
@@ -1049,6 +1071,8 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     RESERVED_NAME_COLLISION,
     INVALID_DECLARATION,
     INVALID_ASSIGNMENT_TARGET,
-    CONST_RECORD_USED_AS_VALUE,
+    MISSING_ANONYMOUS_RECEIVER,
+    UNSUPPORTED_RUNTIME_MEMBER,
+    ANONYMOUS_TYPE_BOUNDARY,
     DEFERRED_FEATURE,
 ];

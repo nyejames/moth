@@ -9,6 +9,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueCandidate, ConstValueField, ConstValueId,
     ConstValueMetadata, ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -24,6 +25,7 @@ use crate::compiler_frontend::ast::field_access::project_explicit_const_record_f
 use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::template_folding::TemplateWorkBudget;
 use crate::compiler_frontend::builtins::casts::policies::BuiltinCastError;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::builtins::casts::{BuiltinCastLiteral, apply_builtin_cast_policy};
@@ -200,6 +202,7 @@ pub(crate) struct FoldServices<'a> {
     pub(crate) scope: Option<&'a ScopeContext>,
     pub(crate) registry: Option<&'a ExternalPackageRegistry>,
     recover_cast_failure: bool,
+    comparison_work: Option<&'a TemplateWorkBudget>,
 }
 
 impl<'a> FoldServices<'a> {
@@ -213,11 +216,17 @@ impl<'a> FoldServices<'a> {
             scope,
             registry,
             recover_cast_failure: false,
+            comparison_work: None,
         }
     }
 
     pub(crate) fn recover_cast_failure(mut self, active_handler: bool) -> Self {
         self.recover_cast_failure = active_handler;
+        self
+    }
+
+    pub(crate) fn comparison_work(mut self, work: &'a TemplateWorkBudget) -> Self {
+        self.comparison_work = Some(work);
         self
     }
 }
@@ -426,6 +435,7 @@ struct FoldContext<'a, 'prefix, F> {
     lookup: F,
     boundary: FoldBoundary<'a>,
     recover_cast_failure: bool,
+    comparison_work: Option<&'a TemplateWorkBudget>,
     scope: Option<&'a ScopeContext>,
     registry: Option<&'a ExternalPackageRegistry>,
     /// Expression rows the walk reads. The fold never mutates them.
@@ -484,7 +494,7 @@ impl FoldWalk {
         self.steps[child_start..].reverse();
     }
 }
-impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
+impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
     fn insert(
         &mut self,
         expression: ExpressionView<'_>,
@@ -690,7 +700,7 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 return Ok(FoldEntry::Settled(Some(value)));
             }
             Operation::Reference(path) => {
-                let Some(id) = (self.lookup)(path) else {
+                let Some(id) = (self.lookup)(path, self.values.prefix) else {
                     return Ok(FoldEntry::Settled(None));
                 };
                 if self.values.metadata(id).map(|metadata| metadata.type_id) != Some(type_id) {
@@ -935,6 +945,44 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 };
                 let left_payload = numeric_operand(self.values, left);
                 let right_payload = numeric_operand(self.values, right);
+                if matches!(facts.operator, Operator::Equality | Operator::NotEqual)
+                    && [left_payload, right_payload].into_iter().any(|payload| {
+                        matches!(
+                            payload,
+                            ConstValuePayload::Record(_)
+                                | ConstValuePayload::Choice { .. }
+                                | ConstValuePayload::OptionSome(_)
+                                | ConstValuePayload::OptionNone
+                        )
+                    })
+                {
+                    let equal = match folded_aggregate_equality(
+                        self.values,
+                        left,
+                        right,
+                        expression.span(),
+                        self.strings,
+                        self.comparison_work,
+                    ) {
+                        Ok(Some(equal)) => equal,
+                        Ok(None) => return Ok(None),
+                        Err(ConstantFoldError::Diagnostic(diagnostic)) => {
+                            self.refusal.get_or_insert(
+                                ConstantFoldRefusalReason::StructuralTextUnavailable(diagnostic),
+                            );
+                            return Ok(None);
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    return self.insert(
+                        expression,
+                        ConstValuePayload::Bool(
+                            equal == matches!(facts.operator, Operator::Equality),
+                        ),
+                        ConstValueKind::Literal,
+                        None,
+                    );
+                }
                 match binary_payload(
                     left_payload,
                     right_payload,
@@ -1994,6 +2042,44 @@ pub(crate) fn constant_fold(
     constant_fold_with_dec_power_exponent_depth(root, builder, constants, services, requirement, 0)
 }
 
+/// Fold a required initializer with its composite operands available for comparison.
+pub(crate) fn constant_fold_initializer(
+    root: ExprId,
+    builder: &mut AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    services: FoldServices<'_>,
+    types: &TypeEnvironment,
+    paths: &PathInternerFork,
+) -> Result<ConstantFoldOutcome, ConstantFoldError> {
+    let scope = services.scope;
+    // Folding replaces the authored operation. Apply const-body eligibility before that
+    // replacement, including operands that a short circuit would skip.
+    if scope.is_some_and(ScopeContext::is_const_body)
+        && let Some(refusal) =
+            crate::compiler_frontend::ast::const_values::binding::visit_ingestion_operands(
+                root,
+                builder,
+                true,
+                |_| {},
+                services.string_table,
+            )?
+    {
+        return Err(refusal.into());
+    }
+    fold_root(
+        root,
+        builder,
+        constants,
+        services,
+        FoldBoundary::Content {
+            types,
+            requirement: FoldRequirement::Required,
+        },
+        |path, prefix| scope?.explicit_constant_value(&path, paths, prefix),
+        0,
+    )
+}
+
 /// Fold a completed expression that is already known to sit inside a `Dec` power's exponent.
 ///
 /// WHAT: starts the fold walk with the retained exponent nesting depth.
@@ -2016,7 +2102,7 @@ pub(crate) fn constant_fold_with_dec_power_exponent_depth(
         constants,
         services,
         FoldBoundary::Runtime { requirement },
-        |_| None,
+        |_, _| None,
         initial_dec_power_exponent_depth,
     )?;
     #[cfg(feature = "benchmark_counters")]
@@ -2234,7 +2320,7 @@ pub(crate) fn fold_value_with_constants(
     services: FoldServices<'_>,
     types: &TypeEnvironment,
     requirement: FoldRequirement,
-    lookup: impl FnMut(PathId) -> Option<ConstValueId>,
+    mut lookup: impl FnMut(PathId) -> Option<ConstValueId>,
 ) -> Result<ConstantValueFold, ConstantFoldError> {
     fold_value(
         root,
@@ -2242,7 +2328,7 @@ pub(crate) fn fold_value_with_constants(
         constants,
         services,
         FoldBoundary::Content { types, requirement },
-        lookup,
+        |path, _| lookup(path),
         0,
     )
 }
@@ -2268,7 +2354,7 @@ pub(crate) fn fold_completed_content(
             types,
             requirement: FoldRequirement::Required,
         },
-        |_| None,
+        |_, _| None,
         dec_power_exponent_depth,
         |context| {
             let expression = builder.view(root)?;
@@ -2331,7 +2417,7 @@ pub(crate) fn fold_constant_content(
             types,
             requirement: FoldRequirement::Required,
         },
-        |_| None,
+        |_, _| None,
         0,
     )
 }
@@ -2367,7 +2453,7 @@ fn fold_root(
     constants: &mut ConstValueStore,
     services: FoldServices<'_>,
     boundary: FoldBoundary<'_>,
-    lookup: impl FnMut(PathId) -> Option<ConstValueId>,
+    lookup: impl FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>,
     initial_dec_power_exponent_depth: u32,
 ) -> Result<ConstantFoldOutcome, ConstantFoldError> {
     let view = builder.view(root)?;
@@ -2379,6 +2465,7 @@ fn fold_root(
             scope,
             registry,
             recover_cast_failure,
+            comparison_work,
         } = services;
         let block_scope = scope.map(|context| context.scope);
         let mut refusal = None;
@@ -2389,6 +2476,7 @@ fn fold_root(
                 lookup,
                 boundary,
                 recover_cast_failure,
+                comparison_work,
                 scope,
                 registry,
                 expressions: &*builder,
@@ -2497,7 +2585,7 @@ fn fold_value(
     constants: &mut ConstValueStore,
     services: FoldServices<'_>,
     boundary: FoldBoundary<'_>,
-    lookup: impl FnMut(PathId) -> Option<ConstValueId>,
+    lookup: impl FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>,
     initial_dec_power_exponent_depth: u32,
 ) -> Result<ConstantValueFold, ConstantFoldError> {
     stage_fold_value(
@@ -2512,7 +2600,7 @@ fn fold_value(
 }
 
 /// Stage either a walk or a completed node under the same publication and refusal rules.
-fn stage_fold_value<F: FnMut(PathId) -> Option<ConstValueId>>(
+fn stage_fold_value<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>>(
     builder: &AstExpressionBuilder,
     constants: &mut ConstValueStore,
     services: FoldServices<'_>,
@@ -2528,6 +2616,7 @@ fn stage_fold_value<F: FnMut(PathId) -> Option<ConstValueId>>(
         scope,
         registry,
         recover_cast_failure,
+        comparison_work,
     } = services;
     let mut refusal = None;
     let value = constants.stage_values(|values| {
@@ -2537,6 +2626,7 @@ fn stage_fold_value<F: FnMut(PathId) -> Option<ConstValueId>>(
             lookup,
             boundary,
             recover_cast_failure,
+            comparison_work,
             scope,
             registry,
             expressions: builder,
@@ -3081,6 +3171,125 @@ fn fold_numeric_binary(
     };
     let value = checked_float_result(value, precision, ctx)?;
     Ok(float_result_payload(domain, value))
+}
+
+/// Compare completed nominal and option graphs without expanding shared subgraphs repeatedly.
+/// The type checker establishes equality eligibility before this fold.
+fn folded_aggregate_equality(
+    values: &ConstValueCandidate<'_>,
+    left: ConstValueId,
+    right: ConstValueId,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+    work: Option<&TemplateWorkBudget>,
+) -> Result<Option<bool>, ConstantFoldError> {
+    let mut budget = values.comparison_budget(span, work);
+    let mut pending = Vec::new();
+    let mut seen = rustc_hash::FxHashMap::default();
+    let mut seen_bytes = 0;
+    budget.push(&mut pending, (left, right))?;
+    while let Some((left, right)) = pending.pop() {
+        budget.step()?;
+        let left_value = values.payload(left).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Missing equality operand.",
+            )
+        })?;
+        let right_value = values.payload(right).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Missing equality operand.",
+            )
+        })?;
+        match (left_value, right_value) {
+            (ConstValuePayload::Coerced(inner), _) => {
+                budget.push(&mut pending, (*inner, right))?;
+            }
+            (_, ConstValuePayload::Coerced(inner)) => {
+                budget.push(&mut pending, (left, *inner))?;
+            }
+            (ConstValuePayload::OptionNone, ConstValuePayload::OptionNone) => {}
+            (ConstValuePayload::OptionSome(left), ConstValuePayload::OptionSome(right)) => {
+                budget.push(&mut pending, (*left, *right))?;
+            }
+            (ConstValuePayload::OptionNone, _) | (_, ConstValuePayload::OptionNone) => {
+                return Ok(Some(false));
+            }
+            (ConstValuePayload::OptionSome(inner), _) => {
+                budget.push(&mut pending, (*inner, right))?;
+            }
+            (_, ConstValuePayload::OptionSome(inner)) => {
+                budget.push(&mut pending, (left, *inner))?;
+            }
+            (ConstValuePayload::Record(left_fields), ConstValuePayload::Record(right_fields))
+            | (
+                ConstValuePayload::Choice {
+                    fields: left_fields,
+                    ..
+                },
+                ConstValuePayload::Choice {
+                    fields: right_fields,
+                    ..
+                },
+            ) => {
+                if values.metadata(left).map(|metadata| metadata.type_id)
+                    != values.metadata(right).map(|metadata| metadata.type_id)
+                {
+                    return Ok(Some(false));
+                }
+                if let (
+                    ConstValuePayload::Choice {
+                        nominal_path: left_path,
+                        tag: left_tag,
+                        ..
+                    },
+                    ConstValuePayload::Choice {
+                        nominal_path: right_path,
+                        tag: right_tag,
+                        ..
+                    },
+                ) = (left_value, right_value)
+                    && (left_path != right_path || left_tag != right_tag)
+                {
+                    return Ok(Some(false));
+                }
+                if left_fields.len() != right_fields.len()
+                    || left_fields
+                        .iter()
+                        .zip(right_fields)
+                        .any(|(left, right)| left.name != right.name)
+                {
+                    return Ok(Some(false));
+                }
+                let pair = (
+                    values.allocation_definition(left).unwrap_or(left),
+                    values.allocation_definition(right).unwrap_or(right),
+                );
+                if seen.contains_key(&pair) {
+                    continue;
+                }
+                budget.reserve_map(&mut seen, &mut seen_bytes)?;
+                seen.insert(pair, ());
+                for (left, right) in left_fields.iter().zip(right_fields).rev() {
+                    budget.push(&mut pending, (left.value, right.value))?;
+                }
+            }
+            _ => match fold_pattern_comparison(
+                left_value,
+                right_value,
+                &Operator::Equality,
+                span,
+                strings,
+            ) {
+                Ok(Some(true)) => {}
+                Ok(Some(false)) => return Ok(Some(false)),
+                Ok(None) => return Ok(None),
+                Err(diagnostic) => return Err(ConstantFoldError::Diagnostic(diagnostic)),
+            },
+        }
+    }
+    Ok(Some(true))
 }
 
 fn comparison_result(op: &Operator, ordering: std::cmp::Ordering) -> Option<bool> {

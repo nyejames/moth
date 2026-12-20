@@ -17,7 +17,7 @@ fn authored_call_reads_conflict_at_the_later_copy() {
 
     let source = |arguments| {
         format!(
-            r"Pair = |left I32, right I32|
+            r"Pair = (left I32, right I32)
 observe {{target ~I32, number I32  -> I32:
     return target + number
 }}
@@ -71,7 +71,7 @@ value = observe({arguments})
 fn authored_call_holds_apply_before_an_abandoning_operand_returns() {
     let source = |access, first, later| {
         format!(
-            r#"Pair = |left I32, right I32|
+            r#"Pair = (left I32, right I32)
 observe {{target {access}I32, number I32  -> I32:
     return target + number
 }}
@@ -116,7 +116,7 @@ fn mixed_dispatch_holds_projected_and_shared_operands_only_on_the_continuing_pat
         ("", "pair.left", CallOperandStageKind::SharedPin),
     ] {
         let source = format!(
-            r#"Pair = |left I32, right I32|
+            r#"Pair = (left I32, right I32)
 observe {{target {formal}I32, amount I32  -> I32:
     return target + amount
 }}
@@ -487,7 +487,7 @@ fn authored_error_retains_actual_until_the_handler_finishes_reading_it() {
     let source = |argument| {
         format!(
             "\
-Failure = |items [I32]|\n\
+Failure = (items [I32])\n\
 fail {{items [I32]  -> I32, Failure!:\n\
     return! Failure({argument})\n\
 }}\n\

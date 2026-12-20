@@ -5,13 +5,16 @@
 
 use super::anonymous_const_record::parse_parenthesized_anonymous_const_record_expression;
 use super::call_arguments::{ParenthesizedExpressionKind, classify_parenthesized_expression};
+use super::call_validation::CallDiagnosticName;
+use super::constructor_views::ParsedConstructorExpression;
+use super::custom_type_constructor::{
+    CustomConstructorInput, CustomConstructorSyntax, parse_custom_constructor,
+};
 use super::error::ExpressionParseError;
 use super::eval_expression::evaluate_expression;
 use super::expression_kind::Operator;
 use super::expression_rpn::{ExpressionRpnItem, trailing_operand_start};
-use super::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, ExpressionView, OwnedExpr,
-};
+use super::expression_store::{AstExpressionBuilder, OwnedExpr};
 use super::option_propagation::parse_option_propagation_suffix_for_expression;
 use super::parse_expression::{
     create_expression_until, create_expression_with_trailing_newline_policy,
@@ -75,14 +78,14 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    AstCapacityResource, DeferredFeatureReason, DiagnosticToken, InvalidBuiltinCallReason,
-    InvalidCastReason, InvalidControlFlowStatementReason, InvalidExpressionReason,
+    AstCapacityResource, DiagnosticToken, InvalidBuiltinCallReason, InvalidCastReason,
+    InvalidControlFlowStatementReason, InvalidCopyTargetReason, InvalidExpressionReason,
     InvalidFallibleHandlingReason, OperatorOperandPosition, TypeMismatchContext,
 };
 use crate::compiler_frontend::declaration_syntax::type_syntax::builtin_scalar_type_name_for_tag;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy;
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::syntax_errors::expression_position::{
     c_family_operator_mistake_at, check_expression_common_mistake, misplaced_spread_error,
 };
@@ -367,12 +370,9 @@ fn push_expression_after_suffixes(
     string_table: &mut StringTable,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
-    stored_template_use: StoredTemplateUse,
     expression_after_postfix: OwnedExpr,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
-    let projects_through_group = !context.kind.is_constant_context()
-        && stored_template_use.projects_through_groups(token_stream);
     // ----------------------------
     //  Common mistake: `!=`
     // ----------------------------
@@ -433,53 +433,9 @@ fn push_expression_after_suffixes(
         expression_after_fallible
     };
 
-    // An operand still inside transparent groups is not consumed if the next
-    // enclosing use projects a field. Validate that field when its suffix runs.
-    if !projects_through_group {
-        validate_const_record_runtime_value(
-            expression_after_option_propagation,
-            expression_after_option_propagation,
-            context,
-            expression_builder,
-            string_table,
-            path_fork,
-            false,
-        )?;
-    }
-
     expression.push(ExpressionRpnItem::Operand(
         expression_after_option_propagation.id(),
     ));
-    Ok(())
-}
-
-fn validate_const_record_runtime_value(
-    value: OwnedExpr,
-    authored: OwnedExpr,
-    context: &ScopeContext,
-    expression_builder: &AstExpressionBuilder,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-    copied_const_record: bool,
-) -> Result<(), ExpressionParseError> {
-    if !context.kind.is_constant_context()
-        && (copied_const_record
-            || expression_builder
-                .view_owned(value)?
-                .is_const_record_value())
-    {
-        let record_name = const_record_expression_name(
-            expression_builder.view_owned(authored)?,
-            string_table,
-            path_fork,
-        );
-        return Err(names_declarations::const_record_used_as_value(
-            record_name,
-            expression_builder.view_owned(authored)?.span(),
-        )
-        .into());
-    }
-
     Ok(())
 }
 
@@ -570,7 +526,6 @@ pub(super) fn push_expression_operand_with_span(
         string_table,
         expression,
         allow_boundary_catch,
-        operand_input.stored_template_use,
         expression_after_postfix,
         path_fork,
     )
@@ -589,7 +544,6 @@ fn push_parsed_postfix_operand(
     string_table: &mut StringTable,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
-    stored_template_use: StoredTemplateUse,
     expression_after_postfix: ParsedPostfixExpression,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
@@ -619,36 +573,9 @@ fn push_parsed_postfix_operand(
         string_table,
         expression,
         allow_boundary_catch,
-        stored_template_use,
         expression_after_postfix,
         path_fork,
     )
-}
-
-/// Extracts a display name for a const-record diagnostic from an expression.
-///
-/// WHAT: walks field-access chains back to the root identifier so the
-/// diagnostic example points at the record, not an intermediate field.
-fn const_record_expression_name(
-    expression: ExpressionView<'_>,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-) -> StringId {
-    match expression.operation() {
-        ExpressionOperationView::FieldAccess { base, .. } => {
-            const_record_expression_name(base, string_table, path_fork)
-        }
-
-        ExpressionOperationView::Reference(path) => path_fork
-            .component(path)
-            .unwrap_or_else(|| string_table.intern("record")),
-
-        ExpressionOperationView::Copy(place) => path_fork
-            .component(place.metadata().root)
-            .unwrap_or_else(|| string_table.intern("record")),
-
-        _ => string_table.intern("record"),
-    }
 }
 
 /// Pushes a unary operator item onto the expression stack when the current token
@@ -759,7 +686,6 @@ pub(super) fn dispatch_expression_token(
             string_table,
             state.expression,
             state.allow_boundary_catch,
-            usage,
             postfix,
             path_fork,
         )?;
@@ -770,6 +696,23 @@ pub(super) fn dispatch_expression_token(
         reject_adjacent_operand(state.expression, Some(token_stream.current_span()))?;
     }
 
+    if token == TokenTag::DOUBLE_COLON {
+        reject_adjacent_operand(state.expression, Some(token_stream.current_span()))?;
+        let receiver = custom_receiver(state, type_interner).ok_or_else(||
+            choices_control_flow::invalid_choice_variant(
+                crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::UnreceivedVariant,
+                None, None, vec![], Some(token_stream.current_span()),
+            ))?;
+        return dispatch_received_constructor(
+            token_stream,
+            context,
+            type_interner,
+            state,
+            string_table,
+            path_fork,
+            receiver,
+        );
+    }
     // Opening a group only pushes a marker and a frame, so it never recurses.
     if token == TokenTag::OPEN_PARENTHESIS {
         return dispatch_parenthesized_expression(
@@ -911,6 +854,11 @@ fn dispatch_non_group_expression_token(
         TokenTag::NEWLINE => Ok(dispatch_newline(token_stream, state)),
 
         TokenTag::SYMBOL | TokenTag::THIS => {
+            let receiver = state.construction_receiver.or_else(|| {
+                (state.expression.len() == state.group_frames.len())
+                    .then(|| state.expected_type.known_type_id())
+                    .flatten()
+            });
             parse_identifier_or_call(
                 token_stream,
                 context,
@@ -920,6 +868,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
+                receiver,
                 state.stored_template_use,
                 string_table,
                 path_fork,
@@ -998,6 +947,11 @@ fn dispatch_non_group_expression_token(
             })?;
             // A prepared expression-qualified occurrence consumes its path and selected symbol
             // here. Every other value-position path keeps the ordinary file-value lane.
+            let receiver = state.construction_receiver.or_else(|| {
+                (state.expression.len() == state.group_frames.len())
+                    .then(|| state.expected_type.known_type_id())
+                    .flatten()
+            });
             if try_parse_qualified_reference_primary(
                 path_syntax,
                 token_stream,
@@ -1008,6 +962,7 @@ fn dispatch_non_group_expression_token(
                 state.expression,
                 state.allow_boundary_catch,
                 state.allow_expected_result_evidence,
+                receiver,
                 state.stored_template_use,
                 string_table,
                 path_fork,
@@ -1344,11 +1299,14 @@ fn dispatch_non_group_expression_token(
                 string_table,
                 path_fork,
             )? {
-                ParsedCopyPlace::Ready {
-                    place,
-                    type_id,
-                    is_const_record,
-                } => {
+                ParsedCopyPlace::Ready { place, type_id } => {
+                    if !type_interner.environment().supports_explicit_copy(type_id) {
+                        return Err(calls_data::invalid_copy_target(
+                            InvalidCopyTargetReason::NonCopyableType,
+                            copy_span,
+                        )
+                        .into());
+                    }
                     let copy_expression = expression_builder.copy_with_type_id(
                         place,
                         type_id,
@@ -1356,9 +1314,7 @@ fn dispatch_non_group_expression_token(
                         *state.value_mode,
                     )?;
 
-                    // Const records have no runtime place; materialise the selected folded field
-                    // as this copy's fresh value while retaining its authored span and mode.
-                    let authored_copy = copy_expression;
+                    // Project before lowering so unselected compile-time fields stay folded.
                     let copy_expression = match project_explicit_const_record_field(
                         copy_expression,
                         context,
@@ -1377,16 +1333,6 @@ fn dispatch_non_group_expression_token(
                         }
                         None => copy_expression,
                     };
-
-                    validate_const_record_runtime_value(
-                        copy_expression,
-                        authored_copy,
-                        context,
-                        expression_builder,
-                        string_table,
-                        path_fork,
-                        is_const_record,
-                    )?;
 
                     state
                         .expression
@@ -1646,7 +1592,6 @@ fn dispatch_parenthesized_expression(
             state,
             string_table,
             path_fork,
-            parenthesized_kind,
         );
     }
 
@@ -1671,6 +1616,72 @@ fn dispatch_parenthesized_expression(
     Ok(ExpressionTokenStep::Advance)
 }
 
+/// Only the expression's receiving boundary contributes a target. Earlier operands,
+/// sibling branches and later uses cannot introduce an anonymous type.
+fn custom_receiver(
+    state: &ExpressionDispatchState<'_>,
+    types: &AstTypeInterner<'_>,
+) -> Option<CustomConstructorInput> {
+    if state.expression.len() != state.group_frames.len() {
+        return None;
+    }
+    let target = state
+        .construction_receiver
+        .or(state.expected_type.known_type_id())?;
+    let env = types.environment();
+    let type_id = env.option_inner_type(target).unwrap_or(target);
+    let nominal_path = env.custom_type_for(type_id)?.path;
+    Some(CustomConstructorInput {
+        type_id,
+        nominal_path,
+        diagnostic_name: CallDiagnosticName::Borrowed("anonymous field"),
+        value_mode: ValueMode::ImmutableOwned,
+        syntax: CustomConstructorSyntax::ContextualVariant,
+    })
+}
+
+#[inline(never)]
+fn dispatch_received_constructor(
+    stream: &mut AstCursor,
+    context: &ScopeContext,
+    types: &mut AstTypeInterner<'_>,
+    state: &mut ExpressionDispatchState<'_>,
+    strings: &mut StringTable,
+    paths: &mut PathInternerFork,
+    input: CustomConstructorInput,
+) -> Result<ExpressionTokenStep, ExpressionParseError> {
+    let wrapper_span = Some(stream.current_span());
+    match parse_custom_constructor(
+        stream,
+        input,
+        context,
+        types,
+        state.expression_builder,
+        state.const_values,
+        paths,
+        strings,
+    )? {
+        ParsedConstructorExpression::Value(operand) => push_expression_operand_with_span(
+            stream,
+            context,
+            types,
+            state.expression_builder,
+            state.const_values,
+            strings,
+            state.expression,
+            state.allow_boundary_catch,
+            ExpressionOperandInput {
+                operand,
+                wrapper_span,
+                stored_template_use: state.stored_template_use,
+            },
+            paths,
+        )?,
+        ParsedConstructorExpression::RetainedOperand(item) => state.expression.push(item),
+    }
+    Ok(ExpressionTokenStep::Continue)
+}
+
 #[inline(never)]
 fn dispatch_parenthesized_record(
     token_stream: &mut AstCursor,
@@ -1679,25 +1690,28 @@ fn dispatch_parenthesized_record(
     state: &mut ExpressionDispatchState<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    parenthesized_kind: ParenthesizedExpressionKind,
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
+    if let Some(mut input) = custom_receiver(state, type_interner)
+        && type_interner
+            .environment()
+            .is_anonymous_custom_type(input.type_id)
+    {
+        input.syntax = CustomConstructorSyntax::Anonymous;
+        return dispatch_received_constructor(
+            token_stream,
+            context,
+            type_interner,
+            state,
+            string_table,
+            path_fork,
+            input,
+        );
+    }
     let expression_builder = &mut *state.expression_builder;
     let const_values = &mut *state.const_values;
     let group_span = Some(token_stream.current_span());
     if !context.kind.is_constant_context() {
-        if matches!(parenthesized_kind, ParenthesizedExpressionKind::Empty) {
-            return Err(token_lexical::invalid_expression(
-                InvalidExpressionReason::EmptyRuntimeAnonymousRecord,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        return Err(names_declarations::deferred_feature_reason(
-            DeferredFeatureReason::RuntimeAnonymousRecord,
-            Some(token_stream.current_span()),
-        )
-        .into());
+        return Err(names_declarations::missing_anonymous_receiver(group_span).into());
     }
 
     let record = parse_parenthesized_anonymous_const_record_expression(

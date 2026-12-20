@@ -48,7 +48,7 @@ make_row {value I32 -> [I32]: return [value]}
 runtime_rows {value I32 -> [[I32]]:
     return [loop 0 to 2: [rows:[in row:[make_row(value)]]]]
 }
-ReplayRows = |left [I32], same [I32], other [I32]|
+ReplayRows = (left [I32], same [I32], other [I32])
 observe_identity {source [[I32]] -> String:
     left = source.get(0) catch then []
     same = source.get(1) catch then []

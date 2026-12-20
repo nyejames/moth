@@ -1,4 +1,4 @@
-State :: Ready, Idle;
+State = (: Ready, Idle)
 
 choose #{n I32 -> I32: return n + 1}
 selected #I32 = if {

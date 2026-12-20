@@ -1,4 +1,4 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 check_equal {a Status, b Status  -> Bool:
     return a is b

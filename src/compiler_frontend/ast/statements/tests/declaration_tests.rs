@@ -165,7 +165,7 @@ fn prefixed_statement_probe_respects_nested_syntax_and_boundaries() {
 
 #[test]
 fn prefixed_receiver_calls_keep_nested_named_arguments_out_of_write_dispatch() {
-    let source = "Point = |\n    x I32 = 0,\n|\n\
+    let source = "Point = (\n    x I32 = 0,\n)\n\
         combine {left I32, right I32  -> I32:\n    return left + right\n}\n\
         update {this ~Point, amount I32 :\n    ~this.x = amount\n}\n\
         point ~= Point()\n\
@@ -229,7 +229,7 @@ fn parses_mutable_and_explicitly_typed_declarations() {
 #[test]
 fn resolves_named_type_annotations_against_prior_structs() {
     let (ast, _, _) =
-        parse_single_file_ast("Point = |\n    x I32,\n|\n\norigin Point = Point(0)\n");
+        parse_single_file_ast("Point = (\n    x I32,\n)\n\norigin Point = Point(0)\n");
 
     let body = start_function_body(&ast);
 
@@ -285,7 +285,7 @@ fn rejects_user_declarations_named_error() {
 
 #[test]
 fn rejects_struct_redefinition_of_reserved_error_symbol() {
-    let failure = parse_single_file_ast_diagnostic("Error = |\n    message String,\n|\n");
+    let failure = parse_single_file_ast_diagnostic("Error = (\n    message String,\n)\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let facts = diagnostic
         .family_view::<ReservedNameCollisionView>()
@@ -304,9 +304,9 @@ fn rejects_struct_redefinition_of_reserved_error_symbol() {
 #[test]
 fn allows_user_declarations_named_old_error_family_symbols() {
     parse_single_file_ast(
-        "ErrorKind = |\n    message String,\n|\n\n\
-         ErrorLocation = |\n    line I32,\n|\n\n\
-         StackFrame = |\n    name String,\n|\n\n\
+        "ErrorKind = (\n    message String,\n)\n\n\
+         ErrorLocation = (\n    line I32,\n)\n\n\
+         StackFrame = (\n    name String,\n)\n\n\
          kind = ErrorKind(\"custom\")\n\
          location = ErrorLocation(12)\n\
          frame = StackFrame(\"main\")\n",
@@ -384,7 +384,7 @@ fn body_local_redeclaration_shapes_use_duplicate_declaration() {
             "duplicated",
         ),
         (
-            "Record = |\n    field I32,\n|\n\nholder {  -> I32:\n    duplicated = Record(field = 1)\n    duplicated Record = Record(field = 2)\n    return 1\n}\n",
+            "Record = (\n    field I32,\n)\n\nholder {  -> I32:\n    duplicated = Record(field = 1)\n    duplicated Record = Record(field = 2)\n    return 1\n}\n",
             "duplicated",
         ),
         (
@@ -392,7 +392,7 @@ fn body_local_redeclaration_shapes_use_duplicate_declaration() {
             "duplicated",
         ),
         (
-            "Box type T = |\n    value T,\n|\n\nholder {  -> I32:\n    duplicated = Box(value = 1)\n    duplicated Box of I32 = Box(value = 2)\n    return 1\n}\n",
+            "Box type T = (\n    value T,\n)\n\nholder {  -> I32:\n    duplicated = Box(value = 1)\n    duplicated Box of I32 = Box(value = 2)\n    return 1\n}\n",
             "duplicated",
         ),
         (
@@ -1037,9 +1037,9 @@ fn generic_identity_preserves_fixed_collection_shape() {
 fn fixed_collection_struct_field_default_allows_empty_literal() {
     parse_single_file_ast(
         r#"
-Buffer = |
+Buffer = (
     items [2 I32] = [],
-|
+)
 
 buffer ~= Buffer()
 "#,
@@ -1712,7 +1712,7 @@ fn generic_body_local_docs_publish_one_authored_fragment() {
 
 #[test]
 fn local_doc_attaches_to_a_nominally_typed_declaration() {
-    let source = "Note = |text String|\nf {  -> String:\n    $doc [:Nominal docs.]\n    note Note = Note(text = \"x\")\n    return note.text\n}\n";
+    let source = "Note = (text String)\nf {  -> String:\n    $doc [:Nominal docs.]\n    note Note = Note(text = \"x\")\n    return note.text\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(ast.doc_fragments.len(), 1);
     assert_eq!(
@@ -1740,7 +1740,7 @@ fn source_directives_attach_to_statements_inside_match_and_ordered_arms() {
 
 #[test]
 fn source_directive_at_a_match_arm_boundary_is_dangling() {
-    let source = "Signal ::\n    Ready,\n    Waiting,\n;\nf {  -> String:\n    value = Signal::Ready\n    if value {\n        case Ready:\n            $todo [:dangling]\n        case Waiting: return \"waiting\"\n    }\n}\n";
+    let source = "Signal = (:\n    Ready,\n    Waiting,\n)\nf {  -> String:\n    value = Signal::Ready\n    if value {\n        case Ready:\n            $todo [:dangling]\n        case Waiting: return \"waiting\"\n    }\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,

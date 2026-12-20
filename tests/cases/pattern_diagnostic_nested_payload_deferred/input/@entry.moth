@@ -1,11 +1,11 @@
 -- Nested payload patterns should be rejected with a clear deferred diagnostic.
 
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Err("bad")
 

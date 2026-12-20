@@ -11,16 +11,16 @@ zero U32 = 0
 maybe_missing U32? = none
 maybe_present U32? = 41
 
-Point = |
+Point = (
     x U32,
     y U32,
-|
+)
 origin Point = Point(1, 2)
 
-Choice ::
+Choice = (:
     Empty,
-    Count | value U32 |,
-;
+    Count = ( value U32 ),
+)
 chosen Choice = Choice::Count(7)
 
 items [U32] = [1, 2, 3]
@@ -33,9 +33,9 @@ Count as U32
 
 aliased Count = 11
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 boxed Box of U32 = Box(13)
 
 kept U32 = keep_uint(17)

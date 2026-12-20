@@ -54,7 +54,7 @@ presence #String = [:[if from flag:Y]]
 guarded #String = [loop from [String] |word|:[word][presence:[in flag:[stamp("discarded")]]]]
 ~[:[guarded:[:a][:b]]]
 
-Product = |price I32|
+Product = (price I32)
 format_price {
     price I32 -> String
 :

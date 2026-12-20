@@ -16,9 +16,10 @@
 //! `ScopeContext` built during body emission.
 
 use super::config_resolution::resolve_config_declaration;
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue};
 use crate::compiler_frontend::ast::const_eval::{
-    ConstantFoldError, ConstantFoldOutcome, FoldServices, constant_fold,
+    ConstantFoldError, ConstantFoldOutcome, FoldServices, constant_fold_initializer,
 };
 use crate::compiler_frontend::ast::const_values::binding::{
     bound_constant_initializer, resolve_const_expression_content,
@@ -29,7 +30,7 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
     prepare_const_value_block,
 };
 use crate::compiler_frontend::ast::const_values::required_calls::{
-    has_deferred_required_call, required_const_callees,
+    has_deferred_required_call, required_const_dependencies,
 };
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -73,7 +74,6 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
@@ -314,9 +314,16 @@ impl ConstantResolutionSession {
                 }
                 if schedule_const_calls {
                     let dependencies = if let Some(block) = &mut block {
-                        std::mem::take(&mut block.callees)
+                        let mut dependencies = std::mem::take(&mut block.callees);
+                        dependencies.append(&mut block.pending_constants);
+                        dependencies
                     } else {
-                        required_const_callees(initializer, expression_builder, &scope_context)?
+                        required_const_dependencies(
+                            initializer,
+                            expression_builder,
+                            &scope_context,
+                            path_fork,
+                        )?
                     };
                     if !dependencies.is_empty() {
                         for warning in scope_context.take_emitted_warnings() {
@@ -334,6 +341,15 @@ impl ConstantResolutionSession {
                             },
                             dependencies,
                         });
+                    }
+                    if block.is_none()
+                        && has_deferred_required_call(
+                            initializer,
+                            expression_builder,
+                            &scope_context,
+                        )?
+                    {
+                        operation = ConstantInitializerOperation::CompleteRequiredCalls;
                     }
                 } else if block.is_none()
                     && has_deferred_required_call(initializer, expression_builder, &scope_context)?
@@ -422,7 +438,7 @@ impl ConstantResolutionSession {
                 "Constant header resolution completed without an initializer.",
             )
         })?;
-        let initializer = expression_builder.view(initializer)?;
+        let mut initializer = expression_builder.view(initializer)?;
         declaration.type_id = initializer.value_type_id()?;
         declaration.value_mode = initializer.value_mode();
         let initializer_is_compile_time_constant = initializer
@@ -438,7 +454,7 @@ impl ConstantResolutionSession {
             .map(|kind| kind.is_compile_time_value())
             .map_err(ExpressionParseError::from)?;
         if !initializer_is_compile_time_constant {
-            non_constant_initializer_fold_refusal(constant_fold(
+            let fold = constant_fold_initializer(
                 initializer.id(),
                 expression_builder,
                 const_values,
@@ -447,15 +463,22 @@ impl ConstantResolutionSession {
                     Some(&scope_context),
                     Some(scope_context.external_package_registry.as_ref()),
                 ),
-                crate::compiler_frontend::ast::const_eval::FoldRequirement::Required,
-            ))?;
-
-            return Err(choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                path_fork.component(declaration.id),
-                header.name_span,
-            )
-            .into());
+                type_interner.environment(),
+                path_fork,
+            );
+            let folded = match fold {
+                Ok(ConstantFoldOutcome::Folded(root)) => root,
+                other => {
+                    non_constant_initializer_fold_refusal(other)?;
+                    return Err(choices_control_flow::compile_time_evaluation_error(
+                        CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
+                        path_fork.component(declaration.id),
+                        header.name_span,
+                    )
+                    .into());
+                }
+            };
+            initializer = expression_builder.view(folded)?;
         }
         let authored = initializer.id();
         let content = resolve_const_expression_content(

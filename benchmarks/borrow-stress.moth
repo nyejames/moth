@@ -1,14 +1,14 @@
 -- borrow-stress.moth
 -- Valid borrow/exclusivity stress benchmark.
 
-Counter = |
+Counter = (
     value I32,
-|
+)
 
-Bucket = |
+Bucket = (
     label String,
     count I32,
-|
+)
 
 increment {this ~Counter :
     ~this.value = this.value + 1

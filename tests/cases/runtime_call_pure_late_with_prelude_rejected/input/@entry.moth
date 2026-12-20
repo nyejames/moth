@@ -1,4 +1,4 @@
-Pair = |left I32, right I32|
+Pair = (left I32, right I32)
 
 observe {target ~I32, snapshot I32, ignored I32  -> I32:
     return target + snapshot

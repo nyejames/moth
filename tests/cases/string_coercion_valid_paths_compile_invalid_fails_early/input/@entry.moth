@@ -21,10 +21,10 @@ message ~= [:template_test]
 io.line([: [message]])
 
 -- Invalid struct should fail while the above compiled fine
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 point = Point(1, 2)
 io.line(point)

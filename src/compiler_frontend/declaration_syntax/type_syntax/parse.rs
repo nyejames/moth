@@ -210,7 +210,21 @@ pub(crate) fn parse_type_annotation_cursor(
         return Ok(ParsedTypeRef::Inferred);
     }
 
-    parse_required_type(token_stream, context, string_table, line_breaks)
+    parse_required_type(token_stream, context, string_table, line_breaks, false)
+}
+
+/// Custom Type fields may be followed by an inline declaration rather than another type argument.
+pub(crate) fn parse_field_type_annotation_cursor(
+    token_stream: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+) -> TypeParseResult<ParsedTypeRef> {
+    parse_required_type(
+        token_stream,
+        TypeAnnotationContext::SignatureParameter,
+        string_table,
+        TypeLineBreaks::Whitespace,
+        true,
+    )
 }
 
 fn parse_required_type(
@@ -218,6 +232,7 @@ fn parse_required_type(
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
     line_breaks: TypeLineBreaks,
+    inline_fields: bool,
 ) -> TypeParseResult<ParsedTypeRef> {
     line_breaks.skip_whitespace(token_stream);
     let parsed_atom = parse_type_atom(token_stream, context, string_table, line_breaks)?;
@@ -228,6 +243,7 @@ fn parse_required_type(
         context,
         string_table,
         line_breaks,
+        inline_fields,
     )?;
     parse_optional_type_suffix(token_stream, with_generic_arguments, context)
 }
@@ -859,7 +875,13 @@ fn parse_type_slice<'a>(
         ))
     })?;
     let mut stream = DeclarationCursor::new(cursor).with_payload_origin(tokens.payload_origin);
-    let parsed_type = parse_required_type(&mut stream, context, string_table, tokens.line_breaks)?;
+    let parsed_type = parse_required_type(
+        &mut stream,
+        context,
+        string_table,
+        tokens.line_breaks,
+        false,
+    )?;
     tokens.line_breaks.skip_whitespace(&mut stream);
     let next_token = stream
         .canonical_cursor()
@@ -878,6 +900,7 @@ fn parse_generic_arguments(
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
     line_breaks: TypeLineBreaks,
+    inline_fields: bool,
 ) -> TypeParseResult<ParsedTypeRef> {
     let span = current_source_span(token_stream);
 
@@ -929,7 +952,12 @@ fn parse_generic_arguments(
 
         match token_stream.current_tag() {
             TokenTag::COMMA
-                if comma_separates_signature_member(token_stream, context, line_breaks) =>
+                if comma_separates_signature_member(
+                    token_stream,
+                    context,
+                    line_breaks,
+                    inline_fields,
+                ) =>
             {
                 break;
             }
@@ -974,6 +1002,7 @@ fn comma_separates_signature_member(
     token_stream: &DeclarationCursor<'_>,
     context: TypeAnnotationContext,
     line_breaks: TypeLineBreaks,
+    inline_fields: bool,
 ) -> bool {
     if !matches!(
         context,
@@ -996,7 +1025,12 @@ fn comma_separates_signature_member(
     let immediately_before_callable_end = line_breaks == TypeLineBreaks::Whitespace
         && matches!(
             next,
-            Some(TokenTag::ARROW | TokenTag::COLON | TokenTag::CLOSE_CURLY)
+            Some(
+                TokenTag::ARROW
+                    | TokenTag::COLON
+                    | TokenTag::CLOSE_CURLY
+                    | TokenTag::CLOSE_PARENTHESIS
+            )
         );
     if context == TypeAnnotationContext::SignatureReturn || immediately_before_callable_end {
         return immediately_before_callable_end;
@@ -1021,6 +1055,25 @@ fn comma_separates_signature_member(
     let Some(next) = following.current().map(TokenRef::tag) else {
         return false;
     };
+    // Only field lists admit inline declarations. Use the shared structural classifier
+    // to distinguish their contents from a grouped default on the final type argument.
+    if next == TokenTag::ASSIGN && inline_fields {
+        following.advance();
+        while following
+            .current()
+            .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
+        {
+            following.advance();
+        }
+        if following.current().map(TokenRef::tag) != Some(TokenTag::OPEN_PARENTHESIS) {
+            return false;
+        }
+        following.advance();
+        return crate::compiler_frontend::headers::starts_custom_members(
+            std::iter::from_fn(|| following.advance().map(TokenRef::tag)),
+            true,
+        );
+    }
     // Leave a brace with the member parser so it can report the invalid annotation there.
     next == TokenTag::OPEN_CURLY || token_can_start_type_specification(next)
 }
@@ -1072,6 +1125,7 @@ fn generic_argument_list_is_finished(tag: TokenTag) -> bool {
             | TokenTag::COLON
             | TokenTag::ARROW
             | TokenTag::CLOSE_CURLY
+            | TokenTag::CLOSE_PARENTHESIS
             | TokenTag::TYPE_PARAMETER_BRACKET
             | TokenTag::TEMPLATE_CLOSE
             | TokenTag::BANG

@@ -1,8 +1,8 @@
 MARKED = {
 }
 
-Label = |
+Label = (
     value String,
-|
+)
 
 Label must MARKED

@@ -25,9 +25,9 @@
 -- Every argument origin stays unannotated so the retained positions are
 -- genuinely pending, and only declared return metadata resolves the steps.
 
-Meter = |
+Meter = (
     amount U64,
-|
+)
 
 with_amount {this Meter, value U64  -> Meter:
     return Meter(amount = value)

@@ -1,0 +1,16 @@
+defaults #= (count = 3, empty = ())
+value ~= defaults
+~value = (count = 4, empty = ())
+
+branch {flag Bool -> I32:
+    current ~= defaults
+    ~current = if flag then (count = 5, empty = ()) else (count = 6, empty = ())
+    return current.count
+}
+early #= Wrapper()
+Wrapper = (state = (child = ()))
+assert(early is Wrapper())
+state ~= Wrapper().state
+~state = (child = ())
+grouped = (1)
+~[:[value.count] [branch(true)] [branch(false)] [grouped]]

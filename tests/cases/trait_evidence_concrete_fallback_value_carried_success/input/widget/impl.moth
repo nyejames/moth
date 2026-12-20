@@ -1,8 +1,8 @@
 @traits DISPLAY_TEXT
 
-Label = |
+Label = (
     text String,
-|
+)
 
 make_label_impl {text String  -> Label:
     return Label(text)

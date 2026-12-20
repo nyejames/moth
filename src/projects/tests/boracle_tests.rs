@@ -2179,10 +2179,10 @@ observed = loaded
 fn boracle_source_aggregate_field_keeps_stored_alias_live() {
     let output = run_source_dump(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 items ~= [1]
 pair ~= Pair(items, items)
@@ -2203,10 +2203,10 @@ result = alias
 fn boracle_source_aggregate_field_report_keeps_typed_origin_lineage() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 items ~= [1]
 pair ~= Pair(items, items)
@@ -2288,10 +2288,10 @@ result = alias
 fn boracle_source_projected_write_is_not_a_binding_definition() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 shared = pair
@@ -2319,10 +2319,10 @@ result = shared
 fn boracle_source_projected_rebind_separates_old_projection_origin() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 old = pair.first
@@ -2347,10 +2347,10 @@ result = old
 fn boracle_source_projected_alias_through_intermediate_alias_keeps_old_origin() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 view = pair
@@ -2376,10 +2376,10 @@ result = old
 fn boracle_source_distinct_projected_fields_remain_disjoint() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 first = pair.first
@@ -2403,10 +2403,10 @@ result = first
 fn boracle_source_base_alias_protects_fresh_projected_storage() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 ~pair.first = [3]

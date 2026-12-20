@@ -46,11 +46,11 @@ fn multi_file_parsing_aggregates_headers_const_fragments_and_runtime_count() {
 fn multi_file_parsing_aggregates_warnings_from_all_files() {
     let sources = vec![
         (
-            "Status_type :: bad_variant;\n".to_owned(),
+            "Status_type = (: bad_variant)\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
-            "Helper_type :: other_variant;\n".to_owned(),
+            "Helper_type = (: other_variant)\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
@@ -82,7 +82,7 @@ fn multi_file_parsing_preserves_warnings_before_later_parse_error() {
             "src/@entry.moth".to_owned(),
         ),
         (
-            "Status_type :: bad_variant;\ndup { :\n}\ndup { :\n}\n".to_owned(),
+            "Status_type = (: bad_variant)\ndup { :\n}\ndup { :\n}\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
@@ -504,7 +504,7 @@ fn non_selected_module_root_prepare_output_has_normal_role() {
     let file_path = PathBuf::from("src/@mod.moth");
     let entry_file_path = PathBuf::from("src/@entry.moth");
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "Button = | label String |\n",
+        "Button = ( label String )\n",
         &file_path,
         &entry_file_path,
         &mut string_table,
@@ -675,7 +675,7 @@ fn ordinary_source_file_is_assigned_normal_role() {
 fn support_package_root_file_accepts_export_directives() {
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(
-            "$export\nButton = | label String |\n",
+            "$export\nButton = ( label String )\n",
             "src/styles/@package.moth",
             "src/@entry.moth",
         ),
@@ -683,6 +683,7 @@ fn support_package_root_file_accepts_export_directives() {
     );
 
     assert!(headers.headers.iter().any(|header| {
-        matches!(header.kind, HeaderKind::Struct { .. }) && header.export_mode.is_public()
+        matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())
+            && header.export_mode.is_public()
     }));
 }

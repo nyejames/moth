@@ -10,9 +10,9 @@
 -- dropped or reordered mutation observable. The nominal mutation uses the
 -- established `this ~Meter` receiver syntax on a retained returned binding.
 
-Meter = |
+Meter = (
     amount I32,
-|
+)
 
 set_amount {this ~Meter, value I32 :
     ~this.amount = value

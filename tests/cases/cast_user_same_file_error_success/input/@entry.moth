@@ -1,6 +1,6 @@
-Problem = |
+Problem = (
     detail String,
-|
+)
 
 to_error {this Problem  -> Error:
     return Error(message = this.detail, code = 0)

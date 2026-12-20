@@ -1,12 +1,17 @@
 //! Reachability-driven nominal shell and member projection.
 
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::definitions::CustomVariantDefinition;
-use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
+use crate::compiler_frontend::declaration_syntax::custom_type::VARIANT_NAMESPACE;
+use crate::compiler_frontend::public_interface::{
+    PublicCallableReturnContract, PublicFieldTypeSlot,
+};
+use crate::compiler_frontend::semantic_identity::CustomTypeMemberRouteSegment;
 
 fn collect_semantic_type_origins(
     semantics: &PublicDeclarationSemantics,
@@ -19,24 +24,19 @@ fn collect_semantic_type_origins(
             }
             collect_return_contract_type_origins(&function.return_contract, origins);
         }
-        PublicDeclarationSemantics::Struct(structure) => {
-            for field in &structure.fields {
+        PublicDeclarationSemantics::Custom(custom) => {
+            for field in custom.fields.iter().chain(
+                custom
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload_fields),
+            ) {
                 collect_canonical_type_origins(&field.type_identity, origins);
                 if let Some(default) = &field.folded_default {
                     collect_folded_type_origins(default, origins);
                 }
             }
-            for method in &structure.receiver_methods {
-                collect_receiver_method_type_origins(method, origins);
-            }
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            for variant in &choice.variants {
-                for field in &variant.payload_fields {
-                    collect_canonical_type_origins(&field.type_identity, origins);
-                }
-            }
-            for method in &choice.receiver_methods {
+            for method in &custom.receiver_methods {
                 collect_receiver_method_type_origins(method, origins);
             }
         }
@@ -123,8 +123,7 @@ fn collect_folded_type_origins(value: &PublicFoldedValue, origins: &mut FxHashSe
 /// Insert the origin of one visited identity when it names an imported nominal.
 ///
 /// WHY: only source nominals and generic-instance bases need a consumer-local declaration.
-///      Builtins, private nominals, opaque externals, generic parameters and anonymous const
-///      records never do, so every variant is listed rather than hidden behind a wildcard.
+///      Builtins, private nominals, opaque externals and generic parameters do not.
 fn insert_nominal_origin(identity: &CanonicalTypeIdentity, origins: &mut FxHashSet<OriginTypeId>) {
     match identity {
         CanonicalTypeIdentity::SourceNominal(origin)
@@ -136,7 +135,6 @@ fn insert_nominal_origin(identity: &CanonicalTypeIdentity, origins: &mut FxHashS
         | CanonicalTypeIdentity::ModulePrivateGenericInstance { .. }
         | CanonicalTypeIdentity::ExternalOpaque(_)
         | CanonicalTypeIdentity::GenericParameter(_)
-        | CanonicalTypeIdentity::AnonymousConstRecord
         | CanonicalTypeIdentity::Collection { .. }
         | CanonicalTypeIdentity::OrderedMap { .. }
         | CanonicalTypeIdentity::Option(_) => {}
@@ -156,8 +154,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .filter_map(|record| match &record.origin {
                 OriginDeclarationId::Type(origin) if reachable_origins.contains(origin) => {
                     match &record.semantics {
-                        PublicDeclarationSemantics::Struct(_)
-                        | PublicDeclarationSemantics::Choice(_) => {
+                        PublicDeclarationSemantics::Custom(_) => {
                             Some((origin.clone(), record.clone()))
                         }
                         _ => None,
@@ -168,13 +165,40 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .collect::<Vec<_>>();
         imported_nominals.sort_by(|left, right| left.0.cmp(&right.0));
 
+        // Synthetic literal paths never become bindings. Only the canonical site, not its
+        // compact local index, crosses a generated or imported environment boundary.
+        let mut const_site_paths = FxHashMap::default();
         for (origin, record) in &imported_nominals {
-            let nominal_path = imported_nominal_path(origin, string_table, self.path_fork)?;
+            let nominal_path = if let Some(site) = origin.const_site() {
+                let root_path = if let Some(path) = const_site_paths.get(site) {
+                    *path
+                } else {
+                    let namespace = self
+                        .path_fork
+                        .try_intern_child(
+                            PathId::ROOT,
+                            string_table.intern("<imported-const-site>"),
+                        )
+                        .ok_or_else(token_lexical::logical_path_capacity)?;
+                    let site_key = const_site_paths.len().to_string();
+                    let path = self
+                        .path_fork
+                        .try_intern_child(namespace, string_table.intern(&site_key))
+                        .ok_or_else(token_lexical::logical_path_capacity)?;
+                    const_site_paths.insert(site.clone(), path);
+                    path
+                };
+                append_member_route(
+                    root_path,
+                    origin.member_route(),
+                    string_table,
+                    self.path_fork,
+                )?
+            } else {
+                imported_nominal_path(origin, string_table, self.path_fork)?
+            };
             let (generic_parameters, variants) = match &record.semantics {
-                PublicDeclarationSemantics::Struct(semantics) => {
-                    (&semantics.generic_parameters, Box::default())
-                }
-                PublicDeclarationSemantics::Choice(semantics) => (
+                PublicDeclarationSemantics::Custom(semantics) => (
                     &semantics.generic_parameters,
                     semantics
                         .variants
@@ -219,21 +243,31 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         for (origin, record) in &imported_nominals {
             let type_id = self.imported_type_ids_by_origin[origin];
-            match &record.semantics {
-                PublicDeclarationSemantics::Struct(semantics) => {
-                    self.project_imported_struct_members(type_id, semantics, string_table)?;
-                }
-                PublicDeclarationSemantics::Choice(semantics) => {
-                    self.project_imported_choice_members(type_id, semantics, string_table)?;
-                }
-                _ => {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported nominal member projection received a non-nominal declaration",
-                    )
-                    .into());
-                }
-            }
+            let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Imported nominal member projection received a non-nominal declaration",
+                )
+                .into());
+            };
+            self.project_imported_custom_members(type_id, semantics, string_table)?;
+        }
+
+        // Folded defaults may contain any other imported nominal, so all members must be
+        // complete before materialising even the first default.
+        for (origin, record) in &imported_nominals {
+            let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Imported nominal default projection received a non-nominal declaration",
+                )
+                .into());
+            };
+            self.project_imported_custom_defaults(
+                self.imported_type_ids_by_origin[origin],
+                semantics,
+                string_table,
+            )?;
         }
 
         for (local_path, origin) in self
@@ -259,17 +293,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             self.type_environment
                 .register_nominal_path_alias(local_path, type_id)?;
 
-            let (generic_parameters, kind) = match &record.semantics {
-                PublicDeclarationSemantics::Struct(semantics) => (
-                    &semantics.generic_parameters,
-                    crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind::Struct,
-                ),
-                PublicDeclarationSemantics::Choice(semantics) => (
-                    &semantics.generic_parameters,
-                    crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind::Choice,
-                ),
-                _ => continue,
+            let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
+                continue;
             };
+            let generic_parameters = &semantics.generic_parameters;
+            let kind = GenericDeclarationKind::Custom;
             if !generic_parameters.is_empty() {
                 Rc::make_mut(&mut self.generic_declarations_by_path)
                     .insert(local_path, kind.clone());
@@ -286,19 +314,24 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     })?;
                 Rc::make_mut(&mut self.generic_declarations_by_path).insert(internal_path, kind);
 
-                if let PublicDeclarationSemantics::Struct(_) = &record.semantics {
-                    let fields = self
-                        .resolved_struct_fields_by_path
-                        .get(&internal_path)
-                        .cloned()
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                "Imported generic struct has no projected field template",
-                            )
-                        })?;
-                    Rc::make_mut(&mut self.resolved_struct_fields_by_path)
-                        .insert(local_path, fields);
+                let fields = self
+                    .resolved_struct_fields_by_path
+                    .get(&internal_path)
+                    .cloned()
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Imported generic Custom Type has no projected field template",
+                        )
+                    })?;
+                Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(local_path, fields);
+                if let Some(variants) = self
+                    .choice_variant_shells_by_path
+                    .get(&internal_path)
+                    .cloned()
+                {
+                    Rc::make_mut(&mut self.choice_variant_shells_by_path)
+                        .insert(local_path, variants);
                 }
             }
             Self::unique_declaration_table_mut(&mut self.declaration_table)?
@@ -308,14 +341,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         type_id,
                         type_syntax: None,
                         value_mode: ValueMode::ImmutableReference,
-                        value: DeclarationValue::Shell(match &record.semantics {
-                            PublicDeclarationSemantics::Struct(_) => DeclarationShell::Struct,
-                            PublicDeclarationSemantics::Choice(_) => DeclarationShell::Choice,
-                            _ => crate::compiler_bug!(
-                                CompilerStage::AstConstruction,
-                                "only nominal declarations reach shell projection"
-                            ),
-                        }),
+                        value: DeclarationValue::Shell(DeclarationShell::Custom),
                         binding_span: None,
                         config_contract: None,
                     },
@@ -466,10 +492,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(Some(registered.list_id))
     }
 
-    fn project_imported_struct_members(
+    /// Complete all nominal shapes before any default value is materialised.
+    fn project_imported_custom_members(
         &mut self,
         type_id: TypeId,
-        semantics: &PublicStructSemantics,
+        semantics: &PublicCustomSemantics,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
         let nominal_path = self
@@ -478,116 +505,165 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
-                    "Imported struct shell was unavailable during member projection",
+                    "Imported Custom Type shell was unavailable during member projection",
                 )
             })?
             .path;
-        let mut fields = Vec::with_capacity(semantics.fields.len());
-        let mut field_declarations = Vec::with_capacity(semantics.fields.len());
-
-        for field in &semantics.fields {
-            let field_type_id = self.intern_imported_canonical_type(&field.type_identity)?;
-            let field_path = self
-                .path_fork
-                .try_intern_child(nominal_path, string_table.intern(&field.name))
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported field path table exhausted",
-                    )
-                })?;
-            fields.push(FieldDefinition {
-                name: field_path,
-                type_id: field_type_id,
-                span: None,
-            });
-            let default_value = match &field.folded_default {
-                Some(value) => DeclarationValue::Default(self.project_imported_folded_value(
-                    value,
-                    field_type_id,
-                    string_table,
-                )?),
-                None => DeclarationValue::Absent,
-            };
-            field_declarations.push(Declaration {
-                id: field_path,
-                type_id: field_type_id,
-                type_syntax: None,
-                value_mode: ValueMode::ImmutableReference,
-                value: default_value,
-                binding_span: None,
-                config_contract: None,
-            });
-        }
-
-        self.type_environment.update_nominal_members(
-            type_id,
-            fields.into_boxed_slice(),
-            Box::new([]),
-        );
-        Rc::make_mut(&mut self.resolved_struct_fields_by_path)
-            .insert(nominal_path, field_declarations.clone());
-        if semantics.generic_parameters.is_empty() {
-            self.imported_struct_definitions
-                .push(AstImportedStructDefinition { nominal_path });
-        }
-        Ok(())
-    }
-
-    fn project_imported_choice_members(
-        &mut self,
-        type_id: TypeId,
-        semantics: &PublicChoiceSemantics,
-        string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        let nominal_path = self
-            .type_environment
-            .custom_type_for(type_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Imported choice shell was unavailable during member projection",
-                )
-            })?
-            .path;
+        let fields =
+            self.project_imported_field_definitions(nominal_path, &semantics.fields, string_table)?;
         let mut variants = Vec::with_capacity(semantics.variants.len());
-
         for (tag, variant) in semantics.variants.iter().enumerate() {
-            let mut payload = Vec::with_capacity(variant.payload_fields.len());
-            for field in &variant.payload_fields {
-                let field_type_id = self.intern_imported_canonical_type(&field.type_identity)?;
-                payload.push(FieldDefinition {
-                    name: self
-                        .path_fork
-                        .try_intern_child(nominal_path, string_table.intern(&field.name))
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                "Imported field path table exhausted",
-                            )
-                        })?,
-                    type_id: field_type_id,
-                    span: None,
-                });
-            }
+            let name = string_table.intern(&variant.name);
+            let variant_namespace = self
+                .path_fork
+                .try_intern_child(nominal_path, string_table.intern(VARIANT_NAMESPACE))
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let variant_path = self
+                .path_fork
+                .try_intern_child(variant_namespace, name)
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let payload = self.project_imported_field_definitions(
+                variant_path,
+                &variant.payload_fields,
+                string_table,
+            )?;
             variants.push(CustomVariantDefinition {
-                name: string_table.intern(&variant.name),
+                name,
                 tag,
                 payload: payload.into_boxed_slice(),
                 span: None,
             });
         }
-
         self.type_environment.update_nominal_members(
             type_id,
-            Box::new([]),
+            fields.into_boxed_slice(),
             variants.into_boxed_slice(),
         );
+        Ok(())
+    }
+
+    fn project_imported_field_definitions(
+        &mut self,
+        parent_path: PathId,
+        fields: &[PublicFieldTypeSlot],
+        string_table: &mut StringTable,
+    ) -> Result<Vec<FieldDefinition>, ExpressionParseError> {
+        let mut definitions = Vec::with_capacity(fields.len());
+        for field in fields {
+            let name = self
+                .path_fork
+                .try_intern_child(parent_path, string_table.intern(&field.name))
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            definitions.push(FieldDefinition {
+                name,
+                type_id: self.intern_imported_canonical_type(&field.type_identity)?,
+                span: None,
+            });
+        }
+        Ok(definitions)
+    }
+
+    /// Rebuild AST default handles only after the complete imported type closure exists.
+    fn project_imported_custom_defaults(
+        &mut self,
+        type_id: TypeId,
+        semantics: &PublicCustomSemantics,
+        string_table: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let nominal_path = self
+            .type_environment
+            .custom_type_for(type_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Imported Custom Type disappeared before default projection",
+                )
+            })?
+            .path;
+        let fields = self.project_imported_field_declarations(
+            nominal_path,
+            &semantics.fields,
+            string_table,
+        )?;
+        Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(nominal_path, fields);
+
+        let mut variants = Vec::with_capacity(semantics.variants.len());
+        for variant in &semantics.variants {
+            let name = string_table.intern(&variant.name);
+            let variant_namespace = self
+                .path_fork
+                .try_intern_child(nominal_path, string_table.intern(VARIANT_NAMESPACE))
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let variant_path = self
+                .path_fork
+                .try_intern_child(variant_namespace, name)
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let fields = self.project_imported_field_declarations(
+                variant_path,
+                &variant.payload_fields,
+                string_table,
+            )?;
+            let payload = if fields.is_empty() {
+                ChoiceVariantPayload::Unit
+            } else {
+                ChoiceVariantPayload::Record { fields }
+            };
+            variants.push(ChoiceVariant {
+                id: name,
+                payload,
+                span: None,
+            });
+        }
+        if !variants.is_empty() {
+            Rc::make_mut(&mut self.choice_variant_shells_by_path).insert(nominal_path, variants);
+        }
+
         if semantics.generic_parameters.is_empty() {
-            self.imported_choice_definitions
-                .push(AstChoiceDefinition { nominal_path });
+            if semantics.variants.is_empty() {
+                self.imported_struct_definitions
+                    .push(AstImportedStructDefinition { nominal_path });
+            } else {
+                self.imported_choice_definitions
+                    .push(AstChoiceDefinition { nominal_path });
+            }
+        } else {
+            let kind = GenericDeclarationKind::Custom;
+            Rc::make_mut(&mut self.generic_declarations_by_path).insert(nominal_path, kind);
         }
         Ok(())
+    }
+
+    fn project_imported_field_declarations(
+        &mut self,
+        parent_path: PathId,
+        fields: &[PublicFieldTypeSlot],
+        string_table: &mut StringTable,
+    ) -> Result<Vec<Declaration>, ExpressionParseError> {
+        let mut declarations = Vec::with_capacity(fields.len());
+        for field in fields {
+            let type_id = self.intern_imported_canonical_type(&field.type_identity)?;
+            let id = self
+                .path_fork
+                .try_intern_child(parent_path, string_table.intern(&field.name))
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let value =
+                match &field.folded_default {
+                    Some(default) => DeclarationValue::Default(
+                        self.project_imported_folded_value(default, type_id, string_table)?,
+                    ),
+                    None => DeclarationValue::Absent,
+                };
+            declarations.push(Declaration {
+                id,
+                type_id,
+                type_syntax: None,
+                value_mode: ValueMode::ImmutableReference,
+                value,
+                binding_span: None,
+                config_contract: None,
+            });
+        }
+        Ok(declarations)
     }
 }
 
@@ -624,12 +700,37 @@ pub(crate) fn imported_nominal_path(
         .chain(std::iter::once(package_key.as_ref()))
         .chain(std::iter::once(root_role))
         .chain(origin.module_origin().logical_module_path().split('/'))
-        .chain(std::iter::once(origin.defining_name()))
+        .chain(["<type>", origin.defining_name()])
     {
         if !component.is_empty() {
             path = path_fork
                 .try_intern_child(path, string_table.intern(component))
                 .ok_or_else(token_lexical::logical_path_capacity)?;
+        }
+    }
+    append_member_route(path, origin.member_route(), string_table, path_fork)
+}
+
+pub(in crate::compiler_frontend::ast) fn append_member_route(
+    mut path: PathId,
+    route: &[CustomTypeMemberRouteSegment],
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<PathId, DiagnosticDraft> {
+    for segment in route {
+        match segment {
+            CustomTypeMemberRouteSegment::CommonField(field) => {
+                path = path_fork
+                    .try_intern_child(path, string_table.intern(field))
+                    .ok_or_else(token_lexical::logical_path_capacity)?;
+            }
+            CustomTypeMemberRouteSegment::VariantField { variant, field } => {
+                for component in [VARIANT_NAMESPACE, variant.as_str(), field.as_str()] {
+                    path = path_fork
+                        .try_intern_child(path, string_table.intern(component))
+                        .ok_or_else(token_lexical::logical_path_capacity)?;
+                }
+            }
         }
     }
     Ok(path)

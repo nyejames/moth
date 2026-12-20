@@ -1,4 +1,4 @@
-Failure = | message String |
+Failure = ( message String )
 load type T {value T  -> I32, Failure!:
     return 1
 }

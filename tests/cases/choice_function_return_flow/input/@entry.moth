@@ -1,4 +1,4 @@
-Status :: Ready, Busy, Offline;
+Status = (: Ready, Busy, Offline)
 
 get_status {  -> Status:
     return Status::Busy

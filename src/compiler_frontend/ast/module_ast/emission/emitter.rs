@@ -757,9 +757,8 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
 
                     // Headers with no remaining AST body work are passed over without resolving
                     // their source scope or visibility.
-                    HeaderKind::Struct { .. }
+                    HeaderKind::Custom { .. }
                     | HeaderKind::Constant { .. }
-                    | HeaderKind::Choice { .. }
                     | HeaderKind::TypeAlias { .. }
                     | HeaderKind::Trait { .. }
                     | HeaderKind::TraitConformance { .. }
@@ -863,18 +862,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     }
                 }
 
-                HeaderKind::Struct {
-                    generic_parameters, ..
+                HeaderKind::Custom {
+                    generic_parameters,
+                    members,
                 } => {
-                    if !generic_parameters.is_empty() {
+                    if !generic_parameters.is_empty() || !members.variants.is_empty() {
                         continue;
                     }
 
                     self.emit_struct(header)?;
                 }
 
-                // Constants and choices are fully handled during environment construction.
-                HeaderKind::Constant { .. } | HeaderKind::Choice { .. } => {}
+                // Constants are fully handled during environment construction.
+                HeaderKind::Constant { .. } => {}
                 HeaderKind::ConstTemplate { .. } => {
                     let template_path = header.declaration_path;
                     let template_source = self

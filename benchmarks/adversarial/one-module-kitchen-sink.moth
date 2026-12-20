@@ -13,24 +13,24 @@ Name as String
 Count as I32
 
 -- Structs
-Point = | x F64, y F64 |
-Rect = | origin Point, size Size |
-Size = | width F64, height F64 |
-Color = | r I32, g I32, b I32 |
+Point = ( x F64, y F64 )
+Rect = ( origin Point, size Size )
+Size = ( width F64, height F64 )
+Color = ( r I32, g I32, b I32 )
 
 -- Choices
-Shape ::
-    Circle | center Point, radius F64 |,
-    Rectangle | bounds Rect |,
-    Polygon | points [Point] |,
-;
+Shape = (:
+    Circle = ( center Point, radius F64 ),
+    Rectangle = ( bounds Rect ),
+    Polygon = ( points [Point] ),
+)
 
-Status ::
+Status = (:
     Pending,
     Running,
-    Done | label String |,
-    Failed | code I32 |,
-;
+    Done = ( label String ),
+    Failed = ( code I32 ),
+)
 
 -- Trait
 DESCRIBED = {
@@ -61,10 +61,10 @@ render type Item is DESCRIBED {item Item  -> String:
     return item.describe()
 }
 
-Pair type A, B = |
+Pair type A, B = (
     first A,
     second B,
-|
+)
 
 -- Constants and constant DAG
 base_a #= 10
@@ -122,9 +122,9 @@ increment {this ~Counter :
     ~this.value = this.value + 1
 }
 
-Counter = |
+Counter = (
     value I32,
-|
+)
 
 -- Main runtime entry
 run_kitchen_sink { :

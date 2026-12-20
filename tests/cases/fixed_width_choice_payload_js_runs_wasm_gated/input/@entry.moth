@@ -1,7 +1,7 @@
-Reading ::
+Reading = (:
     Empty,
-    Sample | value F32 |,
-;
+    Sample = ( value F32 ),
+)
 
 reading = Reading::Sample(value = 1.5)
 

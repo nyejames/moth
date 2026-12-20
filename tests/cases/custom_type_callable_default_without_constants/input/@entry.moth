@@ -1,0 +1,9 @@
+Before = (value I32 = early())
+early #{ -> I32: return 4}
+late #{ -> I32: return 6}
+After = (value I32 = late())
+Unused = (: Ready = (value I32 = early()))
+
+before = Before()
+after = After()
+~[:callable_defaults=[before.value],[after.value]]

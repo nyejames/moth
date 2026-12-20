@@ -2,13 +2,13 @@
 -- Regression: before the frontend type boundary cleanup, unresolved parsed type
 -- references in constructor shells could silently fall back to builtin `none`.
 
-Inner = |
+Inner = (
     value I32,
-|
+)
 
-Outer = |
+Outer = (
     inner Inner,
-|
+)
 
 outer #= Outer(Inner(42))
 

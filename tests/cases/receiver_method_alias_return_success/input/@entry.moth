@@ -1,7 +1,7 @@
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 self_ref {this Point  -> Point:
     return this

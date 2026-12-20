@@ -123,7 +123,7 @@ pub(crate) enum TypeDisplayShape<Id> {
     GenericInstance {
         base_path: Option<PathId>,
     },
-    AnonymousConstRecord,
+    AnonymousCustomType,
 }
 
 /// One custom variant reduced to the facts the spelling reads.
@@ -186,6 +186,9 @@ impl TypeDisplayView for TypeEnvironment {
         let Some(definition) = self.get(type_id) else {
             return TypeDisplayShape::Unknown;
         };
+        if self.is_const_site_type(type_id) {
+            return TypeDisplayShape::AnonymousCustomType;
+        }
 
         match definition {
             TypeDefinition::Builtin(builtin) => match builtin.key {
@@ -228,7 +231,6 @@ impl TypeDisplayView for TypeEnvironment {
             TypeDefinition::GenericInstance(instance) => TypeDisplayShape::GenericInstance {
                 base_path: self.nominal_path_by_id(instance.base).copied(),
             },
-            TypeDefinition::AnonymousConstRecordMarker => TypeDisplayShape::AnonymousConstRecord,
         }
     }
 
@@ -420,9 +422,6 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
                 .collect();
             format!("{base_name} of {}", argument_parts.join(", "))
         }
-        TypeDisplayShape::AnonymousConstRecord => {
-            // Compile-time member group, not a struct: the spelling must not suggest one.
-            "anonymous const record".to_owned()
-        }
+        TypeDisplayShape::AnonymousCustomType => "anonymous Custom Type".to_owned(),
     }
 }

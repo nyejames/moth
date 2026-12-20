@@ -1,11 +1,11 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-Pair type Left, Right = |
+Pair type Left, Right = (
     left Left,
     right Right,
-|
+)
 
 number_box Box of I32 = Box(42)
 text_box Box of String = Box("hello")

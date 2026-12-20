@@ -7,7 +7,7 @@ if name {
     else: ~name_label = "other"
 }
 
-User = | name String |
+User = ( name String )
 maybe_user User? = none
 user_label ~= "unset"
 

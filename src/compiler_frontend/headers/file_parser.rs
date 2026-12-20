@@ -336,8 +336,7 @@ fn header_accepts_source_directive(kind: &HeaderKind, directive: SourceDirective
         SourceDirectiveKind::Doc | SourceDirectiveKind::Todo => matches!(
             kind,
             HeaderKind::Function { .. }
-                | HeaderKind::Struct { .. }
-                | HeaderKind::Choice { .. }
+                | HeaderKind::Custom { .. }
                 | HeaderKind::TypeAlias { .. }
                 | HeaderKind::Trait { .. }
                 | HeaderKind::Constant { .. }
@@ -1528,10 +1527,7 @@ fn dependency_generic_parameter_collision(
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => generic_parameters,
             _ => continue,

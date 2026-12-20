@@ -77,7 +77,7 @@ fn source_expressions_and_nominal_construction_are_not_mon_calls() {
         fixture(
             "qualified_nominal_constructor_is_record_data",
             "point = Point(x = 1)",
-            "Point = | x I32 |\n",
+            "Point = ( x I32 )\n",
             Schema::record(vec![Field::required(
                 "point",
                 SchemaType::Struct {

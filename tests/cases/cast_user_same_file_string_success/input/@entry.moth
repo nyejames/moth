@@ -1,6 +1,6 @@
-Label = |
+Label = (
     text String,
-|
+)
 
 to_string {this Label  -> String:
     return this.text

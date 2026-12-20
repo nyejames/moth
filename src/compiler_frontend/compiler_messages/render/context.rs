@@ -335,9 +335,8 @@ pub(crate) fn compact_label_message_text(
         DurableLabelMessage::UnclosedDelimiterStartsHere => {
             "unclosed delimiter starts here".to_owned()
         }
-        DurableLabelMessage::InnerBlockCloser => "this `;` closed the inner block".to_owned(),
-        DurableLabelMessage::ScopeOpenerStartsHere => "the scope opened here".to_owned(),
-        DurableLabelMessage::ScopeCloserBeforeThis => "this `;` closed the scope".to_owned(),
+        DurableLabelMessage::InnerBlockCloser => "this `}` closed the inner block".to_owned(),
+        DurableLabelMessage::ScopeCloserBeforeThis => "the scope closed here".to_owned(),
         DurableLabelMessage::MissingExportDeclaration => {
             "declaration has no `export` here".to_owned()
         }

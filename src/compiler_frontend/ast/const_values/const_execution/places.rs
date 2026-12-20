@@ -252,7 +252,7 @@ impl ConstInterpreter<'_> {
                         .project_live_place(binding.place(), &fields, span)?
                         .map(|place| (root, place)));
                 }
-                ExpressionOperationView::FieldAccess { base, field } => {
+                ExpressionOperationView::FieldAccess { base, field, .. } => {
                     fields.push(ResolvedPlaceProjection::Field(field));
                     current = base.id();
                 }

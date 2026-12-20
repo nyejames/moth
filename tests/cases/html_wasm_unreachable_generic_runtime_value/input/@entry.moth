@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 unused_generic_runtime {  -> String:
     box = Box("hidden")

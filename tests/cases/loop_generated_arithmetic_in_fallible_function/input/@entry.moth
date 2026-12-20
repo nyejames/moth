@@ -2,9 +2,9 @@
 -- iteration-index and range-value updates must continue from the live success block emitted
 -- by checked lowering. The final endpoint update is skipped when no next iteration exists.
 
-LoopFault = |
+LoopFault = (
     reason String,
-|
+)
 
 sum_items {items [I32]  -> I32, Error!:
     total ~= 0

@@ -14,9 +14,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, ConstValueKind,
-};
+use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::{ContextKind, ScopeContext};
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::type_resolution::{
@@ -165,9 +163,9 @@ fn template_nonconstant_reference_in_struct_default_keeps_invalid_default_classi
     let source = "runtime {  -> String:\n\
     return \"dynamic\"\n\
 }\n\
-Widget = |\n\
+Widget = (\n\
     content String = [: [runtime()]],\n\
-|\n";
+)\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0030", None);
 
@@ -189,7 +187,7 @@ Widget = |\n\
 
 #[test]
 fn choice_variant_ast_diagnostic_retains_exact_variant_anchor() {
-    let source = "Status :: WithValue |value [F64 = I32]|;\n";
+    let source = "Status = (:WithValue = (value [F64 = I32]))\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -206,13 +204,13 @@ fn choice_variant_ast_diagnostic_retains_exact_variant_anchor() {
 #[test]
 fn ast_generic_parameter_collision_retains_exact_multibyte_offset() {
     let source = "-- é🦋\n\
-Existing = |\n\
+Existing = (\n\
     value I32,\n\
-|\n\
+)\n\
 \n\
-Box type Existing = |\n\
+Box type Existing = (\n\
     value Existing,\n\
-|\n";
+)\n";
     let diagnostic = parse_single_file_ast_diagnostic(source);
 
     let diagnostic = assert_ast_diagnostic(
@@ -705,7 +703,7 @@ fn unknown_type_name_suggests_close_visible_candidates() {
     let cases = [
         (
             "close local type",
-            "Person = |\n    name String,\n|\nx Persn = Person(\"a\")\n",
+            "Person = (\n    name String,\n)\nx Persn = Person(\"a\")\n",
             Some("Did you mean 'Person'"),
         ),
         (
@@ -769,7 +767,7 @@ fn unknown_type_name_does_not_suggest_invisible_local_types() {
                 type_id: builtin_type_ids::NONE,
                 type_syntax: None,
                 value_mode: ValueMode::ImmutableReference,
-                value: DeclarationValue::Shell(DeclarationShell::Struct),
+                value: DeclarationValue::Shell(DeclarationShell::Custom),
                 binding_span: None,
                 config_contract: None,
             },
@@ -778,7 +776,7 @@ fn unknown_type_name_does_not_suggest_invisible_local_types() {
                 type_id: builtin_type_ids::NONE,
                 type_syntax: None,
                 value_mode: ValueMode::ImmutableReference,
-                value: DeclarationValue::Shell(DeclarationShell::Struct),
+                value: DeclarationValue::Shell(DeclarationShell::Custom),
                 binding_span: None,
                 config_contract: None,
             },
@@ -1030,9 +1028,9 @@ fn struct_field_alias_bare_capacity_constant_folds_after_constants() {
 capacity #I32 = 4
 Names as [capacity String]
 
-Buffer = |
+Buffer = (
     items Names,
-|
+)
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let buffer_name = string_table.intern("Buffer");
@@ -1103,7 +1101,6 @@ fn struct_field_default_inlines_slot_template_through_module_store() {
                 type_id: builtin_type_ids::STRING,
                 value_mode: ValueMode::ImmutableOwned,
                 span: None,
-                const_record_state: ConstRecordState::ConstRecord,
                 contains_regular_division: false,
                 synthetic_interface_provenance: SyntheticInterfaceProvenance::empty(),
                 value_kind: ConstValueKind::TemplateWrapper,
@@ -1143,7 +1140,6 @@ fn struct_field_default_inlines_slot_template_through_module_store() {
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("fixture field reference fits store");
     let field_id = folded_value(
@@ -1173,9 +1169,10 @@ fn struct_field_default_inlines_slot_template_through_module_store() {
         &mut type_environment,
         &owned_constants,
     );
-    let resolved_fields = resolve_struct_field_types(
+    let mut resolved_fields = [field];
+    resolve_struct_field_types(
         &struct_path,
-        &[field],
+        &mut resolved_fields,
         &mut resolution_context,
         &mut string_table,
         &path_fork,
@@ -1255,7 +1252,6 @@ fn struct_field_constant_inlining_preserves_surrounding_provenance() {
             builtin_type_ids::fixed_scalar(FixedScalar::I32),
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("fixture element fits builder");
     let element = expression_builder
@@ -1313,9 +1309,10 @@ fn struct_field_constant_inlining_preserves_surrounding_provenance() {
         config_contract: None,
     };
 
-    let resolved_fields = resolve_struct_field_types(
+    let mut resolved_fields = [field];
+    resolve_struct_field_types(
         &struct_path,
-        &[field],
+        &mut resolved_fields,
         &mut resolution_context,
         &mut string_table,
         &path_fork,
@@ -1492,14 +1489,14 @@ fn map_type_syntax_resolves_across_source_type_surfaces() {
 StringScores as [String = I32]
 NestedScores as [String = StringScores]
 
-User = |
+User = (
     scores StringScores,
     grouped [Bool = StringScores],
-|
+)
 
-Payload ::
-    WithMap | values NestedScores |
-;
+Payload = (:
+    WithMap = ( values NestedScores )
+)
 
 use_maps {scores StringScores, direct [Bool = [String = I32]]  -> [Char = StringScores]:
     assert(false, "signature only")
@@ -1588,7 +1585,7 @@ fn map_type_syntax_rejects_invalid_source_key_types() {
         "UnsupportedKeyType for F64 keys",
     );
     assert_source_invalid_map_type(
-        "User = |\n    id I32,\n|\n\nbad {items [User = I32] :\n}\n",
+        "User = (\n    id I32,\n)\n\nbad {items [User = I32] :\n}\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for struct keys",
     );
@@ -1608,7 +1605,7 @@ fn map_type_syntax_rejects_invalid_source_key_types() {
         "ExcessiveInlineNesting for depth-three inline maps",
     );
     assert_source_invalid_map_type(
-        "Holder type Key = |\n    values [Key = I32],\n|\n",
+        "Holder type Key = (\n    values [Key = I32],\n)\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for generic map keys",
     );
@@ -1918,7 +1915,6 @@ fn struct_field_default_folds_above_i32_range_under_int64() {
                 builtin_type_ids::fixed_scalar(FixedScalar::I64),
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture limit reference fits builder")
     };
@@ -1973,9 +1969,10 @@ fn struct_field_default_folds_above_i32_range_under_int64() {
         &mut type_environment,
         &owned_constants,
     );
-    let resolved_fields = resolve_struct_field_types(
+    let mut resolved_fields = [field];
+    resolve_struct_field_types(
         &struct_path,
-        &[field],
+        &mut resolved_fields,
         &mut resolution_context,
         &mut string_table,
         &path_fork,

@@ -72,7 +72,7 @@ pub(super) fn inline_span(offset: u32, length: u32) -> SourceSpan {
 fn const_collection_mutation_reports_retained_read_only_reference() {
     assert_const_retained_reference_error(
         "\
-Holder = |values [I32]|\n\
+Holder = (values [I32])\n\
 invalid #{input [I32]  -> I32:\n\
     holder ~= Holder(input)\n\
     ~holder.values.push(2)\n\
@@ -87,8 +87,8 @@ result #I32 = invalid([1])\n",
 fn const_collection_mutation_preserves_the_restriction_through_nested_projections() {
     assert_const_retained_reference_error(
         "\
-Inner = |values [I32]|\n\
-Holder = |inner Inner|\n\
+Inner = (values [I32])\n\
+Holder = (inner Inner)\n\
 invalid #{input Inner  -> I32:\n\
     holder ~= Holder(input)\n\
     ~holder.inner.values.push(2)\n\
@@ -103,7 +103,7 @@ result #I32 = invalid(Inner([1]))\n",
 fn const_collection_mutation_preserves_the_restriction_through_a_mutable_alias() {
     assert_const_retained_reference_error(
         "\
-Holder = |values [I32]|\n\
+Holder = (values [I32])\n\
 invalid #{input [I32]  -> I32:\n\
     holder ~= Holder(input)\n\
     items ~= holder.values\n\
@@ -144,6 +144,7 @@ pub(super) fn returning(
 ) -> ConstFunctionExecutable {
     ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: slots.to_vec(),
         instructions,
@@ -1267,6 +1268,84 @@ fn structural_piece_vectors_are_charged_as_bytes() {
 }
 
 #[test]
+fn completed_aggregate_comparisons_share_attempt_work() {
+    // The module meter sees both nested calls and their comparison even if a fold
+    // erroneously starts a fresh attempt. The attempt limit must cover the same work.
+    let run = |limit| {
+        let mut types = TypeEnvironment::new();
+        let boolean = builtin_type_ids::BOOL;
+        let optional = types.intern_option(boolean);
+        let mut scope = empty_module_scope();
+        scope.retain_declaration_calls();
+        let mut constants = ConstValueStore::default();
+        let mut builder = AstExpressionBuilder::new().unwrap();
+        let truth = builder
+            .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+            .unwrap();
+        let result = builder.coerced(truth, optional).unwrap().id();
+        let path = PathId::try_from_index(4).unwrap();
+        let executable = returning(
+            Rc::from([ConstInstruction {
+                kind: ConstInstructionKind::Return(vec![result]),
+                span: None,
+            }]),
+            &[optional],
+        );
+        let executables = FxHashMap::from_iter([(path, executable)]);
+        let mut call = || {
+            builder
+                .function_call_with_evaluation_and_typed_arguments(
+                    path,
+                    CallableEvaluation::Const,
+                    vec![],
+                    vec![optional],
+                    None,
+                )
+                .unwrap()
+        };
+        let left = call();
+        let right = call();
+        let Ok(operation) = resolved_operation(
+            Operator::Equality,
+            None,
+            boolean,
+            optional,
+            Some(optional),
+            &types,
+            false,
+        ) else {
+            panic!("option equality resolves")
+        };
+        let root = builder
+            .resolved_operation(left, Some(right), operation, ValueMode::ImmutableOwned)
+            .unwrap()
+            .id();
+        let meter = constants.execution_meter();
+        meter.borrow_mut().limits.max_attempt_steps = limit;
+        let folded = rewrite_required_const_calls(
+            ConstExecutionServices {
+                builder: &mut builder,
+                constants: &mut constants,
+                executables: &executables,
+                scope: &scope,
+                string_table: &mut StringTable::new(),
+                types: &types,
+                path_fork: &PathInternerFork::empty(),
+            },
+            root,
+            &[],
+        );
+        let steps = meter.borrow().steps;
+        (folded.map(|id|matches!(builder.view(id).unwrap().operation(), ExpressionOperationView::Constant(value) if matches!(constants.payload(value),Some(ConstValuePayload::Bool(true))))),steps)
+    };
+    let (result, steps) = run(usize::MAX);
+    assert!(result.unwrap());
+    assert!(
+        matches!(run(steps-1).0,Err(ConstantFoldError::Budget(error)) if error.unit == ConstBudgetUnit::Steps)
+    );
+}
+
+#[test]
 fn template_work_spends_the_executor_step_allowance() {
     let meter = Rc::new(RefCell::new(ConstExecutionMeter::default()));
     {
@@ -1572,6 +1651,7 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
     let callee_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1590,6 +1670,7 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
     };
     let callee = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1680,6 +1761,7 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
     let provider_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1697,6 +1779,7 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
     };
     let provider = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1788,6 +1871,7 @@ fn failed_rewrite_restores_the_handler_it_replaced() {
     let callee = PathId::try_from_index(4).expect("callee path");
     let executable = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::clone(&instructions),
@@ -1973,6 +2057,7 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
     let callee = PathId::try_from_index(4).expect("callee path");
     let callee_executable = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -2076,6 +2161,7 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
     }]);
     let caller = ConstFunctionExecutable {
         callees: Vec::new(),
+        pending_constants: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![

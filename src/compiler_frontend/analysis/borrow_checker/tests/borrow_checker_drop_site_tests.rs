@@ -349,7 +349,7 @@ fn failed_field_compound_writeback_keeps_borrow_obligations_on_error_edge() {
     // error edge must skip the field store while still cleaning up the
     // abandoned right-hand-side temporaries. The mixed-signedness `I8 += U8`
     // promotes to the genuinely wider I16, so the narrowing conversion stays.
-    let source = "Bucket = |\n    level I8,\n|\n\
+    let source = "Bucket = (\n    level I8,\n)\n\
                   risky {amount U8  -> U8, Error!:\n    wide U32 = amount + 200\n    return cast wide\n}\n\
                   bump {box ~Bucket, extra U8  -> I8, Error!:\n    ~box.level += risky(extra) catch then extra\n    return box.level\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);

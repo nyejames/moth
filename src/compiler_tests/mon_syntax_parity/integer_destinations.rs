@@ -50,7 +50,7 @@ fn accepted_number(name: &str, spelling: &str, type_name: &str, value: Value) ->
     fixture(
         name,
         literal,
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         single_box_schema(schema_type(type_name)),
         SourceExpectation::Accept,
         MonExpectation::Accept(single_box_value(value)),
@@ -69,7 +69,7 @@ fn rejected_number(
     fixture(
         name,
         literal.clone(),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         single_box_schema(schema_type(type_name)),
         source,
         mon_numeric_error(
@@ -401,7 +401,7 @@ fn uint_width_identity_fixture() -> ParityFixture {
     fixture(
         "unsigned_widths_stay_distinct",
         literal,
-        "UintPair = | narrow U32, wide U64 |\n",
+        "UintPair = ( narrow U32, wide U64 )\n",
         Schema::record(vec![Field::required(
             "value",
             SchemaType::Struct {
@@ -435,7 +435,7 @@ fn fixed_width_identity_fixture() -> ParityFixture {
     fixture(
         "fixed_width_identities_stay_distinct",
         literal,
-        "FixedSet = | signed I32, wide U64, octet Byte |\n",
+        "FixedSet = ( signed I32, wide U64, octet Byte )\n",
         Schema::record(vec![Field::required(
             "value",
             SchemaType::Struct {
@@ -463,7 +463,7 @@ fn signed_width_identity_fixture() -> ParityFixture {
     fixture(
         "signed_widths_stay_distinct",
         literal,
-        "IntPair = | first I32, second I64 |\n",
+        "IntPair = ( first I32, second I64 )\n",
         Schema::record(vec![Field::required(
             "value",
             SchemaType::Struct {

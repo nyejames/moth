@@ -387,6 +387,7 @@ fn capacity_message(resource: CapacityResource) -> String {
     match resource {
         CapacityResource::Hir(resource) => hir_capacity_message(resource),
         CapacityResource::Ast(resource) => ast_capacity_message(resource),
+        CapacityResource::CustomTypeNesting => "This inline field exceeds the compiler's nesting capacity for Custom Types. Extract a named type.".into(),
         CapacityResource::PathNodes => {
             "This source exceeds the compiler's capacity for path nodes.".into()
         }
@@ -711,8 +712,7 @@ fn generic_bound_private_surface_leak_message(
     let (owner_label, kept_private) = match owner_kind {
         PublicGenericOwnerKind::Function => ("function", "the function"),
         PublicGenericOwnerKind::ReceiverMethod => ("receiver method", "the receiver type"),
-        PublicGenericOwnerKind::Struct => ("struct", "the struct"),
-        PublicGenericOwnerKind::Choice => ("choice", "the choice"),
+        PublicGenericOwnerKind::Custom => ("Custom Type", "the Custom Type"),
     };
     format!(
         "Public generic {} '{}' exposes private trait bound '{}'. Make the trait public in the module that declares it, or keep {} private.",

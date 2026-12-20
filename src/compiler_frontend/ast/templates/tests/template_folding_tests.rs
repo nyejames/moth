@@ -5,7 +5,6 @@ use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, Cons
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
@@ -67,13 +66,7 @@ fn reference(
     type_id: crate::compiler_frontend::datatypes::ids::TypeId,
 ) -> ExprId {
     expressions
-        .reference_with_type_id(
-            path,
-            type_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(path, type_id, None, ValueMode::ImmutableOwned)
         .expect("valid reference")
         .id()
 }

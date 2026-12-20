@@ -278,7 +278,7 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         ]
 
         [data:
-            [: Field-only Custom Types (Alpha structs)]
+            [: Field-only Custom Types]
             [: Supported]
             [: Broad parser, constructor, default, receiver, cross-file, borrow and diagnostics coverage. Runtime tests distinguish the written order of named operands from field layout.]
             [: JS / HTML]
@@ -286,19 +286,19 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         ]
 
         [data:
-            [: Variant-bearing Custom Types (Alpha choices)]
+            [: Variant-bearing Custom Types]
             [: Supported]
             [: Broad declaration, constructor, dependency, return, assignment, match, payload, JS carrier-shape and equality coverage. Runtime tests distinguish the written order of named payload operands from payload layout. Adversarial traces exercise every loop variant, nested handlers and successful/caught choice results.]
             [: JS / HTML]
-            [: Unit and record-payload variants work in the Alpha choice representation. Payload captures remain immutable. The accepted unified representation, common fields, selective alias captures, payload mutation and common-field equality are pending. Payload dot access and flow narrowing are outside Custom Types V1. Nested patterns and recursive types retain their separate deferred design.]
+            [: A variant may have a payload as well as shared fields. Dot access selects common fields only. Selective mutable captures are pending. Nested patterns and recursive types remain deferred.]
         ]
 
         [data:
-            [: Unified Custom Types and anonymous custom types]
-            [: Planned]
-            [: Accepted contract and implementation acceptance families are documented. No new grammar or semantic execution coverage is claimed by the documentation checkpoint.]
-            [: Frontend / HIR / JS / HTML / MON]
-            [$md: One nominal type model replaces separate structs, choices and const/runtime anonymous records. Pending work includes parenthesised Custom Type declarations, common and payload defaults, declaration-owned anonymous children, contextual literals, whole-value constant materialisation, exported hidden identities, selective mutable captures, guard access and shared equality/copy rules. The standalone codec consumes prepared common/payload schemas. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
+            [: Named and anonymous Custom Types]
+            [: Partial]
+            [: Construction tests cover argument order, nested defaults, contextual literals and generic members. Whole-value constant tests cover imports, shared children and independent materialisations.]
+            [: Frontend / HIR / JS / HTML]
+            [$md: Named declarations and inline children have distinct nominal identities. Runtime anonymous literals need a receiving type, while each anonymous constant literal has its own identity. Eligible values support equality and explicit copy on HTML-JS. HTML-Wasm rejects reachable unsupported aggregate operations. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
         ]
 
         [data:
@@ -344,9 +344,9 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         [data:
             [: Constants and compile-time folding]
             [: Supported]
-            [$md: Broad constant, dependency sorting, template, numeric, const-record, external constant, config and diagnostic coverage. Const fragment controls reject forward references in selectors, loop sources, bounds and steps even in inactive branches. Cycle tests cover typed slot defaults and fixed capacities. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_module_constants_generic_identity_runtime (numeric_module_constants_generic_identity_runtime) covers imported exact identities. Constant inference boundary fixtures reject later retyping. Body-local constant fixtures reject ordinary locals and parameters, including a mutated text binding in a template head. They cover retained allocation identity, loop re-entry and independent default applications.]
+            [$md: Broad constant, dependency sorting, template, numeric, Custom Type, external constant, config and diagnostic coverage. Const fragment controls reject forward references in selectors, loop sources, bounds and steps even in inactive branches. Cycle tests cover typed slot defaults and fixed capacities. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_module_constants_generic_identity_runtime (numeric_module_constants_generic_identity_runtime) covers imported exact identities. Constant inference boundary fixtures reject later retyping. Body-local constant fixtures reject ordinary locals and parameters, including a mutated text binding in a template head. They cover retained allocation identity, loop re-entry and independent default applications.]
             [: Frontend]
-            [$md: Module constants accept value-producing `if` blocks. All arms are checked, but only the selected arm produces the result. Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. A body-local constant may reference only compile-time values, so ordinary locals and parameters are rejected at the operand. A folded collection literal and the equivalent ordered construction publish the same value, and each omitted default materialises its own graph. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. Alpha const records remain compile-time field groups, including exported and imported records and nested fields. An explicit `copy` of an eligible field materialises the selected value independently. Whole const records are not runtime values and cannot call ordinary runtime methods. Unified Custom Type identity and eligible whole-value materialisation remain pending. See @../constants (Constants).]
+            [$md: Module constants accept value-producing `if` blocks. All arms are checked, but only the selected arm produces the result. Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. A body-local constant may reference only compile-time values, so ordinary locals and parameters are rejected at the operand. A folded collection literal and the equivalent ordered construction publish the same value, and each omitted default materialises its own graph. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. Eligible constant Custom Types can be used as whole runtime values, including across imports. Each materialisation preserves sharing inside that value without sharing mutable storage with another use. See @../constants (Constants).]
         ]
 
         [data:

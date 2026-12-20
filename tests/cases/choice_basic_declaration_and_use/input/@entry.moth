@@ -2,7 +2,7 @@
 -- function argument and return, then reaches an exhaustive match that names the
 -- variant. The observed variant is the evidence that the value survived the call.
 
-Status :: Ready, Busy, Offline;
+Status = (: Ready, Busy, Offline)
 
 pass_status {status Status  -> Status:
     return status

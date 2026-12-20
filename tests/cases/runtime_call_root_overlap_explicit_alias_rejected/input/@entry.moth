@@ -1,5 +1,5 @@
-Leaf = |item I32|
-Holder = |inner Leaf|
+Leaf = (item I32)
+Holder = (inner Leaf)
 
 replace {holder ~Holder  -> I32:
     ~holder = Holder(Leaf(9))

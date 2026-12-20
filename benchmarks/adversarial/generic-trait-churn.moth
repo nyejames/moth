@@ -20,9 +20,9 @@ RENDERED = {
 }
 
 -- Concrete types
-Point = | x F64, y F64 |
-Size = | width F64, height F64 |
-Label = | text String |
+Point = ( x F64, y F64 )
+Size = ( width F64, height F64 )
+Label = ( text String )
 
 -- Receiver methods with unique names
 describe {this Point  -> String:
@@ -49,14 +49,14 @@ render_text {this Label  -> String:
 Label must RENDERED
 
 -- Generic structs
-Cell type T = |
+Cell type T = (
     value T,
-|
+)
 
-Pair type A, B = |
+Pair type A, B = (
     first A,
     second B,
-|
+)
 
 -- Generic free functions
 identity type T {value T  -> T:
@@ -97,10 +97,10 @@ format_rendered type Item is RENDERED {item Item  -> String:
 }
 
 -- Generic choice (concrete payload variants, no type parameters)
-Status ::
+Status = (:
     Pending,
-    Active | label String |,
-;
+    Active = ( label String ),
+)
 
 status_label {status Status  -> String:
     if status {

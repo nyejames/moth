@@ -421,17 +421,37 @@ impl<'a> HirValidator<'a> {
                                 ),
                             ));
                         }
+                        if expression.ty != choice.frontend_type_id {
+                            return Err(self.error_with_hir(
+                                "VariantConstruct type does not match its choice owner",
+                            ));
+                        }
                         let variant = &choice.variants[*variant_index];
-                        if fields.len() != variant.fields.len() {
+                        let common_count = choice.common_fields.len();
+                        if fields.len() != common_count + variant.fields.len() {
                             return Err(self.error_with_hir(
                                 format!(
                                     "VariantConstruct field count {} does not match choice variant field count {}",
                                     fields.len(),
-                                    variant.fields.len()
+                                    common_count + variant.fields.len()
                                 ),
                             ));
                         }
-                        for (actual, expected) in fields.iter().zip(variant.fields.iter()) {
+                        for (actual, expected) in fields.iter().zip(&choice.common_fields) {
+                            if actual.name != Some(expected.name) {
+                                return Err(self.error_with_hir(
+                                    "VariantConstruct common field name does not match its declaration",
+                                ));
+                            }
+                            if self.expression_row(actual.value)?.ty != expected.ty {
+                                return Err(self.error_with_hir(
+                                    "VariantConstruct common field type mismatch",
+                                ));
+                            }
+                        }
+                        for (actual, expected) in
+                            fields[common_count..].iter().zip(variant.fields.iter())
+                        {
                             if actual.name != Some(expected.name) {
                                 return Err(self.error_with_hir(
                                     format!(
@@ -745,36 +765,44 @@ impl<'a> HirValidator<'a> {
             self.require_type_id(current_type)?;
             current_type = match projection {
                 HirProjection::Field(field) => {
-                    if !self.is_struct_type(current_type) {
-                        return Err(
-                            self.error_with_hir("Field place base does not resolve to struct type")
-                        );
-                    }
-                    let owner_struct_id =
-                        self.field_owner.get(field).copied().ok_or_else(|| {
-                            self.error_with_hir(format!("Unknown field id {field:?}"))
-                        })?;
-                    self.require_field_owned_by(*field, owner_struct_id)?;
-                    let owner_type = self
-                        .struct_types
-                        .get(&owner_struct_id)
-                        .copied()
-                        .ok_or_else(|| {
-                            self.error_with_hir(format!(
-                                "Field {field:?} has no owning struct type in HIR metadata"
-                            ))
-                        })?;
-                    if current_type != owner_type {
-                        return Err(self.error_with_hir(
-                            format!(
+                    if let Some(owner_type) = self.choice_field_owner.get(field) {
+                        if current_type != *owner_type {
+                            return Err(self.error_with_hir(format!(
                                 "Field {field:?} owner type {owner_type:?} does not match place base type {current_type:?}"
-                            ),
-                        ));
+                            )));
+                        }
+                        self.field_types.get(field).copied().ok_or_else(|| {
+                            self.error_with_hir(format!("Unknown field id {field:?}"))
+                        })?
+                    } else {
+                        if !self.is_struct_type(current_type) {
+                            return Err(self.error_with_hir(
+                                "Field place base does not resolve to struct type",
+                            ));
+                        }
+                        let owner_struct_id =
+                            self.field_owner.get(field).copied().ok_or_else(|| {
+                                self.error_with_hir(format!("Unknown field id {field:?}"))
+                            })?;
+                        self.require_field_owned_by(*field, owner_struct_id)?;
+                        let owner_type = self
+                            .struct_types
+                            .get(&owner_struct_id)
+                            .copied()
+                            .ok_or_else(|| {
+                                self.error_with_hir(format!(
+                                    "Field {field:?} has no owning struct type in HIR metadata"
+                                ))
+                            })?;
+                        if current_type != owner_type {
+                            return Err(self.error_with_hir(format!(
+                                "Field {field:?} owner type {owner_type:?} does not match place base type {current_type:?}"
+                            )));
+                        }
+                        self.field_types.get(field).copied().ok_or_else(|| {
+                            self.error_with_hir(format!("Unknown field id {field:?}"))
+                        })?
                     }
-                    self.field_types
-                        .get(field)
-                        .copied()
-                        .ok_or_else(|| self.error_with_hir(format!("Unknown field id {field:?}")))?
                 }
                 HirProjection::Index(_) => self
                     .type_environment

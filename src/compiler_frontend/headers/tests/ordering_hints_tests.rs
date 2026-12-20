@@ -235,11 +235,13 @@ fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
 #[test]
 fn struct_field_default_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("Options = |\n    path String = [: [@docs/intro.md] ],\n|\n");
+        prepare_source("Options = (\n    path String = [: [@docs/intro.md] ],\n)\n");
 
-    let struct_header = header_of_kind(&output.headers, "struct", |kind| {
-        matches!(kind, HeaderKind::Struct { .. })
-    });
+    let struct_header = header_of_kind(
+        &output.headers,
+        "struct",
+        |kind| matches!(kind, HeaderKind::Custom { members, .. } if members.variants.is_empty()),
+    );
 
     let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
     assert_eq!(occurrences.len(), 1);
@@ -312,11 +314,13 @@ fn resource_file_value_records_no_content_hint() {
 #[test]
 fn struct_field_resource_default_records_no_content_hint() {
     let (output, _strings, _span_builder, _path_fork) =
-        prepare_source("Options = |\n    icon_url String = @assets/logo.svg,\n|\n");
+        prepare_source("Options = (\n    icon_url String = @assets/logo.svg,\n)\n");
 
-    let struct_header = header_of_kind(&output.headers, "struct", |kind| {
-        matches!(kind, HeaderKind::Struct { .. })
-    });
+    let struct_header = header_of_kind(
+        &output.headers,
+        "struct",
+        |kind| matches!(kind, HeaderKind::Custom { members, .. } if members.variants.is_empty()),
+    );
 
     // The field default must genuinely classify as a resource occurrence, so the no-hint
     // assertion below cannot pass on a shape preparation stopped visiting.

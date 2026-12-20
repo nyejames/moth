@@ -138,7 +138,6 @@ fn const_required_template_head_folds_const_record_instance_field() {
             struct_type_id,
             None,
             ValueMode::ImmutableOwned,
-            true,
         )
         .expect("const record should construct")
         .id();
@@ -150,7 +149,17 @@ fn const_required_template_head_folds_const_record_instance_field() {
         record_value,
         &expression_builder,
     );
+    let record_path = declaration.id;
     let context = constant_template_context(&scope, &[declaration], &path_fork);
+    let mut constants =
+        crate::compiler_frontend::ast::module_ast::environment::ResolvedConstantSet::default();
+    constants.insert(
+        context
+            .top_level_declarations
+            .declaration_id_by_path(&record_path)
+            .expect("record declaration"),
+    );
+    let context = context.with_resolved_module_constants(std::rc::Rc::new(constants));
     let mut compatibility_cache = TypeCompatibilityCache::new();
     let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
 
@@ -1223,8 +1232,7 @@ fn const_required_template_parent_joined_context_keeps_retained_collection_rejec
         &mut path_fork,
     );
     let source_path = file_tokens.source_path;
-    let root = new_constant_context(source_path, &path_fork);
-    let context = ScopeContext::new_constant(source_path, &root);
+    let context = new_constant_context(source_path, &path_fork).new_expression_policy_context();
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -1848,7 +1856,6 @@ fn const_required_template_if_validates_selector_through_tir_view_overlay() {
             builtin_type_ids::BOOL,
             Some(override_span),
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("runtime condition reference should construct")
         .id();
@@ -2010,7 +2017,6 @@ fn const_required_validation_ignores_referenced_child_expression_overlay() {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("runtime condition reference should construct")
             .id();

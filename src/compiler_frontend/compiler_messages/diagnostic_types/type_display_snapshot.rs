@@ -42,7 +42,7 @@ pub(super) enum DiagnosticTypeTag {
     External,
     GenericParameter,
     GenericInstance,
-    AnonymousConstRecord,
+    AnonymousCustomType,
     /// Root captured without a resolved type spelling. `data_0` holds its source `TypeId`.
     /// Diagnostic rendering preserves that id as `TypeId(N)`.
     UnresolvedTypeId,
@@ -421,7 +421,7 @@ impl TypeDisplaySnapshot {
                 | DiagnosticTypeTag::Custom
                 | DiagnosticTypeTag::External
                 | DiagnosticTypeTag::GenericParameter
-                | DiagnosticTypeTag::AnonymousConstRecord
+                | DiagnosticTypeTag::AnonymousCustomType
                 | DiagnosticTypeTag::UnresolvedTypeId => {}
             }
         }
@@ -572,7 +572,7 @@ impl TypeDisplayView for TypeDisplaySnapshot {
             DiagnosticTypeTag::GenericInstance => TypeDisplayShape::GenericInstance {
                 base_path: self.generic_instance(type_id).base_path,
             },
-            DiagnosticTypeTag::AnonymousConstRecord => TypeDisplayShape::AnonymousConstRecord,
+            DiagnosticTypeTag::AnonymousCustomType => TypeDisplayShape::AnonymousCustomType,
             DiagnosticTypeTag::UnresolvedTypeId => TypeDisplayShape::Unknown,
         }
     }

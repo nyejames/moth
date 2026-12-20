@@ -19,7 +19,6 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 #[test]
 fn const_range_reads_a_frame_bound_without_publishing_an_expression() {
     use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeEndKind, RangeLoopSpec};
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 
     let mut builder = AstExpressionBuilder::new().expect("builder");
@@ -39,13 +38,7 @@ fn const_range_reads_a_frame_bound_without_publishing_an_expression() {
     });
     let path = PathId::try_from_index(1).expect("bound path");
     let end_ref = builder
-        .reference_with_type_id(
-            path,
-            ty,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(path, ty, None, ValueMode::ImmutableOwned)
         .expect("range bound reference")
         .id();
     let return_value = |value| ConstInstruction {

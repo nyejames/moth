@@ -8,16 +8,16 @@
 -- - Mixed collection and range loop nesting
 
 -- Simple struct for collection items
-Item = |
+Item = (
     id I32,
     value String,
-|
+)
 
-Record = |
+Record = (
     key String,
     count I32,
     score F64,
-|
+)
 
 -- Basic collection operations
 basic_mutations { :
