@@ -331,7 +331,24 @@ None.
 
 ## Accepted
 
-None.
+- [AUD-0210-F01: Distinguish anonymous and named qualifier failures in typed encoding](./audits/open_audits/AUD-0210-mon-cutover-diagnostics.md#aud-0210-f01-distinguish-anonymous-and-named-qualifier-failures-in-typed-encoding)
+  - `Diagnostics` | `contract.mon_cutover`
+- [AUD-0211-F01: Reuse the owned variant name when completing omitted fields](./audits/open_audits/AUD-0211-mon-cutover-performance.md#aud-0211-f01-reuse-the-owned-variant-name-when-completing-omitted-fields)
+  - `Performance` | `contract.mon_cutover`
+- [AUD-0212-F01: Share bracket literals between parity fixture inputs](./audits/open_audits/AUD-0212-mon-cutover-redundancy.md#aud-0212-f01-share-bracket-literals-between-parity-fixture-inputs)
+  - `Redundancy` | `contract.mon_cutover`
+- [AUD-0213-F01: Test required parents with fully defaulted children](./audits/open_audits/AUD-0213-mon-cutover-tests.md#aud-0213-f01-test-required-parents-with-fully-defaulted-children)
+  - `Tests` | `contract.mon_cutover`
+- [AUD-0213-F02: Reject character collections as prepared text defaults](./audits/open_audits/AUD-0213-mon-cutover-tests.md#aud-0213-f02-reject-character-collections-as-prepared-text-defaults)
+  - `Tests` | `contract.mon_cutover`
+- [AUD-0213-F03: Exercise positional routing across the common/payload boundary](./audits/open_audits/AUD-0213-mon-cutover-tests.md#aud-0213-f03-exercise-positional-routing-across-the-commonpayload-boundary)
+  - `Tests` | `contract.mon_cutover`
+- [AUD-0213-F04: Check default-expansion limits during typed variant encoding](./audits/open_audits/AUD-0213-mon-cutover-tests.md#aud-0213-f04-check-default-expansion-limits-during-typed-variant-encoding)
+  - `Tests` | `contract.mon_cutover`
+- [AUD-0214-F01: Make constructor field-path restoration explicit](./audits/open_audits/AUD-0214-mon-cutover-style.md#aud-0214-f01-make-constructor-field-path-restoration-explicit)
+  - `Style` | `contract.mon_cutover`
+- [AUD-0215-F01: Explain the semantic meaning of an empty selected payload](./audits/open_audits/AUD-0215-mon-cutover-comments.md#aud-0215-f01-explain-the-semantic-meaning-of-an-empty-selected-payload)
+  - `Comments` | `contract.mon_cutover`
 
 ## In progress
 

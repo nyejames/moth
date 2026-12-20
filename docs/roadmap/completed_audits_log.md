@@ -8,6 +8,8 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0216 MON cutover — Documentation](./audits/closed_audits/AUD-0216-mon-cutover-documentation.md). No findings at `ead2d112a6`. Examples and rendered guidance agree on the 0.2.0 grammar, explicit Rust schemas, completed defaults and the source/data boundary.
+
 - Syntax Phase 10 exit: [AUD-0203 Diagnostics](./audits/closed_audits/AUD-0203-custom-types-diagnostics.md). `d1febb4dd6`. Preserved source-owned declaration labels and bounded imported or generated origin names, earlier capture sites, authored variant spellings, operation-specific guidance, and consumer-side budget attribution. Imported donor fields without an owned site carry names rather than fabricated labels.
 - Syntax Phase 10 exit: [AUD-0204 Performance](./audits/closed_audits/AUD-0204-custom-types-performance.md). `d1febb4dd6`. Reuse the common lookup, borrow constructor slots and guard selections, and attach defaults to published identities. The cost findings were structural, not timing claims.
 - Syntax Phase 10 exit: [AUD-0205 Redundancy](./audits/closed_audits/AUD-0205-custom-types-redundancy.md). `d1febb4dd6`. One field lookup and ordered constructor view, staged imported identity reuse, one blueprint restoration owner and option-only detached extraction. Choice payloads use projected places.
