@@ -486,7 +486,7 @@ pub(crate) fn fold_source_directive_operand(
         None => AstCursor::from_source_tokens(source, operand)?,
     };
     // A statement annotation has its own required expression even inside an interpreted branch.
-    let operand_context = if context.in_const_initializer_body() {
+    let operand_context = if context.in_const_initializer_body() || context.is_const_body() {
         context.directive_operand_scope()
     } else {
         None

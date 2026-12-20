@@ -224,9 +224,6 @@ pub(crate) fn compile_time_evaluation_error_message(
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
             format!("Const function execution does not support {operation_text}.")
         }
-        CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
-            format!("A local `#` binding inside a const function cannot yet call {operation_text}.")
-        }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
             format!("A slot default inside a const function cannot yet call {operation_text}.")
         }
@@ -331,9 +328,6 @@ pub(crate) fn compile_time_evaluation_error_suggestion(
         }
         CompileTimeEvaluationErrorReason::ConstFunctionExecutionUnsupported => {
             "Move this work into an ordinary function, or build the value outside the const function and pass it in."
-        }
-        CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal => {
-            "Move the constant outside the function, or use an ordinary local binding to evaluate the call when the function runs."
         }
         CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective => {
             "Use a literal or a completed constant declared outside the function as the directive operand."

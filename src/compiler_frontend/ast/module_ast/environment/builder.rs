@@ -56,6 +56,7 @@ use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
 };
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, HeaderBindingEnvironment,
 };
@@ -155,7 +156,8 @@ struct ResolvedPublicSurfaceOutputs {
 /// The lanes contain only stable IDs. Header indexes are one lookup table keyed by those IDs, so
 /// pass order stays explicit without retaining a second set of header vectors.
 pub(crate) struct DeclarationPassLanes {
-    pub(super) const_method_prerequisites: Option<Rc<FxHashMap<PathId, Vec<PathId>>>>,
+    pub(super) const_declaration_prerequisites:
+        Option<Rc<FxHashMap<PathId, Vec<RequiredDependency>>>>,
     header_index_by_id: Vec<Option<usize>>,
     pub(crate) ordered: Vec<DeclarationId>,
     pub(crate) aliases: Vec<DeclarationId>,
@@ -171,7 +173,7 @@ impl DeclarationPassLanes {
         ordered_declarations: &[OrderedSemanticDeclaration],
     ) -> Result<Self, InfrastructureFailure> {
         let mut lanes = Self {
-            const_method_prerequisites: None,
+            const_declaration_prerequisites: None,
             header_index_by_id: vec![None; ordered_declarations.len()],
             ordered: Vec::new(),
             aliases: Vec::new(),
@@ -381,8 +383,8 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     ///      provider HIR and expression IDs stay module-local. One canonical token owner per
     ///      source means this map adds no token copy.
     pub(crate) const_function_body_tokens: FxHashMap<PathId, GenericFunctionBody>,
-    /// Paths whose const body is already in `prepared_const_function_bodies`.
-    pub(crate) prepared_const_function_paths: FxHashSet<PathId>,
+    /// Index of the retained body whose signature receives each completed default.
+    pub(crate) prepared_const_function_paths: FxHashMap<PathId, usize>,
     /// Whether this module declared any const function, even if no executable was prepared.
     pub(crate) has_const_functions: bool,
     /// Directly executable const bodies shared with the constant-resolution session.
@@ -457,7 +459,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             const_shapes_waiting_for_type_dependency: FxHashMap::default(),
             prepared_const_function_bodies: Vec::new(),
             const_function_body_tokens: FxHashMap::default(),
-            prepared_const_function_paths: FxHashSet::default(),
+            prepared_const_function_paths: FxHashMap::default(),
             const_function_executables: Rc::new(RefCell::new(FxHashMap::default())),
             materialised_const_provider_origins: FxHashMap::default(),
             materialised_const_function_paths: FxHashSet::default(),
@@ -539,9 +541,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             sorted_headers,
             &ordered_semantic_declarations
         ))?;
-        declaration_lanes.const_method_prerequisites = self
+        declaration_lanes.const_declaration_prerequisites = self
             .module_symbols
-            .const_method_ordering_dependencies
+            .const_declaration_prerequisites
             .take()
             .map(Rc::new);
         let declaration_table = prepare!(TopLevelDeclarationTable::from_stage3_order(

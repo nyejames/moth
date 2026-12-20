@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Active on the delivered syntax tree | Task 1: supplied defaults and callable readiness | None identified at activation | Separate contract, body and per-slot demand using the existing declaration scheduler |
+| Task 1 partially complete | D2, parameter readiness and explicit body-local `#` calls | A slot operand can first suspend inside numeric replay, after its statement frame has gone | Decide how to retain numeric completion across a declaration wait before lifting the slot refusal |
 
 ## Prerequisites and completion boundary
 
@@ -101,15 +101,19 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 
 **Interfaces:** Existing declaration/default/member identity plus a required fact and occurrence enters the scheduler. Completed canonical facts leave through their current owner. The scheduler retains continuation order, not duplicate semantic values.
 
-- [ ] Extend the existing supplied-default scenario and add the missing function-default D2 pair to the appropriate existing contract family. The supplied call through `make_default` must complete as `1`. Omitting that argument must report the real default cycle.
-- [ ] Distinguish callable contract, body and individual default completion at their existing owners. Introduce only the fact keys needed by these consumers. A request for an already ready contract must not enter the declaration's unfinished default work.
+- [x] Extend the existing supplied-default scenario and add the missing function-default D2 pair to the appropriate existing contract family. The supplied call through `make_default` must complete as `1`. Omitting that argument must report the real default cycle.
+- [x] Distinguish callable contract, body and individual default completion at their existing owners. Introduce only the fact keys needed by these consumers. A request for an already ready contract must not enter the declaration's unfinished default work.
 - [ ] Preserve body/default/slot reasons in `headers/constant_dependencies.rs` before its collectors merge references. Separate Stage 3 edges that are genuine type/value prerequisites from default-only or body-related prerequisites. Preserve structural provider/file edges, binding rules and same-file constant source order. Classify before target deduplication when one declaration occurs in both a capacity and a default.
-- [ ] Have typed call production retain call occurrence and omitted-slot demand. Replace path-only dependency collection where it loses necessary distinctions. Keep static const-body recursion checks, including uncalled bodies, separate from omission-dependent completion cycles.
+- [x] Have typed call production retain call occurrence and omitted-slot demand. Replace path-only dependency collection where it loses necessary distinctions. Keep static const-body recursion checks, including uncalled bodies, separate from omission-dependent completion cycles.
 - [ ] Extend the current heap stack so required children finish or fail before a parent resumes. Cycle detection keys the active required fact, not just its enclosing declaration. Use stable authored order for the witness and report one cause per failed dependency group.
-- [ ] Preserve validation of unused defaults and uncalled bodies at their owning checkpoint. Completing the supplied D2 path does not waive the default that was not used by that call.
-- [ ] Complete required source calls in explicit body-local `#` bindings inside const functions before binding, including nested templates. Suspend the typed statement owner for missing executable prerequisites without restarting the body. Replace `const_call_in_const_body_local` only when earlier and later methods, unused declarations, real cycles and parameter rejection are covered.
+- [x] Preserve validation of unused defaults and uncalled bodies at their owning checkpoint. Completing the supplied D2 path does not waive the default that was not used by that call.
+- [x] Complete required source calls in explicit body-local `#` bindings inside const functions before binding, including nested templates. Suspend the typed statement owner for missing executable prerequisites without restarting the body. Replace `const_call_in_const_body_local` only when earlier and later methods, unused declarations, real cycles and parameter rejection are covered.
 - [ ] Use the same body readiness for slot defaults inside const functions. Cover required defaults in a slot loop with no iterations. Retire decorator-only obligations with the structural cutover. Replace `const_call_in_const_body_directive` only after preserving mandatory completion, including nested and unused declarations, for free functions and methods in both orders. Keep interpreted calls separate.
 - [ ] Delete superseded whole-declaration assumptions and duplicated dependency storage in the migrated path. Run genuine self/mutual/body/default-cycle controls and independent-error checks.
+
+**Partial checkpoint — numeric replay.** With the slot refusal lifted, `value ~= 1` followed by `output = [[:[value][from = [number()]]]:]` in a const function can first demand `number` after numeric output selection. The pending operand survives but its caller does not: template replay has consumed the intake, numeric binding completion owns the recipe and expression prefix on the stack, and leaving the domain releases them. Resuming at the statement boundary loses that state. Keep `const_call_in_const_body_directive` until this is resolved. The regression `numeric_receiver_keeps_the_const_body_directive_diagnostic` covers direct and nested-catch cases.
+
+Proposed boundary: retain the existing numeric completion domain, exact selected output, template intake and unfinished expression frames on a wait. Resume through those owners before releasing the domain. Do not restart a body, guess a receiver or introduce another body representation. Review the lifetime and cost of this extension before proceeding. This is not the handoff to remaining const-function work.
 
 **Exit:** D2 is implemented through the shared owners. A required child cannot be parked as completed, and a failed fact never produces an unknown-name or not-constant cascade from every consumer.
 

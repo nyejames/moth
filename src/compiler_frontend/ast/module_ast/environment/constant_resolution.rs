@@ -75,6 +75,7 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -170,7 +171,7 @@ pub(crate) enum ResolvedConstantHeader {
     Ready(Declaration),
     Pending {
         declaration: PendingConstantHeader,
-        dependencies: Vec<PathId>,
+        dependencies: Vec<RequiredDependency>,
     },
 }
 
@@ -314,9 +315,7 @@ impl ConstantResolutionSession {
                 }
                 if schedule_const_calls {
                     let dependencies = if let Some(block) = &mut block {
-                        let mut dependencies = std::mem::take(&mut block.callees);
-                        dependencies.append(&mut block.pending_constants);
-                        dependencies
+                        std::mem::take(&mut block.pending_dependencies)
                     } else {
                         required_const_dependencies(
                             initializer,

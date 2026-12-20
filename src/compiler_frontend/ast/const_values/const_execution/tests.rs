@@ -183,7 +183,9 @@ pub(super) fn returning(
 ) -> ConstFunctionExecutable {
     ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: slots.to_vec(),
         instructions,
@@ -1690,7 +1692,9 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
     let callee_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1709,7 +1713,9 @@ fn budget_refusal_after_nested_provider_call_keeps_the_callers_span_and_donor() 
     };
     let callee = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1800,7 +1806,9 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
     let provider_donor = FrozenIdentityHandle::new();
     let caller = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -1818,7 +1826,9 @@ fn budget_refusal_on_provider_entry_uses_the_provider_span_and_donor() {
     };
     let provider = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![ConstInstruction {
@@ -1910,7 +1920,9 @@ fn failed_rewrite_restores_the_handler_it_replaced() {
     let callee = PathId::try_from_index(4).expect("callee path");
     let executable = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::clone(&instructions),
@@ -2096,7 +2108,9 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
     let callee = PathId::try_from_index(4).expect("callee path");
     let callee_executable = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![
@@ -2200,7 +2214,9 @@ fn nested_scalar_calls_preserve_values_and_provenance_across_iterations() {
     }]);
     let caller = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![i32_type],
         instructions: Rc::from(vec![

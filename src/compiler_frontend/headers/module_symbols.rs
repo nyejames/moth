@@ -39,7 +39,7 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     FileRole, Header, HeaderKind, RetainedDependencyClause,
 };
 use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
-use crate::compiler_frontend::headers::types::DependencySelection;
+use crate::compiler_frontend::headers::types::{DependencySelection, RequiredDependency};
 use crate::compiler_frontend::source::{SourceDatabase, SourceId, SourceSlot, SourceSpan};
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -272,9 +272,9 @@ pub(crate) struct ModuleSymbols {
     // WHY: header stage needs to distinguish receiver methods from ordinary functions for
     //      namespace-record shape and direct-selection dependency routing without re-resolving signatures.
     pub(crate) receiver_method_paths: FxHashSet<PathId>,
-    /// Concrete Stage 3 prerequisites for modules whose local const methods can be demanded
-    /// during typed receiver resolution. Other modules consume the original linear order.
-    pub(crate) const_method_ordering_dependencies: Option<FxHashMap<PathId, Vec<PathId>>>,
+    /// Hard Stage 3 prerequisites keyed by declaration or const parameter-default slot.
+    /// Typed call demands separately schedule callable bodies and omitted defaults.
+    pub(crate) const_declaration_prerequisites: Option<FxHashMap<PathId, Vec<RequiredDependency>>>,
     // Best-effort receiver type name from the parsed signature.
     // WHY: binding a struct also binds same-surface methods for that struct only. The header
     //      stage has not resolved semantic receiver types yet, but the parsed receiver name is
@@ -438,7 +438,7 @@ impl ModuleSymbols {
             nominal_source_by_path: FxHashMap::default(),
             folded_defaults_by_field_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
-            const_method_ordering_dependencies: None,
+            const_declaration_prerequisites: None,
             receiver_method_receiver_names: FxHashMap::default(),
             type_alias_paths: FxHashSet::default(),
             nominal_type_paths: FxHashSet::default(),

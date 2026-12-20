@@ -584,7 +584,6 @@ unit_code! {
         ConstWorkLimitExceeded = 25,
         ConstMemoryLimitExceeded = 26,
         ConstHardSafetyLimitExceeded = 27,
-        ConstCallInConstBodyLocal = 28,
         ConstCallInConstBodyDirective = 30,
     }
 }
@@ -929,6 +928,21 @@ diagnostic_family! {
         view: CompileTimeEvaluationErrorView,
         render: render_compile_time_evaluation_error,
     }
+}
+
+/// Identify budget refusals without treating other compile-time failures as resource exhaustion.
+pub(crate) fn is_const_budget_exhaustion(draft: &DiagnosticDraft) -> bool {
+    use super::super::facts::FactCodec;
+
+    std::ptr::eq(draft.core.family, &COMPILE_TIME_EVALUATION_ERROR)
+        && matches!(
+            UnitFact::<CompileTimeEvaluationErrorReason>::decode(&draft.core.facts[0..1]),
+            Some(
+                CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded
+                    | CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded
+                    | CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded
+            )
+        )
 }
 
 /// Compile-time evaluation draft without a numeric domain.

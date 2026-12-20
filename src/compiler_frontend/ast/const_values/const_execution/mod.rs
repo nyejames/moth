@@ -223,6 +223,7 @@ pub(crate) fn publish_eager_ordered_string(
     publication.publish(constants, metadata, ConstValuePayload::String(value))
 }
 
+use crate::compiler_frontend::headers::RequiredDependency;
 use eligibility::{ConstBodyKind, validate_const_body_expressions};
 use instructions::{ConstInstruction, compile_body, compile_initializer};
 
@@ -253,8 +254,12 @@ pub(crate) enum ConstBodyPreparationError {
 pub(crate) struct ConstFunctionExecutable {
     /// Resolved source const callees in declaration traversal order, including unexecuted paths.
     pub(crate) callees: Vec<PathId>,
-    /// Unpublished module constants reached through typed, routed defaults.
-    pub(crate) pending_constants: Vec<PathId>,
+    /// Calls folded during body preparation, distinct from executable recursion edges.
+    pub(crate) declaration_callees: Vec<PathId>,
+    /// Actual donor preparation order, used when replaying declaration-time calls.
+    pub(crate) preparation_order: usize,
+    /// Transient required edges retain their authored sites and omitted slots.
+    pub(crate) pending_dependencies: Vec<RequiredDependency>,
     parameters: Vec<(PathId, Option<ConstValueId>)>,
     return_slots: Vec<TypeId>,
     instructions: Rc<[ConstInstruction]>,
@@ -269,6 +274,11 @@ pub(crate) struct ConstFunctionExecutable {
 }
 
 impl ConstFunctionExecutable {
+    /// Keep an already prepared body aligned with a newly published default.
+    pub(crate) fn set_parameter_default(&mut self, index: usize, default: ConstValueId) {
+        self.parameters[index].1 = Some(default);
+    }
+
     /// Mark this executable's body as owned by a foreign declaring domain.
     pub(crate) fn set_donor_identity(&mut self, donor_identity: FrozenIdentityHandle) {
         self.donor_identity = Some(donor_identity);
@@ -353,7 +363,9 @@ pub(crate) fn prepare_const_value_block(
         .span();
     let mut executable = ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: Vec::new(),
         return_slots: vec![expected_type],
         instructions: compile_initializer(root, span, expressions)
@@ -415,7 +427,9 @@ fn executable_for_body(
         })?;
     Ok(ConstFunctionExecutable {
         callees: Vec::new(),
-        pending_constants: Vec::new(),
+        declaration_callees: Vec::new(),
+        preparation_order: 0,
+        pending_dependencies: Vec::new(),
         parameters: signature
             .parameters
             .iter()

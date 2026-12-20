@@ -14,12 +14,11 @@ use super::templates::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::headers::RequiredDependency;
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) enum DirectiveFrame {
     Operand(OwnedExpr, usize),
-    Parameter(usize, Vec<PathId>),
     LoopScope(Box<ScopeContext<()>>),
     LoopPrefix(Box<super::statements::loop_headers::LoopPrefix>),
     Predicate(Box<super::statements::if_headers::PredicateWait>),
@@ -59,13 +58,13 @@ pub(crate) enum DirectiveFrame {
 
 pub(crate) struct DirectiveWait {
     pub(super) scope: Option<super::ScopeContext<()>>,
-    pub(super) callees: Vec<PathId>,
+    pub(super) callees: Vec<RequiredDependency>,
     pub(super) frames: Vec<DirectiveFrame>,
 }
 
 impl DirectiveWait {
     pub(in crate::compiler_frontend) fn for_operand(
-        callees: Vec<PathId>,
+        callees: Vec<RequiredDependency>,
         operand: DirectiveFrame,
     ) -> super::expressions::error::ExpressionParseError {
         super::expressions::error::ExpressionParseError::DirectiveOperand(Box::new(Self {

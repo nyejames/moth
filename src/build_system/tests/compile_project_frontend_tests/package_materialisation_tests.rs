@@ -5934,6 +5934,101 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
 }
 
 #[test]
+fn imported_const_body_local_calls_share_the_consumer_work_limit() {
+    use crate::compiler_frontend::module_compilation::{
+        ConstExecutionLimits, DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
+    };
+
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const WORK_LIMIT: usize = 418;
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let src = temp.path().join("src");
+    fs::create_dir_all(&src).expect("should create project source root");
+
+    let mut surface = BuilderSurface::with_mandatory_core();
+    let mut entry = String::new();
+    for index in 0..9 {
+        let package_name = format!("burn{index}");
+        let package_root = temp.path().join(&package_name);
+        fs::create_dir_all(&package_root).expect("should create package root");
+        fs::write(
+            package_root.join("@package.moth"),
+            format!(
+                "$export\n\
+                 value{index} #{{ -> I32:\n\
+                     local #I32 = burn()\n\
+                     return local\n\
+                 }}\n\
+                 burn #{{ -> I32:\n\
+                     total ~= 0\n\
+                     loop 0 to 100 |item| {{\n\
+                         ~total += item\n\
+                     }}\n\
+                     return total\n\
+                 }}\n"
+            ),
+        )
+        .expect("should write package source");
+        surface
+            .source_packages
+            .register_filesystem_root(
+                &format!("builder/test/{package_name}"),
+                package_root,
+                PackageOrigin::Builder,
+            )
+            .expect("package root should register");
+        entry.push_str(&format!("@builder/test/{package_name} value{index}\n"));
+    }
+    entry.push_str("$runtime\n[:ready]\n");
+    fs::write(src.join("@entry.moth"), entry).expect("should write project entry");
+
+    let mut config = Config::new(src);
+    config.project_name = "docs".to_owned();
+    config.const_execution_limits = ConstExecutionLimits::from_configured(
+        WORK_LIMIT,
+        DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
+    );
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    let result = compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut surface,
+        &mut warning_owner,
+    );
+    let reports = match &result {
+        Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+        Ok(CompilationOutcome::Success { .. }) => {
+            panic!("replayed provider bodies must share the consumer's aggregate work limit")
+        }
+        Err(failures) => panic!("replay work exhaustion must be diagnosed: {failures:?}"),
+    };
+    let (report, view) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| view.descriptor().code == "MOTH-RULE-0053")
+        .expect("the replay must report a compile-time evaluation refusal");
+    let facts = view
+        .family_view::<CompileTimeEvaluationErrorView>()
+        .expect("the refusal must retain typed budget facts");
+    assert_eq!(
+        facts.reason,
+        CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded
+    );
+    assert_eq!(
+        facts.limit,
+        Some(config.const_execution_limits.max_total_steps)
+    );
+    let primary = DiagnosticRenderContext::for_report(report)
+        .site_position(view.primary_site())
+        .expect("the refusal must retain its consumer import site");
+    assert!(
+        portable_path_text(&primary.path).ends_with("@entry.moth")
+            && primary.line.contains("@builder/test/burn"),
+        "the work refusal must point to the requesting import: {primary:?}"
+    );
+}
+
+#[test]
 fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
     use crate::compiler_frontend::module_compilation::{
         ConstExecutionLimits, DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,

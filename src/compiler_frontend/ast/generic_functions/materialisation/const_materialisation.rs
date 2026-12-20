@@ -50,6 +50,7 @@ use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::is_const_budget_exhaustion;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag};
 use crate::compiler_frontend::datatypes::TypeId;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -241,7 +242,7 @@ fn reachable_const_rows_from(
 /// Collect the published rows one entry's private helper closure reaches.
 ///
 /// WHAT: walks the published closure edges from `entry_index` and returns the selected row
-///       indices in published order plus the entry's position among them.
+///       indices in donor preparation order plus the entry's position among them.
 /// WHY:  a cold import must know reachability before it rebases rows, so it copies only the
 ///       provider bodies this consumer can execute.
 fn reachable_const_row_indices(
@@ -271,17 +272,19 @@ fn reachable_const_row_indices(
             break;
         }
     }
-    let mut indices = Vec::new();
-    let mut entry_position = None;
-    for (index, row) in rows.iter().enumerate() {
-        if reachable_paths.contains(&row.function_path) {
-            if index == entry_index {
-                entry_position = Some(indices.len());
-            }
-            indices.push(index);
-        }
-    }
-    let entry_position = entry_position.ok_or_else(|| {
+    let mut indices = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            reachable_paths
+                .contains(&row.function_path)
+                .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    // Replay the donor's actual preparation order. Runtime call edges alone cannot
+    // determine it because a declaration-time call can execute only some branches.
+    indices.sort_unstable_by_key(|&index| rows[index].preparation_order);
+    let entry_position = indices.iter().position(|&index| index == entry_index).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
@@ -522,7 +525,7 @@ fn materialisation_module_resources(
 ///       each retained body and installs its bounded executable.
 /// WHY: required calls resolve executables by the call's resolved declaration path, which is the
 ///      provider path for nested helper calls and the imported local path for the facade entry.
-///      `rows` is the entry's complete reachable closure in published order, already rebased into
+///      `rows` is the entry's complete reachable closure in donor preparation order, already rebased into
 ///      the consumer's path domain.
 fn materialise_provider_const_functions(
     context: &ModuleMaterialisationContext,
@@ -534,7 +537,7 @@ fn materialise_provider_const_functions(
     reuse_probe::record_preparations(&closure.rows, target.path_fork, target.string_table);
     materialise_dependent_constants(&closure.rows, target)?;
     materialise_foreign_const_callees(&closure.rows, target)?;
-    install_materialised_const_executables(context, closure, target).map_err(Into::into)
+    install_materialised_const_executables(context, closure, target)
 }
 
 /// One provider row whose declaration, signature and member types the consumer now owns.
@@ -554,7 +557,7 @@ struct MaterialisedProviderClosure<'rows> {
 /// Install each selected row's declaration, signature, type aliases and nominal types.
 ///
 /// WHAT: skips rows this consumer already materialised, then registers the remaining rows in
-///       published order.
+///       donor preparation order.
 /// WHY: every body in the closure resolves against the same immutable member tables, so they are
 ///      collected once here and shared rather than rebuilt per body.
 fn register_materialised_const_rows<'rows>(
@@ -813,7 +816,7 @@ fn install_materialised_const_executables(
     context: &ModuleMaterialisationContext,
     closure: MaterialisedProviderClosure<'_>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<(), ExpressionParseError> {
     for materialised in &closure.rows {
         let mut executable = materialise_const_executable(context, materialised, &closure, target)?;
         executable.set_donor_identity(materialised.row.body.frozen_identity_handle.clone());
@@ -873,7 +876,7 @@ fn materialise_const_executable(
     materialised: &MaterialisedConstRow<'_>,
     closure: &MaterialisedProviderClosure<'_>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<ConstFunctionExecutable, InfrastructureFailure> {
+) -> Result<ConstFunctionExecutable, ExpressionParseError> {
     let row = materialised.row;
     // The retained source file came from the provider domain. The consumer's path fork is
     // authoritative for the rebased hierarchy, so derive the enclosing source directory here.
@@ -925,8 +928,8 @@ fn materialise_const_executable(
     .with_resolved_type_aliases(Rc::clone(&closure.type_aliases))
     .with_source_file_scope(source_file)
     .with_declaring_file_id(source_id)
-    // A provider body owns no consumer-domain declaration span. Diagnostics raised by this
-    // reparse become infrastructure failures, so the const-body marker alone routes dispatch.
+    // A provider body owns no consumer-domain declaration span. The const-body marker routes
+    // dispatch; only resource exhaustion during replay is a consumer diagnostic.
     .with_const_body(None);
     if let Some(services) = body_services {
         scope = scope.with_file_value_resolution(services);
@@ -974,11 +977,26 @@ fn materialise_const_executable(
         target.string_table,
         target.path_fork,
     )
-    .map_err(|error| {
-        InfrastructureFailure::internal(
+    .map_err(|error| match error {
+        ExpressionParseError::Diagnostic(mut diagnostic)
+            if is_const_budget_exhaustion(&diagnostic) =>
+        {
+            // Replayed calls and their labels belong to the provider, but the requester pays for
+            // the replay. Attribute the refusal itself to that consumer's materialisation site.
+            diagnostic.attach_frozen_identity_handle_if_missing(
+                materialised.row.body.frozen_identity_handle.clone(),
+            );
+            if let Some(span) = target.budget_span {
+                diagnostic.set_primary_span(Some(span));
+                diagnostic.replace_primary_frozen_identity_handle(target.budget_owner.clone());
+            }
+            ExpressionParseError::Diagnostic(diagnostic)
+        }
+        error => InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!("Published const function body could not be reparsed: {error:?}"),
         )
+        .into(),
     })?
     .expect_complete_nodes("a published const function body")
     .map_err(|error| {
@@ -1005,7 +1023,8 @@ fn materialise_const_executable(
                     "Published const function {:?} has an unsupported body operation {:?} at {:?}",
                     row.function_path, rejection.operation, rejection.span
                 ),
-            ))
+            )
+            .into())
         }
         // Publication validates the authored declaration first, so a semantic rejection during
         // donor replay indicates an inconsistent published body, not a consumer-source diagnostic.
@@ -1018,9 +1037,10 @@ fn materialise_const_executable(
                     diagnostic.code(),
                     diagnostic.primary_span()
                 ),
-            ))
+            )
+            .into())
         }
-        Err(ConstBodyPreparationError::Infrastructure(error)) => Err(error.primary),
+        Err(ConstBodyPreparationError::Infrastructure(error)) => Err(error.primary.into()),
     }
 }
 

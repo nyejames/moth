@@ -7,7 +7,7 @@ use super::ConstValueStore;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, SourceConstCall,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplateTirReference, TirView, walk_tir_view_expression_payloads,
@@ -16,7 +16,9 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::type_mismatch;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::headers::RequiredDependency;
+use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::type_coercion::compatibility::is_type_compatible;
 use rustc_hash::FxHashSet;
 use std::ops::ControlFlow;
@@ -39,13 +41,54 @@ impl From<TemplateTirReference> for ConstDependencyRoot {
     }
 }
 
+/// Sparse source calls retain supplied slot indices. A receiver occupies slot zero
+/// but isn't part of the argument list. No dependencies arise from supplied slots.
+pub(crate) fn visit_call_dependencies(
+    call: SourceConstCall<'_>,
+    site: Option<SourceSpan>,
+    scope: Option<&ScopeContext>,
+    mut visit: impl FnMut(RequiredDependency) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    visit(RequiredDependency {
+        path: call.path,
+        site,
+    })?;
+    let Some(early) = scope.and_then(|s| s.shared.early_const_function_signatures.as_ref()) else {
+        return ControlFlow::Continue(());
+    };
+    let early = early.borrow();
+    if early.pending_defaults.is_empty() {
+        return ControlFlow::Continue(());
+    }
+    let Some(resolved) = early.signatures.get(&call.path) else {
+        return ControlFlow::Continue(());
+    };
+    let parameters = &resolved.signature.parameters[usize::from(call.receiver.is_some())..];
+    if parameters.len() != call.arguments.len() {
+        let mut supplied = call.arguments.iter().peekable();
+        for (index, parameter) in parameters.iter().enumerate() {
+            if supplied
+                .next_if(|argument| argument.metadata().parameter_slot == Some(index as u32))
+                .is_none()
+                && early.pending_defaults.contains_key(&parameter.id)
+            {
+                visit(RequiredDependency {
+                    path: parameter.id,
+                    site,
+                })?;
+            }
+        }
+    }
+    ControlFlow::Continue(())
+}
+
 /// Dependencies of a routed initializer include pending constants introduced by omitted defaults.
 pub(crate) fn required_const_dependencies(
     root: ExprId,
     expressions: &AstExpressionBuilder,
     context: &ScopeContext,
     paths: &PathInternerFork,
-) -> Result<Vec<PathId>, InfrastructureFailure> {
+) -> Result<Vec<RequiredDependency>, InfrastructureFailure> {
     let mut dependencies = Vec::new();
     let mut seen = FxHashSet::default();
     let store = context.template_ir_store.borrow();
@@ -55,9 +98,9 @@ pub(crate) fn required_const_dependencies(
         &store,
         Some((context, Some(paths))),
         false,
-        |path| {
-            if seen.insert(path) {
-                dependencies.push(path);
+        |dependency| {
+            if seen.insert(dependency.path) {
+                dependencies.push(dependency);
             }
             ControlFlow::Continue(())
         },
@@ -104,7 +147,7 @@ fn visit_required_calls(
     store: &TemplateIrStore,
     pending_constants: Option<(&ScopeContext, Option<&PathInternerFork>)>,
     stop_at_deferred_default: bool,
-    mut visit: impl FnMut(PathId) -> ControlFlow<()>,
+    mut visit: impl FnMut(RequiredDependency) -> ControlFlow<()>,
 ) -> Result<ControlFlow<()>, InfrastructureFailure> {
     visit_required_expressions(root, expressions, store, |view| {
         if stop_at_deferred_default
@@ -114,10 +157,13 @@ fn visit_required_calls(
         {
             return ControlFlow::Break(());
         }
-        if let Some(call) = view.operation().source_const_call()
-            && visit(call.path).is_break()
-        {
-            return ControlFlow::Break(());
+        if let Some(call) = view.operation().source_const_call() {
+            visit_call_dependencies(
+                call,
+                view.span(),
+                pending_constants.map(|(scope, _)| scope),
+                &mut visit,
+            )?;
         }
         if let Some((context, paths)) = pending_constants {
             let path = match view.operation() {
@@ -130,7 +176,11 @@ fn visit_required_calls(
                     Some(paths) => context.pending_value_owner(path, paths),
                     None => context.pending_module_constant(&path).then_some(path),
                 }
-                && visit(owner).is_break()
+                && visit(RequiredDependency {
+                    path: owner,
+                    site: view.span(),
+                })
+                .is_break()
             {
                 return ControlFlow::Break(());
             }

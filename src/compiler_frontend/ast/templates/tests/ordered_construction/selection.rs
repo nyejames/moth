@@ -551,6 +551,22 @@ fn const_body_directives_cannot_depend_on_partially_prepared_callees() {
 }
 
 #[test]
+fn numeric_receiver_keeps_the_const_body_directive_diagnostic() {
+    for source in [
+        "render #{ -> String:\n    value ~= 1\n    output = [[:[value][from = [number()]]]:]\n    return output\n}\nnumber #{ -> I32: return 2}\n",
+        "rows #[[I32]] = [[1]]\nrender #{ -> String:\n    value ~= 1\n    output = [[:[value][if true:[from = rows.get(9) catch { inner #I32 = number()\n then [inner] }]]]:]\n    return output\n}\nnumber #{ -> I32: return 2}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.const_call_in_const_body_directive"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "number()", 6);
+    }
+}
+
+#[test]
 fn ordinary_text_defaults_check_guard_only_payloads_before_folding() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         let source = format!(
@@ -740,7 +756,7 @@ fn discarded_calls_stay_inactive_across_numeric_completion() {
 }
 
 #[test]
-fn ordinary_local_constants_select_calls_but_const_body_constants_require_ready_values() {
+fn local_constants_complete_required_calls_in_ordinary_and_const_bodies() {
     for methods in DECLARATION_SCHEDULE_PREFIXES {
         let header = format!("{methods}divide #{{n I32 -> I32: return 6 // n}}\n");
         for output in ["[I32]", "[8 I32]", "String", "[64 Char]"] {
@@ -766,21 +782,83 @@ fn ordinary_local_constants_select_calls_but_const_body_constants_require_ready_
             ("I32", "divide(2)"),
             ("[I32]", "[:[if false:[divide(2)]][1]]"),
         ] {
-            let source = format!(
-                "{header}read #{{-> {ty}:\n    items #{ty} = {value}\n    return items\n}}\n"
-            );
-            let failure = parse_single_file_ast_diagnostic(&source);
-            let diagnostic = assert_ast_diagnostic(
-                &failure,
-                "MOTH-RULE-0053",
-                Some("compile_time_evaluation_error.const_call_in_const_body_local"),
-            );
-            assert_inline_span_at_marker(
-                ast_error_primary_span(diagnostic),
-                &source,
-                "divide(2)",
-                6,
-            );
+            for (first, second) in [
+                (
+                    header.as_str(),
+                    format!("read #{{-> {ty}:\n items #{ty} = {value}\n return items\n}}\n"),
+                ),
+                (
+                    "",
+                    format!(
+                        "read #{{-> {ty}:\n items #{ty} = {value}\n return items\n}}\n{header}"
+                    ),
+                ),
+            ] {
+                let source = format!("{first}{second}out #{ty} = read()\nresult = out\n");
+                let (ast, _, _) = parse_single_file_ast(&source);
+                let expected_calls = if ty == "I32" { 2 } else { 1 };
+                assert_eq!(
+                    ast.const_values.execution_meter().borrow().entered_calls,
+                    expected_calls,
+                    "{source}"
+                );
+            }
         }
+    }
+
+    for (method, call) in [
+        (
+            "value #{this Record -> I32: return this.n}",
+            "Record(6).value()",
+        ),
+        ("value #{-> I32: return 6}", "value()"),
+    ] {
+        let read = format!("read #{{-> String:\n local #String = [:[{call}]]\n return local\n}}");
+        for (first, second) in [(method, read.as_str()), (read.as_str(), method)] {
+            let source = format!(
+                "Record = (n I32)\n{first}\n{second}\nout #String = read()\nresult = out\n"
+            );
+            assert_folded_text_result(&source, "6");
+        }
+    }
+
+    assert_folded_text_result(
+        "identity #{n I32 -> I32: return n}\n\
+         read #{n I32 -> String: return [:[identity(n)]]}\n\
+         out #String = read(6)\nresult = out\n",
+        "6",
+    );
+
+    let failure = parse_single_file_ast_diagnostic(
+        "divide #{n I32 -> I32: return 6 // n}\n\
+         read #{-> I32: unused #I32 = divide(0)\n return 1}\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    for source in [
+        "identity #{n I32 -> I32: return n}\n\
+         read #{n I32 -> I32: local #I32 = identity(n)\n return local}\n",
+        "identity #{n I32 -> I32: return n}\n\
+         read #{n I32 -> I32: local #I32 = n\n return local}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
+        );
+    }
+
+    for body in [
+        "local #I32 = read()\n return local",
+        "unused #String = [:[from x = [:[read()]]]]\n return 1",
+    ] {
+        let source = format!("read #{{-> I32:\n {body}\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
     }
 }

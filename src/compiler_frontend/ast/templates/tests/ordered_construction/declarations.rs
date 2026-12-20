@@ -55,6 +55,107 @@ fn nested_default_preserves_routed_arguments_and_parameter_defaults() {
 }
 
 #[test]
+fn a_default_call_needs_its_exact_signature_before_operand_typing() {
+    let source = "choose #{value I32 = calculate([1]) -> I32: return value}\n\
+        capacity_a #I32 = choose()\n\
+        capacity_b #I32 = 2\n\
+        calculate #{items [capacity_b I32] -> I32: return items.length()}\n\
+        consume #{items [capacity_a I32] -> I32: return 1}\n\
+        values #[I32] = [capacity_a]\nresult = values\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[1]);
+
+    // The final alias publishes while outer is waiting on choose's default.
+    let nested = source
+        .replace(
+            "capacity_a #I32 = choose()",
+            "outer #{-> I32: return choose()}\ncapacity_a #I32 = outer()",
+        )
+        .replace(
+            "calculate #{items [capacity_b I32]",
+            "Items as [capacity_b I32]\ncalculate #{items Items",
+        );
+    let (ast, _, _) = parse_single_file_ast(&nested);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, &nested), &[1]);
+
+    // Reversed use order must not let set iteration pick the failing alias.
+    let source = "choose #{value I32 = calculate([1], [2]) -> I32: return value}\n\
+        capacity_a #I32 = choose()\n\
+        capacity_b #I32 = 1 // 0\n\
+        capacity_c #I32 = 2 // 0\n\
+        First as [capacity_b I32]\n\
+        Second as [capacity_c I32]\n\
+        calculate #{a Second, b First -> I32: return a.length()}\n\
+        consume #{items [capacity_a I32] -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "// 0", 2);
+}
+
+#[test]
+fn omitted_parameter_cycle_labels_the_intermediate_call() {
+    let source = "select_value #{first I32 = select_value(first = 1),\n    second I32 = select_value(second = 2) -> I32: return first}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        "select_value(second",
+        12,
+    );
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 2);
+    assert_inline_span_at_marker(labels[0], source, "first I32", 5);
+    assert_inline_span_at_marker(labels[1], source, "select_value(first", 12);
+
+    let source = "select_value #{value I32 = make_default() -> I32: return value}\n\
+        make_default #{-> I32: return middle()}\n\
+        middle #{-> I32:\n    first I32 = select_value() + 1\n    return select_value()\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        "select_value()",
+        12,
+    );
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 3);
+    assert_inline_span_at_marker(labels[1], source, "make_default()", 12);
+    assert_inline_span_at_marker(labels[2], source, "middle()", 6);
+
+    let template = source.replace(
+        "first I32 = select_value() + 1",
+        "first String = [:[select_value()]]",
+    );
+    let failure = parse_single_file_ast_diagnostic(&template);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        &template,
+        "select_value()",
+        12,
+    );
+
+    // The second use has an extended span. Its table index is not a byte offset.
+    let wide = format!(
+        "select_value #{{value I32 = seed + {}seed -> I32: return value}}\nseed #I32 = select_value()\n",
+        " ".repeat(1 << 22)
+    );
+    let source = wide.as_str();
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    let labels = ast_error_label_spans(diagnostic);
+    assert_eq!(labels.len(), 2);
+    assert_inline_span_at_marker(labels[1], source, "seed +", 4);
+}
+
+#[test]
 fn typed_default_prerequisites_precede_routing_and_detect_cycles() {
     let source = "Record = (value I32)\n\
         frame #[I32] = [:[1][from key = [Record(3).number()]]]\n\

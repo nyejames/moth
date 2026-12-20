@@ -59,6 +59,7 @@ use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     SignatureMemberKind, SignatureMemberSyntax,
 };
+use crate::compiler_frontend::headers::RequiredDependency;
 use std::sync::Arc;
 
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -546,7 +547,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if declaration_lanes.constants.is_empty()
             && aliases_waiting_for_constants.is_empty()
             && !module_has_const_functions
-            && declaration_lanes.const_method_prerequisites.is_none()
+            && declaration_lanes.const_declaration_prerequisites.is_none()
         {
             for &id in &declaration_lanes.nominals {
                 self.complete_custom_members(
@@ -593,9 +594,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 trait_environment,
                 string_table,
             )?;
-            schedule.require(&type_prerequisites);
+            schedule.require_hard(&type_prerequisites)?;
         }
-        while let Some((declaration_id, step)) = schedule.next()? {
+        // Publishing the last alias may unblock an active body or default. Drain
+        // those continuations before dropping their scopes and typed roots.
+        while let Some((declaration_id, step)) =
+            schedule.next(scope == ConstantWalkScope::UntilAliasesPublished && aliases_left == 0)?
+        {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             match &header.kind {
                 HeaderKind::TypeAlias { .. }
@@ -618,9 +623,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         )?;
                     }
                     aliases_left -= 1;
-                    if scope == ConstantWalkScope::UntilAliasesPublished && aliases_left == 0 {
-                        break;
-                    }
                 }
                 HeaderKind::Custom { members, .. } => {
                     if let DeclarationStep::ResolveField(path)
@@ -657,7 +659,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 )?,
                                 None => self.resolved_struct_fields_by_path[&path]
                                     .iter()
-                                    .map(|child| child.id)
+                                    .map(|child| RequiredDependency {
+                                        path: child.id,
+                                        site: slot.member.span,
+                                    })
                                     .collect(),
                             };
                             schedule.resume_after(
@@ -772,7 +777,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                                         SignatureMemberKind::Inline(_)
                                                     )
                                             })
-                                            .map(|field| field.id),
+                                            .map(|field| RequiredDependency {
+                                                path: field.id,
+                                                site: field.span,
+                                            }),
                                     );
                                     Ok::<_, InfrastructureFailure>(())
                                 },
@@ -795,38 +803,56 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 HeaderKind::Function { signature, .. }
                     if signature.evaluation == CallableEvaluation::Const =>
                 {
-                    if schedule.enabled() {
-                        if step == DeclarationStep::Resolve {
-                            let dependencies = match self.prepare_const_parameter_defaults(
-                                declaration_id,
+                    match step {
+                        DeclarationStep::RequireContract => {
+                            if !self
+                                .resolved_function_signatures_by_path
+                                .contains_key(&header.declaration_path)
+                            {
+                                let mut prerequisites =
+                                    self.unresolved_const_signature_type_dependencies(header)?;
+                                schedule.require_contract_prerequisites(&mut prerequisites)?;
+                            }
+                            continue;
+                        }
+                        DeclarationStep::ResolveParameter(index) => {
+                            let path = signature.parameters[index].id;
+                            let dependencies = match self.prepare_const_parameter_default(
                                 header,
-                                trait_environment,
+                                index,
                                 string_table,
-                                directive_waits.remove(&declaration_id),
+                                directive_waits.remove(&path),
                             ) {
                                 Err(ExpressionParseError::DirectiveOperand(wait)) => {
                                     schedule.resume_after(declaration_id, step, &wait.callees);
-                                    directive_waits.insert(declaration_id, wait);
+                                    directive_waits.insert(path, wait);
                                     continue;
                                 }
                                 result => result?,
                             };
                             schedule.resume_after(
                                 declaration_id,
-                                DeclarationStep::FinishDefaults,
+                                DeclarationStep::PublishParameter(index),
                                 &dependencies,
                             );
                             continue;
                         }
-                        if step == DeclarationStep::FinishDefaults {
-                            self.publish_const_parameter_defaults(header, string_table)?;
+                        DeclarationStep::PublishParameter(index) => {
+                            self.publish_const_parameter_default(header, index, string_table)?;
+                            continue;
                         }
-                    } else {
-                        self.resolve_one_function_signature(
+                        _ => {}
+                    }
+                    if !self
+                        .resolved_function_signatures_by_path
+                        .contains_key(&header.declaration_path)
+                    {
+                        self.resolve_signature_contract(
                             declaration_id,
                             header,
                             trait_environment,
                             string_table,
+                            SignatureDefaultMode::DeferParameterDefaults,
                         )?;
                     }
                     self.resolve_receiver_method_signatures(
@@ -835,35 +861,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         trait_environment,
                         string_table,
                     )?;
-                    let pending_constants = match self.prepare_const_function_body(
+                    let dependencies = match self.prepare_const_function_body(
                         header,
                         sorted_headers,
                         string_table,
-                        directive_waits.remove(&declaration_id),
+                        directive_waits.remove(&header.declaration_path),
                     ) {
                         Err(ExpressionParseError::DirectiveOperand(wait)) if schedule.enabled() => {
-                            schedule.resume_after(
-                                declaration_id,
-                                DeclarationStep::PrepareBody,
-                                &wait.callees,
-                            );
-                            directive_waits.insert(declaration_id, wait);
+                            schedule.resume_after(declaration_id, step, &wait.callees);
+                            directive_waits.insert(header.declaration_path, wait);
                             continue;
                         }
                         result => result?,
                     };
-                    if schedule.enabled() {
-                        schedule.require(&pending_constants);
-                        let executables = self.const_function_executables.borrow();
-                        let executable =
-                            executables.get(&header.declaration_path).ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::AstConstruction,
-                                    "Prepared const declaration has no executable.",
-                                )
-                            })?;
-                        schedule.require(&executable.callees);
-                    }
+                    schedule.require(&dependencies);
                 }
                 HeaderKind::Constant { .. }
                     if !self.resolved_module_constants.contains(declaration_id) =>
@@ -898,7 +909,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             ),
                             receiver_methods,
                             schedule_const_calls: schedule.enabled(),
-                            directive_resume: directive_waits.remove(&declaration_id),
+                            directive_resume: directive_waits.remove(&header.declaration_path),
                             file_visibility: &visibility,
                             source_file_scope,
                             type_environment: &mut self.type_environment,
@@ -914,7 +925,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     let resolved = match resolved {
                         Err(ExpressionParseError::DirectiveOperand(wait)) => {
                             schedule.resume_after(declaration_id, step, &wait.callees);
-                            directive_waits.insert(declaration_id, wait);
+                            directive_waits.insert(header.declaration_path, wait);
                             continue;
                         }
                         result => result?,
@@ -1081,11 +1092,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         sorted_headers: &[Header],
         string_table: &mut StringTable,
         directive_resume: Option<Box<crate::compiler_frontend::ast::directive_wait::DirectiveWait>>,
-    ) -> Result<Vec<PathId>, ExpressionParseError> {
+    ) -> Result<Vec<RequiredDependency>, ExpressionParseError> {
         self.has_const_functions = true;
         if self
             .prepared_const_function_paths
-            .contains(&header.declaration_path)
+            .contains_key(&header.declaration_path)
         {
             return Ok(Vec::new());
         }
@@ -1140,6 +1151,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let resuming = directive_resume.is_some();
         if let Some(wait) = directive_resume {
             context.resume_directive(*wait)?;
+        } else {
+            context.declaration_const_callees = Some(Rc::new(std::cell::RefCell::new(Vec::new())));
         }
         context.kind = ContextKind::Function;
         context.enclosing_callable = Some(enclosing_callable_contract(
@@ -1244,7 +1257,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 return Err(ExpressionParseError::Infrastructure(error));
             }
         };
-        let pending_constants = std::mem::take(&mut executable.pending_constants);
+        let dependencies = std::mem::take(&mut executable.pending_dependencies);
+        if let Some(callees) = &reference_scope.declaration_const_callees {
+            executable.declaration_callees = std::mem::take(&mut *callees.borrow_mut());
+        }
+        executable.preparation_order = self.prepared_const_function_bodies.len();
         self.const_function_executables
             .borrow_mut()
             .insert(header.declaration_path, executable);
@@ -1253,11 +1270,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             span: header.name_span,
             scope: header.declaration_path,
         };
-        self.prepared_const_function_paths
-            .insert(header.declaration_path);
+        self.prepared_const_function_paths.insert(
+            header.declaration_path,
+            self.prepared_const_function_bodies.len(),
+        );
         self.prepared_const_function_bodies.push(node);
         increment_ast_counter(AstCounter::ConstFunctionBodiesPrepared);
-        Ok(pending_constants)
+        Ok(dependencies)
     }
 
     /// Shape dependencies never demand a field's value. Type authored defaults once,

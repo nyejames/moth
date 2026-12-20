@@ -910,7 +910,12 @@ impl ModuleMaterialisationCapture {
                 "Retained const function has no prepared executable",
             )
         })?;
-        let callees = executable.callees.iter().map(|path| {
+        // Declaration-time calls have already folded out of the executable. They are
+        // materialisation dependencies, not additional executable recursion edges.
+        let mut seen = FxHashSet::default();
+        let callees = executable.callees.iter().chain(&executable.declaration_callees)
+            .filter(|path| seen.insert(**path))
+            .map(|path| {
             if self.const_function_bodies_by_path.contains_key(path) {
                 return Ok((*path, None));
             }
@@ -961,6 +966,7 @@ impl ModuleMaterialisationCapture {
         Ok(Some(ConstFunctionArtefact {
             origin: None,
             function_path,
+            preparation_order: executable.preparation_order,
             has_receiver: resolved.receiver.is_some(),
             body,
             signature,

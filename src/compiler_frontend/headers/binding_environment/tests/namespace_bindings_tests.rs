@@ -50,7 +50,9 @@ use crate::compiler_frontend::headers::module_symbols::{
 };
 use crate::compiler_frontend::headers::parse_file_headers::FileRole;
 use crate::compiler_frontend::headers::parse_file_headers::HeaderPreparationFailure;
-use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
+use crate::compiler_frontend::headers::qualified_references::{
+    HeaderExpressionDemand, QualifiedReferenceOccurrence,
+};
 use crate::compiler_frontend::headers::types::{
     DependencyBindingSyntax, DependencySelection, DependencySelectionRange, HeaderExportMode,
     RetainedDependencyClause,
@@ -3321,7 +3323,7 @@ fn qualified_occurrence(
         dependency: clause_dependency,
         selected: string_table.intern(selected),
         selected_span: SourceSpan::new(SourceId::from_index(0), LocalSpan::source_start()),
-        const_required: true,
+        demand: HeaderExpressionDemand::Required,
     }
 }
 

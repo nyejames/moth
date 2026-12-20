@@ -365,6 +365,56 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
 ];
 
 #[test]
+fn const_parameter_defaults_keep_slot_prerequisites_separate_from_callable_edges() {
+    let source = concat!(
+        "capacity #I32 = 2\n",
+        "select #{value I32 = make_default(), items [capacity I32] = [capacity] -> I32:\n",
+        "    return value + capacity\n",
+        "}\n",
+        "make_default #{-> I32:\n",
+        "    return select(1, [1])\n",
+        "}\n",
+    );
+    let (headers, mut string_table, mut path_fork) =
+        parse_module_headers(&[("src/@entry.moth", source)], "src/@entry.moth");
+    let header = |name: &str| {
+        headers
+            .headers
+            .iter()
+            .find(|header| header_name(header, &string_table, &path_fork) == name)
+            .expect("expected declaration")
+    };
+    let select = header("select");
+    let select_path = select.declaration_path;
+    let HeaderKind::Function { signature, .. } = &select.kind else {
+        panic!("expected function");
+    };
+    let value_slot = signature.parameters[0].id;
+    let items_slot = signature.parameters[1].id;
+    let capacity = header("capacity").declaration_path;
+    let make_default = header("make_default").declaration_path;
+
+    let sorted = resolve_module_dependencies(
+        headers,
+        &ContentSourceTargets::empty(),
+        &mut string_table,
+        &mut path_fork,
+    )
+    .expect("a default-only call must not create a declaration cycle");
+    let prerequisites = sorted
+        .module_symbols
+        .const_declaration_prerequisites
+        .as_ref()
+        .expect("free const functions retain prerequisites");
+    let has = |owner, target| prerequisites[&owner].iter().any(|edge| edge.path == target);
+    assert!(has(select_path, capacity));
+    assert!(has(items_slot, capacity));
+    assert!(has(value_slot, make_default));
+    assert!(!has(select_path, make_default));
+    assert!(has(make_default, select_path));
+}
+
+#[test]
 fn const_declaration_dependencies_order_by_the_declaration_graph() {
     for case in CONST_DEPENDENCY_CASES {
         let (headers, mut string_table, mut path_fork) =
@@ -1769,6 +1819,82 @@ fn sorted_header_index(
 }
 
 #[test]
+fn const_parameter_content_and_qualified_references_keep_slot_ownership() {
+    let (headers, targets, mut strings, mut paths) = parse_module_headers_with_content_sources(
+        &[
+            (
+                "@entry.moth",
+                concat!(
+                    "render #{text String = @docs/intro.mtf, value I32 = @helper answer, ",
+                    "other I32 = @helper calculate(), ",
+                    "callback {item String = @docs/nested.mtf, nested I32 = @helper nested_answer} -> I32:\n",
+                    "    content = @docs/intro.mtf\n",
+                    "    return @helper answer\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "helper.moth",
+                "answer #I32 = 2\nnested_answer #I32 = 3\ncalculate #{-> I32: return 1}\n",
+            ),
+        ],
+        &[("docs/intro.mtf", "intro"), ("docs/nested.mtf", "nested")],
+        &[],
+        "@entry.moth",
+    );
+    let render = headers
+        .headers
+        .iter()
+        .find(|header| header_name(header, &strings, &paths) == "render")
+        .expect("render header");
+    let render_path = render.declaration_path;
+    let HeaderKind::Function { signature, .. } = &render.kind else {
+        panic!("expected function");
+    };
+    let slots: Vec<_> = signature
+        .parameters
+        .iter()
+        .map(|parameter| parameter.id)
+        .collect();
+    let sorted = resolve_module_dependencies(headers, &targets, &mut strings, &mut paths)
+        .expect("default occurrences must not create declaration cycles");
+    let content = sorted.headers
+        [sorted_header_index(&sorted, "docs/intro.mtf/content", &strings, &paths)]
+    .declaration_path;
+    let answer = sorted.headers
+        [sorted_header_index(&sorted, "helper.moth/answer", &strings, &paths)]
+    .declaration_path;
+    let nested_content = sorted.headers
+        [sorted_header_index(&sorted, "docs/nested.mtf/content", &strings, &paths)]
+    .declaration_path;
+    let nested_answer = sorted.headers
+        [sorted_header_index(&sorted, "helper.moth/nested_answer", &strings, &paths)]
+    .declaration_path;
+    let calculate = sorted.headers
+        [sorted_header_index(&sorted, "helper.moth/calculate", &strings, &paths)]
+    .declaration_path;
+    let prerequisites = sorted
+        .module_symbols
+        .const_declaration_prerequisites
+        .as_ref()
+        .expect("const callable prerequisites");
+    let has = |owner, target| prerequisites[&owner].iter().any(|edge| edge.path == target);
+    assert!(has(slots[0], content));
+    assert!(has(slots[1], answer));
+    assert!(has(render_path, content));
+    assert!(has(render_path, answer));
+    assert!(has(render_path, nested_content));
+    assert!(has(render_path, nested_answer));
+    assert!(!prerequisites.get(&slots[3]).is_some_and(|edges| {
+        edges
+            .iter()
+            .any(|edge| edge.path == nested_content || edge.path == nested_answer)
+    }));
+    assert!(has(slots[2], calculate));
+    assert!(!has(render_path, calculate));
+}
+
+#[test]
 fn content_value_in_parameter_and_field_defaults_orders_before_consumers() {
     let (headers, content_source_targets, mut string_table, mut path_fork) =
         parse_module_headers_with_content_sources(
@@ -2302,7 +2428,10 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
     assert_eq!(
         occurrences
             .iter()
-            .filter(|occurrence| occurrence.const_required)
+            .filter(|occurrence| {
+                occurrence.demand
+                    != crate::compiler_frontend::headers::qualified_references::HeaderExpressionDemand::Runtime
+            })
             .count(),
         2,
         "both ordinary and nested callback defaults are const-required"
@@ -2310,7 +2439,10 @@ fn qualified_default_adds_declaration_hint_but_body_reference_does_not() {
     assert_eq!(
         occurrences
             .iter()
-            .filter(|occurrence| !occurrence.const_required)
+            .filter(|occurrence| {
+                occurrence.demand
+                    == crate::compiler_frontend::headers::qualified_references::HeaderExpressionDemand::Runtime
+            })
             .count(),
         2,
         "runtime body occurrences stay Stage 0 provider facts only"

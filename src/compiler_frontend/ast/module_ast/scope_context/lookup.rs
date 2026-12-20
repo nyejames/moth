@@ -607,7 +607,7 @@ impl ScopeContext {
                     ));
                 }
                 if let Some(prerequisites) = ordering.prerequisites.get(&path) {
-                    remaining.extend(prerequisites.iter().rev().copied());
+                    remaining.extend(prerequisites.iter().rev().map(|dependency| dependency.path));
                 }
             }
         }

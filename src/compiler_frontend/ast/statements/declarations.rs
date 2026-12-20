@@ -647,14 +647,22 @@ pub fn resolve_declaration_syntax(
         {
             expression_context.kind = ContextKind::Constant;
             expression_context.mark_local_const_initializer(context);
-            if context.in_const_initializer_body() {
-                // An explicit local constant is itself a mandatory declaration, not an
-                // operand of the selected branch.
-                expression_context.close_const_initializer_body();
-            } else if context.has_const_functions() && !context.is_const_body() {
-                // Ordinary bodies already have the complete executable registry.
-                // Keep calls typed until the whole initializer can select them.
-                expression_context.retain_declaration_calls();
+            // A catch or branch nested in a slot default inherits its caller's
+            // completion boundary; it cannot resume as an outer statement.
+            if !context.in_const_body_directive() {
+                if context.in_const_initializer_body() {
+                    // An explicit local constant is itself a mandatory declaration, not an
+                    // operand of the selected branch.
+                    expression_context.close_const_initializer_body();
+                } else if context.is_const_body() && context.has_active_declaration_schedule() {
+                    // The enclosing executable is unfinished. Only this declaration's
+                    // independent initializer joins the scheduler, not interpreted body calls.
+                    expression_context.schedule_declaration_calls();
+                } else if context.has_const_functions() {
+                    // Ordinary bodies already have the complete executable registry.
+                    // Keep calls typed until the whole initializer can select them.
+                    expression_context.retain_declaration_calls();
+                }
             }
         } else {
             expression_context.kind = context.kind.clone();
@@ -838,10 +846,7 @@ pub fn resolve_declaration_syntax(
         {
             // Only a local `#` waits for dependencies introduced by omitted fields. The
             // enclosing executable's ordinary calls are not declaration-time directives.
-            if !resuming_local_constant
-                && (expression_context.schedules_required_calls()
-                    || expression_context.is_const_body())
-            {
+            if !resuming_local_constant && expression_context.schedules_required_calls() {
                 let callees = required_const_dependencies(
                     expression.id(),
                     expression_builder,

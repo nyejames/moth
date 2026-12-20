@@ -351,7 +351,7 @@ impl ModuleMaterialisationContext {
     ///
     /// WHAT: clones the rows named by `row_indices`, mounts exactly the source paths they
     ///       reference below a synthetic subtree owned by the declaring module, then remaps them
-    ///       in their published order.
+    ///       in the requested order.
     /// WHY:  reachability is decided from the published row index before any row copy. A provider
     ///       can retain thousands of unrelated const bodies, and copying the whole module context
     ///       for one import would make a cold consumer import proportional to the provider.

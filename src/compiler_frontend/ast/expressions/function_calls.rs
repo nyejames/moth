@@ -736,23 +736,23 @@ pub(crate) fn validate_const_call_arguments(
     const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
-    if context.is_const_body() {
-        // These declarations must finish before the enclosing executable
-        // exists. Its partial registry cannot decide which calls are legal.
-        // Removing a local `#` does not remove a directive's own obligation.
-        let reason = if context.in_required_declaration() {
-            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective
-        } else if context.is_local_const_initializer() {
-            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
-        } else {
-            return Ok(());
-        };
+    // Donor replay validates even calls in discarded template fills. Record
+    // their resolved identities before composition erases the payload.
+    if context.is_local_const_initializer()
+        && let Some(callees) = &context.declaration_const_callees
+    {
+        callees.borrow_mut().push(*callee_path);
+    }
+    if context.in_const_body_directive() {
         return Err(choices_control_flow::compile_time_evaluation_error(
-            reason,
+            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective,
             path_fork.component(*callee_path),
             call_span,
         )
         .into());
+    }
+    if context.is_const_body() && !context.is_local_const_initializer() {
+        return Ok(());
     }
     // Ordinary branch operands are evaluated with the selected module initializer's live
     // bindings. Mandatory declarations and discarded payloads still check their own operands.
@@ -813,6 +813,7 @@ pub(crate) fn const_argument_kind(
     let binding = match view.operation() {
         ExpressionOperationView::Reference(path) => {
             if context.in_required_declaration()
+                && !context.is_local_const_initializer()
                 && !context.in_discarded_payload()
                 && context.is_body_local_path(path)
             {

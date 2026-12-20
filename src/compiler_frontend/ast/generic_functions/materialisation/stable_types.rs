@@ -96,6 +96,8 @@ pub(crate) struct ConstFunctionArtefact {
     pub(crate) origin: Option<OriginFunctionId>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
+    /// Donor body preparation order, independent of the path-sorted publication index.
+    pub(super) preparation_order: usize,
     /// Whether parameter zero supplies the nominal receiver when this signature is materialised.
     pub(super) has_receiver: bool,
     pub(super) body: StableBodySyntax,

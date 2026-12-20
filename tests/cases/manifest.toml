@@ -22463,6 +22463,20 @@ contract = "language.functions.const_function_call_folds_in_signature_default"
 role = "primary"
 
 [[case]]
+id = "const_function_supplied_default_reentry"
+path = "const_function_supplied_default_reentry"
+tags = ["integration", "functions", "const", "constant-evaluation"]
+contract = "language.functions.const_function_supplied_default_reentry"
+role = "primary"
+
+[[case]]
+id = "const_function_omitted_default_cycle"
+path = "const_function_omitted_default_cycle"
+tags = ["integration", "functions", "const", "constant-evaluation"]
+contract = "language.functions.const_function_omitted_default_cycle"
+role = "primary"
+
+[[case]]
 id = "const_function_branch_call_success"
 path = "const_function_branch_call_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]

@@ -470,6 +470,13 @@ pub enum LocalDeclarationOrderingHintOrigin {
     ContentSource,
 }
 
+/// A required declaration or default and the authored occurrence that demands it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RequiredDependency {
+    pub path: PathId,
+    pub site: Option<SourceSpan>,
+}
+
 /// A conservative declaration-shell ordering fact retained before provider binding.
 ///
 /// WHAT: one referenced path captured from a declaration shell's type surface, constant
@@ -488,8 +495,10 @@ pub struct LocalDeclarationOrderingHint {
     origin: LocalDeclarationOrderingHintOrigin,
     /// The authored occurrence's path-row handle for content-source hints.
     occurrence: Option<PathSyntaxId>,
-    /// The exact authored span for a content-source occurrence.
+    /// The exact authored span of the occurrence, when available.
     occurrence_span: Option<SourceSpan>,
+    /// Parameter default that requires this occurrence, rather than the callable body.
+    default_slot: Option<PathId>,
 }
 
 impl LocalDeclarationOrderingHint {
@@ -500,6 +509,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::SourceOwned,
             occurrence: None,
             occurrence_span: None,
+            default_slot: None,
         }
     }
 
@@ -510,6 +520,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::ProviderSpelling,
             occurrence: None,
             occurrence_span: None,
+            default_slot: None,
         }
     }
 
@@ -520,6 +531,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::QualifiedTypeSpelling,
             occurrence: None,
             occurrence_span: None,
+            default_slot: None,
         }
     }
 
@@ -530,6 +542,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::ContentSource,
             occurrence: Some(occurrence),
             occurrence_span: None,
+            default_slot: None,
         }
     }
 
@@ -545,13 +558,23 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::QualifiedReference,
             occurrence: None,
             occurrence_span: None,
+            default_slot: None,
         }
     }
 
-    /// Attach the exact authored span for a content-source or qualified-reference occurrence.
+    /// Attach the exact authored span of a reference occurrence.
     pub fn with_occurrence_span(mut self, span: SourceSpan) -> Self {
         self.occurrence_span = Some(span);
         self
+    }
+
+    pub(crate) fn with_default_slot(mut self, slot: PathId) -> Self {
+        self.default_slot = Some(slot);
+        self
+    }
+
+    pub(crate) fn default_slot(&self) -> Option<PathId> {
+        self.default_slot
     }
 
     /// The authored occurrence handle for content-source hints; absent for other origins.
@@ -559,7 +582,7 @@ impl LocalDeclarationOrderingHint {
         self.occurrence
     }
 
-    /// The exact authored span for a content-source occurrence.
+    /// The exact authored span of a reference occurrence.
     pub fn occurrence_span(&self) -> Option<SourceSpan> {
         self.occurrence_span
     }
@@ -578,6 +601,7 @@ impl LocalDeclarationOrderingHint {
     /// Remap the complete path identity after its path fork merges.
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.path = remap.get(self.path);
+        self.default_slot = self.default_slot.map(|slot| remap.get(slot));
     }
 
     fn validate_required_source_prefix(
@@ -615,6 +639,12 @@ impl LocalDeclarationOrderingHint {
         Ok(Self {
             path,
             origin: self.origin,
+            default_slot: self
+                .default_slot
+                .map(|slot| {
+                    rebind_required_path(slot, provisional_source_file, logical_path, path_fork)
+                })
+                .transpose()?,
             occurrence: self.occurrence,
             occurrence_span: self
                 .occurrence_span

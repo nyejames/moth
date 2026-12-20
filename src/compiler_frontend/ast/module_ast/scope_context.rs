@@ -74,6 +74,7 @@ use crate::compiler_frontend::external_packages::{
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
 };
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::instrumentation::{
@@ -462,7 +463,7 @@ pub(crate) struct ConstSignaturePreparation {
 
 /// The ordered declaration prerequisites and active chain of the current preparation pass.
 pub(crate) struct ConstSignatureDependencyContext {
-    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<PathId>>>,
+    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<RequiredDependency>>>,
     pub(crate) active: Vec<(PathId, Option<SourceSpan>)>,
 }
 
@@ -692,6 +693,8 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     required_calls: RequiredCalls,
     /// Lexical scope outside a body-local constant's declaration-owned initializer.
     const_initializer_scope: Option<ScopeFrameId>,
+    /// Typed calls folded while preparing this body, retained for provider replay only.
+    pub(crate) declaration_const_callees: Option<Rc<RefCell<Vec<PathId>>>>,
 
     // Control flow state.
     pub loop_depth: usize,
@@ -726,6 +729,13 @@ impl ScopeContext {
             self.required_calls,
             RequiredCalls::Scheduled | RequiredCalls::ScheduledInitializerBody
         )
+    }
+
+    pub(crate) fn has_active_declaration_schedule(&self) -> bool {
+        self.shared
+            .early_const_function_signatures
+            .as_ref()
+            .is_some_and(|early| early.borrow().declaration_schedule.is_some())
     }
 
     pub(crate) fn open_const_initializer_body(&mut self) {
@@ -772,7 +782,8 @@ impl ScopeContext {
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
         let ordinary = !self.in_required_declaration();
         let interpreted = self.in_const_initializer_body();
-        (ordinary || interpreted || self.in_discarded_payload()).then(|| {
+        let static_const_body = self.is_const_body();
+        (ordinary || interpreted || static_const_body || self.in_discarded_payload()).then(|| {
             let mut scope = self.new_expression_policy_context();
             scope.numeric_policy.get_mut().discarded = false;
             scope.numeric_policy.get_mut().staging_operands = false;
@@ -782,8 +793,17 @@ impl ScopeContext {
             } else if ordinary {
                 scope.retain_declaration_calls();
             }
+            if static_const_body {
+                // Unlike a local initializer, a slot can first acquire its exact
+                // receiver inside numeric replay, after the statement frame is gone.
+                scope.required_calls = RequiredCalls::ConstBodyDirective;
+            }
             scope
         })
+    }
+
+    pub(crate) fn in_const_body_directive(&self) -> bool {
+        self.required_calls == RequiredCalls::ConstBodyDirective
     }
 
     pub(crate) fn presence_only_scope(&self) -> Option<Self> {
@@ -848,6 +868,7 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
             ordered_depth: self.ordered_depth,
         }
@@ -905,6 +926,7 @@ enum RequiredCalls {
     Ordinary,
     Local,
     Scheduled,
+    ConstBodyDirective,
     LocalInitializerBody,
     ScheduledInitializerBody,
 }
@@ -1151,6 +1173,7 @@ impl ScopeContext {
     pub(crate) fn with_const_body(mut self, declaration_span: Option<SourceSpan>) -> Self {
         let shared = Rc::make_mut(&mut self.shared);
         shared.const_body = true;
+        shared.has_const_functions = true;
         shared.const_declaration_span = declaration_span;
         self
     }
@@ -1324,6 +1347,7 @@ impl ScopeContext {
             numeric_policy: Cell::default(),
             required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
+            declaration_const_callees: None,
             loop_depth: 0,
             ordered_depth: 0,
         }
@@ -1409,6 +1433,7 @@ impl ScopeContext {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth,
             ordered_depth: self.ordered_depth,
         })
@@ -1448,6 +1473,7 @@ impl ScopeContext {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
             ordered_depth: self.ordered_depth,
         }
@@ -1527,6 +1553,7 @@ impl ScopeContext {
             numeric_policy: self.numeric_policy.clone(),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
             ordered_depth: self.ordered_depth,
         }

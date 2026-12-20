@@ -10,7 +10,9 @@
 use super::*;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::ExplicitMothExtensionView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CommonSyntaxMistakeView;
-use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
+use crate::compiler_frontend::headers::qualified_references::{
+    HeaderExpressionDemand, QualifiedReferenceOccurrence,
+};
 use crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass;
 
 fn occurrences(output: &FileFrontendPrepareOutput) -> &[QualifiedReferenceOccurrence] {
@@ -398,13 +400,39 @@ fn config_declaration_directive_operand_records_qualified_occurrence() {
     let occurrences = occurrences(&output);
     assert_eq!(occurrences.len(), 1);
     assert!(
-        occurrences[0].const_required,
+        occurrences[0].demand == HeaderExpressionDemand::Required,
         "a source-directive operand fold must retain its declaration-ordering edge"
     );
     assert_eq!(string_table.resolve(occurrences[0].selected), "square");
     assert!(
         output.structural_file_references.references().is_empty(),
         "the qualified operand path is a reference, not a file value"
+    );
+}
+
+#[test]
+fn const_parameter_occurrences_keep_slot_indices_and_nested_requirements() {
+    let source = "pick #{first I32 = @math one, callback {value I32 = @math nested}, second I32 = @math two -> I32:\n    return @math body\n}\n";
+    let mut string_table = StringTable::new();
+    let (output, _span_builder) = prepare_single_file(
+        source,
+        &PathBuf::from("src/helper.moth"),
+        &PathBuf::from("src/@entry.moth"),
+        &mut string_table,
+    );
+
+    let classified: Vec<_> = occurrences(&output)
+        .iter()
+        .map(|occurrence| (string_table.resolve(occurrence.selected), occurrence.demand))
+        .collect();
+    assert_eq!(
+        classified,
+        vec![
+            ("one", HeaderExpressionDemand::ConstParameter(0)),
+            ("nested", HeaderExpressionDemand::Required),
+            ("two", HeaderExpressionDemand::ConstParameter(2)),
+            ("body", HeaderExpressionDemand::Required),
+        ]
     );
 }
 
@@ -427,7 +455,7 @@ fn dense_const_defaults_stay_const_required_while_the_overlapping_body_stays_run
         .map(|occurrence| {
             (
                 string_table.resolve(occurrence.selected),
-                occurrence.const_required,
+                occurrence.demand != HeaderExpressionDemand::Runtime,
             )
         })
         .collect();
