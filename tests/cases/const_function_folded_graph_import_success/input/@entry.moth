@@ -65,10 +65,14 @@ independent_calls #{  -> I32:
 }
 
 -- Shared precedes equal-distinct, and local precedes imported. Only scalars reach JS.
-~[:folded=[observe(local_shared_value)],[observe(shared_value)],[observe(local_distinct_value)],[observe(distinct_value)]]
-~[:constructed=[observe_local_call(true)],[observe_imported_call(true)],[observe_local_call(false)],[observe_imported_call(false)]]
-~[:private=[observe_private(true)],[observe_private(false)]]
-~[:independent=[independent_calls()]]
+$runtime
+[:folded=[observe(local_shared_value)],[observe(shared_value)],[observe(local_distinct_value)],[observe(distinct_value)]]
+$runtime
+[:constructed=[observe_local_call(true)],[observe_imported_call(true)],[observe_local_call(false)],[observe_imported_call(false)]]
+$runtime
+[:private=[observe_private(true)],[observe_private(false)]]
+$runtime
+[:independent=[independent_calls()]]
 
 observe_text #{source [String] -> String:
     owned ~= copy source
@@ -78,7 +82,8 @@ observe_text #{source [String] -> String:
     original = source.get(0) catch then ""
     return [:[sibling]/[original]]
 }
-~[:text=[observe_text(text_shared)],[observe_text(text_distinct)],[observe_text(text_projected)]]
+$runtime
+[:text=[observe_text(text_shared)],[observe_text(text_distinct)],[observe_text(text_projected)]]
 
 TextPair = (left String, right String)
 observe_text_runtime {source [String] -> String:
@@ -89,4 +94,5 @@ observe_text_runtime {source [String] -> String:
     ~owned.left.push('!')
     return [:[owned.left]/[owned.right]/[left]]
 }
-~[:runtime_text=[observe_text_runtime(text_shared)],[observe_text_runtime(text_distinct)],[observe_text_runtime(text_projected)]]
+$runtime
+[:runtime_text=[observe_text_runtime(text_shared)],[observe_text_runtime(text_distinct)],[observe_text_runtime(text_projected)]]

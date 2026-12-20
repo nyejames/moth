@@ -6,6 +6,6 @@ diagnostic_codes = ["MOTH-SYNTAX-0007"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0007"
 path = "input/@entry.moth"
-line = 2
-column = 11
+line = 3
+column = 10
 count = 1

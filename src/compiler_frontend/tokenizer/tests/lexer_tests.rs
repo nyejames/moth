@@ -1469,7 +1469,7 @@ fn tokenizes_standalone_underscore_as_wildcard_but_prefixed_names_as_symbols() {
 
 #[test]
 fn tokenizes_exact_structural_keywords_before_their_operands() {
-    let source = "in from case when through -2";
+    let source = "in from case when into through -2";
     let (lexed, _) = tokenize_source(source);
     let tokens = &lexed.tokens;
     for (position, expected) in [
@@ -1477,6 +1477,7 @@ fn tokenizes_exact_structural_keywords_before_their_operands() {
         TokenTag::FROM,
         TokenTag::CASE,
         TokenTag::WHEN,
+        TokenTag::INTO,
         TokenTag::THROUGH,
     ]
     .into_iter()
@@ -1485,7 +1486,7 @@ fn tokenizes_exact_structural_keywords_before_their_operands() {
         assert_eq!(token_at(tokens, position + 1).tag(), expected);
     }
     let bound =
-        numeric_payload(token_at(tokens, 6)).expect("through's negative bound is one token");
+        numeric_payload(token_at(tokens, 7)).expect("through's negative bound is one token");
     assert_eq!(bound.sign, NumericLiteralSign::Negative);
 }
 
@@ -1805,7 +1806,7 @@ fn rejects_unknown_source_directive_with_source_suggestions() {
     );
     assert_eq!(
         string_table.resolve(facts.supported_directives),
-        "'$export', '$config', '$doc', '$todo', '$fast_math', '$safe_math', '$infallible'",
+        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math', '$safe_math', '$infallible'",
         "source suggestions must include source modifiers but not template-only directives"
     );
 }

@@ -6,4 +6,5 @@ unsupported #{values [I32]  -> I32:
 }
 
 result = 7
-~[: result=[result]]
+$runtime
+[: result=[result]]

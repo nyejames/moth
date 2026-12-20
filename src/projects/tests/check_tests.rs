@@ -199,7 +199,8 @@ if value {
     else: ~result = \"other\"
 }
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 ";
     let (_temporary, root) = write_page_project("warning_capacity_failure", warning_source);
     let (messages, _) = execute_check_messages_with_record_limit(
@@ -276,7 +277,7 @@ fn check_rejects_unselected_runtime_template_as_non_root_source() {
     )
     .expect("should write config file");
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write page source");
-    fs::write(source_root.join("helper.moth"), "~[\"hello\"]\n")
+    fs::write(source_root.join("helper.moth"), "$runtime\n[\"hello\"]\n")
         .expect("should write non-root source");
 
     let outcome = execute_check(
@@ -289,7 +290,8 @@ fn check_rejects_unselected_runtime_template_as_non_root_source() {
     assert!(
         diagnostic_reports(&outcome.messages)
             .iter_severity(DiagnosticSeverity::Error)
-            .any(|(_, view)| view.descriptor().code == "MOTH-RULE-0023")
+            .any(|(_, view)| view.reason_key()
+                == Some("invalid_template_directive.directive_not_allowed_here"))
     );
 }
 
@@ -616,7 +618,7 @@ fn check_rejects_a_foreign_target_reached_from_a_nested_template() {
 ///       `moth check` must reproduce the same canonical page.
 #[test]
 fn check_only_provider_discovery_does_not_change_the_canonical_artefact() {
-    let (_temp, root) = write_page_project("check_only_artefact", "~[:entry-only]\n");
+    let (_temp, root) = write_page_project("check_only_artefact", "$runtime\n[:entry-only]\n");
     fs::write(
         root.join("@config.moth"),
         "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
@@ -1217,7 +1219,8 @@ if value {
     else: ~result = \"other\"
 }
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 ";
     let (_warning_temp, warning_root) =
         write_page_project("check_build_parity_warning", warning_source);
@@ -2176,10 +2179,10 @@ fn eager_check_only_preparation_stops_at_stage0_before_the_project_cutoff() {
     .expect("should write two-limit config");
     fs::write(
         source_root.join("orphan_a.moth"),
-        "Error #= 1\nCASTABLE_TO_I8 #= 2\n",
+        "Error as I32\nCASTABLE_TO_I8 = {}\n",
     )
     .expect("should write first orphan source");
-    fs::write(source_root.join("orphan_b.moth"), "Error #= 3\n")
+    fs::write(source_root.join("orphan_b.moth"), "Error as I32\n")
         .expect("should write second orphan source");
 
     let mut presented = None;
@@ -2228,7 +2231,7 @@ fn eager_check_only_preparation_stops_at_stage0_before_the_project_cutoff() {
         position.start.line, 0,
         "the module allowance retains the earliest declaration in the first orphan"
     );
-    assert_eq!(position.line, "Error #= 1");
+    assert_eq!(position.line, "Error as I32");
 
     assert!(
         report

@@ -5,4 +5,5 @@ add_f16 {left F16, right F16  -> F16:
 }
 
 value = add_f16(1.5, 2.5)
-~[:value=[value]]
+$runtime
+[:value=[value]]

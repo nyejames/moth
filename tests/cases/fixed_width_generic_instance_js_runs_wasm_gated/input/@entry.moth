@@ -13,4 +13,5 @@ render_boxes {  -> String:
     return [:fixed width generic instance value=[raw]]
 }
 
-~[:[render_boxes()]]
+$runtime
+[:[render_boxes()]]

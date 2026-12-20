@@ -33,4 +33,5 @@ maybe MaybeTask = none
 generated = make_task("unused", 2)
 late_label = outer("marker")
 
-~[: [task.id]|[list.length()]|[generated.id]|[generated.settings.limits.attempts]|[late_label]]
+$runtime
+[: [task.id]|[list.length()]|[generated.id]|[generated.settings.limits.attempts]|[late_label]]

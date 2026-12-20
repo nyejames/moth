@@ -23,4 +23,5 @@ before = copy observed_score
 }
 original_has_b = ledger.scores.contains("b")
 copy_has_b = detached.scores.contains("b")
-~[:[first] / [second] / map=[before],[original_has_b],[copy_has_b]]
+$runtime
+[:[first] / [second] / map=[before],[original_has_b],[copy_has_b]]

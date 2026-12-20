@@ -11,4 +11,5 @@ describe {  -> String:
     return "absent"
 }
 
-~[:[describe()]]
+$runtime
+[:[describe()]]

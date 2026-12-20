@@ -3,4 +3,5 @@ hide_optional_ordering { :
     right U8? = none
     result = left < right
 }
-~[:optional fixed-width ordering rejected]
+$runtime
+[:optional fixed-width ordering rejected]

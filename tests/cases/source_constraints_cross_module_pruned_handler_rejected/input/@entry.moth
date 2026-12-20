@@ -5,4 +5,5 @@ caller {limit I32  -> Bool:
     return guard_pruned(limit)
 }
 
-~[:done]
+$runtime
+[:done]

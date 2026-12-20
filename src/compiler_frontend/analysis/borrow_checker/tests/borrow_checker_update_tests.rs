@@ -2011,7 +2011,8 @@ other ~= writer
 ~scores.clear()
 {replacement}
 seen = other + 0
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
         )
     };
@@ -2034,7 +2035,8 @@ probe {{flag Bool  -> I32, Error!:
     {replacement}
     return score
 }}
-~[:[probe(true)!],[probe(false)!]]
+$runtime
+[:[probe(true)!],[probe(false)!]]
 "#
         )
     };
@@ -2060,7 +2062,8 @@ saved ~= Saved(score, 3)
 first = saved.item
 second = saved.item
 ~bucket.scores.clear()
-~[:[{observed}]]
+$runtime
+[:[{observed}]]
 "#
         )
     };
@@ -2101,7 +2104,8 @@ probe {{  -> I32:
     first = replace(~holder)
     return inspect(maybe, first)
 }}
-~[:[probe()]]"#
+$runtime
+[:[probe()]]"#
         );
         let result = check_source(&source);
         if aliases {

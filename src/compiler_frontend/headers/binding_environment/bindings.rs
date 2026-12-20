@@ -9,7 +9,7 @@
 use crate::compiler_frontend::canonical_type_identity::CanonicalEvidenceIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticBag, NamespaceMemberRole, NamespaceRecordKind,
+    CompilerStage, NamespaceMemberRole, NamespaceRecordKind,
 };
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
@@ -434,7 +434,6 @@ pub(crate) struct HeaderBindingEnvironment {
         Arc<crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor>,
     >,
     pub(crate) imported_functions_by_local_path: FxHashMap<PathId, ImportedFunctionContract>,
-    pub(crate) warnings: DiagnosticBag,
 }
 
 #[derive(Clone, Debug)]

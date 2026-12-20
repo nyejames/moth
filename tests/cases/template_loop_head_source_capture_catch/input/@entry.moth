@@ -23,4 +23,5 @@ caught {n I32 -> String:
     return [:[rendered];[seen]]
 }
 
-~[:[caught(1)]#[caught(0)]]
+$runtime
+[:[caught(1)]#[caught(0)]]

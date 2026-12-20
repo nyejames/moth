@@ -925,7 +925,8 @@ same ~= Pair(one, one)
 apart ~= Pair(Leaf(0), Leaf(0))
 first = observe_outer(Tag(0), Tag(1), ~same)
 second = observe_outer(Tag(0), Tag(1), ~apart)
-~[:[first + second]]
+$runtime
+[:[first + second]]
 "#,
     );
     let (gate, summary) = {

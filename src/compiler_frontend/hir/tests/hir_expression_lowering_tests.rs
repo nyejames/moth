@@ -2381,7 +2381,8 @@ probe {{  -> I32:
     result = {receiver}.use_pair(amount = change(~{changed})) catch then 0
     return result + {read}
 }}
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#
         );
         let fixture = PreparedHirFixture::new(&source);

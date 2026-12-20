@@ -15,4 +15,5 @@ imported_field {  -> String:
     return imported_pattern.slot_value
 }
 
-~[:static body]
+$runtime
+[:static body]

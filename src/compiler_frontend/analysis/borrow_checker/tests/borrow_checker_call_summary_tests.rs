@@ -4855,7 +4855,8 @@ edit {scores ~Scores :
 scores ~Scores = ["k" = 7]
 score = scores.get("k")!
 edit(~scores)
-~[:[score]]
+$runtime
+[:[score]]
 "#;
     super::borrow_checker_fact_tests::assert_lookup_conflict(source, "edit(~scores)");
 }
@@ -4882,7 +4883,7 @@ fn lookup_via_writer_preserves_directional_derivation() {
     let fixture = |operation| {
         format!(
             "items ~= [1, 2]\nwriter ~= items\nvalue = writer.get(0)!\n\
-         {operation}\n~[:[value],[length],[writer.length()]]\n"
+         {operation}\n$runtime\n[:[value],[length],[writer.length()]]\n"
         )
     };
     check_place_access_source(&fixture("length = writer.length()"))
@@ -4933,7 +4934,8 @@ forwarded = identity(score)
 {before}
 seen = {read}
 {after}
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
             )
         };
@@ -4982,7 +4984,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 forwarded = fresh(score)
 ~scores.clear()
-~[:[forwarded]]"#,
+$runtime
+[:[forwarded]]"#,
             "fresh",
             None,
             None,
@@ -4997,7 +5000,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 n = count_of(score)
 ~scores.clear()
-~[:[n]]"#,
+$runtime
+[:[n]]"#,
             "count_of",
             None,
             None,
@@ -5013,7 +5017,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k")!
 saved = pack(score)
 ~scores.clear()
-~[:[saved.count]]"#,
+$runtime
+[:[saved.count]]"#,
             "pack",
             Some(1),
             None,
@@ -5029,7 +5034,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 saved = pack(score, 3)
 ~scores.clear()
-~[:[saved.count]]"#,
+$runtime
+[:[saved.count]]"#,
             "pack",
             Some(1),
             Some(1),
@@ -5130,13 +5136,13 @@ saved = pack(score, 3)
         let (declarations, body) = source.split_once("scores ~").unwrap();
         let (initial, rest) = body.split_once('\n').unwrap();
         let (_, continuation) = rest.split_once('\n').unwrap();
-        let (commands, observation) = continuation.trim_end().rsplit_once('\n').unwrap();
+        let (commands, observation) = continuation.trim_end().rsplit_once("\n$runtime\n").unwrap();
         let commands = commands
             .replace("(score", "(fallback")
             .replace(", score", ", fallback")
             .replace('\n', "\n        ");
         let observation = observation
-            .strip_prefix("~[:[")
+            .strip_prefix("[:[")
             .unwrap()
             .strip_suffix("]]")
             .unwrap();
@@ -5289,7 +5295,8 @@ seed ~= [7]
 saved ~= pack(seed)
 seen = saved.item
 ~saved.box.push(1)
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
             )
         };
@@ -5341,7 +5348,8 @@ lookup {scores Scores  -> I32:
 scores ~Scores = ["k" = 7]
 score = lookup(scores)
 ~scores.clear()
-~[:[score]]
+$runtime
+[:[score]]
 "#;
     assert_lookup_conflict(source, "~scores.clear()");
     let (before, use_score) = source.split_once("~scores.clear()\n").unwrap();
@@ -5365,7 +5373,8 @@ score = scores.get("k")!
 plain = Saved(3)
 wrapped = pack(plain, score)
 ~scores.clear()
-~[:[wrapped.{field}]]
+$runtime
+[:[wrapped.{field}]]
 "#
         )
     };
@@ -5425,7 +5434,8 @@ dst ~Scores = ["old" = {initial}]
 {operation}
 ~src.clear()
 removed = ~dst.remove("k")!
-~[:[removed]]
+$runtime
+[:[removed]]
 "#
             );
             if retained {

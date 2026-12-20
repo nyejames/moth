@@ -51,4 +51,5 @@ run {item I32?, enabled Bool, count I32, left State, right State -> I32:
 }
 
 select = run(3, true, 0, State::Ready, State::Ready)
-~[:[selected]/[select]/[run(none, false, 1, State::Idle, State::Ready)]/[ordered_trace(true)]/[ordered_trace(false)]]
+$runtime
+[:[selected]/[select]/[run(none, false, 1, State::Idle, State::Ready)]/[ordered_trace(true)]/[ordered_trace(false)]]

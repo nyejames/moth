@@ -13,4 +13,5 @@ skipped_literal_guard {limit I32  -> I32:
     return result
 }
 
-~[: [skipped_literal_guard(2)]]
+$runtime
+[: [skipped_literal_guard(2)]]

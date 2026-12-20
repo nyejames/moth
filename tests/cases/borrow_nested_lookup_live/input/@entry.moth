@@ -5,4 +5,5 @@ row = bucket.rows.get(0)!
 item = row.get(0)!
 ~bucket.rows.push([3])
 observed = item + 0
-~[:[observed]]
+$runtime
+[:[observed]]

@@ -6,4 +6,5 @@ resource_length #{value String  -> I32:
 
 result #I32 = resource_length(@assets/value.txt)
 
-~[:unreachable]
+$runtime
+[:unreachable]

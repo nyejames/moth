@@ -41,9 +41,6 @@ pub(crate) use parser::{
     resume_catch_expression, retain_pending_catch_handler, validate_postfix_propagation_contract,
 };
 
-pub(crate) const FUNCTION_CALL_STAGE: &str = "Function Call Parsing";
-pub(crate) const EXPRESSION_STAGE: &str = "Expression Parsing";
-
 /// Returns whether the current token starts explicit typed propagation.
 ///
 /// Recovery is selected only by expression completion; call finishers consume postfix `!`.

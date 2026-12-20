@@ -256,7 +256,7 @@ pub(crate) fn invalid_type_annotation_message(
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }
         InvalidTypeAnnotationReason::UnexpectedColon => {
-            "Unexpected ':' after declaration name. Declarations use `name Type = value`; immediate `name:` headers in executable bodies are reserved for declared regions.".to_string()
+            "Unexpected ':' after declaration name. Declarations use `name Type = value`.".to_string()
         }
         InvalidTypeAnnotationReason::InvalidTokenAfterName { token } => {
             format!(
@@ -612,9 +612,6 @@ pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> 
         SourceScopeConstruct::TraitDeclaration => {
             "This trait declaration is never closed. Add `}` after its requirements."
         }
-        SourceScopeConstruct::DeclaredRegion => {
-            "This declared region is never closed. Add `;` on its own line after its body."
-        }
     }
     .to_string()
 }
@@ -836,9 +833,6 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
         }
         InvalidStatementPositionReason::UnexpectedWildcard => {
             "Unexpected wildcard '_' in function body. Wildcards are not standalone statements.".to_string()
-        }
-        InvalidStatementPositionReason::AnonymousDeclaredRegion => {
-            "Declared regions require a value-like name before ':'. Exact `_:` is not an anonymous region.".to_string()
         }
         InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader => {
             "`type` is valid only in a top-level generic declaration header after the declaration name.".to_string()

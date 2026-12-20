@@ -11,4 +11,5 @@ bump {value ~I32  -> I32:
 }
 
 count ~= 1
-~[:[pair_text(count, bump(~count))] [count]]
+$runtime
+[:[pair_text(count, bump(~count))] [count]]

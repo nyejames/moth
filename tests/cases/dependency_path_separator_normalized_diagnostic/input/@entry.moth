@@ -1,3 +1,4 @@
 @components\widget widget_status
 
-~[:backslash separator ok [widget_status()]]
+$runtime
+[:backslash separator ok [widget_status()]]

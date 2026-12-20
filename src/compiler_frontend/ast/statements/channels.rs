@@ -15,7 +15,9 @@ use crate::compiler_frontend::compiler_messages::{
     SourceScopeConstruct,
 };
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::{
@@ -226,6 +228,7 @@ pub(crate) fn parse_readiness_selection(
         }) = arm.offer
         {
             ensure_not_keyword_shadow_identifier(name, Some(span), strings)?;
+            validate_identifier_naming(name, Some(span), IdentifierNamingKind::ValueLike, strings)?;
             if let Some(existing) = context.get_reference(&name) {
                 return Err(context
                     .duplicate_declaration(name, Some(span), existing.binding_span())

@@ -12,4 +12,5 @@ tag ~= [0]
 pair ~= Pair(1, 2, tag)
 ~pair.right = 4
 put(~pair.left, peek(pair.right))
-~[:[pair.left],[pair.right]]
+$runtime
+[:[pair.left],[pair.right]]

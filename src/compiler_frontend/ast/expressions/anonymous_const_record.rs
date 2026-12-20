@@ -28,7 +28,9 @@ use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::semantic_identity::{
     ConstSiteOrigin, ConstSiteOwner, OriginConstantId, OriginDeclarationId, OriginTypeId,
 };
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -103,6 +105,12 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         let binding_span = argument.target_span;
         ensure_not_keyword_shadow_identifier(field_name, binding_span, string_table)
             .map_err(ExpressionParseError::from)?;
+        validate_identifier_naming(
+            field_name,
+            binding_span,
+            IdentifierNamingKind::ValueLike,
+            string_table,
+        )?;
 
         if argument.access_mode != CallAccessMode::Shared {
             return Err(token_lexical::unexpected_token_from_tag(

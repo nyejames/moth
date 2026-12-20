@@ -1,2 +1,3 @@
 card #= [:image=[from image = @assets/icon.svg]|alt=[from alt = "Asset fallback"]]
-~[card:]
+$runtime
+[card:]

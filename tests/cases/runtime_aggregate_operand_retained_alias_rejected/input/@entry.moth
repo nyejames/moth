@@ -12,4 +12,5 @@ probe {  -> I32:
     return pair.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

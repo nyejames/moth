@@ -60,4 +60,5 @@ loop 2 through 2 |value| {
     ~equal_count += 1
 }
 
-~[:i32=[i32_count]/[i32_last] min=[i32_min_count]/[i32_min_last] i64=[i64_count]/[i64_last] u32=[u32_count]/[u32_last] u64=[u64_count]/[u64_last] equal=[equal_count]]
+$runtime
+[:i32=[i32_count]/[i32_last] min=[i32_min_count]/[i32_min_last] i64=[i64_count]/[i64_last] u32=[u32_count]/[u32_last] u64=[u64_count]/[u64_last] equal=[equal_count]]

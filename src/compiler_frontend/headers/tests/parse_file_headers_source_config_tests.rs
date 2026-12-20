@@ -139,8 +139,19 @@ fn source_config_numeric_defaults_materialise_at_their_declared_scalar() {
 
 #[test]
 fn source_config_contracts_reject_invalid_name_type_and_default_during_preparation() {
+    let errors = expect_header_error(
+        parse_single_file_headers_with_entry(
+            "$config\nBadName #Bool = false\n",
+            "src/@entry.moth",
+            "src/@entry.moth",
+        ),
+        "the declaration category owns casing before config validation",
+    );
+    assert_eq!(
+        errors.diagnostics.views().next().unwrap().descriptor().code,
+        "MOTH-RULE-0021"
+    );
     let cases = [
-        ("$config\nBadName #Bool = false\n", "name"),
         ("$config\nvalue #Decimal = 1\n", "type"),
         ("$config\nvalue #I32 = other + 1\n", "default"),
         ("$config\nvalue #I32 = 1 + 2\n", "default"),
@@ -156,7 +167,6 @@ fn source_config_contracts_reject_invalid_name_type_and_default_during_preparati
             .first()
             .expect("expected source contract diagnostic");
         let expected_reason = match expected_kind {
-            "name" => "invalid_config.config_contract_name_invalid",
             "type" => "invalid_config.config_qualifier_unsupported_type",
             "default" => "invalid_config.config_input_type_mismatch",
             _ => "",

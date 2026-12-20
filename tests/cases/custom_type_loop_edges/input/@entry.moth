@@ -21,4 +21,5 @@ run { -> String:
     stopped = loop_value(~c, false, false) catch then 7
     return [:[failed]/[a]/[early]/[b]/[stopped]/[c]]
 }
-~[:[run()]]
+$runtime
+[:[run()]]

@@ -132,4 +132,5 @@ hide_pcall { :
     hide_pdef(v = 255)
 }
 
-~[:unreachable fixed width literal contexts]
+$runtime
+[:unreachable fixed width literal contexts]

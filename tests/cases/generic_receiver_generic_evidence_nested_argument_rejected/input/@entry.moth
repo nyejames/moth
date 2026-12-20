@@ -6,4 +6,5 @@ Plain = (
 
 bad = Box(Plain("no evidence"))
 
-~[: [bad.value.text]]
+$runtime
+[: [bad.value.text]]

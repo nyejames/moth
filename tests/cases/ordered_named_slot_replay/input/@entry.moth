@@ -463,41 +463,66 @@ from_declared_carrier #[[I32]] = [declared_wrap, [in parent:], [:[declared_part]
 from_declared_projection #[[I32]] = [declared_wrap, [in parent:], [:[declared_record.part]]:]
 
 -- Effect order, loose positions, and repeated defaults.
-~[:[ordered_trace(false)]|[ordered_trace(true)]]
-~[:[loop folded_defaults |v|:([v])]|[loop folded_empty |v|:([v])]|[loop folded_author_absent |v|:([v])]/[loop folded_author_present |v|:([v])]/[loop runtime_author(3) |v|:([v])]]
+$runtime
+[:[ordered_trace(false)]|[ordered_trace(true)]]
+$runtime
+[:[loop folded_defaults |v|:([v])]|[loop folded_empty |v|:([v])]|[loop folded_author_absent |v|:([v])]/[loop folded_author_present |v|:([v])]/[loop runtime_author(3) |v|:([v])]]
 -- Replay identity within an application, across siblings, and across iterations.
-~[:[folded_identity]|[observe_identity(folded_siblings)]|[observe_identity(folded_iterations)]|[observe_identity(runtime_rows(1))]]
+$runtime
+[:[folded_identity]|[observe_identity(folded_siblings)]|[observe_identity(folded_iterations)]|[observe_identity(runtime_rows(1))]]
 -- Empty or skipped members suppress defaults; later effects cannot change a captured splice.
-~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
-~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
-~[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
-~[:[loop wide_structural_receiver_read() |item|:([item])]|[loop wide_named_structural_receiver_read() |item|:([item])]|[loop wide_cast_structural_receiver_read(5) |item|:([item])]|[loop wide_cast_named_structural_read(6, 7) |item|:([item])]|[loop bool_cast_receiver_read("false") |item|:([item])]|[loop bool_empty_receiver_read() |item|:([item])]]
-~[:[loop pending_receiver_read() |item|:([item])]|[loop pending_named_read() |item|:([item])]|[loop pending_empty_read() |item|:([item])]]
-~[:[loop pending_loop_read(2) |item|:([item])]|[loop pending_loop_read(0) |item|:([item])]|[loop pending_guard_read() |item|:([item])]]
-~[:[loop pending_loop_forward() |item|:([item])]|[loop pending_loop_guard_forward() |item|:([item])]|[loop pending_forward() |item|:([item])]|[loop pending_sealed() |row|:([loop row |n|:[n]])]|[loop pending_named_empty() |item|:([item])]]
-~[:[loop pending_child_forward() |n|:[n]]/[loop pending_child_forward_known() |n|:[n]]|[pending_control_positions()]|[loop pending_guard_absent() |row|:([loop row |n|:[n]])]|[loop pending_guard_present() |n|:[n]]]
-~[:[loop sealed_members |member|:([member])]|[loop sealed_rows |row|:([loop row |n|:[n]])]]
+$runtime
+[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
+$runtime
+[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
+$runtime
+[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
+$runtime
+[:[loop wide_structural_receiver_read() |item|:([item])]|[loop wide_named_structural_receiver_read() |item|:([item])]|[loop wide_cast_structural_receiver_read(5) |item|:([item])]|[loop wide_cast_named_structural_read(6, 7) |item|:([item])]|[loop bool_cast_receiver_read("false") |item|:([item])]|[loop bool_empty_receiver_read() |item|:([item])]]
+$runtime
+[:[loop pending_receiver_read() |item|:([item])]|[loop pending_named_read() |item|:([item])]|[loop pending_empty_read() |item|:([item])]]
+$runtime
+[:[loop pending_loop_read(2) |item|:([item])]|[loop pending_loop_read(0) |item|:([item])]|[loop pending_guard_read() |item|:([item])]]
+$runtime
+[:[loop pending_loop_forward() |item|:([item])]|[loop pending_loop_guard_forward() |item|:([item])]|[loop pending_forward() |item|:([item])]|[loop pending_sealed() |row|:([loop row |n|:[n]])]|[loop pending_named_empty() |item|:([item])]]
+$runtime
+[:[loop pending_child_forward() |n|:[n]]/[loop pending_child_forward_known() |n|:[n]]|[pending_control_positions()]|[loop pending_guard_absent() |row|:([loop row |n|:[n]])]|[loop pending_guard_present() |n|:[n]]]
+$runtime
+[:[loop sealed_members |member|:([member])]|[loop sealed_rows |row|:([loop row |n|:[n]])]]
 message Error = cast "ignored"
-~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]
+$runtime
+[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]
 -- A nested application consumes its own fills, even when the outer key matches.
-~[:[sibling_card]|[inner_card]|[render_card("Draft")]|[guarded_inner("Draft")]]
-~[:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
-~[:[loop inner_number_fold |item|:([item])]|[loop inner_number_run(2) |item|:([item])]]
+$runtime
+[:[sibling_card]|[inner_card]|[render_card("Draft")]|[guarded_inner("Draft")]]
+$runtime
+[:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
+$runtime
+[:[loop inner_number_fold |item|:([item])]|[loop inner_number_run(2) |item|:([item])]]
 -- Loop, note and sibling contributions.
-~[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
-~[:[loop number_fills() |v|:([v])]/[loop number_mixed |v|:([v])]/[loop number_explicit |v|:([v])]|[text_inline]/[text_saved]/[text_projected]|[loop quiet_note |v|:[v]]/[loop quiet_layout |v|:[v]]]
+$runtime
+[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
+$runtime
+[:[loop number_fills() |v|:([v])]/[loop number_mixed |v|:([v])]/[loop number_explicit |v|:([v])]|[text_inline]/[text_saved]/[text_projected]|[loop quiet_note |v|:[v]]/[loop quiet_layout |v|:[v]]]
 -- Portable text presence, explicit versus inferred guards, and projected markdown fills.
-~[:[loop from_annotation |v|:([v])]|[from_import]/[from_reexport]/[from_empty_fill]|[from_rendered_number]/[from_forwarded_number]|[inferred_text]/[explicit_text]]
-~[:[multiline_inferred]/[multiline_explicit]|[markdown_local]/[markdown_import]/[markdown_reexport]|[markdown_head]/[markdown_body]/[loop braced_chars |c|:[c]]|[shared_text]/[loop shared_ordered |v|:([v])]|[loop named_head_after |v|:([v])]/[loop named_head_before |v|:([v])]|[loop complete_wide |v|:[v]]/[loop grouped_wide |v|:[v]]/[loop grouped_word |v|:([v])]]
+$runtime
+[:[loop from_annotation |v|:([v])]|[from_import]/[from_reexport]/[from_empty_fill]|[from_rendered_number]/[from_forwarded_number]|[inferred_text]/[explicit_text]]
+$runtime
+[:[multiline_inferred]/[multiline_explicit]|[markdown_local]/[markdown_import]/[markdown_reexport]|[markdown_head]/[markdown_body]/[loop braced_chars |c|:[c]]|[shared_text]/[loop shared_ordered |v|:([v])]|[loop named_head_after |v|:([v])]/[loop named_head_before |v|:([v])]|[loop complete_wide |v|:[v]]/[loop grouped_wide |v|:[v]]/[loop grouped_word |v|:([v])]]
 -- Complete and grouped carriers, including wide members that cannot default to I32.
-~[:[loop nested_head_wide |v|:[v]]/[loop nested_body_wide |v|:[v]]|[grouped_text_inline]/[grouped_text_saved]/[grouped_text_projected]]
-~[:[loop stored_carrier_head |v|:[v]]/[loop projected_carrier_body |v|:[v]]|[loop wide_nested_saved |v|:([v])]/[loop wide_nested_projected |v|:([v])]/[loop wide_nested_head |v|:([v])]|[ordinary_carrier]]
+$runtime
+[:[loop nested_head_wide |v|:[v]]/[loop nested_body_wide |v|:[v]]|[grouped_text_inline]/[grouped_text_saved]/[grouped_text_projected]]
+$runtime
+[:[loop stored_carrier_head |v|:[v]]/[loop projected_carrier_body |v|:[v]]|[loop wide_nested_saved |v|:([v])]/[loop wide_nested_projected |v|:([v])]/[loop wide_nested_head |v|:([v])]|[ordinary_carrier]]
 -- Bound proof after guard-only discard; declared row heads preserve both ranks.
-~[:[loop fixed_discard |c|:[c]]|[loop from_declared_group |row|:[loop row |v|:([v])];]/[loop from_declared_carrier |row|:[loop row |v|:([v])];]/[loop from_declared_projection |row|:[loop row |v|:([v])];]]
+$runtime
+[:[loop fixed_discard |c|:[c]]|[loop from_declared_group |row|:[loop row |v|:([v])];]/[loop from_declared_carrier |row|:[loop row |v|:([v])];]/[loop from_declared_projection |row|:[loop row |v|:([v])];]]
 -- Bound proof counts replay and sibling routes, but not discarded literal members.
-~[:[loop fixed_discard_grouped |c|:[c]]/[loop fixed_discard_splice |v|:[v]]|[loop fixed_replayed |c|:[c]]|[loop fixed_siblings |v|:([v])]|[loop fixed_control_saved |v|:[v]]/[loop fixed_control_projected |v|:[v]]]
+$runtime
+[:[loop fixed_discard_grouped |c|:[c]]/[loop fixed_discard_splice |v|:[v]]|[loop fixed_replayed |c|:[c]]|[loop fixed_siblings |v|:([v])]|[loop fixed_control_saved |v|:[v]]/[loop fixed_control_projected |v|:[v]]]
 -- Notes are transparent; selected stored and projected guards keep wide members.
-~[:[loop note_before_head |v|:[v]]/[loop note_after_head |v|:[v]]|[loop activated_wide |v|:[v]]/[loop activated_projected |v|:[v]]]
+$runtime
+[:[loop note_before_head |v|:[v]]/[loop note_after_head |v|:[v]]|[loop activated_wide |v|:[v]]/[loop activated_projected |v|:[v]]]
 
 chars #[1 Char] = [:[from cell]]
 letter #String = [in cell:["x"]]
@@ -505,7 +530,8 @@ letters #= (cell = letter)
 fit #[1 Char] = [chars:[letters.cell]]
 fit_inline #[1 Char] = [chars:[in cell:["x"]]]
 fit_stored #[1 Char] = [chars:[letter]]
-~[:[loop fit_inline |v|:[v]]/[loop fit_stored |v|:[v]]/[loop fit |v|:[v]]]
+$runtime
+[:[loop fit_inline |v|:[v]]/[loop fit_stored |v|:[v]]/[loop fit |v|:[v]]]
 
 -- A fresh named slot argument evaluates once, then replays through each slot read.
 forward_pair #[I32] = [:[from pair][from pair]]
@@ -517,7 +543,8 @@ forward_pair_trace {-> String:
     calls = [forward_pair:[in pair:[forward_pair:[in pair:[forward_identity(other + mark(~trace, 3))]]]]]
     return [:[loop trace |v|:([v])]/[loop output |v|:([v])]/[loop calls |v|:([v])]]
 }
-~[:[forward_pair_trace()]]
+$runtime
+[:[forward_pair_trace()]]
 
 -- A pending direct numeric origin reaches an independently typed slot width
 -- before defaulting, under either declaration order.
@@ -537,7 +564,8 @@ direct_chain_read {-> String:
     observed = take(value)
     return [:[loop first |item|:([item])]/[loop second |item|:([item])]]
 }
-~[:[direct_peer_read()]|[direct_chain_read()]]
+$runtime
+[:[direct_peer_read()]|[direct_chain_read()]]
 
 -- A pending control still exposes the slots in its body.
 bool_control_slots {start I32 -> String:
@@ -546,7 +574,8 @@ bool_control_slots {start I32 -> String:
     control_rows = [[:[loop start to counter:[false][from item]]]:[in item:[true]]]
     return [:<[loop branch |v|:([v])]>/<[loop control_rows |v|:([v])]>]
 }
-~[:[bool_control_slots(0)]|[bool_control_slots(2)]]
+$runtime
+[:[bool_control_slots(0)]|[bool_control_slots(2)]]
 
 -- The empty fill selects the guard. The repeated value is captured even at zero iterations.
 pending_control_trace {start I32 -> String:
@@ -555,7 +584,8 @@ pending_control_trace {start I32 -> String:
     result = [[:[loop start to counter |i|:[i][if from gate:[1]][from item][from item]]]:[in gate:][in item:[mark(~trace, 7)]]]
     return [:<[loop trace |v|:([v])]>/<[loop result |v|:([v])]>]
 }
-~[:[pending_control_trace(0)]|[pending_control_trace(2)]]
+$runtime
+[:[pending_control_trace(0)]|[pending_control_trace(2)]]
 
 -- The open operand receives the whole output. A discarded slot leaves one closed row.
 quiet_row #[U64] = [:[if from ready:[7]]]
@@ -569,14 +599,16 @@ annotated_row_heads {-> String:
     closed [[U64]] = [[value:[cast small][quiet_row:[in ready:[from x]]]]:[[8]]]
     return [:[loop absent |row|:[loop row |v|:([v])];]/[loop filled |row|:[loop row |v|:([v])];]/[loop grouped |row|:[loop row |v|:([v])];]/[loop spread |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
 }
-~[:[annotated_row_heads()]]
+$runtime
+[:[annotated_row_heads()]]
 
 -- A later fill decides whether the earlier entry belongs to a wrapper or a row.
 forward_word #String = [:[if from show:[from 1]]]
 word_number #I32 = 65
 forwarded_words #[String] = [[:[cast word_number][forward_word:[in show:][from]]]:["B"]]
 closed_words #[String] = [[:["A"][forward_word:[from]]]:["B"]]
-~[:[loop forwarded_words |word|:([word])]/[loop closed_words |word|:([word])]]
+$runtime
+[:[loop forwarded_words |word|:([word])]/[loop closed_words |word|:([word])]]
 conditional_row #[U64] = [:[if from show:[from 1]]]
 projected_heads {small U8 -> String:
     projected_label String = "A"
@@ -586,7 +618,8 @@ projected_heads {small U8 -> String:
     closed [[U64]] = [[value:[cast small][conditional_row:[from x]]]:[[8]]]
     return [:[loop labelled_projection |word|:([word])]/[loop forwarded |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
 }
-~[:[projected_heads(5)]]
+$runtime
+[:[projected_heads(5)]]
 
 -- A runtime source does not close new slots. Each occurrence replays the
 -- captured value, including when an empty insert selected the forwarding guard.
@@ -601,4 +634,5 @@ forward_text {n I32 -> String:
     fixed [4 Char] = [[relay_fixed:[if n > 0:A][from k]]:[in k:B]]
     return [:[repeated]|[guarded]|[hidden]|[fixed]|[loop trace |item|:([item])]]
 }
-~[:[forward_text(3)]]
+$runtime
+[:[forward_text(3)]]

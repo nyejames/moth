@@ -5,4 +5,5 @@ row = bucket.scores.get("k")!
 item = row.get(0)!
 scores ~= bucket.scores
 ~scores.clear()
-~[:[item.length()]]
+$runtime
+[:[item.length()]]

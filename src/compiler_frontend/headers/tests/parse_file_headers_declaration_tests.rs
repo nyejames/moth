@@ -261,9 +261,9 @@ fn generic_declaration_headers_parse_parameter_lists() {
 }
 
 #[test]
-fn malformed_generic_bound_retains_exact_multibyte_extended_span() {
-    let long_bound = format!("d{}", "é".repeat(600));
-    let source = format!("-- é🦋\nidentity type T is {long_bound} {{value T  -> T:\n}}\n");
+fn malformed_generic_parameter_retains_exact_multibyte_extended_span() {
+    let long_parameter = format!("d{}", "é".repeat(600));
+    let source = format!("-- é🦋\nidentity type {long_parameter} {{:}}\n");
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -288,30 +288,31 @@ fn malformed_generic_bound_retains_exact_multibyte_extended_span() {
         &mut path_fork,
     )
     .err()
-    .expect("a lowercase generic bound should be rejected");
+    .expect("a lowercase generic parameter should be rejected");
     let FileFrontendPrepareFailure::Diagnosed(error) = failure else {
-        panic!("expected the malformed generic bound to remain a source diagnostic");
+        panic!("expected the malformed generic parameter to remain a source diagnostic");
     };
 
     let diagnostic_bag = diagnostic_view_for_test(error.diagnostic);
     let diagnostic = diagnostic_bag
         .first()
-        .expect("generic-bound diagnostic should compact");
-    assert_eq!(
-        diagnostic.reason_key(),
-        Some("invalid_declaration.invalid_trait_name")
+        .expect("generic-parameter diagnostic should compact");
+    assert!(
+        diagnostic
+            .family_view::<names_declarations::IdentifierNamingConventionView>()
+            .is_some()
     );
     let span = diagnostic_primary_span(diagnostic)
-        .expect("generic-bound diagnostics should retain their token span");
+        .expect("generic-parameter diagnostics should retain their token span");
     assert_eq!(span.source(), source_id);
     let range = span.resolve_with(span_builder.resolver_for(source_id));
     assert_eq!(
         &source[range.start() as usize..range.end() as usize],
-        long_bound
+        long_parameter
     );
     assert!(
         range.end() - range.start() > 1023,
-        "the multibyte bound should exercise the extended span table"
+        "the multibyte parameter should exercise the extended span table"
     );
 }
 
@@ -500,9 +501,7 @@ fn const_fragment_selection_failure_stays_in_the_infrastructure_lane() {
     cursor.advance();
     let malformed_clause =
         super::malformed_direct_selection_clause(DependencySelectionRange::new(0, 1));
-    let mut warnings = DiagnosticBag::new();
     let mut context = HeaderBuildContext {
-        warnings: &mut warnings,
         pending_defaults: &mut Vec::new(),
         source_file: scope,
         file_dependency_clauses: std::slice::from_ref(&malformed_clause),
@@ -662,7 +661,7 @@ fn top_level_expression_symbols_stay_in_implicit_start_body() {
          loop items |item, index| {\n\
              io.line([: [item]])\n\
          }\n\
-         ~[basic]\n\
+         $runtime\n[basic]\n\
          basic()\n\
          items\n",
     );
@@ -710,7 +709,7 @@ fn compile_time_declarations_parse_as_headers_without_elevating_body_symbols() {
          loop items |item, index| {\n\
              io.line([: [item]])\n\
          }\n\
-         ~[:[theme]]\n\
+         $runtime\n[:[theme]]\n\
          theme\n",
     );
 
@@ -845,7 +844,7 @@ fn function_parameter_default_stays_in_header_syntax_tokens() {
 #[test]
 fn struct_field_default_stays_in_header_syntax_tokens() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "DEFAULT_WIDTH #= 80\nOptions = (\n    width I32 = DEFAULT_WIDTH,\n)\n",
+        "default_width #= 80\nOptions = (\n    width I32 = default_width,\n)\n",
     );
     let struct_header = headers
         .headers
@@ -867,7 +866,7 @@ fn struct_field_default_stays_in_header_syntax_tokens() {
             default_tokens(&headers, field),
             TokenTag::SYMBOL,
             &string_table,
-            "DEFAULT_WIDTH",
+            "default_width",
         ),
         "header should preserve struct default tokens for AST-time constant resolution"
     );

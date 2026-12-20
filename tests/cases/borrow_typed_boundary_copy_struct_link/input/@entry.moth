@@ -7,4 +7,5 @@ f {b ~Box :
 p ~= Box([0])
 f(~p)
 ~p.items.push(3)
-~[:[p.items.length()]]
+$runtime
+[:[p.items.length()]]

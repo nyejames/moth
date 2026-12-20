@@ -9,4 +9,5 @@ if value {
     else: ~result = "other"
 }
 
-~[:pattern_relational_overlap_no_warning result=[result]]
+$runtime
+[:pattern_relational_overlap_no_warning result=[result]]

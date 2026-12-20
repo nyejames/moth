@@ -24,4 +24,5 @@ probe {  -> I32, Error!:
 result = probe() catch {
     then 0
 }
-~[:[result]]
+$runtime
+[:[result]]

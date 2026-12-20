@@ -3,7 +3,7 @@
 -- constants, aliases, structs, choices, traits, generics, templates, collections,
 -- maps, receivers, control flow, and external package calls.
 
-@core/math PI, sin, cos
+@core/math pi, sin, cos
 @core/text length, contains, starts_with
 @core/random random_int
 
@@ -73,7 +73,7 @@ base_c #= 30
 layer_1_a #= base_a + base_b
 layer_1_b #= base_b + base_c
 layer_2 #= layer_1_a * layer_1_b
-angle #= PI / 4.0
+angle #= pi / 4.0
 
 -- Template helpers
 slot_shell #= [:
@@ -145,7 +145,7 @@ run_kitchen_sink { :
     io.line([: badge=[status_badge(status)] ])
 
     -- External calls
-    angle_step = PI / 8.0
+    angle_step = pi / 8.0
     sample = sin(angle_step)
     wave = sin(angle_step) + cos(angle_step)
     text = "hello world"

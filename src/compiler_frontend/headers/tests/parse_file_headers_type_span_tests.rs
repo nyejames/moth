@@ -24,7 +24,7 @@ IntAlias as I32\n\
 FloatAlias as F64\n\
 StringAlias as String\n\
 CharAlias as Char\n\
-INFERRED #= 1\n"
+inferred #= 1\n"
     );
     let canonical = PathBuf::from("parsed-type-spans.moth");
     let mut strings = StringTable::new();

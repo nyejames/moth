@@ -10,4 +10,5 @@ if reading {
     case Sample |value|: ~selected = copy value
     case Empty: ~selected = 0.0
 }
-~[:fixed width choice payload value=[selected]]
+$runtime
+[:fixed width choice payload value=[selected]]

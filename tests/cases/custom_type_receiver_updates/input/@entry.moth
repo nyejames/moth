@@ -18,4 +18,5 @@ run { -> String:
     code = ~alias.try_pair() catch then 5
     return [:[result]/[code]/[point.x]]
 }
-~[:[run()]]
+$runtime
+[:[run()]]

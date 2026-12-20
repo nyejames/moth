@@ -17,4 +17,5 @@ probe {ok Bool  -> String:
     return [:unexpected success: [result]]
 }
 
-~[:[probe(false)]]
+$runtime
+[:[probe(false)]]

@@ -1979,8 +1979,8 @@ fn optional_present_default_preserves_function_parameter_type() {
 
 #[test]
 fn optional_present_default_preserves_constant_function_parameter_type() {
-    let source = "FALLBACK_TEXT #= \"guest\"\n\
-greet {name String? = FALLBACK_TEXT, required String?  -> String:\n\
+    let source = "fallback_text #= \"guest\"\n\
+greet {name String? = fallback_text, required String?  -> String:\n\
     return \"ok\"\n\
 }\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
@@ -2009,11 +2009,11 @@ greet {name String? = FALLBACK_TEXT, required String?  -> String:\n\
 
 #[test]
 fn optional_present_default_preserves_receiver_method_parameter_type() {
-    let source = "FALLBACK_TEXT #= \"guest\"\n\
+    let source = "fallback_text #= \"guest\"\n\
 Holder = (\n\
     id I32 = 0,\n\
 )\n\
-greet {this Holder, name String? = FALLBACK_TEXT, required String?  -> String:\n\
+greet {this Holder, name String? = fallback_text, required String?  -> String:\n\
     return \"ok\"\n\
 }\n";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
@@ -2036,8 +2036,8 @@ greet {this Holder, name String? = FALLBACK_TEXT, required String?  -> String:\n
 
 #[test]
 fn optional_present_default_does_not_supply_generic_function_type_argument() {
-    let source = "FALLBACK_TEXT #= \"guest\"\n\
-choose type T {value T, label String? = FALLBACK_TEXT, required String?  -> T:\n\
+    let source = "fallback_text #= \"guest\"\n\
+choose type T {value T, label String? = fallback_text, required String?  -> T:\n\
     return value\n\
 }\n\
 result = choose(7, required = none)\n";
@@ -2100,8 +2100,8 @@ fn rejects_implicit_integer_default_for_float_parameter() {
     // Fixed integers and binary floats require an explicit conversion, so a typed I32
     // constant is not accepted at an F64 receiving boundary without `cast`.
     assert_type_mismatch_context(
-        "LARGE #I32 = 16_777_217\n\
-as_float {value F64 = LARGE, required F64  -> F64:\n\
+        "large #I32 = 16_777_217\n\
+as_float {value F64 = large, required F64  -> F64:\n\
     return value\n\
 }\n",
         TypeMismatchContext::Declaration,

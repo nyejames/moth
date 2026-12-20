@@ -7,4 +7,5 @@ next {  -> I32:
 pair ~= Pair([1], [2])
 observed = pair.left
 ~pair.right.push(next())
-~[:left=[observed.length()] right=[pair.right.length()]]
+$runtime
+[:left=[observed.length()] right=[pair.right.length()]]

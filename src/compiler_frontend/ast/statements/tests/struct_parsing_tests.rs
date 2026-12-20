@@ -501,9 +501,9 @@ fn optional_present_default_preserves_constant_struct_field_type() {
 
 #[test]
 fn optional_present_default_survives_nested_nominal_field_publication() {
-    let source = "INNER_LABEL #= \"nested\"\n\
+    let source = "inner_label #= \"nested\"\n\
 Inner = (\n\
-    label String? = INNER_LABEL,\n\
+    label String? = inner_label,\n\
 )\n\
 Outer = (\n\
     child Inner = Inner(),\n\
@@ -646,10 +646,10 @@ outer = Outer()\n";
 
 #[test]
 fn optional_present_default_does_not_supply_generic_nominal_type_argument() {
-    let source = "FALLBACK_TEXT #= \"generic\"\n\
+    let source = "fallback_text #= \"generic\"\n\
 Box type T = (\n\
     value T,\n\
-    label String? = FALLBACK_TEXT,\n\
+    label String? = fallback_text,\n\
 )\n\
 boxed = Box(value = 7)\n";
     let (build_result, path_fork, mut string_table) =

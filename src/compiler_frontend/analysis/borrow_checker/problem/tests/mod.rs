@@ -3688,7 +3688,7 @@ fn borrow_problem_hir_extractor_keeps_authored_order_and_abi_effect_slots() {
         let source = format!(
             "{declarations}observe {{{parameters} -> I32:\n    return target + number\n}}\n\
              probe {{  -> I32:\n{body}    return observe({arguments})\n}}\n\
-             ~[:[probe()]]\n"
+             $runtime\n[:[probe()]]\n"
         );
         let input = lower_boracle_source(&source);
         let module = &input.hir;

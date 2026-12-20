@@ -4,7 +4,8 @@ render {maybe_name String?  -> String:
     ]
 }
 
-~[:
+$runtime
+[:
     template_if_option_present_capture
     [render("Priya")]
 ]

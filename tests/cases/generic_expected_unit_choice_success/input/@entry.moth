@@ -5,4 +5,5 @@ State type T = (:
 
 state State of I32 = State::Empty
 
-~[: expected unit choice generic]
+$runtime
+[: expected unit choice generic]

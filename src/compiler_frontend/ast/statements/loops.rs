@@ -125,7 +125,6 @@ pub fn create_loop(
             type_interner,
             expression_builder,
             const_values,
-            warnings,
             string_table,
             path_fork,
         )?;
@@ -393,7 +392,6 @@ fn parse_statement_loop_header(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> LoopResult<StatementLoop> {
@@ -512,20 +510,16 @@ fn parse_statement_loop_header(
         };
     }
 
-    let mut header_warnings = Vec::new();
-    let header_result = parse_loop_header_cursor(
+    let (header, body_context) = parse_loop_header_cursor(
         &mut window,
         None,
         context,
         type_interner,
         expression_builder,
         const_values,
-        &mut header_warnings,
         string_table,
         path_fork,
-    );
-    warnings.append(DiagnosticBag::from_diagnostics(header_warnings));
-    let (header, body_context) = header_result?;
+    )?;
     Ok(StatementLoop {
         header,
         predicate: None,

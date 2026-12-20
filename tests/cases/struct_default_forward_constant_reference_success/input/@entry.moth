@@ -12,4 +12,5 @@ read_width #{ -> I32:
 }
 width #= 3
 b = Box()
-~[:struct_default_forward_constant_reference n=[b.n] [early.n] [via_body] projection=[projection] arithmetic=[arithmetic]]
+$runtime
+[:struct_default_forward_constant_reference n=[b.n] [early.n] [via_body] projection=[projection] arithmetic=[arithmetic]]

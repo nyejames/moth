@@ -157,4 +157,5 @@ scalar_runtime = runtime_scalar_order('😀')
 scalar_pattern = runtime_scalar_pattern('😀')
 scalar_pattern_none = runtime_scalar_pattern(none)
 
-~[: words=[word],[missing_word] ranks=[ranks] shapes=[circle],[rect],[empty],[square],[not_square] options=[absent],[zero],[big],[negative],[positive] loop=[loop_total] early=[early] steps=[steps] bands=[cheap],[dear] handler=[recovered] scalar=[scalar_folded],[scalar_runtime],[scalar_pattern],[scalar_pattern_none] ]
+$runtime
+[: words=[word],[missing_word] ranks=[ranks] shapes=[circle],[rect],[empty],[square],[not_square] options=[absent],[zero],[big],[negative],[positive] loop=[loop_total] early=[early] steps=[steps] bands=[cheap],[dear] handler=[recovered] scalar=[scalar_folded],[scalar_runtime],[scalar_pattern],[scalar_pattern_none] ]

@@ -11,4 +11,5 @@ render_route {route Route  -> String:
 
 open_label = render_route(Route::Open(Wire("dispatch")))
 closed_label = render_route(Route::Closed)
-~[:[open_label]/[closed_label]]
+$runtime
+[:[open_label]/[closed_label]]

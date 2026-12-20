@@ -1231,6 +1231,9 @@ impl Header {
         self.kind.remap_string_ids(remap);
         for annotation in &mut self.source_directives {
             annotation.name_id = remap.get(annotation.name_id);
+            if let crate::compiler_frontend::style_directives::SourceDirectiveOperand::RegionLabel { name, .. } = &mut annotation.operand {
+                *name = remap.get(*name);
+            }
         }
         if let Some(payload) = &mut self.synthetic_content_payload {
             payload.remap_string_ids(remap);
@@ -2989,7 +2992,6 @@ pub(super) struct HeaderParseContext<'a> {
 
 // Shared per-header builder inputs that stay stable while one declaration is classified.
 pub(super) struct HeaderBuildContext<'a> {
-    pub warnings: &'a mut DiagnosticBag,
     pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
     pub source_file: PathId,
     pub file_dependency_clauses: &'a [RetainedDependencyClause],

@@ -12,21 +12,20 @@ use crate::compiler_frontend::semantic_identity::ModuleRootFiles;
 fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(
-            "$export\nButton = ( label String )\n~[ Button(\"ignored\") ]\n",
+            "$export\nButton = ( label String )\n$runtime\n[ Button(\"ignored\") ]\n",
             "src/@mod.moth",
             "src/@entry.moth",
         ),
         "an API-only normal root must reject its top-level runtime body",
     );
     assert_eq!(errors.diagnostics.len(), 1);
+    let diagnostic = errors.diagnostics.first().expect("expected one diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidTemplateDirectiveView>()
+        .expect("expected runtime directive placement facts");
     assert_eq!(
-        errors
-            .diagnostics
-            .first()
-            .expect("expected one diagnostic")
-            .descriptor()
-            .code,
-        "MOTH-RULE-0023"
+        facts.reason,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
     );
 
     let headers = expect_header_success(
@@ -52,48 +51,50 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
             && header.export_mode.is_public()
     }));
 
-    // API-only roots have no start-body AST consumer, so preparation must diagnose an
-    // unclosed runtime template while rejecting the body, including inside a collection.
-    for file_path in ["src/@mod.moth", "src/@entry.moth"] {
-        for (source, opener_occurrence) in [("~[: broken", 0), ("values = [\n~[: broken", 1)] {
-            let errors = expect_header_error(
-                parse_single_file_headers_with_entry(source, file_path, "src/@entry.moth"),
-                &format!(
-                    "unterminated runtime template must fail preparation: {file_path}: {source:?}"
-                ),
-            );
-            assert_eq!(
-                errors.diagnostics.len(),
-                1,
-                "expected one delimiter diagnostic for {file_path}: {source:?}"
-            );
-            let diagnostic = errors
-                .diagnostics
-                .first()
-                .expect("expected one delimiter diagnostic");
-            assert_eq!(
-                diagnostic.descriptor().code,
-                "MOTH-SYNTAX-0022",
-                "the missing template delimiter keeps its stable diagnostic code"
-            );
-            let facts = diagnostic
-                .family_view::<InvalidTemplateStructureView>()
-                .expect("expected typed template-structure facts for the missing delimiter");
-            assert_eq!(
-                facts.reason,
-                InvalidTemplateStructureCode::MissingClosingBracket
-            );
-            assert_eq!(
-                diagnostic_primary_span(diagnostic),
-                Some(source_span_for(source, "", source.len())),
-                "the missing template delimiter must point at EOF for {file_path}: {source:?}"
-            );
-            assert_eq!(
-                diagnostic_label_span(diagnostic, 0),
-                Some(source_span_for(source, "[", opener_occurrence)),
-                "the missing delimiter must label the opening bracket for {file_path}: {source:?}"
-            );
-        }
+    // Preparation must diagnose unclosed brackets, including inside a collection.
+    // An invalid `$runtime` attachment would take precedence over delimiter checking.
+    for (file_path, source, opener_occurrence) in [
+        ("src/@entry.moth", "[: broken", 0),
+        ("src/@entry.moth", "$runtime\n[: broken", 0),
+        ("src/@entry.moth", "values = [\n[: broken", 1),
+        ("src/@mod.moth", "value #= [: broken", 0),
+        ("src/@mod.moth", "values = [\n[: broken", 1),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, file_path, "src/@entry.moth"),
+            &format!("unterminated template must fail preparation: {file_path}: {source:?}"),
+        );
+        assert_eq!(
+            errors.diagnostics.len(),
+            1,
+            "expected one delimiter diagnostic for {file_path}: {source:?}"
+        );
+        let diagnostic = errors
+            .diagnostics
+            .first()
+            .expect("expected one delimiter diagnostic");
+        assert_eq!(
+            diagnostic.descriptor().code,
+            "MOTH-SYNTAX-0022",
+            "the missing template delimiter keeps its stable diagnostic code"
+        );
+        let facts = diagnostic
+            .family_view::<InvalidTemplateStructureView>()
+            .expect("expected typed template-structure facts for the missing delimiter");
+        assert_eq!(
+            facts.reason,
+            InvalidTemplateStructureCode::MissingClosingBracket
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "", source.len())),
+            "the missing template delimiter must point at EOF for {file_path}: {source:?}"
+        );
+        assert_eq!(
+            diagnostic_label_span(diagnostic, 0),
+            Some(source_span_for(source, "[", opener_occurrence)),
+            "the missing delimiter must label the opening bracket for {file_path}: {source:?}"
+        );
     }
 }
 
@@ -176,7 +177,7 @@ fn reached_root_rejects_direct_runtime_statement() {
 fn reached_root_rejects_runtime_fragments() {
     let errors = expect_header_error(
         parse_single_file_headers_with_reached_role(
-            "~[: [\"discarded\"]]\n",
+            "$runtime\n[: [\"discarded\"]]\n",
             "src/widgets/@mod.moth",
             FileRole::ReachedApiFacadeRoot(ModuleRootRole::Normal),
         ),
@@ -184,14 +185,13 @@ fn reached_root_rejects_runtime_fragments() {
     );
 
     assert_eq!(errors.diagnostics.len(), 1);
+    let diagnostic = errors.diagnostics.first().expect("expected one diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidTemplateDirectiveView>()
+        .expect("expected runtime directive placement facts");
     assert_eq!(
-        errors
-            .diagnostics
-            .first()
-            .expect("expected one diagnostic")
-            .descriptor()
-            .code,
-        "MOTH-RULE-0023"
+        facts.reason,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
     );
 }
 
@@ -222,7 +222,7 @@ fn reached_root_rejects_const_fragments() {
 fn entry_root_synthesizes_start_without_export_surface() {
     let headers = expect_header_success(
         parse_single_file_headers_with_options(
-            "greeting #= \"hello\"\n~[:[greeting]]\n",
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n",
             Path::new("src/@entry.moth"),
             entry_root_options(),
         ),
@@ -439,7 +439,7 @@ fn entry_root_cannot_resolve_a_normal_root_local_declaration() {
     let sources = [
         ("theme #= \"dark\"\n".to_owned(), "src/@mod.moth".to_owned()),
         (
-            "@\"@mod\" theme\n\n~[: [theme]]\n".to_owned(),
+            "@\"@mod\" theme\n\n$runtime\n[: [theme]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
     ];
@@ -460,7 +460,7 @@ fn entry_root_cannot_resolve_a_normal_root_local_declaration() {
 fn helper_file_cannot_resolve_an_entry_root_local_declaration() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -489,7 +489,7 @@ fn helper_file_cannot_resolve_an_entry_root_local_declaration() {
 fn helper_cannot_bind_an_entry_root_namespace() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -514,7 +514,7 @@ fn helper_cannot_bind_an_entry_root_namespace() {
 fn normal_root_export_cannot_reexport_an_entry_root_declaration() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -576,7 +576,7 @@ fn one_helper_declaration_binds_from_all_three_root_roles() {
             "src/@package.moth".to_owned(),
         ),
         (
-            "@shared helper\n\n~[: [\"ok\"]]\n".to_owned(),
+            "@shared helper\n\n$runtime\n[: [\"ok\"]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
     ];
@@ -642,7 +642,7 @@ fn same_spelled_root_local_declarations_in_two_roots_stay_independent() {
 fn normal_root_colocated_with_entry_root_is_api_only() {
     let errors = expect_header_error(
         parse_single_file_headers_with_options(
-            "~[greeting]\n",
+            "$runtime\n[greeting]\n",
             Path::new("src/@mod.moth"),
             normal_root_colocated_with_entry_options(),
         ),
@@ -650,14 +650,13 @@ fn normal_root_colocated_with_entry_root_is_api_only() {
     );
 
     assert_eq!(errors.diagnostics.len(), 1);
+    let diagnostic = errors.diagnostics.first().expect("expected one diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidTemplateDirectiveView>()
+        .expect("expected runtime directive placement facts");
     assert_eq!(
-        errors
-            .diagnostics
-            .first()
-            .expect("expected one diagnostic")
-            .descriptor()
-            .code,
-        "MOTH-RULE-0023"
+        facts.reason,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
     );
 }
 

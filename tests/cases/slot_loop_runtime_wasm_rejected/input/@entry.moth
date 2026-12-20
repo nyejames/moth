@@ -7,4 +7,5 @@ render {
     return [td:[center][:[name]][:[age]]]
 }
 
-~[:[render("Priya", "24")]]
+$runtime
+[:[render("Priya", "24")]]

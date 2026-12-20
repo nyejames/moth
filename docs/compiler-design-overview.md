@@ -1051,7 +1051,7 @@ AST finalisation:
 
 The TIR store is dropped before the completed AST leaves the stage.
 
-A stored `in` helper keeps its classification through an identifier, namespace leaf or Custom Type field projection. A direct read in a structural composition position rebuilds the folded helper in the current TIR store for its immediate receiving template. Only the complete head value receives that permission. Ordinary arguments and operator operands do not inherit it from the surrounding template. The same rule applies in expression templates and explicit runtime `~[...]` fragments. AST finalisation retains helper-only local declarations through authored validation and static branch checks, then omits them from runtime lowering.
+A stored `in` helper keeps its classification through an identifier, namespace leaf or Custom Type field projection. A direct read in a structural composition position rebuilds the folded helper in the current TIR store for its immediate receiving template. Only the complete head value receives that permission. Ordinary arguments and operator operands do not inherit it from the surrounding template. The same rule applies in expression templates and direct entry fragments marked by a preceding `$runtime` directive. AST finalisation retains helper-only local declarations through authored validation and static branch checks, then omits them from runtime lowering.
 
 For a character insert, the folded text projection keeps each direct child separate from surrounding text and sibling children. The child carries its selected contents. Rebuild that boundary without rerunning the initializer or guessing groups from bytes. The insert key is present even if no child emits. This does not publish a typed slot contract.
 

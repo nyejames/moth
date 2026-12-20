@@ -18,7 +18,9 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::signature_members::parse_trait_requirement_signature_syntax;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenRef, TokenTag};
@@ -171,6 +173,13 @@ fn parse_trait_requirement(
         ));
     }
     let method_name = checked_symbol_id(first, context.string_table)?;
+    ensure_not_keyword_shadow_identifier(method_name, Some(name_span), context.string_table)?;
+    validate_identifier_naming(
+        method_name,
+        Some(name_span),
+        IdentifierNamingKind::ValueLike,
+        context.string_table,
+    )?;
     let _ = cursor.advance();
 
     if cursor
@@ -198,7 +207,6 @@ fn parse_trait_requirement(
     let mut declaration_cursor = DeclarationCursor::new(*cursor);
     let signature = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
-        context.warnings,
         context.string_table,
         method_path,
         context.path_fork,
@@ -275,7 +283,6 @@ pub(super) fn parse_trait_conformance(
         }
         let trait_name = checked_symbol_id(current, context.string_table)?;
         let trait_span = current.source_span();
-        ensure_trait_name_is_all_caps(trait_name, Some(trait_span), context.string_table)?;
 
         traits.push(TraitReferenceSyntax {
             name: trait_name,
@@ -387,7 +394,6 @@ pub(super) fn parse_trait_incompatibility(
         }
         let trait_name = checked_symbol_id(current, context.string_table)?;
         let trait_span = current.source_span();
-        ensure_trait_name_is_all_caps(trait_name, Some(trait_span), context.string_table)?;
 
         incompatible_traits.push(TraitReferenceSyntax {
             name: trait_name,
@@ -470,22 +476,4 @@ pub(super) fn incompatibility_header_path(
                 Some(span),
             ))
         })
-}
-
-pub(super) fn ensure_trait_name_is_all_caps(
-    trait_name: StringId,
-    span: Option<SourceSpan>,
-    string_table: &StringTable,
-) -> TraitHeaderResult<()> {
-    if is_uppercase_constant_name(string_table.resolve(trait_name)) {
-        return Ok(());
-    }
-
-    Err(HeaderParseFailure::Diagnostic(
-        names_declarations::invalid_declaration(
-            InvalidDeclarationReason::InvalidTraitName,
-            Some(trait_name),
-            span,
-        ),
-    ))
 }

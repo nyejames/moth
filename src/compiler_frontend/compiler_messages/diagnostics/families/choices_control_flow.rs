@@ -70,7 +70,6 @@ unit_code! {
         UnexpectedPipe = 4,
         UnexpectedArrow = 5,
         UnexpectedWildcard = 6,
-        AnonymousDeclaredRegion = 7,
         GenericParameterOutsideDeclarationHeader = 8,
         UnexpectedOf = 9,
         UnexpectedScopeCloseInExpression = 10,

@@ -1,4 +1,5 @@
 first = 1
 $fast_math $safe_math
 second = first + 1
-~[:second=[second]]
+$runtime
+[:second=[second]]

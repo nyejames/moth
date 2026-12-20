@@ -10,4 +10,5 @@
 count = 1
 result U64 = count.unsupported()
 
-~[:unreachable]
+$runtime
+[:unreachable]

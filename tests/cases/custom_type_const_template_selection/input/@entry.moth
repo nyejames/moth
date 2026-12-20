@@ -7,4 +7,5 @@ render #{envelope Envelope -> String:
 shown #= render(Envelope(Event::Message(7, "ok")))
 hidden #= render(Envelope(Event::Stop(8)))
 inline #String = [:[loop [Envelope(Event::Message(1, "payload"), "name")] |item|:[if Label(item.name) is |value|:[value]]/[if item.event is Message |text|:[text]]]]
-~[:[shown]/[hidden]/[inline]]
+$runtime
+[:[shown]/[hidden]/[inline]]

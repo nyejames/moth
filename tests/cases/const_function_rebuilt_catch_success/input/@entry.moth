@@ -68,4 +68,5 @@ failure_a #I32 = failure_sum()
 failure_b #I32 = failure_product()
 failure_c #I32 = failure_nested()
 
-~[: success=[success_a],[success_b],[success_c] binding=[binding_a],[binding_b] failure=[failure_a],[failure_b],[failure_c] ]
+$runtime
+[: success=[success_a],[success_b],[success_c] binding=[binding_a],[binding_b] failure=[failure_a],[failure_b],[failure_c] ]

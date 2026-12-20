@@ -11,4 +11,5 @@ probe {  -> I32:
     return total + child.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

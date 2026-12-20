@@ -3,4 +3,5 @@ Shape = (:
     Square,
 )
 shape = Shape::Circle("ok")
-~[:variant_payload made]
+$runtime
+[:variant_payload made]

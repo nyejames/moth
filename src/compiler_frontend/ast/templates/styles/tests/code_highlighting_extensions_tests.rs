@@ -61,12 +61,12 @@ fn moth_error_bangs_are_separate_from_keywords_types_and_delimiters() {
 }
 
 #[test]
-fn moth_future_word_roles_do_not_override_dependency_names() {
+fn moth_dependency_names_keep_their_presentation_roles() {
     let highlighted = highlight_code_html(
-        "@core/tool into as placement, Dec2 as Money",
+        "@core/tool input as placement, Dec2 as Money",
         CodeLanguage::Moth,
     );
-    for name in ["into", "placement", "Dec2", "Money"] {
+    for name in ["input", "placement", "Dec2", "Money"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-nominal'>{name}</span>")));
     }
 }

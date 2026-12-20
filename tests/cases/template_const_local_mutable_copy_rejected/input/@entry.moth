@@ -5,4 +5,5 @@ copy_mutable #{-> I32:
 }
 
 result #= copy_mutable()
-~[:[result]]
+$runtime
+[:[result]]

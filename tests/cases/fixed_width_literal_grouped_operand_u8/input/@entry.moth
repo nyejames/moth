@@ -1,3 +1,4 @@
 x U8 = (5) + 1
 
-~[: grouped u8 literal operand=[x]]
+$runtime
+[: grouped u8 literal operand=[x]]

@@ -6,4 +6,5 @@ run { -> String:
     if (holder.child).inner is |~amount| if amount > 0 { ~amount += 1 }
     return show(holder.child.inner.amount)
 }
-~[:[run()]]
+$runtime
+[:[run()]]

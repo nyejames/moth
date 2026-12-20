@@ -9,4 +9,5 @@ audit_outer ~= Outer(audit_box)
 f(~audit_outer)
 old_item = audit_items.get(0) catch then -1
 new_item = audit_outer.inner.items.get(0) catch then -1
-~[:[old_item],[new_item]]
+$runtime
+[:[old_item],[new_item]]

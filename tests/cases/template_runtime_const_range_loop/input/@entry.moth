@@ -5,5 +5,7 @@ looped #= [:<ul>[loop 0 to 2 |i|:[from x]]</ul>]
 
 name = "Priya"
 
-~[:[name]|[looped:]]
-~[:[looped:[in x:"*"]]]
+$runtime
+[:[name]|[looped:]]
+$runtime
+[:[looped:[in x:"*"]]]

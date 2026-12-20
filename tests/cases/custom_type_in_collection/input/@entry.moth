@@ -8,4 +8,5 @@ palette #= Palette()
 items = [palette]
 first = items.get(0) catch { then Palette("missing", "missing") }
 
-~[:[first.red]]
+$runtime
+[:[first.red]]

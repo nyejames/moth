@@ -3,4 +3,5 @@ compute {  -> I32, Error!:
     return local
 }
 
-~[: [compute()!]]
+$runtime
+[: [compute()!]]

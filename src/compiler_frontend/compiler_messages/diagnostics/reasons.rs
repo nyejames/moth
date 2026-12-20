@@ -259,7 +259,6 @@ pub enum NamingConvention {
     CamelCase,
     LowercaseWithUnderscores,
     UppercaseWithUnderscores,
-    LowercaseOrUppercaseWithUnderscores,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1347,8 +1346,6 @@ pub enum SourceScopeConstruct {
     PlainScope,
     /// A trait declaration opened by the brace following `=`.
     TraitDeclaration,
-    /// A declared region opened by the line-initial `name:`.
-    DeclaredRegion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1441,12 +1438,10 @@ pub enum InvalidDeclarationReason {
     RecursiveGenericType,
     RecursiveRuntimeStruct { cycle: Vec<StringId> },
     ExternalTypeAlias { type_name: StringId },
-    InvalidGenericParameterName { parameter_name: StringId },
     DuplicateGenericParameter { parameter_name: StringId },
     GenericParameterNameCollision { parameter_name: StringId },
     ReservedGenericParameterName { parameter_name: StringId },
     GenericTraitsUnsupported,
-    InvalidTraitName,
     TraitConformanceMissingTrait,
     TraitConformanceSemicolon,
     TraitIncompatibilityMissingTrait,
@@ -2364,7 +2359,6 @@ pub enum InvalidStatementPositionReason {
     UnexpectedPipe,
     UnexpectedArrow,
     UnexpectedWildcard,
-    AnonymousDeclaredRegion,
     GenericParameterOutsideDeclarationHeader,
     UnexpectedOf,
     UnexpectedScopeCloseInExpression,

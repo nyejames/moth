@@ -671,7 +671,7 @@ fn entry_narrowing_reports_only_the_outcome_change_even_with_handler_pruning() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 
     for (source, prunes_handler) in [
-        ("value = \"plain\"\n~[:[value]]\n", false),
+        ("value = \"plain\"\n$runtime\n[:[value]]\n", false),
         (
             "handler_only {left I32, right I32  -> Bool:\n    return calm(left) < calm(right) catch then false\n}\n\
              calm {value I32  -> I32:\n    return value\n}\n",

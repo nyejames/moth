@@ -11,4 +11,5 @@ if value {
     case none: ~result = "missing"
 }
 
-~[:option_present_capture_success result=[result]]
+$runtime
+[:option_present_capture_success result=[result]]

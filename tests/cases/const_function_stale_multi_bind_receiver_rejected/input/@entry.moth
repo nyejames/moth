@@ -5,4 +5,5 @@ stale #{ready Bool  -> I32:
 }
 
 result #I32 = stale(true)
-~[:result=[result]]
+$runtime
+[:result=[result]]

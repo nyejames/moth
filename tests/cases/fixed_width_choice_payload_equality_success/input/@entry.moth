@@ -8,4 +8,5 @@ hide_choice_equality { :
     right Status = Status::Value(7)
     equal = left is right
 }
-~[:fixed-width choice payload equality succeeds]
+$runtime
+[:fixed-width choice payload equality succeeds]

@@ -2,4 +2,5 @@ hidden { :
     v U8 = 1.0
 }
 
-~[:unreachable]
+$runtime
+[:unreachable]

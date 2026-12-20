@@ -6,4 +6,5 @@ score = bucket.scores.get("k")!
 saved ~= Saved(score, 3)
 ~saved.item = [0]
 ~bucket.scores.clear()
-~[:[saved.item.length()]]
+$runtime
+[:[saved.item.length()]]

@@ -6,4 +6,5 @@ measure #{input String -> I32:
 
 text #String = [..asset]
 length #I32 = measure(text)
-~[:[length]]
+$runtime
+[:[length]]

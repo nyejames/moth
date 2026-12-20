@@ -1222,7 +1222,7 @@ fn drive_fixture_final_allocations(
 }
 
 fn final_entry_fixture() -> (PreparedHirFixture, BorrowCheckReport) {
-    let mut fixture = PreparedHirFixture::new("value = \"plain\"\n~[:[value]]\n");
+    let mut fixture = PreparedHirFixture::new("value = \"plain\"\n$runtime\n[:[value]]\n");
     let mut report = seed_call_summaries(&fixture.hir, &fixture.paths, &fixture.strings).unwrap();
     infer_builtin_failure_summaries(&fixture.hir, &mut report);
     let receipt = install_private_failure_lanes(

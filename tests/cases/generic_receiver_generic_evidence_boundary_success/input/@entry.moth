@@ -14,4 +14,5 @@ render type T is DISPLAY_TEXT {value T  -> String:
     return value.display()
 }
 
-~[: [render(Box(Label("local")))]]
+$runtime
+[: [render(Box(Label("local")))]]

@@ -9,4 +9,5 @@ message = [:
 ]
 
 io.line([: [message]])
-~[:<section>[message]</section>]
+$runtime
+[:<section>[message]</section>]

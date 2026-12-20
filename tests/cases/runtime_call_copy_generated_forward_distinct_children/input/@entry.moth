@@ -13,4 +13,5 @@ probe {flag Bool  -> String:
     return [:left=[owned.left.length()] right=[observed.length()] original_left=[left_child.length()] original_right=[right_child.length()]]
 }
 
-~[:[probe(true)] / [probe(false)]]
+$runtime
+[:[probe(true)] / [probe(false)]]

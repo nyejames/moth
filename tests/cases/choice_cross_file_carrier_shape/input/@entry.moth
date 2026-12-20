@@ -10,4 +10,5 @@ if next {
     case Yellow: ~result = "yellow"
     case Green: ~result = "green"
 }
-~[:choice_cross_file_carrier_shape result=[result]]
+$runtime
+[:choice_cross_file_carrier_shape result=[result]]

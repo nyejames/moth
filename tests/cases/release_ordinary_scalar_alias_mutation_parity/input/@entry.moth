@@ -11,4 +11,5 @@ make_len {  -> I32:
 }
 
 result = make_len()
-~[: [result] ]
+$runtime
+[: [result] ]

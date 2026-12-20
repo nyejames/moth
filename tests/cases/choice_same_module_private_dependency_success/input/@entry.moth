@@ -8,4 +8,5 @@ if value {
     case Busy: ~variant = "Busy"
 }
 
-~[:choice_same_module_private_dependency_success variant=[variant]]
+$runtime
+[:choice_same_module_private_dependency_success variant=[variant]]

@@ -23,4 +23,5 @@ probe {flag Bool  -> String:
     return [:before=[before] after=[items.length()]]
 }
 
-~[:[probe(true)]]
+$runtime
+[:[probe(true)]]

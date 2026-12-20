@@ -24,4 +24,5 @@ run {flag Bool  -> I32:
     return 0
 }
 
-~[:[run(true)] / [run(false)]]
+$runtime
+[:[run(true)] / [run(false)]]

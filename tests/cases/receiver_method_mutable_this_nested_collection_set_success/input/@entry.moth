@@ -21,4 +21,5 @@ run {  -> String, Error!:
     return [:[value]]
 }
 
-~[:[run()!]]
+$runtime
+[:[run()!]]

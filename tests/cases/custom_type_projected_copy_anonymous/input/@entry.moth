@@ -1,4 +1,5 @@
 record #= (nested = (text = "hello"))
 value = copy record.nested
 
-~[:[value.text]]
+$runtime
+[:[value.text]]

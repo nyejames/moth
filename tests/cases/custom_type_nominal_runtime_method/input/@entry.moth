@@ -8,4 +8,5 @@ length {this Point  -> I32:
 
 origin #= Point()
 
-~[:[origin.length()]]
+$runtime
+[:[origin.length()]]

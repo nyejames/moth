@@ -2,7 +2,8 @@ list #String = [:
     <ul>[loop from [String] |item|:<li class="skipped-child">[item]</li>]</ul>
 ]
 
-~[list:
+$runtime
+[list:
     [if false:
         [:hidden child]
     ]

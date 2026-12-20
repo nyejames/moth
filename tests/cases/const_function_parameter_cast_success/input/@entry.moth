@@ -79,4 +79,5 @@ maybe_parsed #I32? = parse_optional("37")
 maybe_recovered #I32? = parse_optional("x")
 option_success = if maybe_parsed is |present| then present else -1
 option_recovery = if maybe_recovered is |present| then present else -1
-~[: rendered=[rendered] parsed=[parsed] scalar=[scalar_value] caught=[caught] recovery=[bad_cast] runtime=[runtime_rendered]/[runtime_parsed]/[runtime_scalar]/[runtime_caught]/[runtime_bad_cast] codes=[code]/[runtime_code] optional=[option_success]/[option_recovery] ]
+$runtime
+[: rendered=[rendered] parsed=[parsed] scalar=[scalar_value] caught=[caught] recovery=[bad_cast] runtime=[runtime_rendered]/[runtime_parsed]/[runtime_scalar]/[runtime_caught]/[runtime_bad_cast] codes=[code]/[runtime_code] optional=[option_success]/[option_recovery] ]

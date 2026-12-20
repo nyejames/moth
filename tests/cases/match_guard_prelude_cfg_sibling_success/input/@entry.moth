@@ -62,4 +62,5 @@ choice_true = choice_guard(true)
 option_false = option_guard(4, false)
 option_true = option_guard(4, true)
 option_none = option_guard(none, true)
-~[:result=[first]/[second]/[third]/[fourth]/[skipped] choice=[choice_false]/[choice_true] option=[option_false]/[option_true]/[option_none]]
+$runtime
+[:result=[first]/[second]/[third]/[fourth]/[skipped] choice=[choice_false]/[choice_true] option=[option_false]/[option_true]/[option_none]]

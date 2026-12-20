@@ -172,12 +172,10 @@ unit_code! {
         RecursiveGenericType = 7,
         RecursiveRuntimeStruct = 8,
         ExternalTypeAlias = 9,
-        InvalidGenericParameterName = 10,
         DuplicateGenericParameter = 11,
         GenericParameterNameCollision = 12,
         ReservedGenericParameterName = 13,
         GenericTraitsUnsupported = 14,
-        InvalidTraitName = 15,
         TraitConformanceMissingTrait = 16,
         TraitConformanceSemicolon = 17,
         TraitIncompatibilityMissingTrait = 18,
@@ -220,9 +218,6 @@ impl InvalidDeclarationCode {
             InvalidDeclarationReason::ExternalTypeAlias { type_name } => {
                 (Self::ExternalTypeAlias, Some(*type_name))
             }
-            InvalidDeclarationReason::InvalidGenericParameterName { parameter_name } => {
-                (Self::InvalidGenericParameterName, Some(*parameter_name))
-            }
             InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
                 (Self::DuplicateGenericParameter, Some(*parameter_name))
             }
@@ -235,7 +230,6 @@ impl InvalidDeclarationCode {
             InvalidDeclarationReason::GenericTraitsUnsupported => {
                 (Self::GenericTraitsUnsupported, None)
             }
-            InvalidDeclarationReason::InvalidTraitName => (Self::InvalidTraitName, None),
             InvalidDeclarationReason::TraitConformanceMissingTrait => {
                 (Self::TraitConformanceMissingTrait, None)
             }
@@ -291,11 +285,6 @@ impl InvalidDeclarationCode {
             Self::ExternalTypeAlias => {
                 InvalidDeclarationReason::ExternalTypeAlias { type_name: detail? }
             }
-            Self::InvalidGenericParameterName => {
-                InvalidDeclarationReason::InvalidGenericParameterName {
-                    parameter_name: detail?,
-                }
-            }
             Self::DuplicateGenericParameter => {
                 InvalidDeclarationReason::DuplicateGenericParameter {
                     parameter_name: detail?,
@@ -312,7 +301,6 @@ impl InvalidDeclarationCode {
                 }
             }
             Self::GenericTraitsUnsupported => InvalidDeclarationReason::GenericTraitsUnsupported,
-            Self::InvalidTraitName => InvalidDeclarationReason::InvalidTraitName,
             Self::TraitConformanceMissingTrait => {
                 InvalidDeclarationReason::TraitConformanceMissingTrait
             }
@@ -400,7 +388,6 @@ unit_code! {
         CamelCase = 1,
         LowercaseWithUnderscores = 2,
         UppercaseWithUnderscores = 3,
-        LowercaseOrUppercaseWithUnderscores = 4,
     }
 }
 
@@ -777,7 +764,7 @@ diagnostic_family! {
         internal: 3021,
         stable: "MOTH-RULE-0021",
         category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Warning,
+        severity: DiagnosticSeverity::Error,
         title: "Identifier naming convention",
         facts: [
             name: StringFact,

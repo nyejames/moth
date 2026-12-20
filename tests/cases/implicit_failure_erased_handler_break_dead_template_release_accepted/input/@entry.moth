@@ -1,3 +1,4 @@
 @sub live_user
 
-~[: live_export ok]
+$runtime
+[: live_export ok]

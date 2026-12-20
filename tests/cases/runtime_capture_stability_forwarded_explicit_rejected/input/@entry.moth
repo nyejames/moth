@@ -14,4 +14,5 @@ score = identity(raw)
 scores ~= bucket.scores
 next_key = key()
 ~scores.set(next_key, [2, 3])!
-~[:[score.length()]]
+$runtime
+[:[score.length()]]

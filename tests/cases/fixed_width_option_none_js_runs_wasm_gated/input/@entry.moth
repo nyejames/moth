@@ -12,5 +12,6 @@ render_none {probe U16?  -> String:
     return [:fixed width option none=[state]]
 }
 
-~[:[render_none(probe)]]
+$runtime
+[:[render_none(probe)]]
 

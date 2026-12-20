@@ -12,4 +12,5 @@ probe {two ~Two  -> String, Error!:
 shared ~[String = Pair] = [=]
 two ~= Two(shared, shared)
 answer = probe(~two) catch then "caught"
-~[:[answer]]
+$runtime
+[:[answer]]

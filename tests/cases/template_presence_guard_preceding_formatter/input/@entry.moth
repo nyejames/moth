@@ -1,3 +1,4 @@
 -- A formatter may precede a presence guard in its head and formats the guarded body.
 card #String = [:<p>[$escape_html, if from note:<b>[from note]</b>]</p>]
-~[:[card:[in note:hi]]|[card:]]
+$runtime
+[:[card:[in note:hi]]|[card:]]

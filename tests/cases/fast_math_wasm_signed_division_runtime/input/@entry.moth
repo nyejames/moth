@@ -28,4 +28,5 @@ small_quotient = divide_i64(negative_one, eight)
 minimum_remainder_i32 = remainder_i32(minimum_i32, minus_one_i32)
 minimum_remainder_i64 = remainder_i64(minimum_i64, negative_one)
 
-~[:quotient=[quotient] remainder=[remainder] small=[small_quotient] rem32=[minimum_remainder_i32] rem64=[minimum_remainder_i64]]
+$runtime
+[:quotient=[quotient] remainder=[remainder] small=[small_quotient] rem32=[minimum_remainder_i32] rem64=[minimum_remainder_i64]]

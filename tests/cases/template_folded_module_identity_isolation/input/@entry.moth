@@ -23,4 +23,5 @@ force #{-> I32:
 
 forced #= force()
 late #= observe(held)
-~[:[no_local]/[uncalled_local]/[early]/[late]/[forced]]
+$runtime
+[:[no_local]/[uncalled_local]/[early]/[late]/[forced]]

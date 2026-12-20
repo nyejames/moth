@@ -16,4 +16,5 @@ probe {  -> I32, Error!:
     return observe(~alias.inner.item, replace(~alias)!)!
 }
 result = probe() catch then 42
-~[:[result]]
+$runtime
+[:[result]]

@@ -24,6 +24,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
@@ -169,6 +172,14 @@ pub(crate) fn parse_option_capture_binding(
         .into());
     }
     token_stream.advance(); // consume closing '|'
+
+    ensure_not_keyword_shadow_identifier(name, binding_span, string_table)?;
+    validate_identifier_naming(
+        name,
+        binding_span,
+        IdentifierNamingKind::ValueLike,
+        string_table,
+    )?;
 
     Ok(OptionCaptureBinding {
         name,

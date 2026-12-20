@@ -4,4 +4,5 @@ Reading = (:
 )
 
 value = Reading::Empty
-~[:payload-free choice variant]
+$runtime
+[:payload-free choice variant]

@@ -634,7 +634,6 @@ define_stable_reason_keys! {
         &SourceScopeConstruct::CatchHandler => "unclosed_source_scope.catch_handler",
         &SourceScopeConstruct::MatchBlock => "unclosed_source_scope.match_block",
         &SourceScopeConstruct::TraitDeclaration => "unclosed_source_scope.trait_declaration",
-        &SourceScopeConstruct::DeclaredRegion => "unclosed_source_scope.declared_region",
     },
 
     InvalidThisUsageReason => {
@@ -717,12 +716,10 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::RecursiveGenericType => "invalid_declaration.recursive_generic_type",
         &InvalidDeclarationCode::RecursiveRuntimeStruct => "invalid_declaration.recursive_runtime_struct",
         &InvalidDeclarationCode::ExternalTypeAlias => "invalid_declaration.external_type_alias",
-        &InvalidDeclarationCode::InvalidGenericParameterName => "invalid_declaration.invalid_generic_parameter_name",
         &InvalidDeclarationCode::DuplicateGenericParameter => "invalid_declaration.duplicate_generic_parameter",
         &InvalidDeclarationCode::GenericParameterNameCollision => "invalid_declaration.generic_parameter_name_collision",
         &InvalidDeclarationCode::ReservedGenericParameterName => "invalid_declaration.reserved_generic_parameter_name",
         &InvalidDeclarationCode::GenericTraitsUnsupported => "invalid_declaration.generic_traits_unsupported",
-        &InvalidDeclarationCode::InvalidTraitName => "invalid_declaration.invalid_trait_name",
         &InvalidDeclarationCode::TraitConformanceMissingTrait => "invalid_declaration.trait_conformance_missing_trait",
         &InvalidDeclarationCode::TraitConformanceSemicolon => "invalid_declaration.trait_conformance_semicolon",
         &InvalidDeclarationCode::TraitIncompatibilityMissingTrait => "invalid_declaration.trait_incompatibility_missing_trait",
@@ -1137,7 +1134,6 @@ define_stable_reason_keys! {
     &InvalidStatementPositionReason::UnexpectedPipe => "invalid_statement_position.unexpected_pipe",
     &InvalidStatementPositionReason::UnexpectedArrow => "invalid_statement_position.unexpected_arrow",
     &InvalidStatementPositionReason::UnexpectedWildcard => "invalid_statement_position.unexpected_wildcard",
-    &InvalidStatementPositionReason::AnonymousDeclaredRegion => "invalid_statement_position.anonymous_declared_region",
     &InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader => "invalid_statement_position.generic_parameter_outside_declaration_header",
     &InvalidStatementPositionReason::UnexpectedOf => "invalid_statement_position.unexpected_of",
     &InvalidStatementPositionReason::UnexpectedScopeCloseInExpression => "invalid_statement_position.unexpected_scope_close_in_expression",

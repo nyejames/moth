@@ -10,4 +10,5 @@ stale #{  -> I32:
 }
 
 result #I32 = stale()
-~[:result=[result]]
+$runtime
+[:result=[result]]

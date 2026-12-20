@@ -12,4 +12,5 @@ probe {  -> I32:
     ~y.push(1)
     return second.items.length()
 }
-~[:[probe()]]
+$runtime
+[:[probe()]]

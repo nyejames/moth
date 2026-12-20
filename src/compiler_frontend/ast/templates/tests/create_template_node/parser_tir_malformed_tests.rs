@@ -940,7 +940,7 @@ fn empty_body_repairs_render_valid_text_at_the_same_boundary() {
 
 #[test]
 fn empty_entry_body_repair_preserves_the_fragment_receiver() {
-    for prefix in ["", "~"] {
+    for prefix in ["", "$runtime\n"] {
         let failure = parse_single_file_ast_diagnostic(&format!("{prefix}[:\n]\n"));
         assert_ast_diagnostic(
             &failure,
@@ -949,8 +949,8 @@ fn empty_entry_body_repair_preserves_the_fragment_receiver() {
         );
         let message = ast_first_error_rendered_message(&failure);
         assert!(message.contains("`[:[\"\"]]`"));
-        if prefix == "~" {
-            assert!(message.contains("keeping any `~` prefix"));
+        if prefix == "$runtime\n" {
+            assert!(message.contains("keeping any preceding `$runtime` directive"));
         }
         parse_single_file_ast(&format!("{prefix}[:[\"\"]]\n"));
     }
@@ -1119,21 +1119,21 @@ fn known_scalar_references_do_not_make_empty_body_structural() {
 #[test]
 fn runtime_string_call_is_not_an_empty_body_receiver() {
     let declaration = "f { -> String: return \"x\" }\n";
-    let failure = parse_single_file_ast_diagnostic(&format!("{declaration}~[:[f():]]\n"));
+    let failure = parse_single_file_ast_diagnostic(&format!("{declaration}$runtime\n[:[f():]]\n"));
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
         Some("invalid_template_structure.redundant_empty_body"),
     );
     assert!(ast_first_error_rendered_message(&failure).contains("`[f()]`"));
-    parse_single_file_ast(&format!("{declaration}~[:[f()]]\n"));
+    parse_single_file_ast(&format!("{declaration}$runtime\n[:[f()]]\n"));
 }
 
 #[test]
 fn redundant_entry_body_repair_keeps_the_string_fragment() {
     for (declaration, marker) in [
         ("f #{ -> String: return \"x\" }\n", ""),
-        ("f { -> String: return \"x\" }\n", "~"),
+        ("f { -> String: return \"x\" }\n", "$runtime\n"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&format!("{declaration}{marker}[f():]\n"));
         assert_ast_diagnostic(
@@ -1143,7 +1143,7 @@ fn redundant_entry_body_repair_keeps_the_string_fragment() {
         );
         let message = ast_first_error_rendered_message(&failure);
         assert!(message.contains("`[:[f()]]`"));
-        assert!(message.contains("Keep any `~` prefix"));
+        assert!(message.contains("Keep any preceding `$runtime` directive"));
         parse_single_file_ast(&format!("{declaration}{marker}[:[f()]]\n"));
     }
 }
@@ -1152,8 +1152,8 @@ fn redundant_entry_body_repair_keeps_the_string_fragment() {
 fn entry_helper_placement_precedes_bodyless_directive_repair() {
     for (marker, head, advice) in [
         ("", "[if from title]", "inside the template body"),
-        ("~", "[if from title]", "inside the template body"),
-        ("~", "[in title]", "into a template body"),
+        ("$runtime\n", "[if from title]", "inside the template body"),
+        ("$runtime\n", "[in title]", "into a template body"),
         ("", "[in title]", "into a template body"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&format!("{marker}{head}\n"));
@@ -1167,18 +1167,18 @@ fn entry_helper_placement_precedes_bodyless_directive_repair() {
     parse_single_file_ast(concat!(
         "card #String = [:[if from title:Shown][from title]]\n",
         "[card:[in title:Text]]\n",
-        "~[card:[in title:Text]]\n",
+        "$runtime\n[card:[in title:Text]]\n",
     ));
 }
 
 #[test]
 fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
-    for (marker, repaired) in [("", "[:[\"\"]]"), ("~", "~[:[\"\"]]")] {
+    for (marker, repaired) in [("", "[:[\"\"]]"), ("$runtime\n", "$runtime\n[:[\"\"]]")] {
         let failure = parse_single_file_ast_diagnostic(&format!("{marker}[$md]\n"));
         assert!(ast_first_error_rendered_message(&failure).contains("`[:[\"\"]]`"));
         parse_single_file_ast(&format!("{repaired}\n"));
     }
-    let failure = parse_single_file_ast_diagnostic("~[:[\"a\" = 1]]\n");
+    let failure = parse_single_file_ast_diagnostic("$runtime\n[:[\"a\" = 1]]\n");
     let message = ast_first_error_rendered_message(&failure);
     assert!(
         message.contains("Build the map outside the text body"),
@@ -1187,7 +1187,7 @@ fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
     parse_single_file_ast(concat!(
         "items = [\"a\" = 1]\n",
         "item = items.get(\"a\") catch {\nthen 0\n}\n",
-        "~[:[item]]\n",
+        "$runtime\n[:[item]]\n",
     ));
 }
 
@@ -1453,8 +1453,8 @@ fn retired_child_decorator_directives_report_at_their_authored_span() {
 fn guard_only_fixed_text_checks_the_operand_before_discarding_it() {
     let declaration = "frame #[8 Char] = [:[if from:yes]]\n";
     for source in [
-        format!("{declaration}xs #[I32] = [1, 2]\n~[:[frame:[xs]]]\n"),
-        format!("{declaration}xs #[I32] = [1, 2]\n~[:[frame, xs:]]\n"),
+        format!("{declaration}xs #[I32] = [1, 2]\n$runtime\n[:[frame:[xs]]]\n"),
+        format!("{declaration}xs #[I32] = [1, 2]\n$runtime\n[:[frame, xs:]]\n"),
         format!("{declaration}run {{xs [I32] -> [8 Char]: return [frame:[xs]]}}\n"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&source);

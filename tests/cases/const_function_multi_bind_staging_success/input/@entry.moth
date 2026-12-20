@@ -150,4 +150,5 @@ transferred #I32 = loop_transfer(5)
 empty #String = [:[empty_recovery(0)],[empty_recovery(9)]]
 point, tripled = shape(5)
 
-~[: aliased=[aliased] swapped=[swapped] handled=[handled] recovered=[recovered] crossed=[crossed] selected=[selected] summed=[summed] discarded=[discarded] transfer=[transferred] empty=[empty] point=[point.x],[point.y],[tripled] ]
+$runtime
+[: aliased=[aliased] swapped=[swapped] handled=[handled] recovered=[recovered] crossed=[crossed] selected=[selected] summed=[summed] discarded=[discarded] transfer=[transferred] empty=[empty] point=[point.x],[point.y],[tripled] ]

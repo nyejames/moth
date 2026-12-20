@@ -8,4 +8,5 @@ p ~= [0]
 h ~= Holder([0])
 f(~p, ~h)
 ~p.push(5)
-~[:[h.items.length()],[p.length()]]
+$runtime
+[:[h.items.length()],[p.length()]]

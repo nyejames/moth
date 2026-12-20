@@ -4,4 +4,5 @@ hidden { :
     value = small + natural
 }
 
-~[:unreachable]
+$runtime
+[:unreachable]

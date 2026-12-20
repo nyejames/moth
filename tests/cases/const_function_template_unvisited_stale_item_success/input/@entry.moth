@@ -11,4 +11,5 @@ render #{  -> String:
 }
 
 result #String = render()
-~[:[result]]
+$runtime
+[:[result]]

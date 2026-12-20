@@ -46,4 +46,5 @@ probe {  -> String, Error!:
 result = probe() catch {
     then "unexpected failure"
 }
-~[:[result]]
+$runtime
+[:[result]]

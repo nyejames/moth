@@ -41,4 +41,5 @@ flag #Bool = set_flag()
 row_value #Row = set_row()
 row_text #String = render(row_value.cells)
 
-~[: message=[message] flag=[flag] row=[row_text] ]
+$runtime
+[: message=[message] flag=[flag] row=[row_text] ]

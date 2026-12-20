@@ -16,17 +16,16 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_ambiguous_import_target, render_bare_file_import,
-    render_cross_module_import_not_exported, render_dependency_alias_case_mismatch,
-    render_direct_special_file_import, render_direct_symbol_path_import,
-    render_duplicate_import_surface_member, render_duplicate_moth_template_input_path,
-    render_explicit_moth_extension, render_explicit_source_extension, render_import_name_collision,
-    render_invalid_external_module, render_invalid_import_path,
-    render_invalid_namespace_default_name, render_invalid_source_file_entry,
-    render_missing_import_target, render_missing_module_root_public_surface,
-    render_missing_package_symbol, render_moth_template_inputs_share_no_common_ancestor,
-    render_not_exported_by_public_surface, render_not_exported_by_source_file,
-    render_root_local_declaration_not_visible, render_unsupported_external_extension,
-    render_unsupported_source_file_kind,
+    render_cross_module_import_not_exported, render_direct_special_file_import,
+    render_direct_symbol_path_import, render_duplicate_import_surface_member,
+    render_duplicate_moth_template_input_path, render_explicit_moth_extension,
+    render_explicit_source_extension, render_import_name_collision, render_invalid_external_module,
+    render_invalid_import_path, render_invalid_namespace_default_name,
+    render_invalid_source_file_entry, render_missing_import_target,
+    render_missing_module_root_public_surface, render_missing_package_symbol,
+    render_moth_template_inputs_share_no_common_ancestor, render_not_exported_by_public_surface,
+    render_not_exported_by_source_file, render_root_local_declaration_not_visible,
+    render_unsupported_external_extension, render_unsupported_source_file_kind,
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, ExternalJsAnnotationDirective, ExternalJsDeclarationKind,
@@ -397,22 +396,6 @@ diagnostic_family! {
         ctor: generated missing_import_target,
         view: MissingImportTargetView,
         render: render_missing_import_target,
-    }
-}
-
-diagnostic_family! {
-    DEPENDENCY_ALIAS_CASE_MISMATCH {
-        internal: 4003,
-        stable: "MOTH-IMPORT-0003",
-        category: DiagnosticCategory::Import,
-        severity: DiagnosticSeverity::Warning,
-        title: "Dependency alias case mismatch",
-        facts: [alias: StringFact, symbol: StringFact],
-        labels: [],
-        extra: None,
-        ctor: generated dependency_alias_case_mismatch,
-        view: DependencyAliasCaseMismatchView,
-        render: render_dependency_alias_case_mismatch,
     }
 }
 
@@ -983,7 +966,6 @@ pub(crate) fn root_local_declaration_not_visible(
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     UNUSED_IMPORT,
     MISSING_IMPORT_TARGET,
-    DEPENDENCY_ALIAS_CASE_MISMATCH,
     AMBIGUOUS_IMPORT_TARGET,
     BARE_FILE_IMPORT,
     DIRECT_SPECIAL_FILE_IMPORT,

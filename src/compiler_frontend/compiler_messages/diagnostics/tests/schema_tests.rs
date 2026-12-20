@@ -609,11 +609,6 @@ fn unclosed_source_scope_pins_constructs_reason_keys_and_messages() {
             "unclosed_source_scope.trait_declaration",
             "This trait declaration is never closed. Add `}` after its requirements.",
         ),
-        (
-            SourceScopeConstruct::DeclaredRegion,
-            "unclosed_source_scope.declared_region",
-            "This declared region is never closed. Add `;` on its own line after its body.",
-        ),
     ];
 
     assert_eq!(UNCLOSED_SOURCE_SCOPE.descriptor.code, "MOTH-SYNTAX-0042");

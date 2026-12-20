@@ -8,4 +8,5 @@ out #= [$code banner:
 loop x
 ]
 
-~[out]
+$runtime
+[out]

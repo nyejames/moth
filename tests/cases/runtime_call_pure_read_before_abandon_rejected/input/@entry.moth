@@ -12,4 +12,5 @@ pair ~= Pair(2, 9)
 writer ~= pair.left
 value = inspect(pair.left is 2, stop()) catch then false
 ~writer = 5
-~[:[value],[writer]]
+$runtime
+[:[value],[writer]]

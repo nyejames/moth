@@ -4,8 +4,8 @@ to_f32 {value F64  -> F32, Error!:
     return cast value
 }
 
-pi #F64 = math.PI
-absolute_pi F64 = math.abs(math.PI)
+pi #F64 = math.pi
+absolute_pi F64 = math.abs(math.pi)
 pi_single = to_f32(pi) catch {
     then 0.0
 }

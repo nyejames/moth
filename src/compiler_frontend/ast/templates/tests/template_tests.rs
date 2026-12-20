@@ -56,7 +56,8 @@ fn standalone_supplied_guard_value_is_rejected() {
 #[test]
 fn runtime_fragment_root_supplied_guard_is_rejected() {
     let source = r#"
-~[if from title: hi]
+$runtime
+[if from title: hi]
 "#;
 
     let failure = parse_single_file_ast_diagnostic(source);

@@ -4,4 +4,5 @@ scale_zero_boundary {  -> Dec0:
     return integral
 }
 
-~[: scale-zero fractional Dec literal rejected]
+$runtime
+[: scale-zero fractional Dec literal rejected]

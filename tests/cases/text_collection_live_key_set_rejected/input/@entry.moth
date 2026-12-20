@@ -8,4 +8,5 @@ run {seed String -> String:
     }
     return [:done]
 }
-~[:[run("Hi")]]
+$runtime
+[:[run("Hi")]]

@@ -14,4 +14,5 @@ runtime_alias {  -> I32:
 
 a = const_alias()
 b = runtime_alias()
-~[: a=[a] b=[b]]
+$runtime
+[: a=[a] b=[b]]

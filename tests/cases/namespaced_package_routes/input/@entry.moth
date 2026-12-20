@@ -5,4 +5,5 @@
 primary = decorate_button
 bare = route_ns.decorate
 
-~[:package primary=[primary] bare=[bare] root=[root_label]]
+$runtime
+[:package primary=[primary] bare=[bare] root=[root_label]]

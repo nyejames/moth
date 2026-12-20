@@ -141,7 +141,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [external_packages](src/compiler_frontend/external_packages/): virtual package registry, external IDs. kw: @core, @builder, opaque.
 - [builtins](src/compiler_frontend/builtins/): compiler-owned types/ops/casts/runtime error metadata.
     - [member_rules.rs](src/compiler_frontend/builtins/member_rules.rs): shared allocation-free collection/map argument, success-slot and fallibility rules for AST construction and HIR validation.
-- [style_directives](src/compiler_frontend/style_directives/): frontend-owned template directive registry and operand grammar.
+- [style_directives](src/compiler_frontend/style_directives/): frontend-owned template and source directive registry, operand capture, statement constraints, region labels and runtime fragment attachment.
 - [datatypes](src/compiler_frontend/datatypes/): TypeEnvironment/TypeId semantic identity; authored type syntax lives in [parsed.rs](src/compiler_frontend/datatypes/parsed.rs).
     - [callable_returns.rs](src/compiler_frontend/datatypes/callable_returns.rs): `Returns | Never` callable return contract shared by AST signatures, function types, trait requirements and HIR. Ordinary `Returns` keeps allocation-free zero/one success slots plus the independent error channel. `Never` is a whole contract, not a `TypeId` or empty slot list.
     - [number.rs](src/compiler_frontend/datatypes/number.rs): immutable `NumberValue` Dec coefficients, exact receiving materialisation, arbitrary-precision arithmetic and integer/rescale conversion. Shared scale and allocation-free decimal text facts live in `moth-lexical`.

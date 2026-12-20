@@ -1,3 +1,4 @@
 n #= @+notes.mtf content
 
-~[:[n]]
+$runtime
+[:[n]]

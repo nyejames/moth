@@ -7,4 +7,5 @@ palette #= Palette()
 
 select_red {value Palette -> String: return value.red}
 
-~[:[select_red(palette)]]
+$runtime
+[:[select_red(palette)]]

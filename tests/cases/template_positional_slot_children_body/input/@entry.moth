@@ -3,7 +3,8 @@ wrapper #String = [:
     [loop from [String] |item|:["\n"]R: [item]]
 ]
 
-~[wrapper:
+$runtime
+[wrapper:
     [: First]
     [: Second]
     [: Third]

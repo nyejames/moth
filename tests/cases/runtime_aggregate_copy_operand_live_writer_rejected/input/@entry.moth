@@ -13,4 +13,5 @@ probe {  -> I32:
     return pair.snapshot.length() + writer.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

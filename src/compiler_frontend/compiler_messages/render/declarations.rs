@@ -102,15 +102,12 @@ fn identifier_naming_convention_message(
     string_table: &dyn StringTableResolver,
 ) -> String {
     let style_name = match expected_style {
-        NamingConvention::CamelCase => "CamelCase",
-        NamingConvention::LowercaseWithUnderscores => "lowercase_with_underscores",
-        NamingConvention::UppercaseWithUnderscores => "UPPER_CASE_WITH_UNDERSCORES",
-        NamingConvention::LowercaseOrUppercaseWithUnderscores => {
-            "lowercase_with_underscores or UPPER_CASE_WITH_UNDERSCORES"
-        }
+        NamingConvention::CamelCase => "PascalCase",
+        NamingConvention::LowercaseWithUnderscores => "snake_case",
+        NamingConvention::UppercaseWithUnderscores => "UPPER_CASE",
     };
     format!(
-        "Identifier '{}' should use {}",
+        "Identifier '{}' must use {}",
         string_table.resolve(name),
         style_name
     )
@@ -325,10 +322,6 @@ pub(crate) fn invalid_declaration_message(
             let type_name_str = string_table.resolve(type_name);
             format!("Cannot create a type alias for external type '{type_name_str}'. External types are opaque and cannot be aliased.")
         }
-        InvalidDeclarationReason::InvalidGenericParameterName { parameter_name } => {
-            let parameter_name_str = string_table.resolve(parameter_name);
-            format!("Invalid generic parameter name '{parameter_name_str}'. Generic parameter names must be PascalCase or a single uppercase letter.")
-        }
         InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
             let parameter_name_str = string_table.resolve(parameter_name);
             format!("Duplicate generic parameter '{parameter_name_str}'. Parameter names must be unique.")
@@ -344,9 +337,6 @@ pub(crate) fn invalid_declaration_message(
         InvalidDeclarationReason::GenericTraitsUnsupported => {
             "Generic trait declarations are outside Moth's trait design scope. Trait declarations cannot have generic parameters."
                 .to_string()
-        }
-        InvalidDeclarationReason::InvalidTraitName => {
-            format!("{name_text} is not a valid trait name. Trait names must use all-caps identifiers such as 'DISPLAYABLE'.")
         }
         InvalidDeclarationReason::TraitConformanceMissingTrait => {
             "Trait conformance declarations must name at least one trait after 'must'."

@@ -65,4 +65,5 @@ repeated_result #= repeated()
 imported_result #= imported()
 shared_result #= shared()
 parameter_result #= parameters()
-~[:[module_result]/[sibling_result]/[imported_defaults_result]/[folded_result]/[ordinary_result]/[repeated_result]/[imported_result]/[local_result]/[shared_result]/[parameter_result]]
+$runtime
+[:[module_result]/[sibling_result]/[imported_defaults_result]/[folded_result]/[ordinary_result]/[repeated_result]/[imported_result]/[local_result]/[shared_result]/[parameter_result]]

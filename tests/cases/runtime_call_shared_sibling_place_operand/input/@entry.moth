@@ -13,4 +13,5 @@ replace_right {items ~[I32]  -> I32:
 
 pair ~= Pair([1], [2])
 result = inspect(pair.left, replace_right(~pair.right))
-~[:[result]]
+$runtime
+[:[result]]

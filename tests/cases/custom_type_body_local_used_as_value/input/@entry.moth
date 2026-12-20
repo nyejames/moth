@@ -9,4 +9,5 @@ use_palette {-> String:
     return value.green
 }
 
-~[:[use_palette()]]
+$runtime
+[:[use_palette()]]

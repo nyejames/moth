@@ -6,4 +6,5 @@ test {  -> String:
 }
 
 temp3 = [..test(): temp2]
-~[:template_output_test [temp3]]
+$runtime
+[:template_output_test [temp3]]

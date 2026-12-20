@@ -12,4 +12,5 @@ observe #{  -> I32:
 }
 
 result #I32 = observe()
-~[:result=[result]]
+$runtime
+[:result=[result]]

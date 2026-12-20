@@ -43,4 +43,5 @@ read_unchanged #{limit I32  -> I32:
 
 value #I32 = apply(40000)
 unchanged #I32 = read_unchanged(60000)
-~[:value=[value] unchanged=[unchanged]]
+$runtime
+[:value=[value] unchanged=[unchanged]]

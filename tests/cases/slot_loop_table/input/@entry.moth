@@ -49,17 +49,28 @@ fixed_runtime_local {value I32 -> [2 I32]:
     return [pick_local:[value][value]]
 }
 
-~[:[cell_line]]
-~[:[row_line]]
-~[:[table_line]]
-~[:[composed_line]]
-~[:[people_line]]
-~[:[loop kept |person|:[person.name];]|[loop kept_local |person|:[person.name];]]
-~[:[bound_line]]
-~[:[loop fixed |value|:[value];]|[loop fixed_local |value|:[value];]]
-~[:[render_runtime("Priya", "24")]]
-~[:[people_runtime("Rob")]]
-~[:[loop fixed_runtime(7) |value|:[value];]|[loop fixed_runtime_local(8) |value|:[value];]]
+$runtime
+[:[cell_line]]
+$runtime
+[:[row_line]]
+$runtime
+[:[table_line]]
+$runtime
+[:[composed_line]]
+$runtime
+[:[people_line]]
+$runtime
+[:[loop kept |person|:[person.name];]|[loop kept_local |person|:[person.name];]]
+$runtime
+[:[bound_line]]
+$runtime
+[:[loop fixed |value|:[value];]|[loop fixed_local |value|:[value];]]
+$runtime
+[:[render_runtime("Priya", "24")]]
+$runtime
+[:[people_runtime("Rob")]]
+$runtime
+[:[loop fixed_runtime(7) |value|:[value];]|[loop fixed_runtime_local(8) |value|:[value];]]
 
 style_record #= (align = center)
 probe_cells {
@@ -67,17 +78,24 @@ probe_cells {
 :
     return [td:[style_record.align][:[left]][smaller][in style:color:red;][:[right]]]
 }
-~[:[probe_cells("a b", "c")]]
-~[:[@row.mtf]]
+$runtime
+[:[probe_cells("a b", "c")]]
+$runtime
+[:[@row.mtf]]
 core_cells #String = [td:[center][:Priya][smaller][:24]]
-~[:[core_cells]|[td:[:[:a][:b]]]|[td:[""]]|[td:]end]
-~[:[core_table:[in style:s][in header_style:h][in row_style:r][th:[center][:Name]][td:[:Rob]]]]
+$runtime
+[:[core_cells]|[td:[:[:a][:b]]]|[td:[""]]|[td:]end]
+$runtime
+[:[core_table:[in style:s][in header_style:h][in row_style:r][th:[center][:Name]][td:[:Rob]]]]
 
 -- Exceptional markup composed beside a slot-loop application keeps its order.
 fresh_line #String = [:[$html:<ul>[items:[:Build]]<li class="current">Test</li>[items:[:Ship]]</ul>]|[$html:<ul>[items_local:[:Build]]<li class="current">Test</li>[items_local:[:Ship]]</ul>]]
 fresh_runtime {show Bool -> String:
     return [:[$html:<ul>[items:[:Build]][if show:<li class="current">Test</li>][items:[:Ship]]</ul>]|[$html:<ul>[items_local:[:Build]][if show:<li class="current">Test</li>][items_local:[:Ship]]</ul>]]
 }
-~[:[fresh_line]]
-~[:[fresh_runtime(true)]]
-~[:[fresh_runtime(false)]]
+$runtime
+[:[fresh_line]]
+$runtime
+[:[fresh_runtime(true)]]
+$runtime
+[:[fresh_runtime(false)]]

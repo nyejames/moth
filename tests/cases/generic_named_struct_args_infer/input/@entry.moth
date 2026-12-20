@@ -7,4 +7,5 @@ pair = Pair(right = "two", left = 1)
 left I32 = pair.left
 right String = pair.right
 
-~[: named struct generic inference]
+$runtime
+[: named struct generic inference]

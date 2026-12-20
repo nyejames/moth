@@ -12,4 +12,5 @@ observe {this ~Leaf, other I32, number I32  -> I32:
 
 holder ~= Holder(Leaf(2))
 result = ~holder.inner.observe(number = replace(~holder), other = 1)
-~[:[result]]
+$runtime
+[:[result]]

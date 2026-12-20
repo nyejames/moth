@@ -10,4 +10,5 @@ if get_value {
     case Err |error|: io.line([: [error.message]])
 }
 
-~[: generic choice match success]
+$runtime
+[: generic choice match success]

@@ -1018,7 +1018,7 @@ fn unregistered_direct_root_builder_slot_diagnoses_at_authored_site() {
     schema.register("sidebar");
 
     let mut project = FrontendProject::new(
-        &[("src/@entry.moth", "[in title: Title]\n~[: body]\n")],
+        &[("src/@entry.moth", "[in title: Title]\n$runtime\n[: body]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1183,7 +1183,7 @@ fn multi_file_same_shape_static_branches_project_evidence_per_source() {
         &[
             (
                 "src/@entry.moth",
-                "@alpha alpha\n@bravo bravo\nfirst = alpha()\nbravo()\n~[: result=[first]]\n",
+                "@alpha alpha\n@bravo bravo\nfirst = alpha()\nbravo()\n$runtime\n[: result=[first]]\n",
             ),
             (
                 "src/alpha.moth",
@@ -1735,13 +1735,13 @@ fn failure_api_project(source: &str) -> FrontendProject {
 #[test]
 fn synthetic_start_keeps_ast_builtin_error_slot_before_hir_narrowing() {
     for source in [
-        "value = \"plain\"\n~[:[value]]\n",
+        "value = \"plain\"\n$runtime\n[:[value]]\n",
         "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-         value = load()!\n~[:[value]]\n",
+         value = load()!\n$runtime\n[:[value]]\n",
         "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-         value = load() catch then \"recovered\"\n~[:[value]]\n",
-        "left ~= 6\nright ~= 7\nvalue = left * right\n~[:[value]]\n",
-        "left ~= 6\nright ~= 7\nvalue = left * right catch then 0\n~[:[value]]\n",
+         value = load() catch then \"recovered\"\n$runtime\n[:[value]]\n",
+        "left ~= 6\nright ~= 7\nvalue = left * right\n$runtime\n[:[value]]\n",
+        "left ~= 6\nright ~= 7\nvalue = left * right catch then 0\n$runtime\n[:[value]]\n",
     ] {
         let mut project = failure_project(source);
         let ast = project.ast();
@@ -6014,7 +6014,7 @@ fn dead_statement_tail_keeps_selected_call_evidence_without_failure_contributors
              dead I32 = failing(value)\n    return dead\n}\n\
              dead_only {value I32  -> I32:\n    return 0\n    unused I32 = value + 1\n\
              loop 0 to value {\n        marker = 0\n    }\n    return unused\n}\n\
-             ~[: probe=[probe(1)] dead=[dead_only(1)] ]\n",
+             $runtime\n[: probe=[probe(1)] dead=[dead_only(1)] ]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -6108,7 +6108,7 @@ fn authored_dead_nested_call_stays_skipped_selected_evidence() {
                   $infallible\n\
                   probe {value I32  -> I32:\n    return 4\n\
                   dead Bool = value is assert_positive(1)\n    return 0\n}\n\
-                  ~[: probe=[probe(1)] ]\n";
+                  $runtime\n[: probe=[probe(1)] ]\n";
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", source)],
         "src/@entry.moth",

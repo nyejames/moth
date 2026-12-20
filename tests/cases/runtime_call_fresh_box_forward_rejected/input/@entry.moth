@@ -16,4 +16,5 @@ probe {  -> I32:
     return forwarded.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

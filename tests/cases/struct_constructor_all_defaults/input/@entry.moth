@@ -4,4 +4,5 @@ Cfg = (
 )
 
 c = Cfg()
-~[:struct_constructor_all_defaults a=[c.a] b=[c.b]]
+$runtime
+[:struct_constructor_all_defaults a=[c.a] b=[c.b]]

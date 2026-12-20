@@ -1,6 +1,6 @@
-parameter_binding {ACTIVE I32  -> I32:
-    return ACTIVE
+parameter_binding {活 I32  -> I32:
+    return 活
 }
 
-ACTIVE = {
+活 = {
 }

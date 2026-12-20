@@ -1,2 +1,3 @@
 value = io.input.Input
-~[:value [value]]
+$runtime
+[:value [value]]

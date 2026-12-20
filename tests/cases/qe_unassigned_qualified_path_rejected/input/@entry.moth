@@ -1,3 +1,4 @@
 @math square(12)
 
-~[: ok]
+$runtime
+[: ok]

@@ -12,4 +12,5 @@ render_nested_mutation {  -> String:
     return [:struct_nested_field_mutation_success value=[wrapper.inner.value]]
 }
 
-~[:[render_nested_mutation()]]
+$runtime
+[:[render_nested_mutation()]]

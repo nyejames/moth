@@ -12,4 +12,5 @@ render {value String?  -> String:
 
 present String? = "Priya"
 absent String? = none
-~[:optional contract: [render(present)]|[render(absent)]]
+$runtime
+[:optional contract: [render(present)]|[render(absent)]]

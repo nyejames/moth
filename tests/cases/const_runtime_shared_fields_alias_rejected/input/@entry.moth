@@ -13,4 +13,5 @@ probe {  -> I32:
     return observed.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

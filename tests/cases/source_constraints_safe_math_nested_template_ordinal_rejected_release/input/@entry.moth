@@ -15,5 +15,7 @@ render_slot {limit I32  -> String:
     return [card:[in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]
 }
 
-~[:[render_if(2, true)]]
-~[:[render_slot(2)]]
+$runtime
+[:[render_if(2, true)]]
+$runtime
+[:[render_slot(2)]]

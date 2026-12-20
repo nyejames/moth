@@ -11,4 +11,5 @@ User = (
 )
 
 user = make_user()
-~[:[user.name]]
+$runtime
+[:[user.name]]

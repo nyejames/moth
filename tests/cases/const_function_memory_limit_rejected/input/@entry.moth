@@ -7,4 +7,5 @@ build #{limit I32  -> [I32]:
 }
 
 result #= build(70000)
-~[: done]
+$runtime
+[: done]

@@ -129,7 +129,7 @@ fn discarded_calls_keep_typed_projections_and_cast_requirements() {
         }
         for application in [
             "out #[I32] = [guard:[in ready:[if true:[accept(cast \"missing\")]]]]",
-            "quiet #String = [:[if from ready:Y]]\n~[:[quiet:[in ready:[accept(cast \"missing\")]]]]",
+            "quiet #String = [:[if from ready:Y]]\n$runtime\n[:[quiet:[in ready:[accept(cast \"missing\")]]]]",
         ] {
             let failure = parse_single_file_ast_diagnostic(&format!(
                 "{declarations}accept #{{value Error -> I32: return 1}}\n{application}\n"

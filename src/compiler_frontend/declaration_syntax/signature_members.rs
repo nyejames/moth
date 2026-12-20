@@ -18,8 +18,8 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, CommonSyntaxMistakeReason, DiagnosticBag, DiagnosticToken,
-    InvalidFunctionSignatureReason, InvalidSignatureMemberReason,
+    CapacityResource, CommonSyntaxMistakeReason, DiagnosticToken, InvalidFunctionSignatureReason,
+    InvalidSignatureMemberReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -29,8 +29,8 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
-    reject_reserved_word_token,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
@@ -477,7 +477,6 @@ impl FunctionSignatureSyntax {
 /// EXIT INVARIANT: the stream is positioned immediately after the body separator `:`.
 pub(crate) fn parse_function_signature_syntax_with_evaluation(
     token_stream: &mut DeclarationCursor<'_>,
-    warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
     function_path: PathId,
     path_fork: &mut PathInternerFork,
@@ -490,7 +489,6 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
         token_stream,
         string_table,
         &mut SignatureMemberParseOutputs {
-            warnings,
             path_fork,
             pending_defaults,
         },
@@ -513,7 +511,6 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
 
 /// Side outputs shared by a declaration's whole member tree, including nested callbacks.
 pub(super) struct SignatureMemberParseOutputs<'a> {
-    pub(super) warnings: &'a mut DiagnosticBag,
     pub(super) path_fork: &'a mut PathInternerFork,
     pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
 }
@@ -901,15 +898,13 @@ fn parse_signature_member_syntax(
         ensure_not_keyword_shadow_identifier(name_id, member_span, string_table)?;
     }
 
-    if let Some(name_id) = outputs.path_fork.component(full_name)
-        && let Some(warning) = naming_warning_for_identifier(
+    if let Some(name_id) = outputs.path_fork.component(full_name) {
+        validate_identifier_naming(
             name_id,
             member_span,
             IdentifierNamingKind::ValueLike,
             string_table,
-        )
-    {
-        outputs.warnings.push(warning);
+        )?;
     }
 
     token_stream.advance();
@@ -1135,12 +1130,7 @@ fn parse_callback_slot(
         token_stream.skip_newlines();
     }
 
-    let retention = if token_stream.current_tag() == TokenTag::SYMBOL
-        && token_stream
-            .current_string_id_in(string_table)
-            .map_err(HeaderParseFailure::Infrastructure)?
-            .is_some_and(|word| string_table.resolve(word) == "into")
-    {
+    let retention = if token_stream.current_tag() == TokenTag::INTO {
         let keyword_span = token_stream.current_span().ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
@@ -1484,7 +1474,6 @@ fn close_signature_head(
 /// Parse a bodyless trait method at its opening brace, leaving the next member to the trait.
 pub(crate) fn parse_trait_requirement_signature_syntax(
     token_stream: &mut DeclarationCursor<'_>,
-    warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
     method_path: PathId,
     path_fork: &mut PathInternerFork,
@@ -1501,7 +1490,6 @@ pub(crate) fn parse_trait_requirement_signature_syntax(
         token_stream,
         string_table,
         &mut SignatureMemberParseOutputs {
-            warnings,
             path_fork,
             pending_defaults,
         },

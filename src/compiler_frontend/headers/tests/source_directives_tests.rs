@@ -536,17 +536,20 @@ fn export_modifier_before_executable_syntax_is_wrong_target() {
 }
 
 #[test]
-fn export_modifier_before_a_runtime_template_is_wrong_target() {
-    let source = "$export\n~[: hello ]\n";
+fn facade_export_does_not_permit_runtime_fragment() {
+    let source = "$export\n$runtime\n[: hello ]\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "`$export` must not leak past a runtime template",
     );
 
-    let diagnostic = assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
+    let diagnostic = assert_directive_reason(
+        &errors,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere,
+    );
     assert_eq!(
         diagnostic_primary_span(diagnostic),
-        Some(source_span_for(source, "$export", 0))
+        Some(source_span_for(source, "$runtime", 0))
     );
 }
 

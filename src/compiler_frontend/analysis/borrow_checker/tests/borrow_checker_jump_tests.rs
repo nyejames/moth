@@ -347,7 +347,8 @@ probe {{flag Bool  -> I32, Error!:
     }}
     return 0
 }}
-~[:[probe(true)!],[probe(false)!]]
+$runtime
+[:[probe(true)!],[probe(false)!]]
 "#
         )
     };

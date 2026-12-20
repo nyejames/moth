@@ -10,4 +10,5 @@ palette #= Palette()
 
 value = palette.primary
 
-~[:[value.label]]
+$runtime
+[:[value.label]]

@@ -4,4 +4,5 @@ pair ~= Pair(1, 2)
 left ~= pair.left
 right ~= pair.right
 ~right = 7
-~[:[left],[right]]
+$runtime
+[:[left],[right]]

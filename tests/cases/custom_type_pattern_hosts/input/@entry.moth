@@ -41,4 +41,5 @@ run { -> String:
     }
     return [:[value]/[log]/[calls]/[result]/[read_all(0)]/[read_all(3)]/[render(Event::Message(8, "ok"))]/[render(Event::Stop(9))]/[static_label]]
 }
-~[:[run()]]
+$runtime
+[:[run()]]

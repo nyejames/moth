@@ -37,7 +37,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{SourceDatabase, SourceKind, SourceSpan};
 use crate::compiler_frontend::source_packages::root_file::dependency_path_references_config_file;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -56,9 +58,8 @@ use super::{
     ResolvedDependencyTarget, ResolvedNamespaceTarget, ResolvedQualifiedReference,
     ResolvedQualifiedTarget, SourceDeclarationTarget, SourceDependencyAccess, SourceFunctionTarget,
     SourcePackageBoundaryCheckInput, VisibleNameBinding, VisibleNameRegistry,
-    check_alias_case_warning, check_module_boundary, check_source_package_boundary,
-    resolve_dependency_target, resolve_external_package_symbol, resolve_namespace_target,
-    resolve_public_export_boundary,
+    check_module_boundary, check_source_package_boundary, resolve_dependency_target,
+    resolve_external_package_symbol, resolve_namespace_target, resolve_public_export_boundary,
 };
 use crate::compiler_frontend::headers::dependency_paths::has_explicit_moth_extension;
 
@@ -82,7 +83,6 @@ type BuilderResult<T> = Result<T, BindingEnvironmentError>;
 enum ResolvedSelectedTarget {
     ProviderDeclaration {
         provider_id: ProviderInterfaceId,
-        public_name: StringId,
         origin: OriginDeclarationId,
         local_path: PathId,
     },
@@ -102,7 +102,6 @@ enum ResolvedSelectedTarget {
 /// WHY: the direct provider path and public provider-selection path share the same registration
 /// operation; a named input prevents either caller from growing a positional argument list.
 struct ProviderDeclarationBindingInput<'a> {
-    public_name: StringId,
     origin: &'a OriginDeclarationId,
     local_name: StringId,
     local_alias: Option<&'a DependencyAlias>,
@@ -170,7 +169,6 @@ pub(crate) struct BindingEnvironmentBuilder<'a> {
     pub(super) string_table: &'a mut StringTable,
     pub(super) path_fork: &'a mut PathInternerFork,
     pub(super) environment: HeaderBindingEnvironment,
-    pub(super) warnings: crate::compiler_frontend::compiler_messages::DiagnosticBag,
     /// Provider IDs whose closed semantics have already been imported into the module-wide
     /// header environment.
     ///
@@ -184,20 +182,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     // ------------------------------
     //  Dependency-binding helpers
     // ------------------------------
-
-    /// Emit an alias-case warning when an explicit alias changes leading case.
-    pub(super) fn emit_alias_case_warning_if_needed(
-        &mut self,
-        alias: Option<&DependencyAlias>,
-        symbol_name: StringId,
-    ) {
-        let Some(alias) = alias else {
-            return;
-        };
-        if let Some(warning) = check_alias_case_warning(alias, self.string_table, symbol_name) {
-            self.warnings.push(warning);
-        }
-    }
 
     /// Whether two source files share the same non-public dependency boundary.
     ///
@@ -727,7 +711,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         input: ProviderDeclarationBindingInput<'_>,
     ) -> BuilderResult<()> {
         let ProviderDeclarationBindingInput {
-            public_name,
             origin,
             local_name,
             local_alias,
@@ -752,7 +735,15 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             )
         })?;
 
-        self.emit_alias_case_warning_if_needed(local_alias, public_name);
+        let naming_kind = match &declaration.semantics {
+            PublicDeclarationSemantics::Custom(_)
+            | PublicDeclarationSemantics::TransparentAlias(_) => IdentifierNamingKind::TypeLike,
+            PublicDeclarationSemantics::Trait(_) => IdentifierNamingKind::Trait,
+            PublicDeclarationSemantics::Function(_) | PublicDeclarationSemantics::Constant(_) => {
+                IdentifierNamingKind::ValueLike
+            }
+        };
+        validate_identifier_naming(local_name, local_name_span, naming_kind, self.string_table)?;
 
         let binding = match &declaration.semantics {
             PublicDeclarationSemantics::TransparentAlias(_) => VisibleNameBinding::TypeAlias {
@@ -1611,7 +1602,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
 
             return Ok(ResolvedSelectedTarget::ProviderDeclaration {
                 provider_id,
-                public_name: provider_name,
                 origin,
                 local_path: *local_path,
             });
@@ -1735,14 +1725,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         match target {
             ResolvedSelectedTarget::ProviderDeclaration {
                 provider_id,
-                public_name,
                 origin,
                 local_path,
             } => self.register_provider_declaration_binding(
                 file_visibility,
                 registry,
                 ProviderDeclarationBindingInput {
-                    public_name,
                     origin: &origin,
                     local_name: selection.local_name(),
                     local_alias: selection.local_alias(),
@@ -1769,7 +1757,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 file_visibility,
                 registry,
                 ExternalImportInput {
-                    symbol_name: selection.source_name,
                     local_name: selection.local_name(),
                     source_span: Some(selection.source_span),
                     local_alias: selection.local_alias(),

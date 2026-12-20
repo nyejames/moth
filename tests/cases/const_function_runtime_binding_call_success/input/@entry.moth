@@ -22,4 +22,5 @@ loop to square(2) |index| {
     ~total = total + index
 }
 
-~[: binding=[runtime_binding] call=[read()] branch=[result] loop=[total] ]
+$runtime
+[: binding=[runtime_binding] call=[read()] branch=[result] loop=[total] ]

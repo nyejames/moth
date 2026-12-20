@@ -61,4 +61,5 @@ value, label = compute()
 counter ~= Counter(0)
 ~counter.set(value)
 fixed [4 I32] = [1]
-~[:[label]=[counter.read()]; sizes=[sizes(fixed, ["two" = 2], Box([3]))]]
+$runtime
+[:[label]=[counter.read()]; sizes=[sizes(fixed, ["two" = 2], Box([3]))]]

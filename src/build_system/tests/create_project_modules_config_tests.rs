@@ -1273,7 +1273,7 @@ fn accepts_config_const_record_field_projection() {
 
     fs::write(
         &config_path,
-        "Defaults #= (\n    version = \"1.2.3\",\n)\n\nproject #= (\n    name = \"docs\",\n    version = Defaults.version,\n)\n",
+        "defaults #= (\n    version = \"1.2.3\",\n)\n\nproject #= (\n    name = \"docs\",\n    version = defaults.version,\n)\n",
     )
     .expect("should write config");
 

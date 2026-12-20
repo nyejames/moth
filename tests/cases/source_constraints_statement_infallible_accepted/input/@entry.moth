@@ -24,4 +24,5 @@ dead_handler_skipped {value I32, divisor I32  -> I32:
     return parsed
 }
 
-~[:contained=[contained(8, 2)] halves=[outside_trap(6, 2)] skipped=[dead_handler_skipped(4, 2)]]
+$runtime
+[:contained=[contained(8, 2)] halves=[outside_trap(6, 2)] skipped=[dead_handler_skipped(4, 2)]]

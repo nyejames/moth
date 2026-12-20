@@ -17,4 +17,5 @@ render {  -> String, Error!:
 }
 
 text = render() catch then "failed"
-~[:[text]]
+$runtime
+[:[text]]

@@ -7,4 +7,5 @@ if value {
 }
 
 
-~[:pattern_result=[result]]
+$runtime
+[:pattern_result=[result]]

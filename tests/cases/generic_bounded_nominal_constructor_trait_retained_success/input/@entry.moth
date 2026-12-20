@@ -1,3 +1,4 @@
 @provider Wrapper, Label, DISPLAY_TEXT
 
-~[: [Wrapper(1, "caption-text").caption()]]
+$runtime
+[: [Wrapper(1, "caption-text").caption()]]

@@ -9,4 +9,5 @@ run {seed String -> String:
     ~owned.text.push('!')
     return [:[gone]/[owned.table.contains(seed)]/[owned.text]]
 }
-~[:[run("Hi")]]
+$runtime
+[:[run("Hi")]]

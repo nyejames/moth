@@ -8,4 +8,5 @@ render_count {count I32  -> String:
 
 count I32 = 1
 
-~[:function_parameter_reassignment_rejected [render_count(count)]]
+$runtime
+[:function_parameter_reassignment_rejected [render_count(count)]]

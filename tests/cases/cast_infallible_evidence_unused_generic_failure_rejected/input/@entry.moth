@@ -10,4 +10,5 @@ to_u8 type T {this Count of T  -> U8:
 
 Count must CASTABLE_TO_U8
 
-~[:unused generic evidence still has to be infallible]
+$runtime
+[:unused generic evidence still has to be infallible]

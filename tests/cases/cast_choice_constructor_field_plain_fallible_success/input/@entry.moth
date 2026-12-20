@@ -14,4 +14,5 @@ if value {
 
 assert(code_value is 1)
 
-~[: choice constructor field plain cast: [code_value]]
+$runtime
+[: choice constructor field plain cast: [code_value]]

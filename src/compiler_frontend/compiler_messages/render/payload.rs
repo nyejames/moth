@@ -16,9 +16,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     AmbiguousImportTargetView, BareFileImportView, CrossModuleImportNotExportedView,
-    DependencyAliasCaseMismatchView, DirectSpecialFileImportView, ImportNameCollisionView,
-    MissingModuleRootPublicSurfaceView, MissingPackageSymbolView, NotExportedByPublicSurfaceView,
-    NotExportedBySourceFileView, RootLocalDeclarationNotVisibleView,
+    DirectSpecialFileImportView, ImportNameCollisionView, MissingModuleRootPublicSurfaceView,
+    MissingPackageSymbolView, NotExportedByPublicSurfaceView, NotExportedBySourceFileView,
+    RootLocalDeclarationNotVisibleView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::CircularDependencyView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::ProjectContextEscapeView;
@@ -1021,29 +1021,6 @@ pub(crate) fn render_missing_module_root_public_surface(
 ) -> RenderedPayload {
     RenderedPayload {
         message: missing_module_root_public_surface_message(view.symbol_path, context),
-        guidance: Vec::new(),
-    }
-}
-
-fn dependency_alias_case_mismatch_message(
-    alias: StringId,
-    symbol: StringId,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    format!(
-        "Dependency alias '{}' case mismatch with symbol '{}'",
-        context.string_table.resolve(alias),
-        context.string_table.resolve(symbol)
-    )
-}
-
-pub(crate) fn render_dependency_alias_case_mismatch(
-    _diagnostic: &DiagnosticView<'_>,
-    view: &DependencyAliasCaseMismatchView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: dependency_alias_case_mismatch_message(view.alias, view.symbol, context),
         guidance: Vec::new(),
     }
 }

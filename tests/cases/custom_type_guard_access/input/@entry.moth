@@ -35,4 +35,5 @@ run { -> String:
         case Closed: then "closed"
     }
 }
-~[:[run()]]
+$runtime
+[:[run()]]

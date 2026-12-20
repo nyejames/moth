@@ -2,4 +2,5 @@
 
 value = show("ignored")
 
-~[: [value] ]
+$runtime
+[: [value] ]

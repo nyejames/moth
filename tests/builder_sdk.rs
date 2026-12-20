@@ -30,7 +30,8 @@ if value {
     else: ~result = "other"
 }
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 "#;
 
 /// Imports `greet` from the `@builder/game/ui` package that only one test builder registers.
@@ -468,7 +469,7 @@ fn minimal_sdk_builder_rejects_removed_flat_core_package_names() {
 
 /// A page holding an explicit `.mtf` file value and a qualified `content` constant reference.
 const MTF_FILE_VALUE_PAGE: &str =
-    "intro #= @intro.mtf\nbody = @intro content\n~[: [intro] [body] ]\n";
+    "intro #= @intro.mtf\nbody = @intro content\n$runtime\n[: [intro] [body] ]\n";
 
 /// A template body that imports a nested `.mtf` and uses bare `@core/html` and `@core/css`
 /// prelude names.
@@ -755,7 +756,7 @@ fn project_local_html_styles_and_css_folders_coexist_with_core_packages() {
          @css local_css\n\
          combined #= [: [local_html] [local_style] [local_css]]\n\
          value = [p, center: [combined]]\n\
-         ~[:[value]]\n",
+         $runtime\n[:[value]]\n",
         false,
     );
 
@@ -1888,7 +1889,7 @@ fn registered_package_generic_runtime_helper_diagnostic_names_donor_site() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
     write_project(
         project_dir.path(),
-        "@builder/game/ui render\nresult = render(\"Priya\", 1)\n~[:[result]]\n",
+        "@builder/game/ui render\nresult = render(\"Priya\", 1)\n$runtime\n[:[result]]\n",
         false,
     );
     let ui_dir = tempfile::tempdir().expect("should create package directory");
@@ -1930,7 +1931,7 @@ fn registered_package_generic_late_template_diagnostics_name_donor_site() {
         let project_dir = tempfile::tempdir().expect("should create project directory");
         write_project(
             project_dir.path(),
-            "@builder/game/ui render\nresult = render(\"Priya\", 1)\n~[:[result]]\n",
+            "@builder/game/ui render\nresult = render(\"Priya\", 1)\n$runtime\n[:[result]]\n",
             false,
         );
         let ui_dir = tempfile::tempdir().expect("should create package directory");

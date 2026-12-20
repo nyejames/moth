@@ -634,17 +634,16 @@ fn moth_highlighter_marks_contracts_with_bounded_context() {
     let interrupted = highlight_code_html("Label must FIRST String,\nPI", CodeLanguage::Moth);
     assert!(interrupted.contains("<span class='moth-code-contract'>FIRST</span>"));
     assert!(interrupted.contains("<span class='moth-code-type'>String</span>"));
-    assert!(interrupted.ends_with("\nPI"), "{interrupted}");
+    assert!(
+        interrupted.ends_with("\n<span class='moth-code-nominal'>PI</span>"),
+        "{interrupted}"
+    );
 }
 
 #[test]
-fn moth_highlighter_keeps_all_caps_constants_non_contract() {
-    let highlighted = highlight_code_html("PI TAU E MAX_SIZE", CodeLanguage::Moth);
-
-    assert_eq!(
-        highlighted,
-        "PI TAU <span class='moth-code-nominal'>E</span> MAX_SIZE"
-    );
+fn moth_highlighter_keeps_value_names_non_contract() {
+    let highlighted = highlight_code_html("pi tau e max_size", CodeLanguage::Moth);
+    assert_eq!(highlighted, "pi tau e max_size");
     assert!(!highlighted.contains("moth-code-contract"));
 }
 
@@ -687,12 +686,12 @@ fn moth_highlighter_marks_directives_and_import_paths() {
 #[test]
 fn moth_highlighter_marks_dependency_selections_and_aliases() {
     let highlighted = highlight_code_html(
-        "@core/math sin as sine,\n    PI as pi\nimport = 1",
+        "@core/math sin as sine,\n    pi as circle\nimport = 1",
         CodeLanguage::Moth,
     );
 
     assert!(highlighted.contains("<span class='moth-code-string'>@core/math</span>"));
-    for name in ["sin", "sine", "PI", "pi"] {
+    for name in ["sin", "sine", "pi", "circle"] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-nominal'>{name}</span>")),
             "dependency name {name:?} should use the nominal role: {highlighted}"
@@ -1500,7 +1499,9 @@ fn moth_contract_names_use_compiler_uppercase_policy() {
         "single-letter conformance name must be a contract, got: {conformance}"
     );
 
-    for name in ["TRAIT2", "HTTP_2"] {
+    let titlecase = highlight_code_html("Label must ǅ", CodeLanguage::Moth);
+    assert!(!titlecase.contains("moth-code-contract"), "{titlecase}");
+    for name in ["TRAIT2", "HTTP_2", "帳"] {
         let highlighted = highlight_code_html(&format!("Label must {name}"), CodeLanguage::Moth);
         assert!(
             highlighted.contains(&format!("<span class='moth-code-contract'>{name}</span>")),

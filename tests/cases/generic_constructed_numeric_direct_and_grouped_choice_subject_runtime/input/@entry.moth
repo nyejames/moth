@@ -26,4 +26,5 @@ concrete_text String = if delivery {
     case Ready |value as payload|: then read_u64(payload)
     case Waiting: then "waiting"
 }
-~[:direct-choice-subject direct=[direct_text] grouped=[grouped_text] label=[label_text] concrete=[concrete_text] template=[if origin is Some |value|:[read_u64(value)]]]
+$runtime
+[:direct-choice-subject direct=[direct_text] grouped=[grouped_text] label=[label_text] concrete=[concrete_text] template=[if origin is Some |value|:[read_u64(value)]]]

@@ -44,4 +44,5 @@ settled_allocations #{-> I32:
 
 identity #= settled_allocations()
 
-~[:[named]|[runtime(false)]|[direct]|[runtime_direct(false)]|[nested]|[runtime_nested(false)]|[runtime_nested(true)]|[identity]]
+$runtime
+[:[named]|[runtime(false)]|[direct]|[runtime_direct(false)]|[nested]|[runtime_nested(false)]|[runtime_nested(true)]|[identity]]

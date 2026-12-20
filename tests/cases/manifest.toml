@@ -5310,14 +5310,14 @@ role = "primary"
 id = "declared_region_deferred"
 path = "declared_region_deferred"
 tags = ["integration", "diagnostics", "memory"]
-contract = "language.memory.declared_region_header_reserved"
+contract = "language.memory.declared_region_directive_deferred"
 role = "primary"
 
 [[case]]
 id = "declared_region_in_function_body_rejected"
 path = "declared_region_in_function_body_rejected"
 tags = ["integration", "diagnostics", "memory", "functions"]
-contract = "language.memory.declared_region_header_reserved"
+contract = "language.memory.declared_region_directive_deferred"
 role = "boundary"
 
 [[case]]
@@ -11075,10 +11075,10 @@ contract = "language.structs.unknown_field_access_rejected"
 role = "primary"
 
 [[case]]
-id = "identifier_naming_warnings_mixed"
-path = "identifier_naming_warnings_mixed"
+id = "identifier_naming_mixed_categories"
+path = "identifier_naming_mixed_categories"
 tags = ["integration", "diagnostics"]
-contract = "language.syntax.identifier_naming_warnings_acceptance"
+contract = "language.syntax.identifier_naming_categories"
 role = "primary"
 
 [[case]]
@@ -12216,10 +12216,10 @@ contract = "language.dependencies.alias_file_visibility_rejected"
 role = "primary"
 
 [[case]]
-id = "source_dependency_alias_case_warning"
-path = "source_dependency_alias_case_warning"
+id = "source_dependency_alias_case_rejected"
+path = "source_dependency_alias_case_rejected"
 tags = ["integration", "language", "aliases", "diagnostics"]
-contract = "language.dependencies.alias_case_warning_acceptance"
+contract = "language.dependencies.alias_category_rejection"
 role = "primary"
 
 [[case]]
@@ -12265,10 +12265,10 @@ contract = "language.dependencies.dependency_binding_name_collision_rejected"
 role = "boundary"
 
 [[case]]
-id = "external_import_alias_case_warning"
-path = "external_import_alias_case_warning"
+id = "external_import_alias_case_rejected"
+path = "external_import_alias_case_rejected"
 tags = ["integration", "language", "aliases", "external", "diagnostics"]
-contract = "language.dependencies.alias_case_warning_acceptance"
+contract = "language.dependencies.alias_category_rejection"
 role = "boundary"
 
 [[case]]
@@ -12364,10 +12364,10 @@ contract = "language.dependencies.dependency_alias_collision_rejected"
 role = "boundary"
 
 [[case]]
-id = "dependency_clause_alias_case_warning"
-path = "dependency_clause_alias_case_warning"
+id = "dependency_clause_alias_case_rejected"
+path = "dependency_clause_alias_case_rejected"
 tags = ["integration", "language", "aliases", "direct_selection", "diagnostics"]
-contract = "language.dependencies.alias_case_warning_acceptance"
+contract = "language.dependencies.alias_category_rejection"
 role = "boundary"
 
 [[case]]

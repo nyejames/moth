@@ -49,4 +49,5 @@ low, high = local_forward(10)
 remote #I32 = packed(3)
 shared #I32 = imported_aliases()
 
-~[: nested=[nested] imported=[imported] choices=[owner_match],[local_match],[local_default] bounds=[spread],[low],[high],[remote] shared=[shared] ]
+$runtime
+[: nested=[nested] imported=[imported] choices=[owner_match],[local_match],[local_default] bounds=[spread],[low],[high],[remote] shared=[shared] ]

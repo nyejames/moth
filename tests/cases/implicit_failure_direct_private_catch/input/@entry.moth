@@ -21,4 +21,5 @@ bound = double(2) catch |bound_err| {
     then 0 - 1
 }
 
-~[: direct private catch direct=[direct] ok=[direct_ok] helper=[via_helper] bound=[bound] code=[bound_code]]
+$runtime
+[: direct private catch direct=[direct] ok=[direct_ok] helper=[via_helper] bound=[bound] code=[bound_code]]

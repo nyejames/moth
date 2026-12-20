@@ -5,4 +5,5 @@ remainder_i64 {left I64, right I64  -> I64:
 
 zero I64 = 0
 value = remainder_i64(zero, zero)
-~[:value=[value]]
+$runtime
+[:value=[value]]

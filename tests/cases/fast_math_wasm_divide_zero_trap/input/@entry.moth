@@ -7,4 +7,5 @@ divide_i32 {left I32, right I32  -> I32:
 
 zero I32 = 0
 value = divide_i32(zero, zero)
-~[:value=[value]]
+$runtime
+[:value=[value]]

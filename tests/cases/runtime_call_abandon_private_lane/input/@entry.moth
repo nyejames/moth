@@ -16,4 +16,5 @@ probe {value I32  -> I32:
     return slot
 }
 
-~[:[probe(1)],[probe(2_147_483_647)]]
+$runtime
+[:[probe(1)],[probe(2_147_483_647)]]

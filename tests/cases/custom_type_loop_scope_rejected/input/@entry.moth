@@ -3,4 +3,5 @@ loop value is |number| {
     io.line([:[number]])
     break
 }
-~[:[number]]
+$runtime
+[:[number]]

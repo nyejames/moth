@@ -1,5 +1,5 @@
-@builder/test/pkg-a open as aOpen
-@builder/test/pkg-b open as bOpen
+@builder/test/pkg-a open as a_open
+@builder/test/pkg-b open as b_open
 
-aOpen("hello")
-bOpen("world")
+a_open("hello")
+b_open("world")

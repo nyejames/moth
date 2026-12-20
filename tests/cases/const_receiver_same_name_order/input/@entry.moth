@@ -21,4 +21,5 @@ read #{this Alpha  -> I32:
     return c
 }
 
-~[:[d]]
+$runtime
+[:[d]]

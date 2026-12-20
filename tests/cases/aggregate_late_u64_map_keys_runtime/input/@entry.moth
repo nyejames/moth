@@ -33,4 +33,5 @@ render_late_u64_map_keys {  -> String:
     return [:[result] order=[trace] ordered_len=[ordered.length]]
 }
 
-~[:[render_late_u64_map_keys()]]
+$runtime
+[:[render_late_u64_map_keys()]]

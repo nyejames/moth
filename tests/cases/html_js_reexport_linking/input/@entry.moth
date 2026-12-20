@@ -1,4 +1,5 @@
 @components animate_canvas, observed
 
 animate_canvas("canvas")
-~[:[observed()]]
+$runtime
+[:[observed()]]

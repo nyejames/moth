@@ -1,4 +1,5 @@
 -- The payload is routed only to an `[if from]` key, so composition discards it;
 -- source validation must still resolve the asset path it names.
 drop #= [$html:<p[if from mark:[" marked"]]></p>]
-~[drop: [in mark:[@assets/also_missing.svg]]]
+$runtime
+[drop: [in mark:[@assets/also_missing.svg]]]

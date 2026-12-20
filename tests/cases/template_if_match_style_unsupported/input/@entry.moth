@@ -1,6 +1,7 @@
 Event = (: Message = (text String), Stop)
 event = Event::Message("ok")
-~[if event {
+$runtime
+[if event {
     case Message |text|: then text
     case Stop: then "stopped"
 }:unreachable]

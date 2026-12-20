@@ -45,8 +45,7 @@ pub(crate) use target_resolution::{
     resolve_external_package_symbol, resolve_namespace_target,
 };
 pub(crate) use visible_names::{
-    VisibleNameBinding, VisibleNameRegistry, check_alias_case_warning,
-    predefined_type_alias_collision,
+    VisibleNameBinding, VisibleNameRegistry, predefined_type_alias_collision,
 };
 
 pub(crate) use builder::BindingEnvironmentBuilder;
@@ -107,8 +106,7 @@ pub(crate) struct BindingEnvironmentInput<'a> {
 /// names, and resolved dependency clauses.
 /// WHY: this is the single entry point that AST will call to receive prepared visibility.
 /// BOUNDARY: returns one `HeaderPreparationFailure` for the first binding failure. Inner helpers use
-/// `Result<..., DiagnosticDraft>` to avoid repeated `StringTable` cloning. Warnings collected
-/// before a failure are discarded.
+/// `Result<..., DiagnosticDraft>` to avoid repeated `StringTable` cloning.
 pub(crate) fn prepare_binding_environment(
     input: BindingEnvironmentInput<'_>,
 ) -> Result<HeaderBindingEnvironment, HeaderPreparationFailure> {
@@ -125,7 +123,6 @@ pub(crate) fn prepare_binding_environment(
         string_table: input.string_table,
         path_fork: input.path_fork,
         environment: HeaderBindingEnvironment::default(),
-        warnings: DiagnosticBag::new(),
         provider_semantics_registered: rustc_hash::FxHashMap::default(),
     };
 
@@ -155,7 +152,5 @@ pub(crate) fn prepare_binding_environment(
         }
     }
 
-    // CRITICAL: propagate collected warnings into the environment so downstream stages see them.
-    builder.environment.warnings = builder.warnings;
     Ok(builder.environment)
 }

@@ -26,4 +26,5 @@ earlier_arm #I32 = guarded(-4, 0)
 passing_guard #I32 = guarded(5, 2)
 no_pattern #I32 = guarded(0, 0)
 
-~[: [skipped_guard] [default_arm] [earlier_arm] [passing_guard] [no_pattern] ]
+$runtime
+[: [skipped_guard] [default_arm] [earlier_arm] [passing_guard] [no_pattern] ]

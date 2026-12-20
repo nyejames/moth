@@ -3,4 +3,5 @@
 
 shown = show(Item(text = "x"))
 
-~[:[shown]]
+$runtime
+[:[shown]]

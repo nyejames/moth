@@ -96,10 +96,17 @@ construction_outcome {fail Bool -> String:
 kept #= [numbers:]
 spread = [..kept, ..kept]
 
-~[:[p.length()][loop p |point|:[point.x]]|[l.length()][loop l |row|:[loop row |url|:<[url]>]]|[e.length()][loop e |row|:[row.length()]]|<[nothing:x]>|[g.length()]]
-~[:[spread.length()]|[kept.length()]|[render_values(kept)]]
-~[:[copy_filled(5)]]
-~[:[copy_default()]]
-~[:[construction_outcome(false)]]
-~[:[construction_outcome(true)]]
-~[:[copy_read()]]
+$runtime
+[:[p.length()][loop p |point|:[point.x]]|[l.length()][loop l |row|:[loop row |url|:<[url]>]]|[e.length()][loop e |row|:[row.length()]]|<[nothing:x]>|[g.length()]]
+$runtime
+[:[spread.length()]|[kept.length()]|[render_values(kept)]]
+$runtime
+[:[copy_filled(5)]]
+$runtime
+[:[copy_default()]]
+$runtime
+[:[construction_outcome(false)]]
+$runtime
+[:[construction_outcome(true)]]
+$runtime
+[:[copy_read()]]

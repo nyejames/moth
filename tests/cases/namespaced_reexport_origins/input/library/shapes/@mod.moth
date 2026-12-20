@@ -14,4 +14,4 @@ area {this Shape  -> I32:
 }
 
 $export
-UNIT #= 7
+unit #= 7

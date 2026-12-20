@@ -7,4 +7,5 @@ key {  -> String:
 bucket ~= Bucket(["k" = 1])
 score = bucket.scores.get("k")!
 ~bucket.scores.set(key(), 2)!
-~[:[score]]
+$runtime
+[:[score]]

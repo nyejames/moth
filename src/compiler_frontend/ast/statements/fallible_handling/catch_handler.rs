@@ -212,7 +212,6 @@ pub(crate) struct CatchFallibleHandlerSite<'a> {
     /// binding is declared as a pending row over its shape.
     pub(crate) error_return: GenericErrorReturn,
     pub(crate) value_required: bool,
-    pub(crate) compilation_stage: &'a str,
     pub(crate) value_required_span: Option<SourceSpan>,
 }
 
@@ -1002,8 +1001,6 @@ pub(super) fn parse_catch_handler(
         Some(parse_catch_error_binding(
             token_stream,
             &context,
-            &site,
-            warnings,
             string_table,
         )?)
     } else {
@@ -1062,8 +1059,6 @@ pub(super) fn parse_catch_handler(
 fn parse_catch_error_binding(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
-    site: &CatchFallibleHandlerSite<'_>,
-    warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
 ) -> Result<ParsedCatchErrorBinding, ExpressionParseError> {
     token_stream.advance();
@@ -1093,13 +1088,7 @@ fn parse_catch_error_binding(
     };
 
     let handler_name_span = Some(token_stream.current_span());
-    validate_catch_fallible_handler_binding(
-        handler_name,
-        handler_name_span,
-        site.compilation_stage,
-        warnings,
-        string_table,
-    )?;
+    validate_catch_fallible_handler_binding(handler_name, handler_name_span, string_table)?;
 
     validate_catch_fallible_handler_conflict(
         context,

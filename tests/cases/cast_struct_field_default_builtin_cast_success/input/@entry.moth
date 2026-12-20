@@ -5,4 +5,5 @@ Point = (
 
 value = Point(y = 5)
 
-~[: struct field default cast: [value.x]]
+$runtime
+[: struct field default cast: [value.x]]

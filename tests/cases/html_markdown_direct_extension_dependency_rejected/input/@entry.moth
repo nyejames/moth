@@ -1,3 +1,4 @@
 @docs/intro.md
 
-~[:should not compile]
+$runtime
+[:should not compile]

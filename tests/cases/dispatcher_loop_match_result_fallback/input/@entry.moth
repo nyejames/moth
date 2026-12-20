@@ -25,4 +25,5 @@ loop i < 4 {
     ~i = i + 1
 }
 
-~[:dispatcher_loop_match_result_fallback sum=[sum]]
+$runtime
+[:dispatcher_loop_match_result_fallback sum=[sum]]

@@ -447,6 +447,7 @@ pub(crate) fn invalid_template_directive_message(
             format!("Unknown directive '{name}'.")
         }
         InvalidTemplateDirectiveReason::MissingArgument => match name {
+            "region" => "`$region` requires a bare label, such as `$region scratch`.".to_owned(),
             "in" => "`in` needs a bare slot name. Write `[in title: ...]`.".to_owned(),
             "from" => "Supply a compile-time default after `=` or remove `=` to leave the slot without a default.".to_owned(),
             "doc" | "todo" => {
@@ -488,6 +489,7 @@ pub(crate) fn invalid_template_directive_message(
         }
         InvalidTemplateDirectiveReason::InvalidArgument { detail } => {
             let message = match name {
+                "region" => "`$region` requires one bare snake_case label, not `_` or a value.".to_owned(),
                 "doc" | "todo" => {
                     format!("`${name}` requires exactly one compile-time `String` operand.")
                 }
@@ -499,6 +501,8 @@ pub(crate) fn invalid_template_directive_message(
             }
         }
         InvalidTemplateDirectiveReason::DirectiveNotAllowedHere => match name {
+            "runtime" => "`$runtime` requires a direct fragment in the active entry file.".to_owned(),
+            "region" => "`$region` cannot declare a runtime region in configuration.".to_owned(),
             "export" => {
                 "`$export` is only valid in `@mod.moth` or `@package.moth`, on its own line before an eligible public declaration or direct-selection dependency clause.".to_owned()
             }
@@ -509,6 +513,8 @@ pub(crate) fn invalid_template_directive_message(
             _ => format!("Directive '{name}' is not allowed here."),
         },
         InvalidTemplateDirectiveReason::UnexpectedArguments => match name {
+            "region" => "Supply exactly one bare label after `$region`.".to_owned(),
+            "runtime" => "`$runtime` takes no operand. Put the entry fragment on the following line.".to_owned(),
             "config" => {
                 format!(
                     "`${name}` takes no operand and must occupy its own line. Remove the operand, colon, or parentheses after it."
@@ -641,6 +647,8 @@ pub(crate) fn invalid_template_directive_message(
             )
         }
         InvalidTemplateDirectiveReason::WrongTarget => match name {
+            "runtime" => "`$runtime` must precede a direct entry fragment on a later line.".to_owned(),
+            "region" => "`$region` must precede a standalone runtime scope, loop or statement `if`.".to_owned(),
             "config" => {
                 "`$config` must modify one explicitly typed top-level compile-time `#` binding."
                     .to_owned()
@@ -1215,7 +1223,7 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
             "Receiver methods on instantiated generic receiver types are not supported. Define the method on the generic type declaration using the receiver type's own parameters."
         }
         DeferredFeatureReason::DeclaredRegion => {
-            "Declared regions using `name:` and `into name` are accepted but not implemented yet."
+            "Declared regions using `$region name` and `into name` are not implemented yet."
         }
         DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::Channels => {

@@ -111,7 +111,9 @@ pub(crate) mod statements {
     pub(crate) mod condition_validation;
     pub(crate) mod control_flow_exits;
     pub(crate) mod declarations;
-    pub(crate) mod declared_regions;
+    #[cfg(test)]
+    #[path = "tests/declared_regions_tests.rs"]
+    mod declared_regions_tests;
     pub(crate) mod diagnostics;
     pub(crate) mod fallible_handling;
     pub(crate) mod functions;

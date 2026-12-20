@@ -13,4 +13,5 @@ assert(early is Wrapper())
 state ~= Wrapper().state
 ~state = (child = ())
 grouped = (1)
-~[:[value.count] [branch(true)] [branch(false)] [grouped]]
+$runtime
+[:[value.count] [branch(true)] [branch(false)] [grouped]]

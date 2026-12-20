@@ -10,4 +10,5 @@ classify #{value String  -> I32:
 
 result #I32 = classify(@assets/value.txt)
 
-~[:unreachable]
+$runtime
+[:unreachable]

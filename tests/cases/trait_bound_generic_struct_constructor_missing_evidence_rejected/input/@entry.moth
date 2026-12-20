@@ -12,4 +12,5 @@ Box type T is DISPLAY_TEXT = (
 
 bad = Box(Plain("no evidence"))
 
-~[:unreachable [bad.value.text]]
+$runtime
+[:unreachable [bad.value.text]]

@@ -874,7 +874,8 @@ score = scores.get("k")!
 observed = {capture}
 ~{receiver}.set("different", 11) catch {{
 }}
-~[:[observed]]
+$runtime
+[:[observed]]
 "#
         )
     };
@@ -888,7 +889,7 @@ fn collection_lookup_value_keeps_receiver_live_until_its_last_use() {
     let lookup = "items ~= [1, 2]\nitem = items.get(0)!\n";
     let write = "~items.push(3)\n";
     let read = "seen = item + 0\n";
-    let render = "~[:[seen]]\n";
+    let render = "$runtime\n[:[seen]]\n";
     assert_lookup_conflict(&format!("{lookup}{write}{read}{render}"), "~items.push");
     check_place_access_source(&format!("{lookup}{read}{write}{render}"))
         .expect("the last lookup use precedes the edit");
@@ -910,7 +911,7 @@ fn map_get_and_collection_get_failure_do_not_acquire_lookup_dependencies() {
                  {change}\n\
                  then 0\n\
              }}\n\
-             ~[:[value]]\n"
+             $runtime\n[:[value]]\n"
         );
         check_place_access_source(&source).expect("only the success edge acquires a dependency");
     }
@@ -930,7 +931,8 @@ probe {{flag Bool  -> I32, Error!:
     {refill}
     return dst.get("k")!
 }}
-~[:[probe(true)!],[probe(false)!]]
+$runtime
+[:[probe(true)!],[probe(false)!]]
 "#
         )
     };
@@ -952,7 +954,8 @@ dst ~[String = I32] = ["k" = score]
 forwarded = {member}
 seen = forwarded + 0
 {after}
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
             )
         };
@@ -972,7 +975,8 @@ score = src.get("k")!
 dst ~[String = I32] = ["k" = score]
 removed = ~dst.remove("k")!
 ~{receiver}.clear()
-~[:[removed]]
+$runtime
+[:[removed]]
 "#
         )
     };
@@ -1015,7 +1019,7 @@ fn same_call_projected_arguments_reserve_cells_not_holder_names() {
              }}\n\
              pair ~= Pair(1, 2)\n\
              result = combine({first}, {second})\n\
-             ~[:[result]]\n"
+             $runtime\n[:[result]]\n"
         )
     };
 
@@ -1092,7 +1096,7 @@ fn only_a_must_derived_child_can_use_a_live_parent_loan() {
                  child ~= parent\n\
                  {body}\n\
              }}\n\
-             ~[:[probe()]]\n"
+             $runtime\n[:[probe()]]\n"
         )
     };
     check_place_access_source(&source("~child = 2\nreturn parent"))
@@ -1118,7 +1122,7 @@ fn only_a_must_derived_child_can_use_a_live_parent_loan() {
              ~child = 4\n\
              return parent\n\
          }\n\
-         ~[:[probe(true)]]\n",
+         $runtime\n[:[probe(true)]]\n",
     )
     .expect_err("derivation on only one incoming path does not authorise the joined child");
     assert_invalid_mutable_access_reason(

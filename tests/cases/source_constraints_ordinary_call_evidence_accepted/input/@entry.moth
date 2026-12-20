@@ -74,4 +74,5 @@ if x {
 }
 
 left, right = divide_then_call_pair(10)
-~[:literal=[literal_half(10)] wrapped=[wrapped_half(12)] statement=[divide_then_call(14)] pair=[left],[right] after=[call_then_literal(0)] handled=[handled_then_call(18)] guard=[x]]
+$runtime
+[:literal=[literal_half(10)] wrapped=[wrapped_half(12)] statement=[divide_then_call(14)] pair=[left],[right] after=[call_then_literal(0)] handled=[handled_then_call(18)] guard=[x]]

@@ -22,4 +22,5 @@ repaired = grow_via_i8(120, 10) catch |repair_error| {
 }
 repaired_text String = cast repaired
 
-~[:scalar i8 widening widened=[widened_text] repair=[repair_code]/[repaired_text]]
+$runtime
+[:scalar i8 widening widened=[widened_text] repair=[repair_code]/[repaired_text]]

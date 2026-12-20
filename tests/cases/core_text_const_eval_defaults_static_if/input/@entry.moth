@@ -18,4 +18,5 @@ else:
     ~result = label("abc")
 }
 
-~[:defaults_static_if default=[read_len()] branch=[result]]
+$runtime
+[:defaults_static_if default=[read_len()] branch=[result]]

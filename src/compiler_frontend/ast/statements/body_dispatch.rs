@@ -24,7 +24,6 @@ use crate::compiler_frontend::ast::statements::body_symbol::{
 };
 use crate::compiler_frontend::ast::statements::branching::create_branch;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
-use crate::compiler_frontend::ast::statements::declared_regions::classify_deferred_declared_region_header;
 use crate::compiler_frontend::ast::statements::diagnostics::{
     last_child_closer_span, same_line_scope_sibling, scope_opening_at, unexpected_scope_close,
     unexpected_statement_token,
@@ -59,7 +58,7 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SourceConstraintSet, SourceOperandFoldResources,
+    ConstraintDirectiveSpans, SourceConstraintSet, SourceOperandFoldResources, StatementRole,
     parse_statement_source_directive_run,
 };
 use crate::compiler_frontend::symbols::identifier_policy;
@@ -183,7 +182,7 @@ fn parse_statement_template(
                 string_table.intern("note"),
                 directive_span.anchor,
             )),
-            // A guard is a template-body child. A statement or `~[...]` fragment root never
+            // A guard is a template-body child. A statement or runtime fragment root never
             // supplies the receiving application that owns its presence.
             TemplateType::Supplied(_) => Some(templates::presence_guard_outside_template_body(
                 string_table.intern(PRESENCE_GUARD_SPELLING),
@@ -575,6 +574,12 @@ fn parse_body_draft(
                     )
                 },
             )?;
+            if let StatementRole::Region { span, .. } = attachment.role {
+                return Err(names_declarations::deferred_feature_reason(
+                    crate::compiler_frontend::compiler_messages::DeferredFeatureReason::DeclaredRegion,
+                    Some(span),
+                ).into());
+            }
             if !attachment.constraints.is_empty() {
                 let enclosing = context.source_constraints();
                 let effective = enclosing.union(attachment.constraints);
@@ -585,22 +590,11 @@ fn parse_body_draft(
                     start_span: attachment.target_span,
                     directive_spans: attachment.directive_spans,
                 });
-                directive_just_attached = true;
+                directive_just_attached = attachment.role != StatementRole::RuntimeFragment;
             }
-            continue;
-        }
-
-        // Statement-boundary `~[...]` is the explicit runtime fragment in the compiler-owned
-        // entry body. Consume the marker so the template parser sees the opening head. The
-        // previous-token check runs only for this marker, not for every authored statement.
-        if current_tag == TokenTag::MUTABLE
-            && context.kind == ContextKind::Module
-            && token_stream.peek_next_tag() == Some(TokenTag::TEMPLATE_HEAD)
-            && token_stream.previous().is_none_or(|token| {
-                matches!(token.tag(), TokenTag::MODULE_START | TokenTag::NEWLINE)
-            })
-        {
-            token_stream.advance();
+            if attachment.role != StatementRole::RuntimeFragment {
+                continue;
+            }
             let receiving = check_entry_bracket(
                 token_stream,
                 context,
@@ -648,10 +642,6 @@ fn parse_body_draft(
             TokenTag::CASE | TokenTag::WHEN | TokenTag::ELSE
         ) {
             break;
-        }
-
-        if let Some(diagnostic) = classify_deferred_declared_region_header(token_stream) {
-            return Err(statement_dispatch_error(diagnostic));
         }
 
         // Give the single target-list parser the original marker before ordinary write dispatch.
@@ -849,40 +839,38 @@ fn parse_body_draft(
                 )?;
             }
 
-            TokenTag::BREAK => {
+            TokenTag::BREAK | TokenTag::CONTINUE => {
+                let is_break = token_stream.current_tag() == TokenTag::BREAK;
+                let span = Some(token_stream.current_span());
                 if !context.is_inside_loop() {
+                    let reason = if is_break {
+                        InvalidControlFlowStatementReason::BreakOutsideLoop
+                    } else {
+                        InvalidControlFlowStatementReason::ContinueOutsideLoop
+                    };
                     return Err(statement_dispatch_error(
-                        choices_control_flow::invalid_control_flow_statement(
-                            InvalidControlFlowStatementReason::BreakOutsideLoop,
-                            Some(token_stream.current_span()),
-                        ),
+                        choices_control_flow::invalid_control_flow_statement(reason, span),
                     ));
                 }
-
-                draft.push_node(AstNode {
-                    kind: NodeKind::Break,
-                    span: Some(token_stream.current_span()),
-                    scope: context.scope,
-                });
                 token_stream.advance();
-            }
-
-            TokenTag::CONTINUE => {
-                if !context.is_inside_loop() {
-                    return Err(statement_dispatch_error(
-                        choices_control_flow::invalid_control_flow_statement(
-                            InvalidControlFlowStatementReason::ContinueOutsideLoop,
-                            Some(token_stream.current_span()),
-                        ),
-                    ));
+                if matches!(
+                    token_stream.current_tag(),
+                    TokenTag::SYMBOL | TokenTag::INTO
+                ) {
+                    return Err(statement_dispatch_error(unexpected_statement_token(
+                        token_stream,
+                        string_table,
+                    )?));
                 }
-
                 draft.push_node(AstNode {
-                    kind: NodeKind::Continue,
-                    span: Some(token_stream.current_span()),
+                    kind: if is_break {
+                        NodeKind::Break
+                    } else {
+                        NodeKind::Continue
+                    },
+                    span,
                     scope: context.scope,
                 });
-                token_stream.advance();
             }
 
             TokenTag::THEN => {
@@ -1000,7 +988,7 @@ fn parse_body_draft(
             }
 
             // Header parsing owns each line-start direct `[...]` fragment as page or builder-slot
-            // metadata, and runtime fragments are marked with `~` and handled above. Any template
+            // metadata, and `$runtime` fragments are handled above. Any template
             // that still reaches statement dispatch is authored input in statement position, such
             // as a template inside a function body or an executable block. It is parsed first so
             // its own diagnostic wins, as for an operand after a value template.

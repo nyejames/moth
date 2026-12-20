@@ -11,4 +11,5 @@ probe {  -> I32:
     return dead
 }
 
-~[: ok=probe() ]
+$runtime
+[: ok=probe() ]

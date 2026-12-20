@@ -24,4 +24,5 @@ custom = load_custom() catch |err| {
     then [:[before_msg]/[msg]/[err.message]]
 }
 
-~[: builtin=[builtin] custom=[custom]]
+$runtime
+[: builtin=[builtin] custom=[custom]]

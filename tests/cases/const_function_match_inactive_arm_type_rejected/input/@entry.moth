@@ -9,4 +9,5 @@ pick #{value I32  -> I32:
 
 result #I32 = pick(2)
 
-~[:unreachable]
+$runtime
+[:unreachable]

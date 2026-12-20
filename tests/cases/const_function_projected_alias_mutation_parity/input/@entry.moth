@@ -141,4 +141,5 @@ h = ordered_slots()
 i = const_cell_rebind()
 j = logic_detaches()
 k = iteration_cells()
-~[: a=[a] b=[b] c=[c] d=[d] e=[e] f=[f] g=[g] h=[h] i=[i] j=[j] k=[k]]
+$runtime
+[: a=[a] b=[b] c=[c] d=[d] e=[e] f=[f] g=[g] h=[h] i=[i] j=[j] k=[k]]

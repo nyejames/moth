@@ -419,9 +419,9 @@ fn const_declaration_dependencies_order_by_the_declaration_graph() {
 fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
-            ("src/a.moth", "@b Middle\nTop #Middle = Middle\n"),
-            ("src/b.moth", "@c Thing\nMiddle #Thing = Thing\n"),
-            ("src/c.moth", "Thing #I32 = 1\n"),
+            ("src/a.moth", "@b middle\ntop #middle = middle\n"),
+            ("src/b.moth", "@c thing\nmiddle #thing = thing\n"),
+            ("src/c.moth", "thing #I32 = 1\n"),
         ],
         "src/a.moth",
     );
@@ -441,7 +441,7 @@ fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last(
         .map(|header| header_name(header, &string_table, &path_fork))
         .collect::<Vec<_>>();
 
-    assert_eq!(non_start_order, vec!["Thing", "Middle", "Top"]);
+    assert_eq!(non_start_order, vec!["thing", "middle", "top"]);
     assert!(matches!(
         sorted.headers.last().map(|header| &header.kind),
         Some(HeaderKind::StartFunction)
@@ -462,8 +462,10 @@ fn sorts_strict_top_level_dependencies_before_dependents_and_appends_start_last(
 
 #[test]
 fn dependency_sort_preserves_root_activity_metadata() {
-    let (headers, mut string_table, mut path_fork) =
-        parse_module_headers(&[("src/a.moth", "[:[static]]\n~[runtime]\n")], "src/a.moth");
+    let (headers, mut string_table, mut path_fork) = parse_module_headers(
+        &[("src/a.moth", "[:[static]]\n$runtime\n[runtime]\n")],
+        "src/a.moth",
+    );
 
     let sorted = resolve_module_dependencies(
         headers,
@@ -483,17 +485,17 @@ fn reports_circular_dependencies() {
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
             ("src/main.moth", "[: [\"cycle\"]]\n"),
-            ("src/a.moth", "@b Middle\nTop #Middle = Middle\n"),
-            ("src/b.moth", "@a Top\nMiddle #Top = Top\n"),
+            ("src/a.moth", "@b middle\ntop #middle = middle\n"),
+            ("src/b.moth", "@a top\nmiddle #top = top\n"),
         ],
         "src/main.moth",
     );
     let cycle_header_name_span = headers
         .headers
         .iter()
-        .find(|header| header_name(header, &string_table, &path_fork) == "Middle")
+        .find(|header| header_name(header, &string_table, &path_fork) == "middle")
         .map(|header| header.name_span)
-        .expect("cycle fixture must contain the Middle header");
+        .expect("cycle fixture must contain the middle header");
 
     let boundary = diagnosed_result(
         resolve_module_dependencies(
@@ -515,7 +517,7 @@ fn reports_circular_dependencies() {
                 report.context().strings(),
                 &mut cycle_path_scratch,
             );
-            (path.contains("Top") || path.contains("Middle")).then_some((report, diagnostic, facts))
+            (path.contains("top") || path.contains("middle")).then_some((report, diagnostic, facts))
         })
         .unwrap_or_else(|| panic!("expected a cycle diagnostic, got: {boundary:?}"));
     assert_eq!(cycle_diagnostic.descriptor().code, "MOTH-RULE-0033");
@@ -524,7 +526,7 @@ fn reports_circular_dependencies() {
         report.context().strings(),
         &mut cycle_path_scratch,
     );
-    assert!(rendered_cycle_path.contains("Top") || rendered_cycle_path.contains("Middle"));
+    assert!(rendered_cycle_path.contains("top") || rendered_cycle_path.contains("middle"));
     let actual_span = match cycle_diagnostic.primary_site() {
         SiteRef::Local(span) => span,
         site => panic!("cycle should retain its exact local header span, got {site:?}"),
@@ -542,10 +544,10 @@ fn constant_initializer_creates_dependency_sort_edge() {
     // respect.
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
         &[
-            // ValueHolder's initializer references Value.
-            // That reference creates a dependency edge from ValueHolder to Value.
-            ("src/a.moth", "@b Value\nValueHolder #= Value\n"),
-            ("src/b.moth", "Value #I32 = 42\n"),
+            // value_holder's initializer references value.
+            // That reference creates a dependency edge from value_holder to value.
+            ("src/a.moth", "@b value\nvalue_holder #= value\n"),
+            ("src/b.moth", "value #I32 = 42\n"),
         ],
         "src/a.moth",
     );
@@ -565,11 +567,11 @@ fn constant_initializer_creates_dependency_sort_edge() {
         .map(|h| header_name(h, &string_table, &path_fork))
         .collect();
 
-    // Both headers must be present and Value must precede ValueHolder.
+    // Both headers must be present and value must precede value_holder.
     assert_eq!(
         non_start_names,
-        vec!["Value", "ValueHolder"],
-        "constant initializer dependency must order Value before ValueHolder"
+        vec!["value", "value_holder"],
+        "constant initializer dependency must order value before value_holder"
     );
 }
 
@@ -578,7 +580,7 @@ fn same_file_backward_constant_reference_is_accepted() {
     // WHY: a constant that references an earlier constant in the same file is a backward
     // reference and must be accepted in source order.
     let (headers, mut string_table, mut path_fork) = parse_module_headers(
-        &[("src/a.moth", "Value #I32 = 42\nValueHolder #= Value\n")],
+        &[("src/a.moth", "value #I32 = 42\nvalue_holder #= value\n")],
         "src/a.moth",
     );
 
@@ -599,7 +601,7 @@ fn same_file_backward_constant_reference_is_accepted() {
 
     assert_eq!(
         non_start_names,
-        vec!["Value", "ValueHolder"],
+        vec!["value", "value_holder"],
         "same-file backward constant reference should preserve source order"
     );
     let typed_constant = sorted.module_symbols.ordered_semantic_declarations[0]
@@ -1386,7 +1388,7 @@ fn source_package_public_export_ordering_fixture(
     route: Option<&str>,
 ) -> (BoundModuleHeaders, StringTable, PathInternerFork) {
     let (mut headers, mut string_table, mut path_fork) = parse_module_headers(
-        &[("src/page.moth", "NeedsWidget #String = \"ok\"\n")],
+        &[("src/page.moth", "needs_widget #String = \"ok\"\n")],
         "src/page.moth",
     );
 
@@ -1410,7 +1412,7 @@ fn source_package_public_export_ordering_fixture(
     let dependent_header = headers
         .headers
         .iter_mut()
-        .find(|header| header_name(header, &string_table, &path_fork) == "NeedsWidget")
+        .find(|header| header_name(header, &string_table, &path_fork) == "needs_widget")
         .expect("expected dependent header");
     dependent_header
         .local_ordering_hints
@@ -1456,7 +1458,7 @@ fn source_package_public_export_dependency_edges_do_not_require_concrete_header_
 
     assert_eq!(
         non_start_names,
-        vec!["NeedsWidget"],
+        vec!["needs_widget"],
         "source-backed package public export paths may differ from concrete source headers"
     );
 }

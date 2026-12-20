@@ -1,3 +1,4 @@
 intro = @docs/intro
 
-~[: [intro]]
+$runtime
+[: [intro]]

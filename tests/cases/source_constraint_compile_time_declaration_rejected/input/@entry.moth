@@ -1,3 +1,4 @@
 $fast_math
 value #= 1
-~[: [value]]
+$runtime
+[: [value]]

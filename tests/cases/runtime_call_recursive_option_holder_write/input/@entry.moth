@@ -23,4 +23,5 @@ run {flag Bool  -> I32:
     return holder.items.length()
 }
 
-~[:[run(true)] / [run(false)]]
+$runtime
+[:[run(true)] / [run(false)]]

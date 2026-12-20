@@ -10,4 +10,5 @@ run {-> Bool:
     return table.contains("Rob")
 }
 
-~[:[run()]]
+$runtime
+[:[run()]]

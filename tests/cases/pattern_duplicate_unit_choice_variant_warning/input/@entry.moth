@@ -10,4 +10,5 @@ if current {
     case Offline: ~result = "offline"
 }
 
-~[:pattern_duplicate_unit_choice_variant_warning result=[result]]
+$runtime
+[:pattern_duplicate_unit_choice_variant_warning result=[result]]

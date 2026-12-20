@@ -12,4 +12,5 @@ a ~= first
 b = second
 ~a.first.left.count = 7
 ~a.second.right.count = 9
-~[:[a.first.left.count] [a.first.right.count] [a.second.left.count] [a.second.right.count] [b.first.left.count] [b.second.right.count] [cell.count] [rendered]]
+$runtime
+[:[a.first.left.count] [a.first.right.count] [a.second.left.count] [a.second.right.count] [b.first.left.count] [b.second.right.count] [cell.count] [rendered]]

@@ -9,4 +9,5 @@ recovered = load() catch |err| {
     ~msg = err.message
     then "fallback"
 }
-~[: message=[msg] recovered=[recovered]]
+$runtime
+[: message=[msg] recovered=[recovered]]

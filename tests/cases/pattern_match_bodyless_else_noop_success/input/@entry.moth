@@ -5,4 +5,5 @@ if value {
     else:
 }
 
-~[: pattern_match_bodyless_else_noop_success]
+$runtime
+[: pattern_match_bodyless_else_noop_success]

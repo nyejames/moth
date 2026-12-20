@@ -6,4 +6,5 @@ probe {  -> I32:
     return second.inner.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

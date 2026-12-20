@@ -2,4 +2,5 @@
 
 names #[String] = ["hello", "world"]
 
-~[:[names.length()]]
+$runtime
+[:[names.length()]]

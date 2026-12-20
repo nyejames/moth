@@ -1324,8 +1324,11 @@ fn a_compile_time_facade_export_assembles_without_an_executable_root() {
         "project #= (\n    name = \"const_export\",\n)\nhtml #= ()\n",
     )
     .expect("should write config");
-    fs::write(root.join("@entry.moth"), "value #= \"page\"\n~[:[value]]\n")
-        .expect("should write the page");
+    fs::write(
+        root.join("@entry.moth"),
+        "value #= \"page\"\n$runtime\n[:[value]]\n",
+    )
+    .expect("should write the page");
     fs::write(
         root.join("@package.moth"),
         "$export\ntally #{  -> I32:\n    return 7\n}\n",

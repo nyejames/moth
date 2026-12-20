@@ -67,8 +67,8 @@ use crate::compiler_frontend::declaration_syntax::binding_mode::BindingMode;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_binding_target_syntax;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
-    reject_reserved_word_token,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -345,8 +345,7 @@ pub(crate) fn parse_multi_bind_statement(
     Ok(Some(statement))
 }
 
-/// Check that every target name is legal for assignment and emit naming warnings
-/// for newly introduced identifiers.
+/// Check assignment targets and validate the names of newly introduced bindings.
 fn validate_multi_bind_target_identifiers(
     parsed_targets: &[ParsedMultiBindTarget],
     context: &ScopeContext,
@@ -433,14 +432,12 @@ fn validate_multi_bind_target_identifiers(
             ) {
                 return Err(diagnostic.into());
             }
-            if let Some(warning) = naming_warning_for_identifier(
+            validate_identifier_naming(
                 target.name,
-                target.span,
+                Some(target.name_span),
                 IdentifierNamingKind::ValueLike,
                 string_table,
-            ) {
-                context.emit_warning(warning);
-            }
+            )?;
         }
     }
 

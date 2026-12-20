@@ -14,14 +14,16 @@ skip_condition = 2
 loop_limit = 2
 empty_limit = 0
 
-~[rows:[in row_style:background: red;][:contributed][if identity(show_condition) < 2:[:shown]][if identity(skip_condition) < 2:[:hidden]][loop 0 to identity(loop_limit) |loop_item|:[:row-[loop_item]]][loop 0 to identity(empty_limit) |empty_item|:[:row-no-output]]]
+$runtime
+[rows:[in row_style:background: red;][:contributed][if identity(show_condition) < 2:[:shown]][if identity(skip_condition) < 2:[:hidden]][loop 0 to identity(loop_limit) |loop_item|:[:row-[loop_item]]][loop 0 to identity(empty_limit) |empty_item|:[:row-no-output]]]
 
 pass #String = [:[from]]
 forwarded #= [:{[pass:[from]]}]
 forwarded_folded #String = [forwarded:["v"]]
 forwarded_runtime {value String -> String: return [forwarded:[value]]}
 empty_edge #= [:x]
-~[:[empty_edge]|[forwarded_folded]|[forwarded_runtime("v")]]
+$runtime
+[:[empty_edge]|[forwarded_folded]|[forwarded_runtime("v")]]
 
 pos2 #String = [:[pass:[from]]]
 pos3 #String = [:[pos2:[from]]]
@@ -52,17 +54,22 @@ runtime_named {value String -> String:
 text_control #= [:[if true:["B"]["x"]]["B"]["y"]]
 text_typed #String = [:[if true:["B"]["x"]]["B"]["y"]]
 raw_sibling #= [:[if true:["B"]["x"]]y]
-~[:[runtime_pos("x")]]
-~[:[runtime_named("x")]]
-~[:[text_control]|[text_typed]|[raw_sibling]]
+$runtime
+[:[runtime_pos("x")]]
+$runtime
+[:[runtime_named("x")]]
+$runtime
+[:[text_control]|[text_typed]|[raw_sibling]]
 
 guarded #= [:[if from key:BG[from key]b]Bzb]
 guard_fold #String = [guarded:[in key:["5"]]]
 guard_run {value String -> String: return [guarded:[in key:[value]]]}
-~[:[guard_fold]|[guard_run("5")]|[cast_edge]]
+$runtime
+[:[guard_fold]|[guard_run("5")]|[cast_edge]]
 cast_edge #String = [:["A"]x]
 
 fixed_char #[3 Char] = [:B[pass:[from]]b]
 fixed_char_fold #[3 Char] = [fixed_char:['x']]
 fixed_char_run {value Char -> [3 Char]: return [fixed_char:[value]]}
-~[:[loop fixed_char_fold |c|:[c]]|[loop fixed_char_run('x') |c|:[c]]|[forwarded:[""]]|[forwarded_runtime("")]]
+$runtime
+[:[loop fixed_char_fold |c|:[c]]|[loop fixed_char_run('x') |c|:[c]]|[forwarded:[""]]|[forwarded_runtime("")]]

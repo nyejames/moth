@@ -13,4 +13,4 @@ bump {this Counter  -> I32:
 }
 
 $export @nested/inner
-BASE #= 5
+base #= 5

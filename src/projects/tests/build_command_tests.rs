@@ -20,11 +20,12 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity, NamingConvention,
+    CssTemplateWarning, DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft,
+    DiagnosticSeverity, MalformedTemplateReason,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
@@ -271,8 +272,10 @@ fn successful_build_preserves_warning_diagnostics() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let mut strings = StringTable::new();
     let name = strings.intern("unused_value");
-    let warning =
-        names_declarations::identifier_naming_convention(name, NamingConvention::CamelCase, None);
+    let warning = templates::malformed_template(
+        MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name }),
+        None,
+    );
     let temp = tempfile::tempdir().expect("should create output directory");
     let build_result = build_result_with_warnings(vec![warning], strings);
     let outcome: Result<CompilationOutcome<BuildCommandSuccess>, InfrastructureErrors> =
@@ -299,9 +302,8 @@ fn warning_capacity_failure_marks_build_command_completion_as_failed() {
         .into_iter()
         .map(|name| {
             let name = strings.intern(name);
-            names_declarations::identifier_naming_convention(
-                name,
-                NamingConvention::CamelCase,
+            templates::malformed_template(
+                MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name }),
                 None,
             )
         })

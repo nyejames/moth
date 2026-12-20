@@ -16,4 +16,5 @@ assert(supplied.x is 70)
 assert(supplied.y is 80)
 assert(supplied.z is 90)
 
-~[:struct_default_pending_constructor x=[val.x] y=[val.y]]
+$runtime
+[:struct_default_pending_constructor x=[val.x] y=[val.y]]

@@ -14,4 +14,5 @@ holder ~= Holder(Leaf(2))
 pinned ~= holder
 number = replace(~holder)
 result = observe(~pinned, number)
-~[:[result]]
+$runtime
+[:[result]]

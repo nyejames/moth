@@ -26,4 +26,5 @@ if score {
     case none: ~score_label = "missing"
 }
 
-~[:option_match_patterns_success name=[name_label] user=[user_label] score=[score_label]]
+$runtime
+[:option_match_patterns_success name=[name_label] user=[user_label] score=[score_label]]

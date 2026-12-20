@@ -20,52 +20,106 @@ fn assert_declared_region_is_deferred(source: &str) {
 }
 
 #[test]
-fn reserves_declared_region_header_before_declaration_dispatch() {
-    assert_declared_region_is_deferred("request:\n");
-}
-
-#[test]
-fn callable_default_retains_the_deferred_region_inside_catch() {
-    assert_declared_region_is_deferred(
-        "draw {value I32 = cast \"4\" catch {\n    scratch:\n    then 4\n} -> I32: return value}\n",
-    );
-}
-
-#[test]
-fn callable_body_retains_the_deferred_region_inside_a_branch() {
-    assert_declared_region_is_deferred("run {:\n    if true {\n        scratch:\n    }\n}\n");
-}
-
-#[test]
-fn reserves_existing_local_name_as_declared_region_header() {
-    assert_declared_region_is_deferred("request = 1\nrequest:\n");
-}
-
-#[test]
-fn underscore_prefixed_name_uses_the_declared_region_path() {
-    assert_declared_region_is_deferred("_request:\n");
-}
-
-#[test]
-fn ordinary_identifier_spellings_use_the_declared_region_path() {
-    for name in ["block", "group", "region"] {
-        assert_declared_region_is_deferred(&format!("{name}:\n"));
+fn region_binds_only_the_immediate_runtime_statement() {
+    for target in [
+        "{ value = 1 }",
+        "loop { break }",
+        "if true { value = 1 }",
+        "if 1 {\n    case 1: io.line(1)\n}",
+        "if {\n    when << reader: io.line(1)\n}",
+    ] {
+        assert_declared_region_is_deferred(&format!("$region scratch\n{target}\n"));
+    }
+    for modifiers in [
+        "$todo \"work\"\n$fast_math $region scratch",
+        "$region scratch $safe_math\n$todo \"work\"",
+    ] {
+        assert_declared_region_is_deferred(&format!(
+            "run {{:\r\n{modifiers}\r\n-- still attached\r\n{{ value = 1 }}\r\n}}\r\n"
+        ));
     }
 }
 
 #[test]
-fn colon_type_shape_still_uses_the_declared_region_path() {
-    assert_declared_region_is_deferred("request: String = \"Priya\"\n");
+fn region_operand_is_a_label_not_a_value_or_lookup() {
+    for (operand, reason) in [
+        ("", "missing_argument"),
+        ("_", "invalid_argument"),
+        ("\"scratch\"", "invalid_argument"),
+        ("scratch()", "unexpected_arguments"),
+        ("scratch = 1", "unexpected_arguments"),
+        ("scratch other", "unexpected_arguments"),
+        ("scratch $region other", "duplicate_modifier"),
+        ("scratch\n", "dangling_modifier"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!(
+            "run {{:\n$region {operand}\n{{ value = 1 }}\n}}\n"
+        ));
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some(&format!("invalid_template_directive.{reason}")),
+        );
+    }
+    let failure = parse_single_file_ast_diagnostic("$region Scratch\n{ value = 1 }\n");
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
 }
 
 #[test]
-fn rejects_exact_anonymous_declared_region_spelling() {
-    let failure = parse_single_file_ast_diagnostic("_:\n");
+fn unsuitable_targets_are_rejected_before_region_capability() {
+    for target in [
+        "if true then 1 else 2",
+        "loop",
+        "value = 1",
+        "run {: return }",
+        "catch { then 1 }",
+        "value = if true { then 1 } else { then 2 }",
+        "case 1: return",
+        "when << reader: return",
+        "Shape = (value I32,)",
+        "TRAIT trait {}",
+        "[:page]",
+    ] {
+        let source = format!("run_test {{:\n$region scratch\n{target}\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.wrong_target"),
+        );
+    }
+    let failure = parse_single_file_ast_diagnostic(
+        "compute #{ -> I32:\nif false {\n$region scratch\n{ value = 1 }\n}\nreturn 1\n}\n",
+    );
     assert_ast_diagnostic(
         &failure,
-        "MOTH-SYNTAX-0030",
-        Some("invalid_statement_position.anonymous_declared_region"),
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.wrong_target"),
     );
+}
+
+#[test]
+fn region_labels_cannot_be_used_as_exit_destinations_or_anonymous_placements() {
+    for statement in ["break scratch", "continue scratch", "into _"] {
+        let failure = parse_single_file_ast_diagnostic(&format!("loop {{\n{statement}\n}}\n"));
+        assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+    }
+}
+
+#[test]
+fn unselected_initializer_branches_still_reject_region_targets() {
+    for prefix in ["", "run {:\n"] {
+        let suffix = if prefix.is_empty() { "" } else { "}\n" };
+        let source = format!(
+            "{prefix}value #I32 = if true {{\nthen 1\nelse:\n$region value\n{{ other = 1 }}\nthen 2\n}}\n{suffix}"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.wrong_target"),
+        );
+    }
 }
 
 #[test]

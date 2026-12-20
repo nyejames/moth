@@ -8,4 +8,5 @@ trial {-> I32:
     return b.inner.data.length() * 10 + a.inner.data.length()
 }
 
-~[:[trial()]]
+$runtime
+[:[trial()]]

@@ -8,4 +8,5 @@ probe {  -> I32:
     return retained.items.length() + retained.sibling.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

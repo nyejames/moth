@@ -29,4 +29,5 @@ probe {  -> I32:
 }
 
 result = probe()
-~[:result=[result]]
+$runtime
+[:result=[result]]

@@ -29,7 +29,9 @@ use crate::compiler_frontend::headers::types::DependencyBindingSyntax;
 use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::source_packages::match_package_prefix;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use moth_lexical::identifier::is_identifier;
@@ -599,6 +601,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         ensure_not_keyword_shadow_identifier(local_name, namespace_span, self.string_table)?;
+        validate_identifier_naming(
+            local_name,
+            namespace_span,
+            IdentifierNamingKind::ValueLike,
+            self.string_table,
+        )?;
 
         Ok(local_name)
     }

@@ -13,4 +13,5 @@ right = pair.right
 pinned ~= pair.left
 number = peek(right)
 put(~pinned, number)
-~[:[pair.left.length()],[right.length()]]
+$runtime
+[:[pair.left.length()],[right.length()]]

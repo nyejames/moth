@@ -6,4 +6,5 @@ calc {  -> I32:
 
 result I32 = calc()
 
-~[: decl=[value], ret=[result] ]
+$runtime
+[: decl=[value], ret=[result] ]

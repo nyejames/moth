@@ -75,7 +75,7 @@ use crate::compiler_frontend::declaration_syntax::declaration_shell::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -295,6 +295,12 @@ pub(crate) fn new_declaration(
         };
 
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
+    validate_identifier_naming(
+        symbol_id,
+        binding_span,
+        IdentifierNamingKind::ValueLike,
+        string_table,
+    )?;
     let lowered = resolve_declaration_syntax(
         &declaration_syntax,
         qualified_name,
@@ -323,14 +329,6 @@ pub(crate) fn new_declaration(
         }
         result => result?,
     };
-    if let Some(warning) = naming_warning_for_identifier(
-        symbol_id,
-        declaration_syntax.span,
-        IdentifierNamingKind::ValueLike,
-        string_table,
-    ) {
-        context.emit_warning(warning);
-    }
     let mut declaration = match lowered {
         DeclarationLowering::Ready(declaration) => declaration,
         DeclarationLowering::PendingNumeric(continuation) => {

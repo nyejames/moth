@@ -61,12 +61,12 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
+use super::call_success_is_optional;
 use super::catch_handler::{
     CatchFallibleHandler, CatchFallibleHandlerSite, CatchHandlerBody, DeferredCatchHandler,
     FallibleSuccessContract, ParsedCatchHandler, ReadyCatchSite, RetainedCatchHandler,
     parse_catch_handler,
 };
-use super::{EXPRESSION_STAGE, FUNCTION_CALL_STAGE, call_success_is_optional};
 
 pub(crate) struct HandledFallibleCall {
     pub(crate) name: PathId,
@@ -109,7 +109,6 @@ struct FallibleHandlingSite<'a> {
     error_return: GenericErrorReturn,
     value_required: bool,
     value_required_span: Option<SourceSpan>,
-    compilation_stage: &'a str,
     allow_boundary_catch: bool,
 }
 
@@ -627,7 +626,6 @@ fn finish_catch_expression(
             error_return: GenericErrorReturn::Concrete(frame.site.error_return_type_id),
             value_required: !frame.site.success_result_type_ids.is_empty(),
             value_required_span: frame.value_required_span,
-            compilation_stage: EXPRESSION_STAGE,
             allow_boundary_catch,
         },
         None,
@@ -910,7 +908,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_expression(
             error_return: GenericErrorReturn::Concrete(site.error_return_type_id),
             value_required,
             value_required_span: site_span,
-            compilation_stage: EXPRESSION_STAGE,
             allow_boundary_catch,
         },
         None,
@@ -1155,7 +1152,6 @@ fn parse_catch_handling_suffix(
             success_contract: site.success_contract,
             error_return: site.error_return,
             value_required: site.value_required,
-            compilation_stage: site.compilation_stage,
             value_required_span: site.value_required_span,
         },
         warnings,
@@ -1211,7 +1207,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_call_expression(
             error_return: GenericErrorReturn::Concrete(error_return_type_id),
             value_required,
             value_required_span: call.call_span,
-            compilation_stage: FUNCTION_CALL_STAGE,
             allow_boundary_catch,
         },
         warnings,
@@ -1300,7 +1295,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_host_call_expression(
             error_return: GenericErrorReturn::Concrete(call.error_type_id),
             value_required,
             value_required_span: call.call_span,
-            compilation_stage: FUNCTION_CALL_STAGE,
             allow_boundary_catch,
         },
         warnings,
@@ -1464,7 +1458,6 @@ pub(crate) fn parse_fragment_handling_suffix(
     authored_failure_lane: bool,
     value_required: bool,
     value_required_span: Option<SourceSpan>,
-    compilation_stage: &str,
     allow_boundary_catch: bool,
     warnings: Option<&mut DiagnosticBag>,
     string_table: &mut StringTable,
@@ -1526,7 +1519,6 @@ pub(crate) fn parse_fragment_handling_suffix(
                 error_return: GenericErrorReturn::Concrete(error_type_id),
                 value_required,
                 value_required_span,
-                compilation_stage,
                 allow_boundary_catch,
             },
             warnings,
@@ -1546,7 +1538,6 @@ pub(crate) fn parse_fragment_handling_suffix(
             error_return,
             value_required,
             value_required_span,
-            compilation_stage,
             allow_boundary_catch,
         },
         warnings,

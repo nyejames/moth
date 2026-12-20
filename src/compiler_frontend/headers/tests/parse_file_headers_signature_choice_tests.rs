@@ -195,18 +195,21 @@ fn duplicate_top_level_function_names_error_during_header_parsing() {
 #[test]
 fn empty_wrong_case_shell_keeps_type_name_span() {
     let source = "marker = ()\n";
-    let (headers, warnings) = parse_single_file_headers_with_warnings(source);
-    let header = headers
-        .headers
-        .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Custom { .. }))
-        .expect("empty custom shell");
-    assert_eq!(header.name_span, Some(source_span_for(source, "marker", 0)));
-    assert!(warnings.views().any(|warning| {
-        warning
-            .family_view::<names_declarations::IdentifierNamingConventionView>()
-            .is_some()
-    }));
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(result, "wrong-case type must fail");
+    let diagnostic = errors
+        .diagnostics
+        .views()
+        .find(|diagnostic| {
+            diagnostic
+                .family_view::<names_declarations::IdentifierNamingConventionView>()
+                .is_some()
+        })
+        .expect("naming diagnostic");
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "marker", 0))
+    );
 }
 
 #[test]
@@ -308,28 +311,37 @@ fn choice_headers_accept_record_payload_variants() {
 }
 
 #[test]
-fn header_parsing_emits_naming_warnings_for_non_camel_type_like_symbols() {
-    let (headers, warnings) = parse_single_file_headers_with_warnings(
-        "SITE_TITLE #= \"Moth\"\nStatus_type = (: bad_variant)\n",
-    );
-
-    assert!(
-        headers
-            .headers
-            .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())),
-        "fixture should still parse a choice header"
-    );
-    assert_eq!(
-        warnings.len(),
-        2,
-        "expected warnings for choice name and variant only; uppercase constant should be allowed"
-    );
-    assert!(warnings.views().all(|warning| {
-        warning
-            .family_view::<names_declarations::IdentifierNamingConventionView>()
-            .is_some()
-    }),);
+fn header_parsing_rejects_wrong_case_in_each_declaration_category() {
+    for (source, name) in [
+        ("SITE_TITLE #= \"Moth\"\n", "SITE_TITLE"),
+        ("Status_type = (: Ready)\n", "Status_type"),
+        ("Status = (: bad_variant)\n", "bad_variant"),
+        ("Status = (Wrong I32: Ready)\n", "Wrong"),
+        ("Wrong {:}\n", "Wrong"),
+        ("run {Wrong I32:}\n", "Wrong"),
+        ("DISPLAY = {Wrong {This}}\n", "Wrong"),
+        ("Display = {}\n", "Display"),
+        ("run type wrong {:}\n", "wrong"),
+        ("wrong as I32\n", "wrong"),
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "wrong-case declaration must fail");
+        let diagnostic = errors
+            .diagnostics
+            .views()
+            .find(|diagnostic| {
+                diagnostic
+                    .family_view::<names_declarations::IdentifierNamingConventionView>()
+                    .is_some()
+            })
+            .expect("naming diagnostic");
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, name, 0)),
+            "{source}"
+        );
+    }
 }
 
 #[test]

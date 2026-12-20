@@ -6,4 +6,5 @@ writer ~= dest
 score = bucket.scores.get("k")!
 ~writer = score
 ~bucket.scores.clear()
-~[:[writer.length()]]
+$runtime
+[:[writer.length()]]

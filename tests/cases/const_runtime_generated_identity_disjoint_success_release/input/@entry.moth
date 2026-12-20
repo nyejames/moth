@@ -23,4 +23,5 @@ probe {flag Bool  -> String:
     return [:[items.length()]/[forwarded.items.length()]]
 }
 
-~[:[probe(true)]]
+$runtime
+[:[probe(true)]]

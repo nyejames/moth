@@ -1,2 +1,3 @@
 @a#b.js greet
-~[: [greet()]]
+$runtime
+[: [greet()]]

@@ -37,4 +37,5 @@ mixed #{-> I32:
 cold #= retained(false)
 warm #= retained(true)
 variants #= mixed()
-~[:[cold]/[warm]/[variants]]
+$runtime
+[:[cold]/[warm]/[variants]]

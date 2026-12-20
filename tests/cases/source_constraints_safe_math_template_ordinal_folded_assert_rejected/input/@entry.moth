@@ -10,4 +10,5 @@ render_loop {limit I32  -> String:
     return [: [loop 0 to limit |item, index|:<p>[index]</p>;] ]
 }
 
-~[:[render_loop(2)]]
+$runtime
+[:[render_loop(2)]]

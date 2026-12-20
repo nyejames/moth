@@ -6,4 +6,5 @@ result String = if status {
     case Ready: then "ready"
     case Busy: then "busy"
 }
-~[:[result]]
+$runtime
+[:[result]]

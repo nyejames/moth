@@ -6,4 +6,5 @@ unused_helper {  -> I32:
     return scores.length + local.length + ranked.length
 }
 
-~[:hashmap unreachable]
+$runtime
+[:hashmap unreachable]

@@ -10,4 +10,5 @@ if next {
     case Yellow: ~label = "yellow"
     case Green: ~label = "green"
 }
-~[:choice_cross_file_runtime initial=[label] next=[label]]
+$runtime
+[:choice_cross_file_runtime initial=[label] next=[label]]

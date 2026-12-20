@@ -1,1 +1,2 @@
-~[: imported-root-runtime-must-not-execute ]
+$runtime
+[: imported-root-runtime-must-not-execute ]

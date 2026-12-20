@@ -7,4 +7,5 @@ pair ~= Pair(2, 4)
 pinned ~= pair.left
 number = copy pair.left
 value = observe(~pinned, number)
-~[:[value]]
+$runtime
+[:[value]]

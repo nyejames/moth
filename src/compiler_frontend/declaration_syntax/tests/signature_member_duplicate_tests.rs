@@ -205,14 +205,12 @@ fn duplicate_function_parameters_rejected_by_shared_parser() {
         &mut span_builder,
     );
     let function_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         function_path,
         &mut path_fork,
@@ -242,7 +240,6 @@ fn duplicate_struct_fields_rejected_by_shared_parser() {
         &mut span_builder,
     );
     let struct_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
     let mut declaration_cursor =
@@ -250,7 +247,6 @@ fn duplicate_struct_fields_rejected_by_shared_parser() {
     let error = parse_custom_type_shell(
         &mut declaration_cursor,
         &mut string_table,
-        &mut warnings,
         struct_path,
         &mut path_fork,
         &mut Vec::new(),
@@ -278,7 +274,6 @@ fn duplicate_choice_payload_fields_rejected_by_shared_parser() {
         &mut span_builder,
     );
     let choice_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "message");
     let mut declaration_cursor =
@@ -286,7 +281,6 @@ fn duplicate_choice_payload_fields_rejected_by_shared_parser() {
     let error = parse_custom_type_shell(
         &mut declaration_cursor,
         &mut string_table,
-        &mut warnings,
         choice_path,
         &mut path_fork,
         &mut Vec::new(),
@@ -314,14 +308,12 @@ fn duplicate_trait_requirement_parameters_rejected_by_shared_parser() {
         &mut span_builder,
     );
     let method_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let (expected_first_span, expected_duplicate_span) =
         duplicate_member_spans(&token_stream, &mut string_table, "value");
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let error = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         method_path,
         &mut path_fork,
@@ -350,13 +342,11 @@ fn distinct_members_parse_successfully_through_shared_parser() {
         &mut span_builder,
     );
     let struct_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_PARENTHESIS));
     let fields = parse_custom_type_shell(
         &mut declaration_cursor,
         &mut string_table,
-        &mut warnings,
         struct_path,
         &mut path_fork,
         &mut Vec::new(),
@@ -402,7 +392,6 @@ fn generic_field_arguments_and_following_inline_members_keep_their_boundaries() 
     let custom = parse_custom_type_shell(
         &mut cursor,
         &mut strings,
-        &mut DiagnosticBag::new(),
         owner,
         &mut paths,
         &mut Vec::new(),
@@ -450,7 +439,6 @@ fn custom_type_mixed_fields_variants_and_nested_children() {
     let custom = parse_custom_type_shell(
         &mut cursor,
         &mut strings,
-        &mut DiagnosticBag::new(),
         owner,
         &mut paths,
         &mut Vec::new(),
@@ -511,7 +499,6 @@ fn custom_type_rejects_invalid_sections_collisions_and_retired_fields() {
         let result = parse_custom_type_shell(
             &mut cursor,
             &mut strings,
-            &mut DiagnosticBag::new(),
             owner,
             &mut paths,
             &mut Vec::new(),
@@ -545,7 +532,6 @@ fn unclosed_inline_custom_type_labels_its_own_opener() {
     let error = parse_custom_type_shell(
         &mut cursor,
         &mut strings,
-        &mut DiagnosticBag::new(),
         owner,
         &mut paths,
         &mut Vec::new(),
@@ -586,7 +572,6 @@ fn inline_custom_type_nesting_limit_is_bounded() {
         let result = parse_custom_type_shell(
             &mut cursor,
             &mut strings,
-            &mut DiagnosticBag::new(),
             owner,
             &mut paths,
             &mut Vec::new(),
@@ -626,13 +611,11 @@ fn parameter_default_unclosed_template_uses_missing_closing_bracket() {
     let opening_span = token_span_with_tag(&token_stream, TokenTag::TEMPLATE_HEAD);
     let eof_span = token_span_with_tag(&token_stream, TokenTag::EOF);
     let function_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
 
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         function_path,
         &mut path_fork,
@@ -696,13 +679,11 @@ fn parameter_default_unclosed_parenthesis_reports_expected_delimiter() {
     );
     let eof_span = token_span_with_tag(&token_stream, TokenTag::EOF);
     let function_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
 
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         function_path,
         &mut path_fork,
@@ -768,13 +749,11 @@ fn reserved_keyword_parameter_rejected_by_shared_parser() {
     );
     let keyword_span = token_span(&token_stream, TokenTag::BY);
     let function_path = owner_path(&mut path_fork, &mut string_table);
-    let mut warnings = DiagnosticBag::new();
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
 
     let error = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         function_path,
         &mut path_fork,

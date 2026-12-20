@@ -8,4 +8,5 @@ write_stale #{ -> I32:
     return 0
 }
 answer #= write_stale()
-~[:[answer]]
+$runtime
+[:[answer]]

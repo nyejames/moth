@@ -272,7 +272,6 @@ pub(crate) fn parse_loop_suffix(
     let mut window = token_stream
         .subcursor_window(start_index, body_start_index)
         .map_err(TemplateError::from)?;
-    let mut warnings = Vec::new();
     if has_top_level_suffix_separator_in_window(&mut window) {
         return Err(with_token_span(
             token_stream,
@@ -323,7 +322,6 @@ pub(crate) fn parse_loop_suffix(
             type_interner,
             expression_builder,
             const_values,
-            &mut warnings,
             string_table,
             path_fork,
             SourceSpan::new(token_stream.source_id(), marker_span),
@@ -342,7 +340,6 @@ pub(crate) fn parse_loop_suffix(
             type_interner,
             expression_builder,
             const_values,
-            &mut warnings,
             string_table,
             path_fork,
         )?;
@@ -351,10 +348,6 @@ pub(crate) fn parse_loop_suffix(
             body_context,
         )
     };
-
-    for warning in warnings {
-        context.emit_warning(warning);
-    }
 
     let mut header = match parsed_header {
         ParsedTemplateLoopHeader::Slot(slot_header) => TemplateLoopHeaderDraft::SlotCollection {
@@ -678,7 +671,6 @@ fn parse_slot_loop_header(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    warnings: &mut Vec<DiagnosticDraft>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
     loop_span: SourceSpan,
@@ -863,7 +855,6 @@ fn parse_slot_loop_header(
         type_interner,
         expression_builder,
         const_values,
-        warnings,
         string_table,
         path_fork,
     )?;

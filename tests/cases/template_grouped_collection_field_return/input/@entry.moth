@@ -4,4 +4,5 @@ held #= (wrap = card, members = ["A", "B"])
 read_members {-> [String]: return held.members}
 read_grouped_members {-> [String]: return ((held)).members}
 
-~[:[loop read_members() |member|:[member]]/[loop read_grouped_members() |member|:[member]]]
+$runtime
+[:[loop read_members() |member|:[member]]/[loop read_grouped_members() |member|:[member]]]

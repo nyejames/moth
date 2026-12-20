@@ -85,10 +85,10 @@
         group_value = 1
         into_value = 2
 
-        -- invalid uppercase constants stay outside contract context
-        PI #= 3.14159
-        TAU #= 6.28318
-        E #= 2.71828
+        -- ordinary value constants stay outside contract context
+        pi #= 3.14159
+        tau #= 6.28318
+        e #= 2.71828
 
         -- captures and ordinary comparisons stay plain
         if option is |value| { inspect(value) }

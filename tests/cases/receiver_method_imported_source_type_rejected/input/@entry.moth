@@ -11,4 +11,5 @@ text {this Label  -> String:
 Label must LABEL_TEXT
 
 label = Label("imported")
-~[:receiver_method_imported_source_type_rejected [label.text()]]
+$runtime
+[:receiver_method_imported_source_type_rejected [label.text()]]

@@ -6,4 +6,5 @@ chosen_text String = if chosen {
     case Empty: then "empty"
 }
 
-~[:[chosen_text]]
+$runtime
+[:[chosen_text]]

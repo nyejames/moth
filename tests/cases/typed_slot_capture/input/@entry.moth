@@ -13,7 +13,9 @@ generic = make_generic(true)
 folded #[I32] = make_const()
 text = make_file(0)
 imported = make_imported(0)
-~[:[generic.length()][generic.get(0)!]|[folded.length()][folded.get(0)!]|[text]|[imported.length()][imported.get(1)!]]
+$runtime
+[:[generic.length()][generic.get(0)!]|[folded.length()][folded.get(0)!]|[text]|[imported.length()][imported.get(1)!]]
 
 -- A specialised `T` contribution stays one element for `String` and `[I32]`.
-~[:[put("ab").length()][put([1, 2]).length()]/[put_local("ab").length()][put_local([1, 2]).length()]]
+$runtime
+[:[put("ab").length()][put([1, 2]).length()]/[put_local("ab").length()][put_local([1, 2]).length()]]

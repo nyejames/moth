@@ -12,4 +12,5 @@ render_multiline_collection {  -> String:
     return [:collection_multiline_inferred_constructor count=[entries.length()]]
 }
 
-~[:[render_multiline_collection()]]
+$runtime
+[:[render_multiline_collection()]]

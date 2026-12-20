@@ -76,7 +76,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
 use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
 use crate::compiler_frontend::ast::statements::body_symbol;
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    DeferredCatchHandler, FUNCTION_CALL_STAGE, FallibleSuccessContract, ParsedFallibleSuffix,
+    DeferredCatchHandler, FallibleSuccessContract, ParsedFallibleSuffix,
     apply_completed_handling_suffix, parse_fragment_handling_suffix,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -1325,7 +1325,6 @@ fn parse_retained_operation_propagation(
         facts.authored_failure_lane,
         facts.value_required,
         facts.call_span,
-        FUNCTION_CALL_STAGE,
         allow_boundary_catch,
         None,
         string_table,

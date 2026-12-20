@@ -74,4 +74,5 @@ fresh = Board()
 second = doubled.get(1) catch {
     then [=]
 }
-~[:folded empty=[empty_board.length] scores=[scores.length] same=[same_scores.length] bonus=[emmy_bonus.length()] named=[named.length] tables=[tables.length()] board=[board.totals.length]/[edited.totals.length]/[fresh.totals.length] doubled=[doubled.length()]/[second.length] default=[count_entries()] local=[local_lookup("Huw")]/[local_lookup("Rob")] [replay()] passed=[passed.length] rekey=[rekey()]]
+$runtime
+[:folded empty=[empty_board.length] scores=[scores.length] same=[same_scores.length] bonus=[emmy_bonus.length()] named=[named.length] tables=[tables.length()] board=[board.totals.length]/[edited.totals.length]/[fresh.totals.length] doubled=[doubled.length()]/[second.length] default=[count_entries()] local=[local_lookup("Huw")]/[local_lookup("Rob")] [replay()] passed=[passed.length] rekey=[rekey()]]

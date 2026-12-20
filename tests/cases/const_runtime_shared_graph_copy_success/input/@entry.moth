@@ -20,4 +20,5 @@ copy_graph {  -> I32:
     return detached.second.length() * 10 + graph.second.length()
 }
 
-~[:[copy_field()]/[copy_graph()]]
+$runtime
+[:[copy_field()]/[copy_graph()]]

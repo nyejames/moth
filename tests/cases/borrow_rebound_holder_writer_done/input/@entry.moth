@@ -5,4 +5,5 @@ writer ~= holder.first
 ~holder = Pair([2, 3], [4])
 old_count = writer.length()
 new_count = holder.first.length()
-~[:[new_count],[old_count]]
+$runtime
+[:[new_count],[old_count]]

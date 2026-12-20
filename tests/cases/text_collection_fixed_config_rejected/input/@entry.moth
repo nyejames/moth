@@ -1,4 +1,5 @@
 $config
 caption #[4 Char]
 
-~[:unreachable]
+$runtime
+[:unreachable]

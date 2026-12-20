@@ -7,4 +7,5 @@ score = scores.get("k")!
 saved ~= Saved(3)
 store(~saved, score)
 ~scores.clear()
-~[:[saved.item]]
+$runtime
+[:[saved.item]]

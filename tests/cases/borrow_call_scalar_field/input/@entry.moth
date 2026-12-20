@@ -6,4 +6,5 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k")!
 saved = pack(score)
 ~scores.clear()
-~[:[saved.item]]
+$runtime
+[:[saved.item]]

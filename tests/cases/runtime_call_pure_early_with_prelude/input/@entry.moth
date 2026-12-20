@@ -9,4 +9,5 @@ replace {target ~I32  -> I32:
 
 slot ~= 2
 before = inspect(slot is 2, replace(~slot))
-~[:[before]]
+$runtime
+[:[before]]

@@ -144,12 +144,12 @@ fn core_math_constant_projects_exact_f64() {
     let mut registry = ExternalPackageRegistry::new();
     crate::builder_surface::core_packages::register_core_math_package(&mut registry);
     let (_, pi) = registry
-        .resolve_package_constant("@core/math", "PI")
-        .expect("Core PI");
+        .resolve_package_constant("@core/math", "pi")
+        .expect("Core pi");
     let mut strings = StringTable::new();
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut values = ConstValueStore::default();
-    let name = strings.intern("PI");
+    let name = strings.intern("pi");
     let root = project_external_constant(
         pi,
         name,

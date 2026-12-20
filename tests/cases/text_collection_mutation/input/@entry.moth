@@ -107,7 +107,8 @@ before = lookup + 0
 after = keys.get("A🙂é") catch then -1
 new = keys.get("new") catch then -1
 absent = keys.get("missing") catch then -1
-~[:[folded]|[runtime("A🙂é")]|[before]/[after]/[new]/[absent]|[duplicate("Hi")]|[same]|[eager]|[shifted]|[paired]|[runtime_pair("Hi")]|[runtime_retained_values("Hi")]]
+$runtime
+[:[folded]|[runtime("A🙂é")]|[before]/[after]/[new]/[absent]|[duplicate("Hi")]|[same]|[eager]|[shifted]|[paired]|[runtime_pair("Hi")]|[runtime_retained_values("Hi")]]
 
 const_pass #{text String -> String:
     return text
@@ -143,7 +144,8 @@ runtime_returns {text String -> String:
     return [:[direct.right]/[chained.right]/[text]]
 }
 const_returned #String = const_returns("Hi")
-~[:[const_returned]|[runtime_returns("Hi")]]
+$runtime
+[:[const_returned]|[runtime_returns("Hi")]]
 
 const_snapshot #{flag Bool, left String, right String -> String:
     selected = if flag then left else right
@@ -211,9 +213,12 @@ snapshot_false #String = const_snapshot(false, "Hi", "different")
 writer_folded #String = const_writer("Hi")
 const_first, const_second = const_twice("Hi")
 first, second = runtime_twice("Hi")
-~[:[eager_named]|[snapshot_true]|[runtime_snapshot(true, "Hi", "different")]|[snapshot_false]|[runtime_snapshot(false, "Hi", "different")]]
-~[:[observe_pair(const_first, const_second)]|[observe_pair(first, second)]|[writer_folded]|[runtime_writer("Hi")]]
-~[:[fallible_return("Hi", true)]|[fallible_return("Hi", false)]|[authored_error("boom")]]
+$runtime
+[:[eager_named]|[snapshot_true]|[runtime_snapshot(true, "Hi", "different")]|[snapshot_false]|[runtime_snapshot(false, "Hi", "different")]]
+$runtime
+[:[observe_pair(const_first, const_second)]|[observe_pair(first, second)]|[writer_folded]|[runtime_writer("Hi")]]
+$runtime
+[:[fallible_return("Hi", true)]|[fallible_return("Hi", false)]|[authored_error("boom")]]
 
 const_box_result #{input String -> String, Box:
     source = [..input]
@@ -256,8 +261,10 @@ fallback_text, fallback_value = fallible_optional_result("HiX", false) catch the
 aliased, aliased_box = aliased_return("Hi")
 record #Box = Box("A🙂")
 field_folded #String = [loop record.text |ch|:[ch]]
-~[:[observe_pair(const_direct, const_boxed.text)]|[observe_pair(direct, boxed.text)]|[observe_pair(aliased, aliased_box.text)]|[field_folded]]
-~[:[observe_optional(const_unwrapped, const_optional)]|[observe_optional(unwrapped, optional)]|[observe_optional(fallible_unwrapped, fallible_optional)]|[observe_optional(fallback_text, fallback_value)]]
+$runtime
+[:[observe_pair(const_direct, const_boxed.text)]|[observe_pair(direct, boxed.text)]|[observe_pair(aliased, aliased_box.text)]|[field_folded]]
+$runtime
+[:[observe_optional(const_unwrapped, const_optional)]|[observe_optional(unwrapped, optional)]|[observe_optional(fallible_unwrapped, fallible_optional)]|[observe_optional(fallback_text, fallback_value)]]
 
 replace_literal {out ~String -> String:
     ~out = "new"
@@ -300,7 +307,8 @@ empty_child {-> Bool:
 }
 rewritten_folded #String = folded_rewritten()
 match_folded #String = const_match()
-~[:[rewritten_folded]|[literal_rewritten("old")]|[match_folded]|[empty_child()]]
+$runtime
+[:[rewritten_folded]|[literal_rewritten("old")]|[match_folded]|[empty_child()]]
 
 wrap_box {text String -> Box:
     return Box(text)
@@ -429,11 +437,15 @@ scalar_key_value {seed I32 -> Bool:
 folded_nested #String = const_nested_returns("Hi")
 folded_builtin #Bool = const_builtin_error(99)
 folded_cast #Bool = const_cast_error("bad")
-~[:[folded_nested]]
-~[:[runtime_nested_returns("Hi")]]
-~[:[folded_builtin]|[runtime_builtin_error(99)]|[folded_cast]|[runtime_cast_error("bad")]|[last_map_use("Hi")]|[scalar_key_value(7)]]
+$runtime
+[:[folded_nested]]
+$runtime
+[:[runtime_nested_returns("Hi")]]
+$runtime
+[:[folded_builtin]|[runtime_builtin_error(99)]|[folded_cast]|[runtime_cast_error("bad")]|[last_map_use("Hi")]|[scalar_key_value(7)]]
 folded_write_through #Bool = const_error_write_through(99)
-~[:[folded_write_through]|[runtime_error_write_through(99)]]
+$runtime
+[:[folded_write_through]|[runtime_error_write_through(99)]]
 
 count_after_edit {seed String -> String:
     key = [..seed]
@@ -461,7 +473,8 @@ read_after_disjoint_call {seed String -> String:
     increment_count(~owned)
     return [:[owned.table.contains(seed)]/[owned.count]/[owned.text]]
 }
-~[:[count_after_edit("Hi")]|[clear_after_edit("Hi")]|[read_after_disjoint_call("Hi")]]
+$runtime
+[:[count_after_edit("Hi")]|[clear_after_edit("Hi")]|[read_after_disjoint_call("Hi")]]
 
 inline_map_pair {text String -> String:
     pair = ["entry" = Pair(text, text)].get("entry") catch then Pair("missing", "missing")
@@ -469,4 +482,5 @@ inline_map_pair {text String -> String:
     ~cloned.left.push('!')
     return [:[cloned.left]/[cloned.right]/[text]]
 }
-~[:[inline_map_pair("Hi")]]
+$runtime
+[:[inline_map_pair("Hi")]]

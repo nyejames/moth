@@ -30,4 +30,5 @@ template_length #= template_count()
 imported_length #= imported_count()
 distinct_length #= distinct_count()
 
-~[:[local_length]/[template_length]/[imported_length]/[distinct_length]]
+$runtime
+[:[local_length]/[template_length]/[imported_length]/[distinct_length]]

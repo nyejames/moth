@@ -13,4 +13,5 @@ probe {  -> I32:
     return newer + writer.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

@@ -10,4 +10,5 @@ rename_label { -> String:
 
 initial_label { -> Label: return Label("ok")}
 renamed = rename_label()
-~[:write [renamed]]
+$runtime
+[:write [renamed]]

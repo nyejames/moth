@@ -217,7 +217,7 @@ fn nested_route_exports_stay_out_of_the_mtf_prelude_but_bind_by_explicit_provide
     let bare_files = &[
         (
             "src/@entry.moth",
-            "@docs intro_content\n\n~[: [intro_content] ]\n",
+            "@docs intro_content\n\n$runtime\n[: [intro_content] ]\n",
         ),
         (
             "src/docs/@mod.moth",

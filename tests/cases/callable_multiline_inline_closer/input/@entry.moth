@@ -6,4 +6,5 @@ later {first I32 -> I32:
         return first + 4
     else: return 0 }}
 
-~[:after-close=[later(compute())]]
+$runtime
+[:after-close=[later(compute())]]

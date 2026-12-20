@@ -7,4 +7,5 @@ if other {
     case Success: ~observed = "success"
     case Err |message|: ~observed = [:[message]]
 }
-~[:assigned=[observed]]
+$runtime
+[:assigned=[observed]]

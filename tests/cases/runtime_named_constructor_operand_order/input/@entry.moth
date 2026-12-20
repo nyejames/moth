@@ -25,4 +25,5 @@ probe {  -> String:
     }
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

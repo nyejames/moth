@@ -6,4 +6,5 @@ Holder = (
     wide U64 = one,
 )
 
-~[:unreachable]
+$runtime
+[:unreachable]

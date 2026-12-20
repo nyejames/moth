@@ -16,4 +16,5 @@ pick {status Status  -> String:
         case Ready: return "ready"
         else: return "busy" }}
 
-~[:scope_closing inline=[wrap(4)] branch=[label(true)]/[label(false)] match=[pick(Status::Ready)]/[pick(Status::Busy)]]
+$runtime
+[:scope_closing inline=[wrap(4)] branch=[label(true)]/[label(false)] match=[pick(Status::Ready)]/[pick(Status::Busy)]]

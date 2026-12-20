@@ -535,7 +535,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         self.module_symbols = module_symbols;
         self.binding_environment = binding_environment;
-        self.warnings = std::mem::take(&mut self.binding_environment.warnings);
         let mut declaration_lanes = prepare!(DeclarationPassLanes::from_stage3_order(
             sorted_headers,
             &ordered_semantic_declarations

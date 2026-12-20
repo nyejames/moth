@@ -10,4 +10,5 @@ run {seed String, branch Bool -> String:
         return [:[owned.table.contains("Other")]]
     }
 }
-~[:[run("Hi", true)]]
+$runtime
+[:[run("Hi", true)]]

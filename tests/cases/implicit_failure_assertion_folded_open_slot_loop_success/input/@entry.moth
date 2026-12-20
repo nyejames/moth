@@ -4,4 +4,5 @@ check {  -> String:
     return "ok"
 }
 
-~[:[check()]]
+$runtime
+[:[check()]]

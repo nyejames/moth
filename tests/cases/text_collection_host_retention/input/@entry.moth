@@ -17,8 +17,10 @@ observe {-> String, Error!:
 handle = make_handle()
 valid = read_handle(handle)
 result = observe() catch then "host error"
-~[:[valid]|[result]]
-~[:[preserve_text("linked")]]
+$runtime
+[:[valid]|[result]]
+$runtime
+[:[preserve_text("linked")]]
 
 id {value String -> String:
     return value
@@ -54,7 +56,8 @@ const_repeated #{text String -> String:
 }
 shared #String = const_repeated("Hi")
 distinct #String = const_spread("Hi", "Hi")
-~[:[shared]|[repeated("Hi")]|[distinct]|[spread_local("Hi", "Hi")]|[spread_linked("Hi", "Hi")]]
+$runtime
+[:[shared]|[repeated("Hi")]|[distinct]|[spread_local("Hi", "Hi")]|[spread_linked("Hi", "Hi")]]
 
 Cell = (text String)
 observed_length {text String -> I32:
@@ -96,14 +99,16 @@ builder_cells = stop_cell_count()
 start_cell_count()
 independent = keep_only_fresh("unretained")
 result_cells = stop_cell_count()
-~[:[built]/[builder_cells]|[independent.text]/[result_cells]]
+$runtime
+[:[built]/[builder_cells]|[independent.text]/[result_cells]]
 start_cell_count()
 lane = retain_only_error("unretained", false)
 lane_cells = stop_cell_count()
 start_cell_count()
 other_lane = retain_only_error("unretained", true)
 other_lane_cells = stop_cell_count()
-~[:[lane]/[lane_cells]|[other_lane]/[other_lane_cells]]
+$runtime
+[:[lane]/[lane_cells]|[other_lane]/[other_lane_cells]]
 
 linked_collection {seed String -> String:
     text = [..seed]
@@ -117,7 +122,8 @@ foreign_ingress {-> String:
     }
     return result
 }
-~[:[linked_collection("Hi")]|[foreign_ingress()]]
+$runtime
+[:[linked_collection("Hi")]|[foreign_ingress()]]
 
 compact_alias_builder {count I32 -> String:
     text ~= ""
@@ -131,4 +137,5 @@ compact_alias_builder {count I32 -> String:
 start_cell_count()
 alias_built = compact_alias_builder(3)
 alias_cells = stop_cell_count()
-~[:[alias_built]/[alias_cells]]
+$runtime
+[:[alias_built]/[alias_cells]]

@@ -6,4 +6,5 @@ active {  -> String:
     }
     return "selected"
 }
-~[:[active()]]
+$runtime
+[:[active()]]

@@ -11,4 +11,5 @@ probe {  -> I32:
     return result.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

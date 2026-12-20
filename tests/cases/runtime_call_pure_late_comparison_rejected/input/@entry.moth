@@ -11,4 +11,5 @@ replace {target ~I32  -> I32:
 
 pair ~= Pair(2, 4)
 value = observe(~pair.left, pair.left is 2, replace(~pair.left))
-~[:[value]]
+$runtime
+[:[value]]

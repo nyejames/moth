@@ -15,4 +15,5 @@ render_rows {
     return [:[direct_rows:[in tone:[style]][:direct]][record_alias_rows:[in tone:[style]][:record-alias]][prefix_alias_rows:[in tone:[style]][:prefix-alias]]]
 }
 
-~[:[render_rows("background: blue;")]]
+$runtime
+[:[render_rows("background: blue;")]]

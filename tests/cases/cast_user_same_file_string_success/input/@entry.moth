@@ -14,4 +14,5 @@ take {text String, n I32 -> String: return [:[text][n]]}
 message String = take(cast label, one())
 
 matches = take(cast label, one()) is "hello1" and true
-~[:user same-file string: [message]/[matches]]
+$runtime
+[:user same-file string: [message]/[matches]]

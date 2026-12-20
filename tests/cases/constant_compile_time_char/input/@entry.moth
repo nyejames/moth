@@ -2,4 +2,5 @@
 
 initial #Char = 'a'
 
-~[:[initial]]
+$runtime
+[:[initial]]

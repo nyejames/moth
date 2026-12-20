@@ -35,4 +35,5 @@ assert(from_body is Response::Ready(first = 4, second = 6))
 assert(from_parameter is Response::Ready(first = 4, second = 6))
 assert(supplied_response is Response::Ready(first = 8, second = 9))
 
-~[:supplied=[observed] default=[fallback.y] editor=[origin]]
+$runtime
+[:supplied=[observed] default=[fallback.y] editor=[origin]]

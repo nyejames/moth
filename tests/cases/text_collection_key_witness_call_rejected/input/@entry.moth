@@ -9,4 +9,5 @@ run {seed String -> String:
     ~owned.text.push('!')
     return [:[observe(owned.table, seed)]/[owned.text]]
 }
-~[:[run("Hi")]]
+$runtime
+[:[run("Hi")]]

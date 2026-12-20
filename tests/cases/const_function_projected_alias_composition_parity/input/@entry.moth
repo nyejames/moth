@@ -54,4 +54,5 @@ b = runtime_composed()
 c = const_copied()
 d = const_retained()
 e = runtime_retained()
-~[: a=[a] b=[b] c=[c] d=[d] e=[e]]
+$runtime
+[: a=[a] b=[b] c=[c] d=[d] e=[e]]

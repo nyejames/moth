@@ -29,4 +29,5 @@ run {depth I32  -> I32:
     return written * 10 + holder.items.length()
 }
 
-~[:[run(3)] / [run(0)]]
+$runtime
+[:[run(3)] / [run(0)]]

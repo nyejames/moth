@@ -15,4 +15,5 @@ read_unchanged #{guard Guard, limit I32  -> I32:
 }
 
 unchanged #I32 = read_unchanged(Guard(false), 60000)
-~[:unchanged=[unchanged]]
+$runtime
+[:unchanged=[unchanged]]

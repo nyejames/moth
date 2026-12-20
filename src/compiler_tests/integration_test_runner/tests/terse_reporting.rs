@@ -19,12 +19,14 @@ use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationR
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, names_declarations,
+    choices_control_flow, names_declarations, templates,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
-use crate::compiler_frontend::compiler_messages::{DiagnosticBag, NamingConvention};
+use crate::compiler_frontend::compiler_messages::{
+    CssTemplateWarning, DiagnosticBag, MalformedTemplateReason,
+};
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceSpan,
@@ -333,8 +335,10 @@ fn terse_expected_failure_success_shows_unexpected_success_header() {
 fn terse_frozen_warnings_render_when_show_warnings() {
     let mut string_table = StringTable::new();
     let name = string_table.intern("unused_value");
-    let warning =
-        names_declarations::identifier_naming_convention(name, NamingConvention::CamelCase, None);
+    let warning = templates::malformed_template(
+        MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name }),
+        None,
+    );
     let warnings = frozen_warning_for_test(warning, string_table);
 
     let case = expected_failure_case("unexpected_build", BackendId::Html);
@@ -358,8 +362,11 @@ fn terse_frozen_warnings_render_when_show_warnings() {
         output[0]
     );
     assert!(
-        output.iter().any(|line| line.starts_with("W|")),
-        "frozen warning should appear: {:?}",
+        output
+            .iter()
+            .any(|line| line.starts_with("W|")
+                && line.contains("Invalid property name 'unused_value'")),
+        "frozen warning and its interned property should appear: {:?}",
         output
     );
     assert!(

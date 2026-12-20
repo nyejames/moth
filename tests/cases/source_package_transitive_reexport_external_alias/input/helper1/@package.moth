@@ -1,4 +1,4 @@
 $export
-@core/math sin, PI
+@core/math sin, pi
 $export
 @core/time Duration, duration_from_seconds, as_seconds

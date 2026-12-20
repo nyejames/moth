@@ -14,12 +14,12 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, CompilerStage, DiagnosticBag, DiagnosticToken, InvalidChoiceVariantReason,
+    CapacityResource, CompilerStage, DiagnosticToken, InvalidChoiceVariantReason,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
@@ -120,7 +120,6 @@ impl CustomTypeSyntax {
 pub(crate) fn parse_custom_type_shell(
     cursor: &mut DeclarationCursor<'_>,
     strings: &mut StringTable,
-    warnings: &mut DiagnosticBag,
     owner: PathId,
     paths: &mut PathInternerFork,
     pending_defaults: &mut Vec<PendingSignatureDefault>,
@@ -129,7 +128,6 @@ pub(crate) fn parse_custom_type_shell(
         cursor,
         strings,
         &mut SignatureMemberParseOutputs {
-            warnings,
             path_fork: paths,
             pending_defaults,
         },
@@ -247,14 +245,7 @@ pub(super) fn parse_custom_type_nested(
                     if let Some(span) = span {
                         seen.insert(id, span);
                     }
-                    if let Some(warning) = naming_warning_for_identifier(
-                        id,
-                        span,
-                        IdentifierNamingKind::TypeLike,
-                        strings,
-                    ) {
-                        outputs.warnings.push(warning);
-                    }
+                    validate_identifier_naming(id, span, IdentifierNamingKind::TypeLike, strings)?;
                     cursor.advance();
                     cursor.skip_newlines();
                     let payload = if cursor.current_tag() == TokenTag::ASSIGN {

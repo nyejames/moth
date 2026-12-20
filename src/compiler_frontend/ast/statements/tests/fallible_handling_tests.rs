@@ -462,6 +462,17 @@ fn parses_inline_catch_fallback_that_reads_error_binding() {
 }
 
 #[test]
+fn catch_binding_rejects_wrong_case() {
+    let source = "can_error { -> I32, Error!:\n    return 1\n}\nrecover { -> I32:\n    return can_error() catch |BadError| { then 2 }\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("BadError").span_in(source))
+    );
+}
+
+#[test]
 fn catch_body_warnings_require_a_warning_sink() {
     let (expression_catch_ast, _, _) = parse_single_file_ast(
         "can_error {  -> I32, Error!:\n    return 1\n}\n\nrecover {  -> I32:\n    return can_error() catch {\n        if 'x' {\n            case 'x': io.line(\"first\")\n            case 'x': io.line(\"duplicate\")\n            else: io.line(\"other\")\n        }\n        then 2\n    }\n}\n",
@@ -477,13 +488,13 @@ fn catch_body_warnings_require_a_warning_sink() {
     let sink_warning_codes = catch_handler_warning_codes();
     assert_eq!(
         sink_warning_codes,
-        ["MOTH-RULE-0021", "MOTH-RULE-0022"],
-        "binding and handler-body warnings must share the supplied sink in source order"
+        ["MOTH-RULE-0022"],
+        "handler-body warnings must reach the supplied sink"
     );
 }
 
 fn catch_handler_warning_codes() -> Vec<&'static str> {
-    let source = "|BadName| {\n    if 'x' {\n        case 'x': return 0\n        case 'x': return 1\n        else: return 2\n    }\n}";
+    let source = "|error| {\n    if 'x' {\n        case 'x': return 0\n        case 'x': return 1\n        else: return 2\n    }\n}";
     let mut path_fork = PathInternerFork::empty();
     let mut source_context = TestSourceContext::new("@entry.moth");
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -528,7 +539,6 @@ fn catch_handler_warning_codes() -> Vec<&'static str> {
         success_contract: FallibleSuccessContract::Known(&success_types),
         error_return: GenericErrorReturn::Concrete(success_types[0]),
         value_required: true,
-        compilation_stage: "test",
         value_required_span: None,
     };
     let mut type_environment = TypeEnvironment::new();

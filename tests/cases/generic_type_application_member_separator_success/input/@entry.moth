@@ -65,4 +65,5 @@ choice_label = if choice {
     case Missing: then "missing"
 }
 
-~[: generic-type-application-member-separator [second]|[pair_label]|[box_label]|[compact_label]|[int_pair_label]|[choice_label]]
+$runtime
+[: generic-type-application-member-separator [second]|[pair_label]|[box_label]|[compact_label]|[int_pair_label]|[choice_label]]

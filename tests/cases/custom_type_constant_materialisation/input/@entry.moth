@@ -8,4 +8,5 @@ other = shared
 separate ~= distinct
 ~first.left.count = 5
 ~separate.left.count = 8
-~[:[first.right.count] [other.left.count] [separate.right.count] [shared.left.count]]
+$runtime
+[:[first.right.count] [other.left.count] [separate.right.count] [shared.left.count]]

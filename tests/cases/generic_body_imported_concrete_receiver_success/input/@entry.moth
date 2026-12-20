@@ -5,4 +5,5 @@ describe type T {label Label, value T  -> String:
 }
 
 message = describe(Label("imported concrete receiver"), "!")
-~[:[message]]
+$runtime
+[:[message]]

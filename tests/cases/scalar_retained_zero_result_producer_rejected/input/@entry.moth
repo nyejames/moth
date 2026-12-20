@@ -19,4 +19,5 @@ zero_result_producer {ready Bool  -> String:
     return first
 }
 
-~[: [zero_result_producer(true)]]
+$runtime
+[: [zero_result_producer(true)]]

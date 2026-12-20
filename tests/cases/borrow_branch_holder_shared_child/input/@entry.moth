@@ -11,4 +11,5 @@ probe {flag Bool  -> I32:
     return observed.length()
 }
 
-~[:[probe(true)],[probe(false)]]
+$runtime
+[:[probe(true)],[probe(false)]]

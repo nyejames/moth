@@ -10,4 +10,5 @@ stale #{-> Char:
 }
 
 result #Char = stale()
-~[:[result]]
+$runtime
+[:[result]]

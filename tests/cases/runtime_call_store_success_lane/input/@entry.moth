@@ -17,4 +17,5 @@ probe {ok Bool  -> String:
     return [:child=[child.length()] observed=[observed.length()] status=[status]]
 }
 
-~[:[probe(true)]]
+$runtime
+[:[probe(true)]]

@@ -504,7 +504,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         // Template delimiters, nesting and direct child structure.
         InvalidTemplateStructureReason::EmptyBody { entry_fragment } => {
             if entry_fragment {
-                "A template colon must introduce content. Replace the brackets with `[:[\"\"]]` for an empty entry fragment, keeping any `~` prefix.".to_owned()
+                "A template colon must introduce content. Replace the brackets with `[:[\"\"]]` for an empty entry fragment, keeping any preceding `$runtime` directive.".to_owned()
             } else {
                 "A template colon must introduce content. Use `\"\"` for empty text.".to_owned()
             }
@@ -514,7 +514,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             let advice = match repair {
                 RedundantTemplateBodyRepair::InterpolateText => "Remove the colon from a single text child, as in `[f()]` instead of `[f():]`. To make a text body, use `[:[1]]`.",
                 RedundantTemplateBodyRepair::ComposeText => "Compose the values as separate text children, as in `[:[1][2]]`.",
-                RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any `~` prefix.",
+                RedundantTemplateBodyRepair::EntryTextBody => "Use an explicit text body, as in `[:[f()]]` or `[:[a][b]]`. Keep any preceding `$runtime` directive.",
                 RedundantTemplateBodyRepair::SupplyContent => "Keep the colon and supply body content.",
                 RedundantTemplateBodyRepair::PreserveCollection => "Keep the collection by writing `[[1]]` instead of `[1:]`, or `[[..page]]` instead of `[..page:]`.",
                 RedundantTemplateBodyRepair::RemoveCollectionColon => "Remove the colon, as in `[1]` instead of `[1:]` or `[..page]` instead of `[..page:]`.",

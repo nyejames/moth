@@ -7,4 +7,5 @@ later ~= 3
 ~slot = later
 observed = slot
 ~incoming.value = 9
-~[:[observed]]
+$runtime
+[:[observed]]

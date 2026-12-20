@@ -21,4 +21,5 @@ dead_external_after_return {  -> I32:
     return value
 }
 
-~[:done]
+$runtime
+[:done]

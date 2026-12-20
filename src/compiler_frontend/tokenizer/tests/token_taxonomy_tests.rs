@@ -374,6 +374,7 @@ fn schema_classifications_match_frontend_semantics() {
         TokenTag::CAST,
         TokenTag::CASE,
         TokenTag::WHEN,
+        TokenTag::INTO,
         TokenTag::THROUGH,
     ] {
         assert!(tag.is_keyword(), "{tag:?}");

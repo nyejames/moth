@@ -1,3 +1,4 @@
 @sub
 
-~[:export_directive_dangling_rejected]
+$runtime
+[:export_directive_dangling_rejected]

@@ -165,4 +165,5 @@ runtime_duplicate_key {key String  -> String:
     return [:[key]]
 }
 
-~[:[render_hashmap_contract()]]
+$runtime
+[:[render_hashmap_contract()]]

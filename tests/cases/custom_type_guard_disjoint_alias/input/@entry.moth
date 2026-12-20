@@ -15,4 +15,5 @@ run { -> I32:
     ~event = Event::Closed(9)
     return seen + event.tries
 }
-~[:[run()]]
+$runtime
+[:[run()]]

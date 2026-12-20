@@ -10,4 +10,5 @@ wrapped ~= wrap(actual)
 f(~wrapped)
 old_item = actual.get(0) catch then -1
 new_item = wrapped.items.get(0) catch then -1
-~[:[old_item],[new_item]]
+$runtime
+[:[old_item],[new_item]]

@@ -18,4 +18,5 @@ length {this Point  -> I32:
 
 result #= double(21)
 
-~[: [result] ]
+$runtime
+[: [result] ]

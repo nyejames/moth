@@ -63,4 +63,5 @@ probe {  -> String:
     return [:before=[before] named_copy=[named_copy] optional=[optional] after=[after] fallible=[fallible] same_call=[same_call] named=[named] trace=[trace]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

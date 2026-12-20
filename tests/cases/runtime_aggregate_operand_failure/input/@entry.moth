@@ -37,4 +37,5 @@ named_trace ~= 0
 named_value = named_probe(~named_trace) catch {
     then -1
 }
-~[:list=[list_trace]/[list_size] map=[map_trace]/[map_size] named=[named_trace]/[named_value]]
+$runtime
+[:list=[list_trace]/[list_size] map=[map_trace]/[map_size] named=[named_trace]/[named_value]]

@@ -35,6 +35,7 @@ pub(crate) fn token_tag_for_source_word(word: SourceWord) -> TokenTag {
         SourceWord::Loop => TokenTag::LOOP,
         SourceWord::From => TokenTag::FROM,
         SourceWord::In => TokenTag::IN,
+        SourceWord::Into => TokenTag::INTO,
         SourceWord::To => TokenTag::EXCLUSIVE_RANGE,
         SourceWord::Through => TokenTag::THROUGH,
         SourceWord::By => TokenTag::BY,

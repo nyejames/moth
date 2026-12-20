@@ -12,4 +12,5 @@ unused_selection {event ~Event of String:
     if event is Ready |~value| { ~value = "changed" }
 }
 
-~[: html wasm skips unreachable generic runtime value]
+$runtime
+[: html wasm skips unreachable generic runtime value]

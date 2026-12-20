@@ -191,38 +191,6 @@ fn generic_parameters_protect_predefined_names_and_reclaim_number_names() {
         });
         assert!(scope.contains_name(parameter_name));
     }
-
-    for name in ["number", "dec2extra"] {
-        let mut string_table = StringTable::new();
-        let (list, _) = single_generic_parameter_list(name, &mut string_table);
-        let Err(failure) = GenericParameterScope::from_parameter_list(
-            &list,
-            None,
-            &FxHashSet::default(),
-            &string_table,
-        ) else {
-            panic!("{name} should fail the generic-name shape rule");
-        };
-        let compacted = compact_bag_for_test(
-            DiagnosticBag::from(names_declarations::invalid_declaration(
-                failure.reason,
-                None,
-                failure.parameter_span,
-            )),
-            None,
-        );
-        let diagnostic = compacted
-            .first()
-            .expect("invalid generic parameter names should emit a diagnostic");
-        let view = diagnostic
-            .family_view::<InvalidDeclarationView>()
-            .expect("the diagnostic should be an invalid declaration");
-        assert_eq!(
-            view.code,
-            InvalidDeclarationCode::InvalidGenericParameterName,
-            "{name} must fail the generic-name shape rule, not reservation"
-        );
-    }
 }
 
 #[test]

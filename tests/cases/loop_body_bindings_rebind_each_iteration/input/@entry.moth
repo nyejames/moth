@@ -56,8 +56,13 @@ loop numbers |number| {
     ~running = running + number
 }
 
-~[:numbers seen=[number_seen] sum=[number_sum] first=[first_number] last=[last_number]]
-~[:units seen=[unit_seen] first=[first_unit.id] last=[last_unit.id]]
-~[:nested [nested_seen]]
-~[:range [range_seen] while [while_seen]]
-~[:total [total]]
+$runtime
+[:numbers seen=[number_seen] sum=[number_sum] first=[first_number] last=[last_number]]
+$runtime
+[:units seen=[unit_seen] first=[first_unit.id] last=[last_unit.id]]
+$runtime
+[:nested [nested_seen]]
+$runtime
+[:range [range_seen] while [while_seen]]
+$runtime
+[:total [total]]

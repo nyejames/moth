@@ -12,4 +12,5 @@ bucket ~= Bucket(["k" = [1]])
 raw = bucket.scores.get("k")!
 score = identity(raw)
 ~bucket.scores.set(key(), [2, 3])!
-~[:[score.length()]]
+$runtime
+[:[score.length()]]

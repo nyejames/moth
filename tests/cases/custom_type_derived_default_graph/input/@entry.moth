@@ -17,4 +17,5 @@ deferred_shared ~= early_shared
 ~deferred_holder.settings.left.count = 8
 ~deferred_direct.left.count = 9
 ~deferred_shared.first.left.count = 10
-~[:[first.settings.left.count] [first.settings.right.count] [second.settings.left.count] [cell.count] [deferred_holder.settings.left.count] [deferred_holder.settings.right.count] [deferred_direct.left.count] [deferred_direct.right.count] [deferred_shared.first.left.count] [deferred_shared.first.right.count] [deferred_shared.second.left.count]]
+$runtime
+[:[first.settings.left.count] [first.settings.right.count] [second.settings.left.count] [cell.count] [deferred_holder.settings.left.count] [deferred_holder.settings.right.count] [deferred_direct.left.count] [deferred_direct.right.count] [deferred_shared.first.left.count] [deferred_shared.first.right.count] [deferred_shared.second.left.count]]

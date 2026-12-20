@@ -1,3 +1,4 @@
 @sub DISPLAYABLE
 
-~[:trait_reexport_private_surface_rejected]
+$runtime
+[:trait_reexport_private_surface_rejected]

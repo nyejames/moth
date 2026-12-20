@@ -6,4 +6,5 @@ hide_byte_option_equality { :
     present Byte? = raw
     present_equal = present is raw
 }
-~[:Byte option equality succeeds]
+$runtime
+[:Byte option equality succeeds]

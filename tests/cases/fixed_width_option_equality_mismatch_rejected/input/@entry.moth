@@ -3,4 +3,5 @@ hide_option_equality { :
     large U16? = none
     result = small is large
 }
-~[:different fixed options are not equal]
+$runtime
+[:different fixed options are not equal]

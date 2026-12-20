@@ -6,4 +6,5 @@ plus #{this Point, amount I32  -> I32:
 
 point #= (x = 7)
 result #I32 = point.plus(3)
-~[:result=[result]]
+$runtime
+[:result=[result]]

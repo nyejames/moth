@@ -10,4 +10,5 @@ probe {  -> I32:
     return keeper.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

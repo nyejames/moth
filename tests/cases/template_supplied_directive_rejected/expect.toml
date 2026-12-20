@@ -65,8 +65,8 @@ code = "MOTH-SYNTAX-0021"
 occurrence = 5
 reason = "invalid_template_directive.wrong_context"
 path = "input/placement_fragment/@entry.moth"
-line = 2
-column = 3
+line = 3
+column = 2
 
 [backends.html_wasm]
 mode = "failure"
@@ -133,5 +133,5 @@ code = "MOTH-SYNTAX-0021"
 occurrence = 5
 reason = "invalid_template_directive.wrong_context"
 path = "input/placement_fragment/@entry.moth"
-line = 2
-column = 3
+line = 3
+column = 2

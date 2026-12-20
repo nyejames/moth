@@ -16,4 +16,5 @@ status = seed(~first, ~second, fail_marker()) catch {
     ~first = 9
     then observed + first * 10
 }
-~[:[status]]
+$runtime
+[:[status]]

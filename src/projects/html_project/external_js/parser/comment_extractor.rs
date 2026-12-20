@@ -5,8 +5,11 @@
 
 use super::export_scanner::ExportScanner;
 use super::parsed_js_module::{JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan};
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, naming_violation,
+};
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
-use moth_lexical::identifier::is_identifier;
+use moth_lexical::identifier::{is_identifier, is_reserved_user_name};
 
 /// A single `@moth.*` annotation extracted from a comment block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +174,12 @@ impl<'a> CommentScanner<'a> {
                         return;
                     }
 
+                    self.validate_name(
+                        line,
+                        type_name,
+                        &directive_span,
+                        IdentifierNamingKind::TypeLike,
+                    );
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Opaque {
                             type_name: type_name.to_string(),
@@ -185,6 +194,12 @@ impl<'a> CommentScanner<'a> {
                 if let Some((moth_name, signature_text)) =
                     Self::split_signature_name_and_head(remainder)
                 {
+                    self.validate_name(
+                        line,
+                        moth_name,
+                        &directive_span,
+                        IdentifierNamingKind::ValueLike,
+                    );
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Sig {
                             moth_name: moth_name.to_string(),
@@ -210,6 +225,12 @@ impl<'a> CommentScanner<'a> {
                     (moth_name, type_name, tokens.next())
                     && is_identifier(moth_name)
                 {
+                    self.validate_name(
+                        line,
+                        moth_name,
+                        &directive_span,
+                        IdentifierNamingKind::ValueLike,
+                    );
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Const {
                             moth_name: moth_name.to_string(),
@@ -244,6 +265,36 @@ impl<'a> CommentScanner<'a> {
                     kind: JsDiagnosticKind::UnknownMothDirective,
                 });
             }
+        }
+    }
+
+    /// Validate the authored Moth name, not the independent JavaScript export name.
+    fn validate_name(
+        &mut self,
+        line: &str,
+        name: &str,
+        directive_span: &JsSourceSpan,
+        category: IdentifierNamingKind,
+    ) {
+        let kind = if is_reserved_user_name(name) {
+            Some(JsDiagnosticKind::ReservedMothName {
+                name: name.to_string(),
+            })
+        } else {
+            naming_violation(name, category).map(|expected| JsDiagnosticKind::InvalidMothName {
+                name: name.to_string(),
+                expected,
+            })
+        };
+        if let Some(kind) = kind {
+            let directive_end = line.find(char::is_whitespace).unwrap_or(line.len());
+            let remainder = line[directive_end..].trim_start();
+            let start = directive_span.byte_start + line.len() - remainder.len();
+            self.diagnostics.push(JsParserDiagnostic {
+                message: String::new(),
+                span: JsSourceSpan::range(start, start + name.len()),
+                kind,
+            });
         }
     }
 

@@ -7,4 +7,5 @@ invalid #{input [I32]  -> I32:
 }
 
 result #I32 = invalid([1])
-~[: [result]]
+$runtime
+[: [result]]

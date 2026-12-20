@@ -14,4 +14,5 @@ probe {  -> I32:
     ~incoming.push(4)
     return box.items.length() + size
 }
-~[:[probe()]]
+$runtime
+[:[probe()]]

@@ -158,7 +158,7 @@ score = scores.get(\"Priya\") catch {
 }
 ";
     let edit = "~scores.set(\"Rob\", 7) catch {\n}\n";
-    let observation = "~[:[score]]\n";
+    let observation = "$runtime\n[:[score]]\n";
     check_source(&format!("{lookup}{observation}{edit}"))
         .expect("the last lookup use precedes the map edit");
     check_rejection(
@@ -179,7 +179,8 @@ scores ~[String = I32] = [\"k\" = 1]
 score ~= scores.get(\"k\")!
 replace(~score)
 ~scores.clear()
-~[:[score]]
+$runtime
+[:[score]]
 ",
         "scores.clear",
         InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
@@ -199,7 +200,8 @@ value = scores.get(\"k\")!
 saved ~= Saved(value)
 replace(~saved)
 ~scores.clear()
-~[:[saved.item]]
+$runtime
+[:[saved.item]]
 ",
     )
     .expect("replacing the fresh aggregate's field ends its old payload's lookup loan");
@@ -215,7 +217,7 @@ item = row.get(0)!
 ";
     let edit = "~bucket.rows.push([3])\n";
     let observation = "observed = item + 0\n";
-    let result = "~[:[observed]]\n";
+    let result = "$runtime\n[:[observed]]\n";
     check_source(&format!("{lookup}{observation}{edit}{result}"))
         .expect("a computed result doesn't extend the nested lookup loan");
     check_rejection(
@@ -335,7 +337,8 @@ writer ~= holder.first
 ~holder = Pair(2, 3)
 view = writer
 ~writer = 4
-~[:[view]]
+$runtime
+[:[view]]
 ";
     check_rejection(
         source,
@@ -384,7 +387,8 @@ fn retained_slot_write_conflicts_with_a_live_reborrow_after_join() {
     ~writer = 9
     return view
 }
-~[:[probe(true)]]
+$runtime
+[:[probe(true)]]
 ";
     check_rejection(
         source,
@@ -413,7 +417,8 @@ probe {flag Bool, input [I32]  -> I32:
     ~unrelated.items.push(false)
     return unrelated.items.length()
 }
-~[:[probe(true, [3])]]
+$runtime
+[:[probe(true, [3])]]
 ";
     check_source(source).expect("a partial slot write cannot reach the unrelated field");
 }
@@ -587,7 +592,8 @@ seed {{first ~I32, second ~I32, marker I32 :
 seed(~{left}, ~{right}, mark())
 observed = {right}
 ~{left} = 9
-~[:[observed]]
+$runtime
+[:[observed]]
 "
         )
     };
@@ -624,7 +630,7 @@ fn distinct_mutable_parameters_can_forward_projected_cells() {
          left ~= Cell(0)\n\
          right ~= Cell(1)\n\
          probe(~left, ~right)\n\
-         ~[:[left.item]:[right.item]]",
+         $runtime\n[:[left.item]:[right.item]]",
     )
     .expect("distinct mutable input aggregates may forward their projected cells");
 }
@@ -647,7 +653,8 @@ probe {pair ~Wrap :
 left ~= Cell(0)
 pair ~= Wrap(left, left)
 probe(~pair)
-~[:[pair.one.item]:[pair.two.item]]
+$runtime
+[:[pair.one.item]:[pair.two.item]]
 ";
     let draft = check_source(source)
         .expect_err("both arguments can reach the same storage")

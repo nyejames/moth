@@ -168,8 +168,8 @@ pub(super) fn reachable_external_functions(
 ///       entry edit must not invalidate normal or support API consumers.
 #[test]
 fn entry_implementation_edits_preserve_facade_interface_fingerprints() {
-    let entry_before = "@impl compute\n\nresult = compute(1)\n~[:[1]]\n";
-    let entry_after = "@impl compute\n\nresult = compute(2)\nio.line(\"entry implementation changed\")\n~[:[2]]\n~[:[3]]\n";
+    let entry_before = "@impl compute\n\nresult = compute(1)\n$runtime\n[:[1]]\n";
+    let entry_after = "@impl compute\n\nresult = compute(2)\nio.line(\"entry implementation changed\")\n$runtime\n[:[2]]\n$runtime\n[:[3]]\n";
 
     let before = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
@@ -592,7 +592,7 @@ fn imported_generic_inferred_text_local_uses_donor_token_spellings() {
     let compiled = compile_template_fixture(&[
         (
             "src/@entry.moth",
-            "@child greeting\nshown = greeting(42)\n~[:[shown]]\n",
+            "@child greeting\nshown = greeting(42)\n$runtime\n[:[shown]]\n",
         ),
         (
             "src/child/@mod.moth",
@@ -1651,7 +1651,8 @@ fn exported_summary<'a>(
 
 /// Compiles one exported callable whose private helper body is the only changing source fact.
 fn compile_exported_callable_with_helper(helper_body: &str) -> ProjectFrontendCompilation {
-    let entry = "@impl compute\n\nresult = compute(1) catch {\n    then 0\n}\n~[:[result]]\n";
+    let entry =
+        "@impl compute\n\nresult = compute(1) catch {\n    then 0\n}\n$runtime\n[:[result]]\n";
     let provider = format!(
         "compute {{value I32  -> I32, Error!:\n    result = helper(value)!\n    return result\n}}\n\nhelper {{value I32  -> I32, Error!:\n{helper_body}\n}}\n"
     );
@@ -1728,7 +1729,7 @@ fn public_receiver_method_constraint_bits_are_published() {
     let files = [
         (
             "src/@entry.moth",
-            "@child Box\n\nbox = Box(1)\n~[: [box.peek()] ]\n",
+            "@child Box\n\nbox = Box(1)\n$runtime\n[: [box.peek()] ]\n",
         ),
         (
             "src/child/@mod.moth",

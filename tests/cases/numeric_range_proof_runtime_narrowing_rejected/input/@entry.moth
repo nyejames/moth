@@ -8,4 +8,5 @@ increment_when_safe {small U8  -> U8:
     }
 }
 
-~[:[increment_when_safe(1)]]
+$runtime
+[:[increment_when_safe(1)]]

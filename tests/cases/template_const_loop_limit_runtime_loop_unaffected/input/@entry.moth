@@ -2,7 +2,8 @@ last_number {  -> I32:
     return 3
 }
 
-~[:
+$runtime
+[:
     runtime loop unaffected before
     [loop 1 through last_number() |numeric_value|:
         runtime-[numeric_value];

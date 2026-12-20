@@ -11,4 +11,5 @@ get_palette {-> Palette:
 
 picked = get_palette()
 
-~[:[picked.green]]
+$runtime
+[:[picked.green]]

@@ -7,4 +7,5 @@ score = bucket.scores.get("k")!
 ~writer = score
 ~bucket.scores.clear()
 observed = writer.length()
-~[:[observed]]
+$runtime
+[:[observed]]

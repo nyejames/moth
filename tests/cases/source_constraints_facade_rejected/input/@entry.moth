@@ -5,4 +5,5 @@ facade_wrapper {value I32  -> I32:
     return public_wrapper(value)
 }
 
-~[:value=[facade_wrapper(1)]]
+$runtime
+[:value=[facade_wrapper(1)]]

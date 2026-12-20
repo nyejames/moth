@@ -18,8 +18,8 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TestSourceTokensBuilder, TokenCursor, TokenIndex, TokenRange, TokenTag,
 };
 use crate::compiler_frontend::utilities::token_scan::{
-    InitializerReference, TokenFactView, TokenScanFailure, UnclosedDelimiter,
-    collect_body_local_bindings, collect_declaration_initializer_range,
+    TokenFactView, TokenScanFailure, UnclosedDelimiter, collect_body_local_bindings,
+    collect_cursor_symbol_references, collect_declaration_initializer_range,
     collect_scanned_symbol_references, consume_balanced_template_region_from_source,
     has_top_level_comma_before_statement_end, innermost_unclosed_delimiter,
     scan_control_header_boundary, unclosed_delimiter_eof_diagnostic,
@@ -84,7 +84,7 @@ fn full_cursor(owner: &SourceTokens) -> TokenCursor<'_> {
 fn scan_initializer(
     owner: &SourceTokens,
     string_table: &mut StringTable,
-) -> Result<(TokenRange, Vec<InitializerReference>), TokenScanFailure> {
+) -> Result<TokenRange, TokenScanFailure> {
     let mut cursor = full_cursor(owner);
     collect_declaration_initializer_range(&mut cursor, string_table)
 }
@@ -397,7 +397,7 @@ fn declaration_initializer_range_includes_terminal_catch_then_block() {
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("catch initializer should scan successfully");
     assert_eq!(
         tags_in_range(&owner, range),
@@ -453,7 +453,7 @@ fn declaration_initializer_range_balances_nested_blocks_inside_catch() {
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("nested catch initializer should scan successfully");
     let tags = tags_in_range(&owner, range);
     assert!(tags.contains(&TokenTag::THEN));
@@ -511,7 +511,7 @@ fn declaration_initializer_range_pairs_nested_loop_block_inside_value_if() {
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("value-if initializer with a loop block should scan successfully");
     let tags = tags_in_range(&owner, range);
     assert!(tags.contains(&TokenTag::THEN));
@@ -704,6 +704,7 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_bare_symbo
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
+        &string_table,
     );
 
     assert_eq!(references.len(), 1);
@@ -730,6 +731,7 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_dot_member
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
+        &string_table,
     );
 
     assert_eq!(references.len(), 1);
@@ -758,6 +760,7 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_call() {
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
+        &string_table,
     );
 
     assert_eq!(references.len(), 1);
@@ -781,12 +784,49 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_choice_nam
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
+        &string_table,
     );
 
     assert_eq!(references.len(), 1);
     assert_eq!(string_table.resolve(references[0].name), "Status");
     assert!(!references[0].followed_by_call);
     assert!(references[0].followed_by_choice_namespace);
+}
+
+#[test]
+fn reference_scans_exclude_only_required_directive_labels() {
+    let mut strings = StringTable::new();
+    let region = strings.intern("region");
+    let todo = strings.intern("todo");
+    let label = strings.intern("label");
+    let extra = strings.intern("extra");
+    let note = strings.intern("note");
+    let after_newline = strings.intern("after_newline");
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::StyleDirective(region),
+            FixturePart::Symbol(label),
+            FixturePart::Symbol(extra),
+            FixturePart::StyleDirective(todo),
+            FixturePart::Symbol(note),
+            FixturePart::StyleDirective(region),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(after_newline),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let view = collect_scanned_symbol_references(
+        TokenFactView::from_source(&owner),
+        SourceId::COMPILATION_ROOT,
+        &strings,
+    );
+    let cursor =
+        collect_cursor_symbol_references(full_cursor(&owner), SourceId::COMPILATION_ROOT, &strings);
+    for references in [view, cursor] {
+        let names: Vec<_> = references.iter().map(|reference| reference.name).collect();
+        assert_eq!(names, [extra, note, after_newline]);
+    }
 }
 
 #[test]
@@ -832,6 +872,7 @@ fn scanned_references_skip_multiline_structural_keys_but_keep_defaults_and_capac
     let references = collect_scanned_symbol_references(
         TokenFactView::from_source(&owner),
         SourceId::COMPILATION_ROOT,
+        &string_table,
     );
 
     // Slot keys and the slot-loop collection type name slots and types, so they are not
@@ -1317,7 +1358,7 @@ fn initializer_keeps_comment_separated_inline_else_and_stops_at_first_boundary()
             FixturePart::Static(TokenTag::EOF),
         ],
     );
-    let (range, _) = scan_initializer(&owner, &mut strings).expect("inline else should remain");
+    let range = scan_initializer(&owner, &mut strings).expect("inline else should remain");
     assert_eq!(
         tags_in_range(&owner, range),
         vec![
@@ -1382,7 +1423,7 @@ fn continued_multi_bind_filters_type_names_but_not_updates_or_capacities() {
     let view = TokenFactView::from_source(&owner);
     let bindings =
         collect_body_local_bindings(view, &mut strings).expect("continued targets should scan");
-    let references = collect_scanned_symbol_references(view, SourceId::COMPILATION_ROOT);
+    let references = collect_scanned_symbol_references(view, SourceId::COMPILATION_ROOT, &strings);
     for name in [record, element] {
         let reference = references
             .iter()
@@ -1441,7 +1482,7 @@ fn declaration_initializer_range_keeps_a_multiline_pipe_list_together() {
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("multiline pipe list should scan as one initializer");
     assert!(
         symbol_ids_in_range(&owner, range).contains(&field_b),
@@ -1474,7 +1515,7 @@ fn declaration_initializer_range_keeps_a_malformed_multiline_pipe_list_together(
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("malformed multiline pipe list should remain one initializer");
     let symbol_ids = symbol_ids_in_range(&owner, range);
     assert!(
@@ -1510,8 +1551,11 @@ fn initializer_references_carry_the_scanned_token_span() {
         .finish()
         .expect("canonical span fixture should satisfy source-token invariants");
 
-    let references =
-        collect_scanned_symbol_references(TokenFactView::from_source(&owner), source_id);
+    let references = collect_scanned_symbol_references(
+        TokenFactView::from_source(&owner),
+        source_id,
+        &string_table,
+    );
 
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].name, name);

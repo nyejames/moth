@@ -4,7 +4,8 @@
 -- loop over its default [String] input. The enclosing application supplies
 -- row_style; every supplied element must render in a <tr> whose opening tag
 -- carries it.
-~[rows:
+$runtime
+[rows:
     [in row_style:background: red;][:first]
     [:second]
 ]

@@ -7,4 +7,5 @@ run {seed String -> String:
     ~owned.text.push('!')
     return [:[map_view.contains(seed)]/[owned.text]]
 }
-~[:[run("Hi")]]
+$runtime
+[:[run("Hi")]]

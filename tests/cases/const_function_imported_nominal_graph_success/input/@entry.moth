@@ -15,4 +15,5 @@ observe_parts {  -> String:
     return [:direct=[direct.second.length()] reexported=[relayed.second.length()] distinct=[distinct.second.length()] untouched=[untouched] repeated=[repeated.second.length()]]
 }
 
-~[:[observe_parts()]]
+$runtime
+[:[observe_parts()]]

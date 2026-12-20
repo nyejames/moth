@@ -178,7 +178,7 @@ fn archived_source(width: usize, is_map: bool) -> String {
         write!(source, ", ~v{i}").unwrap();
     }
     source.push_str(if is_map { ") catch then 0\n" } else { ")\n" });
-    source.push_str("~[:[answer]]\n");
+    source.push_str("$runtime\n[:[answer]]\n");
     source
 }
 
@@ -220,7 +220,7 @@ fn ordered_scalar_archive_work() {
         for index in 0..width {
             write!(source, ", ~v{index}").unwrap();
         }
-        source.push_str(")\n~[:[answer]]\n");
+        source.push_str(")\n$runtime\n[:[answer]]\n");
         let mut fixture = ResultFixture::new(&source);
         let (gate, relay, row) = {
             let mut checker = fixture.checker();
@@ -334,7 +334,7 @@ fn ordered_scalar_forwarding_work() {
         for index in 0..width {
             write!(source, ", ~v{index}").unwrap();
         }
-        source.push_str(")\n~[:[v0.n]]\n");
+        source.push_str(")\n$runtime\n[:[v0.n]]\n");
         let mut fixture = ResultFixture::new(&source);
         let (gate, row) = {
             let mut checker = fixture.checker();

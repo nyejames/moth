@@ -22,4 +22,5 @@ run { -> I32:
         case |index|: then index + computed
     }
 }
-~[:[run()]]
+$runtime
+[:[run()]]

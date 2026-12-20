@@ -140,8 +140,7 @@ pub(crate) fn build_generic_parameter_scope(
     .map_err(|failure| {
         let span = failure.parameter_span.or_else(|| {
             let parameter_name = match &failure.reason {
-                InvalidDeclarationReason::InvalidGenericParameterName { parameter_name }
-                | InvalidDeclarationReason::GenericParameterNameCollision { parameter_name }
+                InvalidDeclarationReason::GenericParameterNameCollision { parameter_name }
                 | InvalidDeclarationReason::ReservedGenericParameterName { parameter_name }
                 | InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
                     *parameter_name

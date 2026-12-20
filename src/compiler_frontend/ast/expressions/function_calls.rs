@@ -44,9 +44,9 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionCompletion, DeferredExpressionServices, DeferredSourceCall,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    FUNCTION_CALL_STAGE, FallibleCallSite, FallibleHostCallSite, FallibleSuccessContract,
-    HandledFallibleCall, HandledFallibleHostCall, ParsedFallibleSuffix,
-    non_fallible_call_handler_diagnostic, parse_fallible_handling_suffix_for_call_expression,
+    FallibleCallSite, FallibleHostCallSite, FallibleSuccessContract, HandledFallibleCall,
+    HandledFallibleHostCall, ParsedFallibleSuffix, non_fallible_call_handler_diagnostic,
+    parse_fallible_handling_suffix_for_call_expression,
     parse_fallible_handling_suffix_for_host_call_expression, parse_fragment_handling_suffix,
     token_stream_starts_typed_propagation_suffix,
 };
@@ -554,7 +554,6 @@ pub(crate) fn parse_retained_call_authored_handling(
         authored_failure_lane,
         value_required,
         call_span,
-        FUNCTION_CALL_STAGE,
         allow_boundary_catch,
         warnings,
         string_table,
@@ -1477,7 +1476,6 @@ fn retain_numeric_external_call(
             false,
             value_required,
             call_span,
-            FUNCTION_CALL_STAGE,
             allow_boundary_catch,
             warnings,
             string_table,

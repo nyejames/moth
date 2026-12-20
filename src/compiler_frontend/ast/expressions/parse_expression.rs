@@ -38,10 +38,10 @@ use crate::compiler_frontend::ast::numeric_construction::{
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{KnownShapeId, register_shape_witness};
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    EXPRESSION_STAGE, FallibleSuccessContract, constrain_protected_by_fallbacks,
-    parse_completed_expression_catch, parse_fallible_handling_suffix_for_expression,
-    parse_fragment_handling_suffix, raw_protected_result_shape, resume_catch_expression,
-    retain_pending_catch_handler, token_stream_starts_typed_propagation_suffix,
+    FallibleSuccessContract, constrain_protected_by_fallbacks, parse_completed_expression_catch,
+    parse_fallible_handling_suffix_for_expression, parse_fragment_handling_suffix,
+    raw_protected_result_shape, resume_catch_expression, retain_pending_catch_handler,
+    token_stream_starts_typed_propagation_suffix,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -730,7 +730,6 @@ fn finish_retained_fragment_catch(
         true,
         true,
         fragment_span.or(catch_span),
-        EXPRESSION_STAGE,
         input.trailing_policy.allow_boundary_catch,
         None,
         input.string_table,

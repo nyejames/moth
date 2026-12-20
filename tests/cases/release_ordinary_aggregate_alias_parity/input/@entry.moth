@@ -10,4 +10,5 @@ make {  -> Pair:
 
 p ~= make()
 ~p.a.push(2)
-~[: [p.b.length()] ]
+$runtime
+[: [p.b.length()] ]

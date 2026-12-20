@@ -1614,6 +1614,8 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
         "__FrOm",
         "in",
         "_In",
+        "into",
+        "_INTO",
         "case",
         "_CASE",
         "when",
@@ -1697,11 +1699,14 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     ]);
     assert_eq!(
         decode_document(
-            r#"text = "case when through", lookup = ["when" = 1, "true" = 2]"#,
+            r#"text = "case when through into", lookup = ["when" = 1, "true" = 2]"#,
             &data_schema
         ),
         Ok(Value::Record(vec![
-            ("text".into(), Value::String("case when through".into())),
+            (
+                "text".into(),
+                Value::String("case when through into".into())
+            ),
             (
                 "lookup".into(),
                 Value::Map(vec![

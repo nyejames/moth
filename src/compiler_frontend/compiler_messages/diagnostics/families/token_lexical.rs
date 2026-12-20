@@ -1441,7 +1441,6 @@ unit_code! {
         CatchHandler = 4,
         MatchBlock = 5,
         TraitDeclaration = 7,
-        DeclaredRegion = 8,
         PlainScope = 9,
     }
 }

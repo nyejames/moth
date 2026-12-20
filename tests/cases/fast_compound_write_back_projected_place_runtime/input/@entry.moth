@@ -7,4 +7,5 @@ one I64 = 1
 $fast_math
 ~box.value += one
 
-~[:field=[box.value]]
+$runtime
+[:field=[box.value]]

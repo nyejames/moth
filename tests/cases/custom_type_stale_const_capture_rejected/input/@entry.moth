@@ -8,4 +8,5 @@ read_stale #{ -> I32:
     return 0
 }
 answer #= read_stale()
-~[:[answer]]
+$runtime
+[:[answer]]

@@ -10,4 +10,5 @@ audit_items = [0]
 audit_box ~= Box(audit_items)
 f(audit_items, ~audit_box)
 replacement = audit_box.items.get(0) catch then -1
-~[:[replacement]]
+$runtime
+[:[replacement]]

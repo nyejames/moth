@@ -121,11 +121,6 @@ The base renders the receiverless probes as text. Those rows compare the same so
 - Found during the syntax Phase 4 gates. `cargo clippy --all-targets` reports two pre-existing `needless_borrow` lints in `src/compiler_frontend/headers/tests/parse_file_headers_declaration_tests.rs` near lines 985 and 1005. `just clippy` does not lint those test targets, so it stays green.
 - Remove the borrows and consider whether `just clippy` should cover test targets.
 
-### The compiler design still shows the retired runtime-fragment spelling once
-
-- Found: Syntax Phase 2 Documentation audit. The stored `$in` paragraph in `docs/compiler-design-overview.md` names `~[...]`, while the surrounding AST finalisation contract and final surface design specify the preceding source `$runtime` directive.
-- Align the design paragraph with final syntax; retain the separate Alpha support account until cutover.
-
 ### JavaScript text may allocate cells on a final named handoff
 
 - Found in the V4.1 r5 storage audit. Each named form below makes four text cells over three iterations. Inline the template or put it directly in the `if` branches and the builder needs no cells. The existing optional-transfer facts do not prove either named handoff, so lowering keeps the conservative storage class to preserve sharing.

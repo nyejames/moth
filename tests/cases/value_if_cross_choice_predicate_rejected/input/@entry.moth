@@ -11,4 +11,5 @@ score {value LeftStatus  -> I32:
     return result
 }
 
-~[:[score(LeftStatus::Ready)]]
+$runtime
+[:[score(LeftStatus::Ready)]]

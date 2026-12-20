@@ -1,4 +1,5 @@
 @lib cells
 numbers #[I32] = [1, 2]
 bad #String = [cells:[numbers]]
-~[:[bad]]
+$runtime
+[:[bad]]

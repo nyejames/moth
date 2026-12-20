@@ -34,4 +34,5 @@ assert(handled is 0)
 assert(recovered is 0)
 assert(generic_handled is 0)
 assert(code is 301)
-~[:handled [handled], recovered [recovered], code [code]]
+$runtime
+[:handled [handled], recovered [recovered], code [code]]

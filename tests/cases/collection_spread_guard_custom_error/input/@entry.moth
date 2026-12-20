@@ -10,4 +10,5 @@ observe {step I32 -> [I32]:
     return values
 }
 
-~[:[observe(0).length()]]
+$runtime
+[:[observe(0).length()]]

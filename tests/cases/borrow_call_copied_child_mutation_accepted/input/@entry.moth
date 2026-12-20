@@ -5,4 +5,5 @@ f {right ~Box :
 audit_items = [0]
 audit_box ~= Box(copy audit_items)
 f(~audit_box)
-~[:[audit_items.length()],[audit_box.items.length()]]
+$runtime
+[:[audit_items.length()],[audit_box.items.length()]]

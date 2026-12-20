@@ -55,7 +55,7 @@ fn bracket_operands_continue_entry_expressions_across_newlines() {
         "items ~[I32] = [0]\n~items =\n    [1]\n",
         "count = 1 +\n    [2].length()\n",
         "total = measure(count,\n    [3])\n",
-        "[:const fragment]\n~[:[total]]\n",
+        "[:const fragment]\n$runtime\n[:[total]]\n",
     ));
 }
 
@@ -574,7 +574,7 @@ fn structural_boundaries_are_not_reinterpreted_by_receivers() {
             "invalid_template_structure.ordinary_entry_fragment",
         ),
         (
-            "~[42]\n",
+            "$runtime\n[42]\n",
             "MOTH-SYNTAX-0022",
             "invalid_template_structure.ordinary_entry_fragment",
         ),
@@ -591,7 +591,7 @@ fn structural_boundaries_are_not_reinterpreted_by_receivers() {
 
 #[test]
 fn empty_root_brackets_report_the_string_contract_and_repair() {
-    for source in ["[]\n", "[=]\n", "~[]\n", "~[=]\n"] {
+    for source in ["[]\n", "[=]\n", "$runtime\n[]\n", "$runtime\n[=]\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
             &failure,
@@ -683,8 +683,8 @@ fn runtime_bracket_owns_its_operand_delimiter_error() {
 
     for (expression, closer, paired) in [
         // List items stop in the bounded scan, which skips complete child brackets.
-        ("~[f(1]", 0, true),
-        ("~[f(1]\n), extra = 2", 0, true),
+        ("$runtime\n[f(1]", 0, true),
+        ("$runtime\n[f(1]\n), extra = 2", 0, true),
         ("v = [([(1]]", 1, true),
         // Map values reach the call parser itself.
         ("v = [1 = f(]", 0, true),
@@ -729,7 +729,7 @@ fn runtime_bracket_owns_its_operand_delimiter_error() {
 #[test]
 fn enclosing_boundaries_leave_delimiter_errors_to_the_child_bracket() {
     for source in [
-        "~[[(1], [2]]\n",
+        "$runtime\n[[(1], [2]]\n",
         "items = [[(1], [2]]\n",
         "items #= [[(1], [2]]\n",
         "build { -> [[I32]]:\n    return [[(1], [2]]\n}\n",
@@ -759,7 +759,7 @@ fn enclosing_boundaries_leave_delimiter_errors_to_the_child_bracket() {
 #[test]
 fn declaration_markers_in_template_heads_are_not_map_evidence() {
     for marker in ["#=", "~="] {
-        let source = format!("~[1 {marker} 1: text]\n");
+        let source = format!("$runtime\n[1 {marker} 1: text]\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = first_ast_error_view(&failure);
         let SiteRef::Local(span) = diagnostic.primary_site() else {
@@ -781,7 +781,7 @@ fn declaration_markers_in_template_heads_are_not_map_evidence() {
 
 #[test]
 fn equality_diagnostic_in_a_bracket_spans_the_whole_run() {
-    let source = "~[1 ==== 1: text]\n";
+    let source = "$runtime\n[1 ==== 1: text]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -806,7 +806,7 @@ fn oversized_equality_run_keeps_its_operator_kind_and_first_token() {
     let operator = "=".repeat(1023);
     for source in [
         format!("value = 1 {operator} 2\n"),
-        format!("~[1 {operator} 2: text]\n"),
+        format!("$runtime\n[1 {operator} 2: text]\n"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(

@@ -1680,7 +1680,8 @@ same ~= Pair(one, one)
 apart ~= Pair(Leaf(0), Leaf(0))
 first = observe(Tag(0), ~same)
 second = observe(Tag(0), ~apart)
-~[:[first + second]]
+$runtime
+[:[first + second]]
 "#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -1,2 +1,2 @@
 $export @mirror/deep
-@middle/inner twice, Counter, FALLBACK_BASE
+@middle/inner twice, Counter, fallback_base

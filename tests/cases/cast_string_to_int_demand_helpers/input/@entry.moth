@@ -6,4 +6,5 @@ value I32 = parse_int("42") catch {
     then -1
 }
 
-~[: string int demand: [value]]
+$runtime
+[: string int demand: [value]]

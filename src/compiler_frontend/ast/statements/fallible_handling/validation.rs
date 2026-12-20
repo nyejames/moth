@@ -9,19 +9,18 @@ use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::InvalidFallibleHandlingReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use crate::compiler_frontend::ast::statements::control_flow_exits::analyze_control_flow_exits;
 
-/// Validates that a catch-handler binding name is legal and emits naming warnings.
+/// Validates that a catch-handler binding name is legal.
 ///
 /// WHAT: checks the handler identifier does not shadow a keyword and follows naming conventions.
 /// WHY: catch handlers introduce a new local binding, so they must obey the same identifier
@@ -29,21 +28,17 @@ use crate::compiler_frontend::ast::statements::control_flow_exits::analyze_contr
 pub(super) fn validate_catch_fallible_handler_binding(
     handler_name: StringId,
     span: Option<SourceSpan>,
-    _compilation_stage: &str,
-    warnings: &mut DiagnosticBag,
     string_table: &StringTable,
 ) -> Result<(), ExpressionParseError> {
     ensure_not_keyword_shadow_identifier(handler_name, span, string_table)
         .map_err(ExpressionParseError::from)?;
 
-    if let Some(warning) = naming_warning_for_identifier(
+    validate_identifier_naming(
         handler_name,
         span,
         IdentifierNamingKind::ValueLike,
         string_table,
-    ) {
-        warnings.push(warning);
-    }
+    )?;
 
     Ok(())
 }

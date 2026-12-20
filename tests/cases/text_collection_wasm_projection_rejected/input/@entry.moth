@@ -1,4 +1,5 @@
 Box = (text String)
 box ~= Box("Hi")
 ~box.text.push('!')
-~[:[box.text]]
+$runtime
+[:[box.text]]

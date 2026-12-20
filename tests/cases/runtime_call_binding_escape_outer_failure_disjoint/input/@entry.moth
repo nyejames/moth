@@ -17,4 +17,5 @@ status = seed(~first, ~second, marker()) catch {
     ~first = 9
     then observed + first * 10
 }
-~[:[status]]
+$runtime
+[:[status]]

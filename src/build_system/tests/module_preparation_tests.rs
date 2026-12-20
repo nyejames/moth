@@ -15,12 +15,15 @@ use crate::builder_surface::external_import_providers::resolution_table::Externa
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::compiler_messages::diagnostics::{
     boundary_accumulator::BoundaryAccumulator,
-    families::names_declarations::IdentifierNamingConventionView, foreign::SiteRef,
-    freeze::InstallMode, test_support::compact_bag_for_test,
+    families::templates::{self, MalformedCssTemplateView},
+    foreign::SiteRef,
+    freeze::InstallMode,
+    test_support::compact_bag_for_test,
 };
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticSeverity, PreparedFailure,
+    CssTemplateWarning, DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticSeverity,
+    MalformedTemplateReason, PreparedFailure,
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
@@ -1298,11 +1301,10 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
     let file_c = temp_dir.path().join("c.moth");
 
     // File A is the entry file with a runtime template, a const template, and a declaration.
-    fs::write(&file_a, "alpha = 1\n[:[hello]]\n~[runtime]\n").unwrap();
-    // File B is a normal source file with an exported constant (PascalCase produces a warning).
-    fs::write(&file_b, "Beta #= 2\n").unwrap();
-    // File C is a normal source file with another exported constant (PascalCase produces a warning).
-    fs::write(&file_c, "Gamma #= 3\n").unwrap();
+    fs::write(&file_a, "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n").unwrap();
+    // Files B and C contribute independently ordered value declarations.
+    fs::write(&file_b, "beta #= 2\n").unwrap();
+    fs::write(&file_c, "gamma #= 3\n").unwrap();
 
     let canonical_a = fs::canonicalize(&file_a).unwrap();
     let canonical_b = fs::canonicalize(&file_b).unwrap();
@@ -1317,9 +1319,9 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
     )
     .expect("source file table should build");
     for (path, source) in [
-        (&canonical_a, "alpha = 1\n[:[hello]]\n~[runtime]\n"),
-        (&canonical_b, "Beta #= 2\n"),
-        (&canonical_c, "Gamma #= 3\n"),
+        (&canonical_a, "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n"),
+        (&canonical_b, "beta #= 2\n"),
+        (&canonical_c, "gamma #= 3\n"),
     ] {
         let source_id = source_files
             .get_by_canonical_path(path)
@@ -1340,9 +1342,9 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
     )
     .expect("span owner source table should build");
     for (path, source) in [
-        (&canonical_a, "alpha = 1\n[:[hello]]\n~[runtime]\n"),
-        (&canonical_b, "Beta #= 2\n"),
-        (&canonical_c, "Gamma #= 3\n"),
+        (&canonical_a, "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n"),
+        (&canonical_b, "beta #= 2\n"),
+        (&canonical_c, "gamma #= 3\n"),
     ] {
         let source_id = span_owner_sources
             .get_by_canonical_path(path)
@@ -1379,7 +1381,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
             frontend.style_directives,
             &mut frontend.string_table,
             canonical_a.clone(),
-            "alpha = 1\n[:[hello]]\n~[runtime]\n",
+            "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n",
             &mut span_builder_a,
         ),
         tokenized_moth_prepared_input(
@@ -1387,7 +1389,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
             frontend.style_directives,
             &mut frontend.string_table,
             canonical_b.clone(),
-            "Beta #= 2\n",
+            "beta #= 2\n",
             &mut span_builder_b,
         ),
         tokenized_moth_prepared_input(
@@ -1395,7 +1397,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
             frontend.style_directives,
             &mut frontend.string_table,
             canonical_c.clone(),
-            "Gamma #= 3\n",
+            "gamma #= 3\n",
             &mut span_builder_c,
         ),
     ];
@@ -1481,7 +1483,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         preparation_path_fork
             .component(h.declaration_path)
             .map(|id| frontend.string_table.resolve(id))
-            == Some("Beta")
+            == Some("beta")
     });
     assert!(beta_header.is_some(), "Beta header should exist");
 
@@ -1489,7 +1491,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         preparation_path_fork
             .component(h.declaration_path)
             .map(|id| frontend.string_table.resolve(id))
-            == Some("Gamma")
+            == Some("gamma")
     });
     assert!(gamma_header.is_some(), "Gamma header should exist");
 
@@ -1535,20 +1537,9 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         "entry file should contribute exactly one const fragment"
     );
 
-    // Verify warnings from multiple files are preserved deterministically.
-    assert_eq!(
-        warnings.len(),
-        2,
-        "expected two naming-convention warnings from Beta and Gamma"
-    );
-    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
     assert!(
-        compact.views().all(|warning| {
-            warning
-                .family_view::<IdentifierNamingConventionView>()
-                .is_some()
-        }),
-        "all warnings should be naming convention warnings"
+        warnings.is_empty(),
+        "valid declarations should not produce warnings"
     );
 
     // Verify non-identity remapping: Beta and the const template should have different
@@ -2381,7 +2372,7 @@ fn every_preparation_strategy_stamps_the_registered_source_identity() {
 
 #[test]
 fn indexed_file_preparation_returns_warnings_for_publication() {
-    let mut fixture = frontend_preparation_fixture(&[("main.moth", "Value #= 1\n")]);
+    let mut fixture = frontend_preparation_fixture(&[("main.moth", "value #= 1\n")]);
     let input = fixture
         .input_files
         .pop()
@@ -2419,6 +2410,13 @@ fn indexed_file_preparation_returns_warnings_for_publication() {
             None,
         )
         .expect("syntax discovery should start for the fixture source");
+    // Header preparation currently has no warning producer. Stage a typed warning before
+    // preparing the source so it crosses both preparation and indexed output retention.
+    let property = syntax.string_table.intern("123");
+    syntax.warnings.push(templates::malformed_template(
+        MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name: property }),
+        None,
+    ));
     let (_, mut source_spans) = fixture.span_builders.split();
     let output = syntax
         .prepare_source(input, &mut source_spans)
@@ -2427,73 +2425,118 @@ fn indexed_file_preparation_returns_warnings_for_publication() {
     syntax
         .retain_prepared_output(0, output)
         .expect("the prepared output should occupy its candidate slot");
-    let (_prepared, warnings) = syntax
+    let (prepared, warnings) = syntax
         .finish()
         .expect("successful header preparation should finish");
     assert_eq!(
         warnings.len(),
         1,
-        "indexed file preparation should keep the PascalCase value warning exactly once"
+        "indexed file preparation should publish the staged warning exactly once"
     );
     let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
     assert_eq!(compact.len(), 1);
-    assert!(
-        compact
-            .first()
-            .and_then(|warning| warning.family_view::<IdentifierNamingConventionView>())
-            .is_some(),
-        "the retained warning should be the identifier naming convention diagnostic"
+    let facts = compact
+        .first()
+        .and_then(|warning| warning.family_view::<MalformedCssTemplateView>())
+        .expect("the retained warning should be the CSS diagnostic");
+    assert_eq!(
+        prepared
+            .semantic
+            .string_table
+            .resolve(facts.property_name.expect("property name should survive"),),
+        "123"
     );
 }
 
 #[test]
-fn chunked_file_preparation_preserves_warning_source_order() {
-    let file_sources: Vec<_> = (0..super::FILE_PREPARATION_ALWAYS_PARALLEL_FILE_COUNT)
-        .map(|index| {
-            (
-                format!("{index}.moth"),
-                format!("Value{index} #= {index}\n"),
+fn chunked_file_preparation_remaps_warnings_in_source_order() {
+    let file_sources = chunked_fixture_sources();
+    let file_source_refs = fixture_source_refs(&file_sources);
+    let mut fixture = frontend_preparation_fixture(&file_source_refs);
+    let options = HeaderParseOptions {
+        root_file_ids: Default::default(),
+        selected_file: fixture
+            .frontend
+            .source_files
+            .get_by_canonical_path(&fixture.entry_file_path)
+            .map(|identity| (identity.id, FileRole::ActiveEntryRoot)),
+        reached_root_roles: &[],
+    };
+    let fork_source = fixture.frontend.string_table.fork_source();
+    let base_len = fork_source.base_len();
+    let input_file_count = fixture.input_files.len();
+    let mut chunks = {
+        let (source_files, mut span_owners) = fixture.span_builders.split();
+        let prepare_context = FrontendFilePrepareContext {
+            source_files,
+            style_directives: &fixture.frontend.style_directives,
+            options: &options,
+        };
+        super::ModulePreparationContext::prepare_module_file_chunks(
+            std::mem::take(&mut fixture.input_files),
+            &fork_source,
+            &fixture.frontend.path_fork.fork_source(),
+            &prepare_context,
+            0,
+            0,
+            super::FilePreparationStrategy::ParallelChunked,
+            &mut span_owners,
+        )
+        .expect("fixture chunks should prepare")
+    };
+    assert!(
+        chunks.len() > 1,
+        "warning remapping requires multiple chunks"
+    );
+    let expected_names: Vec<_> = (0..input_file_count)
+        .map(|index| format!("warning_for_file_{index}"))
+        .collect();
+    for chunk in &mut chunks {
+        for file in &mut chunk.results {
+            let property = chunk
+                .local_string_table
+                .intern(&expected_names[file.file_index]);
+            let output = file.result.as_mut().expect("fixture source should prepare");
+            output.warnings.push(templates::malformed_template(
+                MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName {
+                    name: property,
+                }),
+                None,
+            ));
+        }
+        for (source, builder) in chunk.span_builders.drain(..) {
+            fixture.span_builders.retain_span_builder(source, builder);
+        }
+    }
+    chunks.reverse();
+
+    let mut path_fork = fixture.frontend.path_fork.fork_source().fork_for_module();
+    let (_headers, warnings) = super::ModulePreparationContext::merge_file_preparation_chunks(
+        &mut fixture.frontend.string_table,
+        &mut path_fork,
+        chunks,
+        input_file_count,
+        base_len,
+        None,
+    )
+    .expect("chunk merge should succeed");
+    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
+    let names: Vec<_> = compact
+        .views()
+        .map(|warning| {
+            let facts = warning
+                .family_view::<MalformedCssTemplateView>()
+                .expect("each staged warning should remain a CSS warning");
+            fixture.frontend.string_table.resolve(
+                facts
+                    .property_name
+                    .expect("each warning should retain its property name"),
             )
         })
         .collect();
-    let file_source_refs = fixture_source_refs(&file_sources);
-    let mut fixture = frontend_preparation_fixture(&file_source_refs);
-    let source_byte_count = source_byte_count(&fixture.input_files, &fixture.frontend.source_files);
-    let input_files = std::mem::take(&mut fixture.input_files);
-
-    let preparation_context = super::ModulePreparationContext {
-        source_files: &fixture.frontend.source_files,
-        style_directives: &fixture.frontend.style_directives,
-        module_error_allowance: None,
-    };
-    let (_headers, warnings) = preparation_context
-        .prepare_module_files(
-            &mut fixture.frontend.string_table,
-            &mut fixture.frontend.source_files.fork_path_interner(),
-            input_files,
-            &mut fixture.span_builders.split().1,
-            &Default::default(),
-            Some((fixture.entry_file_path.as_path(), FileRole::ActiveEntryRoot)),
-            &[],
-            source_byte_count,
-        )
-        .expect("chunked preparation should succeed with warnings");
-
-    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
-    let warning_names: Vec<_> = compact
-        .views()
-        .filter_map(|warning| {
-            let facts = warning.family_view::<IdentifierNamingConventionView>()?;
-            Some(fixture.frontend.string_table.resolve(facts.name).to_owned())
-        })
-        .collect();
-    let expected_names: Vec<_> = (0..super::FILE_PREPARATION_ALWAYS_PARALLEL_FILE_COUNT)
-        .map(|index| format!("Value{index}"))
-        .collect();
-
     assert_eq!(
-        warning_names, expected_names,
-        "warnings should aggregate in source-file order"
+        names, expected_names,
+        "warnings must survive in source order with remapped names"
     );
 }
 
@@ -3196,9 +3239,10 @@ fn adopted_facade_warning_follows_the_non_identity_string_remap() {
     // matching base row, so merging must remap it; the warning has to follow that remap.
     let mut facade_strings = StringTable::new();
     let warning_name = facade_strings.intern("facade_warning_identifier");
-    let warning = crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::identifier_naming_convention(
-        warning_name,
-        crate::compiler_frontend::compiler_messages::diagnostics::reasons::NamingConvention::LowercaseWithUnderscores,
+    let warning = templates::malformed_template(
+        MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName {
+            name: warning_name,
+        }),
         None,
     );
     let prepared = super::FacadePreparedSource {
@@ -3217,10 +3261,12 @@ fn adopted_facade_warning_follows_the_non_identity_string_remap() {
     let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
     let facts = compact
         .views()
-        .find_map(|warning| warning.family_view::<IdentifierNamingConventionView>())
-        .expect("the adopted warning should remain a naming-convention warning");
+        .find_map(|warning| warning.family_view::<MalformedCssTemplateView>())
+        .expect("the adopted warning should remain a CSS warning");
     assert_eq!(
-        syntax.string_table.resolve(facts.name),
+        syntax
+            .string_table
+            .resolve(facts.property_name.expect("invalid property has a name")),
         "facade_warning_identifier",
         "the warning must resolve through the facade string remap, not the destination row"
     );

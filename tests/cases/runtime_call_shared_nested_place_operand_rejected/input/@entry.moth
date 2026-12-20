@@ -14,4 +14,5 @@ Outer = (inner Holder)
 
 outer ~= Outer(Holder([1]))
 result = inspect(outer.inner.items, replace(~outer.inner))
-~[:[result]]
+$runtime
+[:[result]]

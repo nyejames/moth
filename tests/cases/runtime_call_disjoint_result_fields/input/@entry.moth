@@ -11,4 +11,5 @@ probe {  -> String:
     return [:left=[first.left.length()] right=[first.right.length()] second=[second.length()]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

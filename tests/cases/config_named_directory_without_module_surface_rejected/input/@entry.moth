@@ -1,2 +1,3 @@
 value = @"@config.moth" ordinary
-~[: [value] ]
+$runtime
+[: [value] ]

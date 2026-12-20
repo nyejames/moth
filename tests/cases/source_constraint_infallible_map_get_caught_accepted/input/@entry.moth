@@ -6,4 +6,5 @@ lookup {scores [String = I32], name String  -> I32:
 
 scores [String = I32] = ["Priya" = 10]
 
-~[:present=[lookup(scores, "Priya")] missing=[lookup(scores, "Rob")]]
+$runtime
+[:present=[lookup(scores, "Priya")] missing=[lookup(scores, "Rob")]]

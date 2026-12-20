@@ -889,6 +889,7 @@ token_schema! {
     (By, BY, 82, "`by`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (From, FROM, 108, "`from`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (In, IN, 109, "`in`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (Into, INTO, 113, "`into`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Break, BREAK, 83, "`break`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (
         Continue,

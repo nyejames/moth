@@ -10,4 +10,5 @@ if result {
     case Success: ~observed = "success"
     case Err |message|: ~observed = [:[message]]
 }
-~[:returned=[observed]]
+$runtime
+[:returned=[observed]]

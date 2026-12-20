@@ -36,4 +36,5 @@ skipped = [probe, loop 0 to 1:[if flag(false):[shell_empty:[if flag(false):hidde
 runtime_rows = [rows:[:[identity("first")]][:[identity("second")]]]
 runtime_rows_empty = [rows:[in row_style:[empty_style]][:[identity("first")]]]
 
-~[:plain=[plain]|filled=[filled]|emptied=[emptied]|conditional=[conditional]|whitespace=[conditional_whitespace]|empty=[wrapped_empty]|skipped=[skipped]|rows=[runtime_rows]|rows_empty=[runtime_rows_empty]]
+$runtime
+[:plain=[plain]|filled=[filled]|emptied=[emptied]|conditional=[conditional]|whitespace=[conditional_whitespace]|empty=[wrapped_empty]|skipped=[skipped]|rows=[runtime_rows]|rows_empty=[runtime_rows_empty]]

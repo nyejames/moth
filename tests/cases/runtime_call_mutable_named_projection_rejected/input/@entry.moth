@@ -12,4 +12,5 @@ observe {number I32, item ~I32  -> I32:
 
 holder ~= Holder(Leaf(2))
 result = observe(item = ~holder.inner.item, number = replace(~holder))
-~[:[result]]
+$runtime
+[:[result]]

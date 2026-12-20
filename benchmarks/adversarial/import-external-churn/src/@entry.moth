@@ -74,7 +74,8 @@ format_status {status Status  -> String:
     return "unknown"
 }
 
-~[:
+$runtime
+[:
     <!doctype html>
     <html>
     <head><title>[page_title]</title></head>

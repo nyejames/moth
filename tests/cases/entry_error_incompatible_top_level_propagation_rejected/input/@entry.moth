@@ -7,4 +7,5 @@ load_name {  -> String, NameError!:
 }
 
 name = load_name()!
-~[: Hello [name]]
+$runtime
+[: Hello [name]]

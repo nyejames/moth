@@ -24,7 +24,8 @@ observe {{target ~I32, number I32  -> I32:
 slot ~= 2
 pair ~= Pair(2, 4)
 value = observe({arguments})
-~[:[value]]
+$runtime
+[:[value]]
 "
         )
     };
@@ -82,7 +83,8 @@ replace_then_fail {{target ~I32  -> I32, Error!:
 slot ~= 2
 pair ~= Pair(2, 4)
 value = observe({first}, replace_then_fail(~{later})) catch then 0
-~[:[value]]
+$runtime
+[:[value]]
 "#
         )
     };
@@ -249,7 +251,8 @@ marker {  -> I32:
 }
 slot ~= 2
 value = observe(~slot, ~slot, marker())
-~[:[value]]
+$runtime
+[:[value]]
 ";
     let draft = check_source(source)
         .expect_err("the same invocation cannot hold two exclusive operands for one slot")
@@ -282,7 +285,8 @@ replace {target ~I32  -> I32:
 }
 slot ~= 2
 value = inspect(slot is 2, replace(~slot))
-~[:[value]]
+$runtime
+[:[value]]
 ";
     check_source(source).expect("the definition carries a Bool, not a shared loan of slot");
 }
@@ -322,7 +326,8 @@ probe {{  -> I32, Error!:
     scores ~[String = I32] = ["k" = 7]
     return receive(~scores, {argument}){propagate}
 }}
-~[:[probe()!]]
+$runtime
+[:[probe()!]]
 "#
         )
     };
@@ -345,7 +350,8 @@ probe {  -> I32, Error!:
     ~scores.set("k", scores.get("k")! + 1)!
     return scores.get("k")!
 }
-~[:[probe()!]]
+$runtime
+[:[probe()!]]
 "#;
     check_source(source).expect("a whole map receiver may be read before activation");
     check_rejection(
@@ -368,7 +374,8 @@ fail_read {number I32  -> I32, Error!:
 slot ~= 2
 value = observe(~slot, fail_read(slot)) catch then 0
 ~slot = 3
-~[:[slot],[value]]
+$runtime
+[:[slot],[value]]
 "#,
     )
     .expect("the nested shared operand may use slot and the abandoning handler may reuse it");
@@ -393,7 +400,8 @@ probe {slot ~I32 :
 }
 slot ~= 2
 probe(~slot)
-~[:[slot]]
+$runtime
+[:[slot]]
 ";
     check_source(source).expect("the result is received after the call releases its own operand");
     let fixture = PreparedHirFixture::new(source);

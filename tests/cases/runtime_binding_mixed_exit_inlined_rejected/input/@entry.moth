@@ -28,4 +28,5 @@ probe {skip Bool  -> I32:
 }
 
 result = probe(false)
-~[:[result]]
+$runtime
+[:[result]]

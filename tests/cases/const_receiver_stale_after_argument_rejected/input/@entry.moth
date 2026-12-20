@@ -10,4 +10,5 @@ probe #{  -> I32:
 }
 
 result #I32 = probe()
-~[:result=[result]]
+$runtime
+[:result=[result]]

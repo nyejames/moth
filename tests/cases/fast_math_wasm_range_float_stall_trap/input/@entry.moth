@@ -8,4 +8,5 @@ $fast_math
 loop start through end by tiny_step |value| {
     ~count += 1
 }
-~[:count=[count]]
+$runtime
+[:count=[count]]

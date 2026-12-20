@@ -5,4 +5,5 @@ source = "optional_transfer_unused_alias_shared_call"
 alias = source
 inspect(source)
 
-~[:optional_transfer_unused_alias_shared_call accepted]
+$runtime
+[:optional_transfer_unused_alias_shared_call accepted]

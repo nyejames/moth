@@ -1,4 +1,5 @@
 @row_facade prefix
 
 stored #String = [:[prefix:[in row_style:[from row_style]]][from][$html:</tr>]]
-~[stored:[in row_style:background: blue;][:nested]]
+$runtime
+[stored:[in row_style:background: blue;][:nested]]

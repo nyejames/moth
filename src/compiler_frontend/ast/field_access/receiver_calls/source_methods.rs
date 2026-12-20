@@ -61,7 +61,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::ast::receiver_methods::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    FUNCTION_CALL_STAGE, FallibleSuccessContract, HandledFallibleCall, ParsedFallibleSuffix,
+    FallibleSuccessContract, HandledFallibleCall, ParsedFallibleSuffix,
     parse_fragment_handling_suffix,
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
@@ -871,7 +871,6 @@ fn retain_numeric_receiver_call(
                     private_failure_lane,
                     value_required,
                     member_span,
-                    FUNCTION_CALL_STAGE,
                     allow_boundary_catch,
                     None,
                     string_table,

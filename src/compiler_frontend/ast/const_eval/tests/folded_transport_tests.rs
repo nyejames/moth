@@ -1254,7 +1254,8 @@ probe {  -> I32:
     return last
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#;
     let (ast, mut paths, mut strings) = parse_single_file_ast(source);
     let registry = ExternalPackageRegistry::new();

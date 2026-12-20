@@ -774,7 +774,8 @@ probe {  -> I32:
     return view.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#,
     );
     fixture.with_results(|function, checker| {

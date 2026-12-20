@@ -12,4 +12,5 @@ classify {n I32  -> String:
 }
 
 result = classify(5)
-~[:structured_match_converge result=[result]]
+$runtime
+[:structured_match_converge result=[result]]

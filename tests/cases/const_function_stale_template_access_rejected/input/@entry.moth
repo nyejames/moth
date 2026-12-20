@@ -6,4 +6,5 @@ stale #{  -> String:
 }
 
 result #String = stale()
-~[:[result]]
+$runtime
+[:[result]]

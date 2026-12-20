@@ -15,5 +15,7 @@ checked_order {n I32, allowed Bool -> String:
     return [..checked_prefix(allowed, n), card, checked_head(allowed), loop 0 to n |i|:[i]]
 }
 
-~[:[checked_order(0, false)]]
-~[:[checked_order(1, false)]]
+$runtime
+[:[checked_order(0, false)]]
+$runtime
+[:[checked_order(1, false)]]

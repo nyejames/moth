@@ -1,4 +1,5 @@
 @facade Wire as Route
 
 item = Route("dispatch")
-~[:[item.label]]
+$runtime
+[:[item.label]]

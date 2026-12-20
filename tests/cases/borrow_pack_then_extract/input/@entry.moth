@@ -10,4 +10,5 @@ score = scores.get("k") catch then 0
 saved = pack(score)
 forwarded = item_of(saved)
 ~scores.clear()
-~[:[forwarded]]
+$runtime
+[:[forwarded]]

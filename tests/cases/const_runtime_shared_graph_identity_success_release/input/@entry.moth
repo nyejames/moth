@@ -61,4 +61,5 @@ replace_field {  -> I32:
     return graph.first.length() * 10 + observed.length()
 }
 
-~[:[shared()]/[equal_distinct()]/[two_sites()]/[same_site()]/[nested_slots()]/[replace_field()]]
+$runtime
+[:[shared()]/[equal_distinct()]/[two_sites()]/[same_site()]/[nested_slots()]/[replace_field()]]

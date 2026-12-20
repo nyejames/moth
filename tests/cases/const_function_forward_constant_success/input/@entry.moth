@@ -23,4 +23,5 @@ first #I32 = read_later(0)
 second #I32 = copy_later()
 third #I32 = read_projected()
 
-~[: first=[first] second=[second] third=[third] ]
+$runtime
+[: first=[first] second=[second] third=[third] ]

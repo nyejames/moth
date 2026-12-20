@@ -16,4 +16,5 @@ pinned ~= pair.left
 next = peek(pair.right)
 put(~pinned, next)
 
-~[:captured=[captured_pair.left],[captured_pair.right] explicit=[pair.left],[pair.right]]
+$runtime
+[:captured=[captured_pair.left],[captured_pair.right] explicit=[pair.left],[pair.right]]

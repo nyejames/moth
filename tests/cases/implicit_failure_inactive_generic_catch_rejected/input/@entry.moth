@@ -11,4 +11,5 @@ recover {value I32  -> I32:
     return value
 }
 
-~[: proof:[recover(3)]]
+$runtime
+[: proof:[recover(3)]]

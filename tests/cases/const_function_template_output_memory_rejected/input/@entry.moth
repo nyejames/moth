@@ -7,4 +7,5 @@ grow #{  -> String:
 }
 
 result = grow()
-~[: result=[result]]
+$runtime
+[: result=[result]]

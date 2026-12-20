@@ -4,8 +4,8 @@ Response = (:
 
 capture_binding {subject Response  -> I32:
     return if subject {
-        case Ready |amount as AccountId|: then AccountId
+        case Ready |amount as 帳|: then 帳
     }
 }
 
-AccountId as I32
+帳 as I32

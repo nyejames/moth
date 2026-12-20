@@ -13,4 +13,5 @@ else:
     then Cell(0)
 }
 ~event = Event::Closed
-~[:[held.n]]
+$runtime
+[:[held.n]]

@@ -13,4 +13,5 @@ negative_one F64 = -1.0
 $fast_math
 ~signed_zero /= negative_one
 
-~[:tiny=[tiny] flushed=[flushed] zero=[signed_zero]]
+$runtime
+[:tiny=[tiny] flushed=[flushed] zero=[signed_zero]]

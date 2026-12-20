@@ -6,7 +6,8 @@ render_literal {  -> String:
     return [:fixed_collection_literal_success value=[value]]
 }
 
-~[:[render_literal()]]
+$runtime
+[:[render_literal()]]
 
 capacity #I32 = 4
 repeater #= [:[from]•[from]]
@@ -55,4 +56,5 @@ collect {
 }
 
 prefix [3 I32] = [1, 2]
-~[:[collect(prefix, '🙂')]]
+$runtime
+[:[collect(prefix, '🙂')]]

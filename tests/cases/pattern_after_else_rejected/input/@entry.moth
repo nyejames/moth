@@ -7,4 +7,5 @@ if value {
     case 2: ~result = "two"
 }
 
-~[:[result]]
+$runtime
+[:[result]]

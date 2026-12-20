@@ -12,7 +12,8 @@ render {scalar Char -> String:
     }
     return "unexpected"
 }
-~[:[render('🙂')]]
+$runtime
+[:[render('🙂')]]
 
 fold_text #{scalar Char -> String:
     return ['A', scalar]
@@ -34,9 +35,11 @@ from_temporary {scalar Char -> String:
     }
     return result
 }
-~[:[folded]|[from_temporary('🙂')]]
+$runtime
+[:[folded]|[from_temporary('🙂')]]
 
 render_linear {c Char, enabled Bool -> String:
     return [:x[if enabled:[c]]]
 }
-~[:[render_linear('🙂', true)]|[render_linear('🙂', false)]]
+$runtime
+[:[render_linear('🙂', true)]|[render_linear('🙂', false)]]

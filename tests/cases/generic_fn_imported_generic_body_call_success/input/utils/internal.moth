@@ -5,3 +5,9 @@ identity type T {value T  -> T:
 wrap type T {value T  -> T:
     return identity(value)
 }
+
+label type T is CASTABLE_TO_STRING {value T -> String:
+    prefix String = [$raw:donor]
+    text String = cast value
+    return [:[prefix] [text]]
+}

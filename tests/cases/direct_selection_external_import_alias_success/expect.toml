@@ -1,7 +1,6 @@
 [backends.html]
 mode = "success"
-warnings = "exact"
-warning_codes = ["MOTH-IMPORT-0003"]
+warnings = "forbid"
 
 [[backends.html.artifact_assertions]]
 path = "index.html"

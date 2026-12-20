@@ -36,4 +36,5 @@ run { -> String:
         case |retries as count, address|: then [:[seen]/[calls]/[tag]/[address]/[count]]
     }
 }
-~[:[run()]]
+$runtime
+[:[run()]]

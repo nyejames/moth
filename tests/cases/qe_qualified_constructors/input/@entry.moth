@@ -6,4 +6,5 @@ if outcome {
     case Err |message as error_message|: io.line([: qe-constructors choice=[error_message] ])
 }
 
-~[: qe-constructors struct=[color.label] ]
+$runtime
+[: qe-constructors struct=[color.label] ]

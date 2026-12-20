@@ -26,4 +26,5 @@ probe {  -> String:
     return [:iterations=[i] [lengths]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

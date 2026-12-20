@@ -1,7 +1,8 @@
 @copy admin_title
 @panel render_admin_panel
 
-~[:
+$runtime
+[:
     <main>
         <h1>[admin_title]</h1>
         [render_admin_panel()]

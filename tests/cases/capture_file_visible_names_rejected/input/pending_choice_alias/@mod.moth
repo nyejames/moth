@@ -1,4 +1,4 @@
-@types RemoteId as LocalId
+@types 遠 as 地
 
 Outcome type T = (:
     Some = (value T),
@@ -12,7 +12,7 @@ read_u64 {value U64  -> U64:
 capture_binding {  -> U64:
     origin = Outcome::Some(1)
     return if origin {
-        case Some |value as LocalId|: then read_u64(LocalId)
+        case Some |value as 地|: then read_u64(地)
         case Empty: then 0
     }
 }

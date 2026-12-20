@@ -195,15 +195,15 @@ fn lane_installation_splits_code_carrying_traps_but_not_codeless_float_negation(
 #[test]
 fn start_narrowing_drops_only_a_non_escaping_error_channel() {
     for (source, escapes) in [
-        ("value = \"plain\"\n~[:[value]]\n", false),
+        ("value = \"plain\"\n$runtime\n[:[value]]\n", false),
         (
             "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-             value = load()!\n~[:[value]]\n",
+             value = load()!\n$runtime\n[:[value]]\n",
             true,
         ),
         (
             "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-             value = load() catch then \"recovered\"\n~[:[value]]\n",
+             value = load() catch then \"recovered\"\n$runtime\n[:[value]]\n",
             false,
         ),
     ] {
@@ -264,7 +264,7 @@ fn start_narrowing_drops_only_a_non_escaping_error_channel() {
 
 #[test]
 fn lane_receipt_reports_outcome_only_entry_narrowing() {
-    let mut fixture = LaneFixture::new("value = \"plain\"\n~[:[value]]\n");
+    let mut fixture = LaneFixture::new("value = \"plain\"\n$runtime\n[:[value]]\n");
     let start = fixture
         .hir
         .start_function
@@ -477,7 +477,7 @@ fn lane_receipt_reports_prune_only_compaction_without_dirtying_transfer_inputs()
          plain {value I32  -> I32:\n    return value\n}\n\
          calm {value I32  -> I32:\n    return value\n}\n\
          load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-         value = load()!\n~[:[value]]\n",
+         value = load()!\n$runtime\n[:[value]]\n",
     );
     let mixed = fixture.function_id("mixed");
     let handler = fixture

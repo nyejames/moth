@@ -6,4 +6,5 @@ Point = (
 )
 
 point = Point(1, 2)
-~[: [point]]
+$runtime
+[: [point]]

@@ -622,35 +622,6 @@ pub(crate) fn parse_single_file_headers(source: &str) -> BoundModuleHeaders {
     .expect("headers should parse")
 }
 
-fn parse_single_file_headers_with_warnings(
-    source: &str,
-) -> (BoundModuleHeaders, CompactDiagnosticBagForTest) {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let file_path = PathBuf::from("src/@entry.moth");
-    let (mut output, mut span_builder) = prepare_single_file_with_fork(
-        source,
-        &file_path,
-        &file_path,
-        &mut string_table,
-        &mut path_fork,
-    );
-    let warnings = compact_bag_for_test(std::mem::take(&mut output.warnings), None);
-
-    let headers = prepare_and_bind_headers_result(
-        vec![output],
-        std::slice::from_mut(&mut span_builder),
-        &ExternalPackageRegistry::new(),
-        ExternalImportSourceResolutions::default(),
-        None,
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("headers should parse");
-
-    (headers, warnings)
-}
-
 pub(crate) fn parse_single_file_headers_with_table(
     source: &str,
 ) -> (BoundModuleHeaders, StringTable) {

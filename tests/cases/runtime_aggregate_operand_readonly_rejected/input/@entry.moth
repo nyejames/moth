@@ -11,4 +11,5 @@ marshal {holder Holder  -> I32:
     return retained.items.length()
 }
 
-~[:[marshal(Holder([1]))]]
+$runtime
+[:[marshal(Holder([1]))]]

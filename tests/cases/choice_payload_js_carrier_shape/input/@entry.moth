@@ -6,4 +6,5 @@ if e {
     case Success: ~observed = "success"
     case Err |message|: ~observed = [:[message]]
 }
-~[:payload=[observed]]
+$runtime
+[:payload=[observed]]

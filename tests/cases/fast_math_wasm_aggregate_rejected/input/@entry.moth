@@ -2,4 +2,5 @@
 -- the same diagnostic it reports outside a fast statement.
 $fast_math
 names = ["a", "b"]
-~[:names]
+$runtime
+[:names]

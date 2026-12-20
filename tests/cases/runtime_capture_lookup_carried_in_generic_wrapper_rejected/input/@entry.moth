@@ -11,4 +11,5 @@ probe {  -> I32, Error!:
     return peek(~scores, wrap(scores.get("k")!))
 }
 result = probe() catch then 0
-~[:[result]]
+$runtime
+[:[result]]

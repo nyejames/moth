@@ -7,4 +7,5 @@ run {seed String -> String:
     value = owned.table.get(seed) catch then 0
     return [:[value]]
 }
-~[:[run("Hi")]]
+$runtime
+[:[run("Hi")]]

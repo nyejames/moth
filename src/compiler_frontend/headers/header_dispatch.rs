@@ -13,12 +13,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidConfigReason, InvalidDeclarationReason, InvalidScopeLayoutReason,
+    InvalidConfigReason, InvalidDeclarationReason, InvalidScopeLayoutReason,
     InvalidStatementPositionReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
-use crate::compiler_frontend::symbols::string_interning::StringId;
 
 use super::top_level_classifier::{
     SymbolStatementStart, classify_symbol_statement_start_at_source,
@@ -40,9 +39,8 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
 };
 
 use super::trait_headers::{
-    conformance_header_path, ensure_trait_name_is_all_caps, incompatibility_header_path,
-    parse_specialized_conformance_target, parse_trait_conformance, parse_trait_declaration,
-    parse_trait_incompatibility,
+    conformance_header_path, incompatibility_header_path, parse_specialized_conformance_target,
+    parse_trait_conformance, parse_trait_declaration, parse_trait_incompatibility,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::ordering_hints::{
@@ -53,7 +51,7 @@ use crate::compiler_frontend::headers::types::{
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -64,7 +62,8 @@ use crate::compiler_frontend::traits::syntax::{
     ConformanceTargetKind, ConformanceTargetSyntax, TraitReferenceSyntax,
 };
 use crate::compiler_frontend::utilities::token_scan::{
-    InitializerReference, RetainedDelimiters, skip_balanced_bracket,
+    InitializerReference, RetainedDelimiters, TokenFactView, collect_scanned_symbol_references,
+    skip_balanced_bracket,
 };
 use rustc_hash::FxHashSet;
 use std::collections::HashSet;
@@ -278,8 +277,6 @@ pub(super) fn create_header(
         }
 
         if next_tag == Some(TokenTag::NOT) {
-            ensure_trait_name_is_all_caps(declaration_name, Some(name_span), context.string_table)?;
-
             // Trait incompatibility declaration: `Name must not TRAIT, TRAIT`
             let mut trait_cursor = *cursor;
             let _ = trait_cursor.advance(); // past must
@@ -302,7 +299,17 @@ pub(super) fn create_header(
             )?;
             kind = HeaderKind::TraitIncompatibility { incompatibility };
         } else if trait_declaration {
-            ensure_trait_name_is_all_caps(declaration_name, Some(name_span), context.string_table)?;
+            ensure_not_keyword_shadow_identifier(
+                declaration_name,
+                Some(name_span),
+                context.string_table,
+            )?;
+            validate_identifier_naming(
+                declaration_name,
+                Some(name_span),
+                IdentifierNamingKind::Trait,
+                context.string_table,
+            )?;
             cursor.advance(); // `=`
             let declaration = parse_trait_declaration(
                 cursor,
@@ -405,18 +412,16 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
                 IdentifierNamingKind::ValueLike,
                 context.string_table,
-            );
+            )?;
             let (signature, cursor_position) = {
                 let mut declaration_cursor = DeclarationCursor::new(*cursor);
                 let signature = parse_function_signature_syntax_with_evaluation(
                     &mut declaration_cursor,
-                    context.warnings,
                     context.string_table,
                     full_name,
                     context.path_fork,
@@ -487,19 +492,17 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
                 IdentifierNamingKind::TypeLike,
                 context.string_table,
-            );
+            )?;
             cursor.advance();
             let mut shell = DeclarationCursor::new(*cursor);
             let members = parse_custom_type_shell(
                 &mut shell,
                 context.string_table,
-                context.warnings,
                 full_name,
                 context.path_fork,
                 context.pending_defaults,
@@ -531,13 +534,12 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
-                IdentifierNamingKind::TopLevelConstant,
+                IdentifierNamingKind::ValueLike,
                 context.string_table,
-            );
+            )?;
 
             let constant_header = create_constant_header_payload(
                 &full_name,
@@ -571,13 +573,12 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
                 IdentifierNamingKind::TypeLike,
                 context.string_table,
-            );
+            )?;
 
             cursor.advance();
             let (target, cursor_position) = {
@@ -640,19 +641,6 @@ pub(super) fn create_header(
     })
 }
 
-fn emit_header_naming_warning(
-    warnings: &mut DiagnosticBag,
-    identifier: StringId,
-    span: Option<SourceSpan>,
-    naming_kind: IdentifierNamingKind,
-    string_table: &crate::compiler_frontend::symbols::string_interning::StringTable,
-) {
-    if let Some(warning) =
-        naming_warning_for_identifier(identifier, span, naming_kind, string_table)
-    {
-        warnings.push(warning);
-    }
-}
 fn parse_optional_generic_parameters(
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
@@ -883,12 +871,22 @@ fn create_constant_header_payload(
     };
     let (declaration_syntax, cursor_position) = {
         let mut declaration_cursor = DeclarationCursor::new(*cursor);
-        let declaration_syntax = parse_declaration_syntax(
+        let mut declaration_syntax = parse_declaration_syntax(
             &mut declaration_cursor,
             declaration_name,
             context.string_table,
             config_input_span,
         )?;
+        // Dependency hints belong to prepared module constants only. A local declaration
+        // can be parsed from a frozen donor whose string IDs are not in this table.
+        if let Some(range) = declaration_syntax.initializer_range {
+            let facts =
+                TokenFactView::from_source_range(cursor.source_tokens(), range).map_err(|_| {
+                    internal_header_dispatch_error("initializer escaped its retained source", None)
+                })?;
+            declaration_syntax.initializer_references =
+                collect_scanned_symbol_references(facts, file_id, context.string_table);
+        }
         let cursor_position = declaration_cursor.canonical_cursor().position();
         (declaration_syntax, cursor_position)
     };

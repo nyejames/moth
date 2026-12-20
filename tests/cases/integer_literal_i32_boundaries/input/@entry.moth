@@ -1,4 +1,5 @@
 max = 2147483647
 min = -2147483648
 
-~[: I32 boundaries: [max]/[min]]
+$runtime
+[: I32 boundaries: [max]/[min]]

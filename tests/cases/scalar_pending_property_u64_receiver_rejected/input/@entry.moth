@@ -15,4 +15,5 @@ count = 4_294_967_296
 result = count.unsupported
 render_count(count)
 
-~[:unreachable]
+$runtime
+[:unreachable]

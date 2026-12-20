@@ -1,5 +1,5 @@
 $export @forms
-Button #= "declared"
+button #= "declared"
 
 $export @forms
-@provider Button
+@provider button

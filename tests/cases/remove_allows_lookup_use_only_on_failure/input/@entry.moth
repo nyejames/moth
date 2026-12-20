@@ -18,4 +18,5 @@ collection_probe {index I32  -> I32:
     }
     return removed
 }
-~[:[map_probe("k")]/[map_probe("missing")]/[collection_probe(0)]/[collection_probe(99)]]
+$runtime
+[:[map_probe("k")]/[map_probe("missing")]/[collection_probe(0)]/[collection_probe(99)]]

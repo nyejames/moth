@@ -122,4 +122,5 @@ render_receivers {  -> String, Error!:
 }
 
 result = render_receivers() catch then "failed"
-~[:[result]]
+$runtime
+[:[result]]

@@ -15,8 +15,6 @@ pub(super) enum HeaderFileItem {
     Dependency,
     /// A bare direct entry fragment. AST checks its bracket syntax and text contract.
     DirectBracketFragment,
-    /// A `~`-marked direct entry fragment in the runtime lane.
-    RuntimeBracketFragment,
     ReservedTraitSyntax,
     /// A registered `$name` directive token at a top-level statement boundary.
     StyleDirective(StringId),
@@ -55,13 +53,6 @@ pub(super) fn classify_tagged_item(
 
     if current_tag == TokenTag::PATH && at_statement_boundary {
         return HeaderFileItem::Dependency;
-    }
-
-    if current_tag == TokenTag::MUTABLE
-        && at_statement_boundary
-        && follower_tag == Some(TokenTag::TEMPLATE_HEAD)
-    {
-        return HeaderFileItem::RuntimeBracketFragment;
     }
 
     if current_tag == TokenTag::TEMPLATE_HEAD {

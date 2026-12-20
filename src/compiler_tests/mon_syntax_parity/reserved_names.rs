@@ -17,7 +17,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
     let scalar_schema = || Schema::record(vec![Field::required("ordinary", SchemaType::I32)]);
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "if", "U64", "Dec"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "if", "U64", "Dec", "_INTO",
+    ] {
         let literal = format!("{name} = 1");
         fixtures.push(fixture(
             format!("reserved_label_use_site_{name}"),
@@ -49,7 +51,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none", "_INTO",
+    ] {
         let literal = format!("value = {name}(inner = 1)");
         fixtures.push(fixture(
             format!("reserved_nominal_use_site_qualifier_{name}"),
@@ -75,7 +79,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none", "_INTO",
+    ] {
         let literal = format!("value = {name}::Ready");
         fixtures.push(fixture(
             format!("reserved_choice_use_site_qualifier_{name}"),
@@ -101,7 +107,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none", "_INTO",
+    ] {
         let literal = format!("value = Theme::{name}");
         fixtures.push(fixture(
             format!("reserved_variant_use_site_{name}"),
@@ -239,19 +247,19 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         },
     ));
 
-    let control_literal = "DecBox = 1, configuration = 2, _configuration = 3".to_owned();
+    let control_literal = "dec_box = 1, configuration = 2, _configuration = 3".to_owned();
     fixtures.push(fixture(
         "nonreserved_identifier_controls",
         control_literal,
         "",
         Schema::record(vec![
-            Field::required("DecBox", SchemaType::I32),
+            Field::required("dec_box", SchemaType::I32),
             Field::required("configuration", SchemaType::I32),
             Field::required("_configuration", SchemaType::I32),
         ]),
         SourceExpectation::Accept,
         MonExpectation::Accept(Value::Record(vec![
-            ("DecBox".into(), Value::I32(1)),
+            ("dec_box".into(), Value::I32(1)),
             ("configuration".into(), Value::I32(2)),
             ("_configuration".into(), Value::I32(3)),
         ])),
@@ -290,7 +298,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         .with_source_nominal_type("words", "WordRoles")
         .with_source_optional("words.absent"),
     );
-    let quoted_literal = r#"text = "if", truth = "true""#;
+    let quoted_literal = r#"text = "into", truth = "true""#;
     fixtures.push(fixture(
         "quoted_reserved_spellings_remain_string_data",
         quoted_literal,
@@ -301,7 +309,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ]),
         SourceExpectation::Accept,
         MonExpectation::Accept(Value::Record(vec![
-            ("text".into(), Value::String("if".into())),
+            ("text".into(), Value::String("into".into())),
             ("truth".into(), Value::String("true".into())),
         ])),
     ));

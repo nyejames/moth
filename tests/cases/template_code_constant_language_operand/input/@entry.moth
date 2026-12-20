@@ -17,6 +17,8 @@ let mut
 ]
 
 [: [first]
-~[second]
-~[third]
+$runtime
+[second]
+$runtime
+[third]
 ]

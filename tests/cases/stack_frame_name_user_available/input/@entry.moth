@@ -3,4 +3,5 @@ StackFrame = (
 )
 
 frame = StackFrame(function = "render")
-~[:stack_frame_name_user_available function=[frame.function]]
+$runtime
+[:stack_frame_name_user_available function=[frame.function]]

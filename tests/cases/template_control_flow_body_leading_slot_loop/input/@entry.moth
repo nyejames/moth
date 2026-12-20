@@ -2,4 +2,5 @@
 -- the following X as fill, even though its application body composes two cells.
 rows #String = [$html:[loop from [String] |cell|:<tr style="[from row_style = "background: red;"]">[cell]</tr>]]
 
-~[if true:[rows:[:a][:b]]X]
+$runtime
+[if true:[rows:[:a][:b]]X]

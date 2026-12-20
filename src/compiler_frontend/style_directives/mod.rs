@@ -38,7 +38,7 @@ pub(crate) use source::{
 };
 pub(crate) use specs::DirectiveOccurrence;
 pub(crate) use specs::{
-    ConstraintDirectiveSpans, SourceConstraintSet, StatementSourceConstraintAttachment,
+    ConstraintDirectiveSpans, SourceConstraintSet, StatementRole, StatementSourceAttachment,
 };
 pub use specs::{
     CoreStyleDirectiveKind, SourceDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,

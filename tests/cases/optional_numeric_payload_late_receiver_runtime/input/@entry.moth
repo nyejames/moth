@@ -40,4 +40,5 @@ relational_text String = if relational_origin {
     case |payload|: then read_u64(payload)
     case none: then "none"
 }
-~[:retained-optional-subject inline=[inline_text] block=[block_text] full=[full_text] statement=[statement_text] template=[template_text] exactequal=[exact_text] relational=[relational_text]]
+$runtime
+[:retained-optional-subject inline=[inline_text] block=[block_text] full=[full_text] statement=[statement_text] template=[template_text] exactequal=[exact_text] relational=[relational_text]]

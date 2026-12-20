@@ -9,7 +9,6 @@ use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
-use crate::compiler_frontend::symbols::identifier_policy::is_camel_case_type_name;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use moth_lexical::identifier::is_reserved_dec_family_name;
@@ -201,15 +200,6 @@ impl GenericParameterScope {
                 });
             }
 
-            if !is_generic_parameter_name(parameter_name) {
-                return Err(GenericParameterScopeFailure {
-                    reason: InvalidDeclarationReason::InvalidGenericParameterName {
-                        parameter_name: parameter.name,
-                    },
-                    parameter_span: parameter.span,
-                });
-            }
-
             scope.parameters_by_name.insert(
                 parameter.name,
                 scoped_parameter(parameter, canonical_by_local),
@@ -276,17 +266,6 @@ fn scoped_parameter(
 // -----------------------------------------------------------
 //  Naming Invariants
 // -----------------------------------------------------------
-
-fn is_generic_parameter_name(name: &str) -> bool {
-    if name.len() == 1 {
-        return name
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_uppercase());
-    }
-
-    is_camel_case_type_name(name)
-}
 
 fn is_reserved_generic_parameter_name(name: &str) -> bool {
     matches!(name, "Bool" | "Char" | STRING_TYPE_SPELLING)

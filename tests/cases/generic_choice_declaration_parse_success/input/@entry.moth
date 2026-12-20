@@ -3,4 +3,5 @@ Result type T, E = (:
     Err = ( error E ),
 )
 
-~[: generics parsed]
+$runtime
+[: generics parsed]

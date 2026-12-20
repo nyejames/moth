@@ -498,7 +498,7 @@ fn synthetic_single_file_registered_html_package_matches_directory_build() {
                  [in id:game_canvas]\n\
              ]\n\
              result = draw(\"game_canvas\")!\n\
-             ~[:[result]]\n",
+             $runtime\n[:[result]]\n",
             directory_entry,
         );
         if ordinary_page_entry {
@@ -789,7 +789,7 @@ fn synthetic_entry_modes_reject_local_claims_below_reserved_package_roots() {
     ] {
         for (local_file, local_source) in html_collisions {
             let mut fixture = EntryFixture::new(
-                &format!("{html_clause}\n~[:collision reproduction]\n"),
+                &format!("{html_clause}\n$runtime\n[:collision reproduction]\n"),
                 directory_entry,
             );
             if ordinary_page_entry {
@@ -814,14 +814,14 @@ fn synthetic_entry_modes_reject_local_claims_below_reserved_package_roots() {
         }
     }
 
-    let binding_clause = "@core/math PI";
+    let binding_clause = "@core/math pi";
     for (entry_mode, directory_entry, ordinary_page_entry) in [
         ("selected @entry.moth", false, false),
         ("selected page.moth", false, true),
         ("directory", true, false),
     ] {
         let mut fixture = EntryFixture::new(
-            &format!("{binding_clause}\n~[:binding collision reproduction]\n"),
+            &format!("{binding_clause}\n$runtime\n[:binding collision reproduction]\n"),
             directory_entry,
         );
         if ordinary_page_entry {
@@ -945,7 +945,7 @@ fn synthetic_ordinary_page_rejects_support_facade_below_reserved_root() {
 #[test]
 fn synthetic_ordinary_page_keeps_asset_only_reserved_directory_inert_for_package_imports() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let mut fixture = EntryFixture::new("@core/html p\n~[:asset-only core]\n", false);
+    let mut fixture = EntryFixture::new("@core/html p\n$runtime\n[:asset-only core]\n", false);
     fixture.select_ordinary_page_file();
     let core = fixture.directory.path().join("src/core");
     fs::create_dir(&core).expect("should create core directory");
@@ -955,7 +955,8 @@ fn synthetic_ordinary_page_keeps_asset_only_reserved_directory_inert_for_package
     // Binding packages own no project-local filesystem path, so an asset-only folder matching a
     // binding prefix stays legal exactly as it does in directory compilation. Only registered
     // source-package prefixes form exact-prefix collisions.
-    let mut fixture = EntryFixture::new("@core/math PI\n~[:binding beside assets]\n", false);
+    let mut fixture =
+        EntryFixture::new("@core/math pi\n$runtime\n[:binding beside assets]\n", false);
     fixture.select_ordinary_page_file();
     let math = fixture.directory.path().join("src/core/math");
     fs::create_dir_all(&math).expect("should create asset-only binding path");
@@ -1069,7 +1070,7 @@ fn synthetic_ordinary_page_rejects_imports_of_private_entry_subtree_sources() {
     fixture.build(&[]);
 
     let mut fixture = EntryFixture::new(
-        "@core/html p\n~[:registered package beside private core]\n",
+        "@core/html p\n$runtime\n[:registered package beside private core]\n",
         false,
     );
     fixture.select_ordinary_page_file();
@@ -1089,7 +1090,7 @@ fn synthetic_ordinary_page_rejects_exact_registered_package_prefix_directory() {
     // the page imports the package, because the directory claims the same registered identity.
     for (source, imports_package) in [
         ("[:asset-only prefix]\n", false),
-        ("@core/html p\n~[:prefix collision]\n", true),
+        ("@core/html p\n$runtime\n[:prefix collision]\n", true),
     ] {
         let mut fixture = EntryFixture::new(source, false);
         fixture.select_ordinary_page_file();
@@ -1209,7 +1210,7 @@ fn directory_symlinked_reserved_root_is_not_an_importable_namespace_alias() {
     );
 
     // The registered Core package remains resolvable; the alias is only a filesystem name.
-    let fixture = EntryFixture::new("@core/html p\n~[:alias core]\n", true);
+    let fixture = EntryFixture::new("@core/html p\n$runtime\n[:alias core]\n", true);
     let source_root = fixture.directory.path().join("src");
     let tools = source_root.join("tools");
     fs::create_dir(&tools).expect("should create alias target module");
@@ -1224,7 +1225,7 @@ fn synthetic_entry_modes_reject_child_local_claims_below_reserved_package_roots(
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let child_clause = "@core/html p";
     for (entry_mode, directory_entry) in [("selected @entry.moth", false), ("directory", true)] {
-        let fixture = EntryFixture::new("@child label\n~[:[label]]\n", directory_entry);
+        let fixture = EntryFixture::new("@child label\n$runtime\n[:[label]]\n", directory_entry);
         let child_directory = fixture.directory.path().join("src/child");
         fs::create_dir(&child_directory).expect("should create child module directory");
         fs::write(
@@ -1254,7 +1255,7 @@ fn synthetic_single_file_missing_package_keeps_its_authored_diagnostic_span() {
     let dependency_path = "@missing/graphics";
     for directory_entry in [true, false] {
         let fixture = EntryFixture::new(
-            &format!("{import_clause}\n~[:missing dependency reproduction]\n"),
+            &format!("{import_clause}\n$runtime\n[:missing dependency reproduction]\n"),
             directory_entry,
         );
         let failure = expect_diagnosed(fixture.build_result(&[]));
@@ -1295,7 +1296,7 @@ fn synthetic_single_file_missing_package_keeps_its_authored_diagnostic_span() {
 fn synthetic_single_file_distinguishes_anonymous_constants_in_private_helpers() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let fixture = EntryFixture::new(
-        "@first first_count\n@second second_count\n@left settings as left_settings\n@right settings as right_settings\n~[:[first_count()],[second_count()],[left_settings.count],[right_settings.count]]\n",
+        "@first first_count\n@second second_count\n@left settings as left_settings\n@right settings as right_settings\n$runtime\n[:[first_count()],[second_count()],[left_settings.count],[right_settings.count]]\n",
         false,
     );
     for (name, count) in [("first", 1), ("second", 2)] {
@@ -1460,16 +1461,16 @@ fn synthetic_start_builtin_propagation_and_arithmetic_execute_directory_and_sing
         for (source, expected) in [
             (
                 "load {  -> String, Error!:\n    return \"loaded\"\n}\n\
-                 value = load()!\n~[:[value]]\n",
+                 value = load()!\n$runtime\n[:[value]]\n",
                 "loaded",
             ),
             (
-                "left ~= 6\nright ~= 7\nvalue = left * right\n~[:[value]]\n",
+                "left ~= 6\nright ~= 7\nvalue = left * right\n$runtime\n[:[value]]\n",
                 "42",
             ),
             (
                 "product {left I32, right I32  -> I32:\n    return left * right\n}\n\
-                 value = product(6, 7)\n~[:[value]]\n",
+                 value = product(6, 7)\n$runtime\n[:[value]]\n",
                 "42",
             ),
         ] {
@@ -1502,11 +1503,11 @@ fn synthetic_start_local_catch_narrows_and_executes_directory_and_single_file() 
         for (source, expected) in [
             (
                 "load {  -> String, Error!:\n    return! Error(\"failed\", code = 0)\n}\n\
-                 value = load() catch then \"recovered\"\n~[:[value]]\n",
+                 value = load() catch then \"recovered\"\n$runtime\n[:[value]]\n",
                 "recovered",
             ),
             (
-                "left ~= 1\nright ~= 0\nvalue = left // right catch then 17\n~[:[value]]\n",
+                "left ~= 1\nright ~= 0\nvalue = left // right catch then 17\n$runtime\n[:[value]]\n",
                 "17",
             ),
         ] {
@@ -1555,7 +1556,7 @@ fn synthetic_start_custom_error_diagnostics_render_after_worker_drop() {
         let fixture = EntryFixture::new(
             "Failure = ( message String )\n\
              load {  -> String, Failure!:\n    return! Failure(\"custom\")\n}\n\
-             value = load()!\n~[:[value]]\n",
+             value = load()!\n$runtime\n[:[value]]\n",
             directory_entry,
         );
         let mut case = success_test_case(BackendId::Html, output_expectation("unreachable"));
@@ -1656,7 +1657,7 @@ fn synthetic_start_preserves_nested_returns_inside_authored_functions() {
              }\n\
              return! Error(\"unused\")\n\
          }\n\
-         value = choose()!\n~[:[value]]\n",
+         value = choose()!\n$runtime\n[:[value]]\n",
         true,
     );
     let frontend = fixture.frontend();
@@ -1683,11 +1684,11 @@ fn synthetic_start_wasm_rejects_reachable_failure_before_lir() {
         for (source, expected_reason_key) in [
             (
                 "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-                 value = load()!\n~[:[value]]\n",
+                 value = load()!\n$runtime\n[:[value]]\n",
                 "unsupported_backend_feature.error_values",
             ),
             (
-                "left ~= 6\nright ~= 7\nvalue = left * right\n~[:[value]]\n",
+                "left ~= 6\nright ~= 7\nvalue = left * right\n$runtime\n[:[value]]\n",
                 "unsupported_backend_feature.recoverable_numeric_failure",
             ),
         ] {
@@ -1718,7 +1719,10 @@ fn synthetic_start_wasm_rejects_reachable_failure_before_lir() {
 fn synthetic_start_infallible_wasm_retains_plain_vec_abi() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for directory_entry in [true, false] {
-        let fixture = EntryFixture::new("value = \"plain-vector\"\n~[:[value]]\n", directory_entry);
+        let fixture = EntryFixture::new(
+            "value = \"plain-vector\"\n$runtime\n[:[value]]\n",
+            directory_entry,
+        );
         let frontend = fixture.frontend();
         let module = frontend
             .successful_module_views()
@@ -1803,7 +1807,7 @@ fn synthetic_start_static_html_needs_no_runtime_error_branch() {
 #[test]
 fn synthetic_start_api_support_and_package_facade_have_no_start() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let fixture = EntryFixture::new("@support label\n~[:[label]]\n", true);
+    let fixture = EntryFixture::new("@support label\n$runtime\n[:[label]]\n", true);
     fs::create_dir(fixture.directory.path().join("src/support")).expect("should create support");
     fs::create_dir(fixture.directory.path().join("src/api")).expect("should create API module");
     fs::create_dir(fixture.directory.path().join("src/triple"))
@@ -1917,7 +1921,7 @@ fn synthetic_start_api_support_and_package_facade_have_no_start() {
 #[test]
 fn synthetic_selected_api_facade_runtime_and_fragments_are_rejected() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let mut fixture = EntryFixture::new("@child value\n~[: selected [value]]\n", false);
+    let mut fixture = EntryFixture::new("@child value\n$runtime\n[: selected [value]]\n", false);
     // A selected API facade cannot carry runtime statements or fragments. Directory projects
     // reject an entryless facade directory before file selection; this covers explicit selection.
     let selected_root = fixture.root_source.with_file_name("@mod.moth");
@@ -1928,7 +1932,7 @@ fn synthetic_selected_api_facade_runtime_and_fragments_are_rejected() {
     fs::create_dir(&child).expect("should create the reached child module");
     fs::write(
         child.join("@mod.moth"),
-        "$export\nvalue #= \"child\"\nio.line(\"discarded runtime\")\n~[: discarded fragment]\n",
+        "$export\nvalue #= \"child\"\nio.line(\"discarded runtime\")\n$runtime\n[: discarded fragment]\n",
     )
     .expect("should write the child facade");
 
@@ -1943,15 +1947,17 @@ fn synthetic_selected_api_facade_runtime_and_fragments_are_rejected() {
     assert!(
         reports
             .iter_severity(DiagnosticSeverity::Error)
-            .any(|(_, view)| { view.descriptor().code == "MOTH-RULE-0023" }),
-        "the facade runtime statement must diagnose as invalid top-level runtime"
+            .any(|(_, view)| {
+                view.reason_key() == Some("invalid_template_directive.directive_not_allowed_here")
+            }),
+        "the facade must reject the runtime fragment directive"
     );
 }
 
 #[test]
 fn synthetic_start_failing_imported_provider_remains_dormant() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let fixture = EntryFixture::new("@provider label\n~[:[label]]\n", true);
+    let fixture = EntryFixture::new("@provider label\n$runtime\n[:[label]]\n", true);
     fs::create_dir(fixture.directory.path().join("src/provider")).expect("should create provider");
     fs::write(
         fixture.directory.path().join("src/provider/impl.moth"),
@@ -1965,7 +1971,7 @@ fn synthetic_start_failing_imported_provider_remains_dormant() {
     .expect("should write provider facade");
     fs::write(
         fixture.directory.path().join("src/provider/@entry.moth"),
-        "@impl load\nio.line(\"provider-ran\")\nvalue = load()!\n~[:[value]]\n",
+        "@impl load\nio.line(\"provider-ran\")\nvalue = load()!\n$runtime\n[:[value]]\n",
     )
     .expect("should write dormant provider entry");
     let frontend = fixture.frontend();
@@ -2014,10 +2020,10 @@ fn synthetic_start_expected_entry_code_from_linked_source_dependency_passes() {
         let fixture = EntryFixture::new(
             "@support load\n\
              io.line(\"before-failure\")\n\
-             ~[:staged-before-failure]\n\
+             $runtime\n[:staged-before-failure]\n\
              value = load()!\n\
              io.line(\"after-failure\")\n\
-             ~[:after-failure-[value]]\n",
+             $runtime\n[:after-failure-[value]]\n",
             true,
         );
         fs::create_dir(fixture.directory.path().join("src/support"))
@@ -2079,30 +2085,30 @@ fn synthetic_start_failure_publishes_no_staged_runtime_fragments() {
                 "load {  -> String, Error!:\n    return! Error(message = \"application-secret\", code = 0)\n}\n\
              [:static-survives]\n\
              io.line(\"before-failure\")\n\
-             ~[:staged-before-failure]\n\
+             $runtime\n[:staged-before-failure]\n\
              value = load()!\n\
              io.line(\"after-failure\")\n\
-             ~[:after-failure-[value]]\n",
+             $runtime\n[:after-failure-[value]]\n",
                 0,
             ),
             (
                 "left ~= 1\nright ~= 0\n\
              [:static-survives]\n\
              io.line(\"before-failure\")\n\
-             ~[:staged-before-failure]\n\
+             $runtime\n[:staged-before-failure]\n\
              value = left // right\n\
              io.line(\"after-failure\")\n\
-             ~[:after-failure-[value]]\n",
+             $runtime\n[:after-failure-[value]]\n",
                 300,
             ),
             (
                 "left ~= 2147483647\nright ~= 1\n\
              [:static-survives]\n\
              io.line(\"before-failure\")\n\
-             ~[:staged-before-failure]\n\
+             $runtime\n[:staged-before-failure]\n\
              value = left + right\n\
              io.line(\"after-failure\")\n\
-             ~[:after-failure-[value]]\n",
+             $runtime\n[:after-failure-[value]]\n",
                 301,
             ),
         ] {
@@ -2232,7 +2238,7 @@ fn synthetic_start_release_fallback_is_fixed_text_and_preserves_earlier_io() {
      }\n\
      [:static-survives]\n\
      io.line(\"before-failure\")\n\
-     ~[:staged-before-failure]\n\
+     $runtime\n[:staged-before-failure]\n\
      value = load()!\n\
      io.line(\"after-failure\")\n";
     for release in [false, true] {
@@ -2291,7 +2297,7 @@ fn synthetic_start_root_assertion_remains_an_unexpected_runtime_error() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for directory_entry in [true, false] {
         let fixture = EntryFixture::new(
-            "io.line(\"before-assertion\")\n~[:staged-before-assertion]\n\
+            "io.line(\"before-assertion\")\n$runtime\n[:staged-before-assertion]\n\
              assert(false, \"root invariant failed\")\n",
             directory_entry,
         );

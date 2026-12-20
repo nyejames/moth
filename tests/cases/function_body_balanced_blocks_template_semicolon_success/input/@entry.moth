@@ -24,4 +24,5 @@ first_or_zero {  -> I32:
     return values.get(9) catch then 0
 }
 
-~[:[render()] / [first_or_zero()] / [single().length()]]
+$runtime
+[:[render()] / [first_or_zero()] / [single().length()]]

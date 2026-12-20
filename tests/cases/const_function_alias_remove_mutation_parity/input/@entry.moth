@@ -74,5 +74,6 @@ c = const_detached()
 d = runtime_detached()
 e = const_shrinking()
 f = runtime_shrinking()
-~[: const_length=[a.length] const_removed=[a.removed] runtime_length=[b.length] runtime_removed=[b.removed] const_detached=[c] runtime_detached=[d] const_visits=[e] runtime_visits=[f]]
+$runtime
+[: const_length=[a.length] const_removed=[a.removed] runtime_length=[b.length] runtime_removed=[b.removed] const_detached=[c] runtime_detached=[d] const_visits=[e] runtime_visits=[f]]
 entry = "."

@@ -17,4 +17,5 @@ recovered = load() catch |err| {
     then 0
 }
 
-~[: source=[pair.left] alias=[slot] field=[holder.value]]
+$runtime
+[: source=[pair.left] alias=[slot] field=[holder.value]]

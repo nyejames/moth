@@ -48,4 +48,5 @@ probe {  -> String:
     return [:disjoint=[disjoint] read_only=[read_only] optional=[optional] total=[total] items=[priya.items.length()] rob=[rob.length()] copied=[copied] count=[count]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

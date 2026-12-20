@@ -4,4 +4,5 @@ pair ~= Pair(1, 2)
 writer ~= pair.left
 observed = pair.right
 ~writer = 7
-~[:[observed],[writer]]
+$runtime
+[:[observed],[writer]]

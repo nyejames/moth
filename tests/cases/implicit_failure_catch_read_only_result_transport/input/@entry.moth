@@ -8,4 +8,5 @@ message, code = load() catch |err| {
 
 fallback, fallback_code = load() catch then "fallback", 9
 
-~[: bound=[message]/[code] inline=[fallback]/[fallback_code]]
+$runtime
+[: bound=[message]/[code] inline=[fallback]/[fallback_code]]

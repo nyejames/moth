@@ -31,4 +31,5 @@ call_value #I32 = use_call()
 constant_value #I32 = answer
 argument_value #I32 = use_arguments()
 
-~[: call=[call_value] constant=[constant_value] argument=[argument_value]]
+$runtime
+[: call=[call_value] constant=[constant_value] argument=[argument_value]]

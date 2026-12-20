@@ -11,4 +11,5 @@ widen {base U8, ready Bool  -> U64:
     return total
 }
 
-~[:[widen(1, true)]]
+$runtime
+[:[widen(1, true)]]

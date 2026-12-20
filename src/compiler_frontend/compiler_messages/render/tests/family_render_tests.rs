@@ -1822,8 +1822,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         .try_intern_portable_path("missing.moth", &mut string_table)
         .expect("dependency path fits");
     let namespace_name = string_table.intern("docs");
-    let alias_name = string_table.intern("readFile");
-    let symbol_name = string_table.intern("read_file");
     let member_name = string_table.intern("member");
     let mut drafts = vec![
         imports::missing_import_target(dependency_path, None),
@@ -1839,7 +1837,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         ),
         project_config::dependency_namespace_used_as_value(namespace_name, None),
         project_config::nested_dependency_traversal(namespace_name, None),
-        imports::dependency_alias_case_mismatch(alias_name, symbol_name, None),
     ];
     for (expected, found) in [
         (
@@ -1882,7 +1879,7 @@ fn source_dependency_renderers_use_current_language_terminology() {
         .collect::<Vec<_>>();
     assert_eq!(
         rendered_lines.len(),
-        12,
+        11,
         "complete terse renderer emits one record per draft"
     );
     let rendered = rendered_lines.join("\n");
@@ -1891,7 +1888,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         "MOTH-IMPORT-0016",
         "MOTH-RULE-0065",
         "MOTH-RULE-0066",
-        "MOTH-IMPORT-0003",
         "MOTH-RULE-0067",
     ] {
         assert!(
@@ -1905,7 +1901,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         "enters a directory whose name starts with '_'",
         "dependency namespace binding",
         "Dependency namespace records do not expose nested filesystem paths",
-        "Dependency alias 'readFile' case mismatch with symbol 'read_file'",
         "member of the dependency namespace",
     ] {
         assert!(

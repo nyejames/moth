@@ -22,13 +22,17 @@ listed = sync_navigation(sidebar_id)!
 
     ## Reading the examples
 
-    Alpha still uses the earlier grammar, but `String` is a transparent alias for
+    `String` is a transparent alias for
     `["[Char]"]` and works with generic collection functions.
     Support below refers to Alpha unless a row says otherwise.
     The coordinated Moth and MON migration covers braced callables, Custom
     Types, trait declarations, captures, `through` ranges, unified text,
     bracket construction and the `$runtime` fragment directive. Moth and MON
-    reserve `from`, `in`, `case`, `when` and `through`. `select` remains a name.
+    reserve `from`, `in`, `case`, `when`, `into` and `through`. `select`, `async`,
+    `yield` and `checked` are available as names. Moth checks naming after
+    classification: snake_case for values, including constants, PascalCase
+    for types and variants, and UPPER_CASE for traits. Aliases follow the
+    resolved declaration category. MON has no category casing rules.
     Alpha uses declaration-local `type` and `is` bounds. Reusable declarations
     such as `Item = ANY` and the release of `type` as a name come later.
     Channel execution, closure execution and declared regions have their own rows.
@@ -440,9 +444,9 @@ An open wrapper or named insert is a composition helper, not an ordinary value. 
         [data:
             [: Declared regions]
             [: Deferred]
-            [: Targeted lexer, statement-classification, deferred-diagnostic, anonymous-declared-region rejection and reclaimed-identifier coverage.]
+            [: Directive operands and stacking, runtime statement targets, const rejection, deferred diagnostics and reclaimed identifier coverage.]
             [: Frontend / HIR / lifetime analysis / all backends]
-            [: The current Alpha recognises earlier named region colon headers and reports a deferred-feature diagnostic. The accepted grammar uses [$html:<code>$region name</code>] on a runtime scope, loop or statement [$html:<code>if</code>], including readiness selection with [$html:<code>when</code>] arms. Each entered body or loop iteration gets a fresh named region. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
+            [: The current Alpha checks label syntax and target eligibility before reporting a deferred-feature diagnostic. Use [$html:<code>$region name</code>] on a runtime scope, loop or statement [$html:<code>if</code>], including readiness selection with [$html:<code>when</code>] arms. Each entered body or loop iteration gets a fresh named region. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
         ]
 
         [data:

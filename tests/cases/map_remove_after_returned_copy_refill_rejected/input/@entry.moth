@@ -16,4 +16,5 @@ probe {  -> String, Error!:
     return [:removed [keep]]
 }
 answer = probe() catch then "caught"
-~[:[answer]]
+$runtime
+[:[answer]]

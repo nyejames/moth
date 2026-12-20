@@ -9,4 +9,5 @@ if current {
     case Offline: ~match_result = "offline"
 }
 
-~[:choice_match_exhaustive_success result=[match_result]]
+$runtime
+[:choice_match_exhaustive_success result=[match_result]]

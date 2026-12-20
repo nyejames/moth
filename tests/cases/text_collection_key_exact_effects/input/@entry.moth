@@ -22,4 +22,5 @@ run {seed String -> String:
     ~owned.text.push('!')
     return [:[found]/[owned.other]/[owned.count]/[unrelated]/[snapshot]/[edited_scalar]/[seed]/[gone]/[owned.table.contains(seed)]/[owned.text]]
 }
-~[:[run("Hi")]]
+$runtime
+[:[run("Hi")]]

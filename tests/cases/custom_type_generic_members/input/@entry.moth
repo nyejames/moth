@@ -81,4 +81,5 @@ assert(mixed.label is "default")
 if view {
     case Shown |item, info|: assert(item.payload.value is "variant")
 }
-~[:[inferred.payload.value] [outer.item.payload.value] [result] [first.payload.value] [first.settings.limit] [second.payload.value] [second.settings.limit]]
+$runtime
+[:[inferred.payload.value] [outer.item.payload.value] [result] [first.payload.value] [first.settings.limit] [second.payload.value] [second.settings.limit]]

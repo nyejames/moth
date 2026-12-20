@@ -24,4 +24,5 @@ assert(second.settings.visible)
 assert(third.settings.visible)
 assert(first.settings.bounds.width is 1280)
 ~first.settings.bounds.width = 640
-~[:[state_label] [first.settings.bounds.width]x[first.settings.bounds.height] [second.settings.bounds.width]x[second.settings.bounds.height] [third.settings.bounds.width]x[third.settings.bounds.height]]
+$runtime
+[:[state_label] [first.settings.bounds.width]x[first.settings.bounds.height] [second.settings.bounds.width]x[second.settings.bounds.height] [third.settings.bounds.width]x[third.settings.bounds.height]]

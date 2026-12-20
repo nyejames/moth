@@ -267,7 +267,7 @@ fn trait_conformance_rejects_missing_trait_name() {
 }
 
 #[test]
-fn trait_declaration_and_reference_names_must_be_all_caps() {
+fn trait_declaration_names_must_be_all_caps() {
     let declaration_result = parse_single_file_headers_with_entry(
         "Displayable = {\n}\n",
         "src/@entry.moth",
@@ -280,26 +280,8 @@ fn trait_declaration_and_reference_names_must_be_all_caps() {
 
     assert!(declaration_errors.diagnostics.views().any(|diagnostic| {
         diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
+            .family_view::<names_declarations::IdentifierNamingConventionView>()
             .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
-    }));
-
-    let conformance_result = parse_single_file_headers_with_entry(
-        "Card must Displayable\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let conformance_errors = expect_header_error(
-        conformance_result,
-        "trait references should require all-caps names",
-    );
-
-    assert!(conformance_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
     }));
 }
 
@@ -404,43 +386,6 @@ fn trait_incompatibility_rejects_semicolon_terminator() {
             .is_some()
             && diagnostic.reason_key()
                 == Some("invalid_declaration.trait_incompatibility_semicolon")
-    }));
-}
-
-#[test]
-fn trait_incompatibility_subject_and_reference_names_must_be_all_caps() {
-    let declaration_result = parse_single_file_headers_with_entry(
-        "Displayable must not Other\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let declaration_errors = expect_header_error(
-        declaration_result,
-        "incompatibility subjects should require all-caps names",
-    );
-
-    assert!(declaration_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
-    }));
-
-    let reference_result = parse_single_file_headers_with_entry(
-        "DISPLAYABLE must not Other\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let reference_errors = expect_header_error(
-        reference_result,
-        "incompatibility trait references should require all-caps names",
-    );
-
-    assert!(reference_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
     }));
 }
 

@@ -67,4 +67,5 @@ z #I32 = rebound()
 w #I32 = selected(false)
 v #I32 = retained_disjoint()
 u #I32 = simultaneous()
-~[: disjoint=[x] recovered=[y] rebound=[z] selected=[w] retained=[v] simultaneous=[u]]
+$runtime
+[: disjoint=[x] recovered=[y] rebound=[z] selected=[w] retained=[v] simultaneous=[u]]

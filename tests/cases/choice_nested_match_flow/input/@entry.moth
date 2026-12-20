@@ -18,4 +18,5 @@ if phase {
     case End: ~result = [:[result]-end]
 }
 
-~[:choice_nested_match_flow result=[result]]
+$runtime
+[:choice_nested_match_flow result=[result]]

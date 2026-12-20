@@ -15,4 +15,5 @@ probe {holder ~Holder  -> I32:
 }
 
 holder ~= Holder([1])
-~[:[probe(~holder)]]
+$runtime
+[:[probe(~holder)]]
