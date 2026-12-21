@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 5A. Default contract diagnostic order | None | Defer nested default contracts until after argument admission |
+| Active | 5B. Mixed multi-bind slot order | None | Complete earlier explicit multi-bind producers before inferred slots |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
