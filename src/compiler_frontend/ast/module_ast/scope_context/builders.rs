@@ -103,6 +103,31 @@ impl ScopeContext {
         self
     }
 
+    /// Record the compile-time declaration whose initializer this context is parsing.
+    ///
+    /// WHAT: carries the authored operation name and diagnostic site for non-foldable constant
+    ///       rejections reached while parsing the initializer.
+    /// WHY: a pending runtime receiver follows the ready receiver's required-constant rejection
+    ///      lane and must preserve that declaration's site.
+    pub(crate) fn with_constant_initializer_site(
+        mut self,
+        operation: Option<StringId>,
+        span: Option<SourceSpan>,
+    ) -> ScopeContext {
+        Rc::make_mut(&mut self.shared).constant_initializer_site =
+            Some(ConstantInitializerSite { operation, span });
+        self
+    }
+
+    /// Record the signature member span of one constant parameter default expression.
+    ///
+    /// WHAT: lets a pending runtime receiver rejection attach the same related member label the
+    ///       ready runtime method receives when its default is folded.
+    pub(crate) fn with_constant_default_span(mut self, span: Option<SourceSpan>) -> ScopeContext {
+        Rc::make_mut(&mut self.shared).constant_default_span = span;
+        self
+    }
+
     // --------------------------
     //  Type resolution metadata
     // --------------------------

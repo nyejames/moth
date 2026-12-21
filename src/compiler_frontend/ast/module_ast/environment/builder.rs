@@ -21,8 +21,8 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     build_resolved_public_trait_roots, build_resolved_public_type_roots,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, ReceiverMethodCatalog,
-    ScopeContext,
+    ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, PendingReceiverKey,
+    ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::functions::{
     FunctionSignature, deferred_callback_slots,
@@ -314,6 +314,13 @@ pub(super) struct CachedReceiverCatalog {
     pub(super) catalog: Rc<ReceiverMethodCatalog>,
 }
 
+/// One receiver-method signature probe still waiting for declaration prerequisites.
+#[derive(Clone, Debug)]
+pub(super) struct DeferredReceiverProbe {
+    pub(super) declaration_id: DeclarationId,
+    pub(super) pending_key: Option<PendingReceiverKey>,
+}
+
 pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     pub(crate) context: &'context mut AstPhaseContext<'services>,
     pub(crate) path_fork: &'context mut PathInternerFork,
@@ -366,7 +373,7 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     /// Whether the Stage 3 walk has scanned the function lane for receiver methods.
     pub(super) receiver_methods_scanned: bool,
     /// Receiver methods whose signature resolution was deferred to a later constant.
-    pub(super) deferred_receiver_methods: Vec<DeclarationId>,
+    pub(super) deferred_receiver_methods: Vec<DeferredReceiverProbe>,
     /// Const callables prepared before the whole-module signature pass.
     ///
     /// WHY: constant initializers and const bodies parse during the Stage 3 walk, before

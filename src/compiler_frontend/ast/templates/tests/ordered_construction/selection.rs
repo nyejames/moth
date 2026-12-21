@@ -591,6 +591,27 @@ fn pending_runtime_receiver_keeps_runtime_classification_in_const_body() {
         assert_eq!(labels.len(), 1);
         assert_inline_span_at_marker(labels[0], source, "warmup", 6);
     }
+
+    let module_constant = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show()\n\
+        width #I32 = 2\n\
+        show {this Point, n I32 = width -> I32: return n}\n\
+        size #{this Point, items [width I32] -> I32: return items.length()}\n";
+    let failure = parse_single_file_ast_diagnostic(module_constant);
+    assert_eq!(ast_error_count(&failure), 1);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        module_constant,
+        "#I32 = Point(1).show()",
+        1,
+    );
+    assert!(ast_error_label_spans(diagnostic).is_empty());
 }
 
 #[test]

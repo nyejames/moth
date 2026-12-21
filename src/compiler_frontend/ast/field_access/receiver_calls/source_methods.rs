@@ -111,15 +111,10 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
         return Ok(None);
     };
     if pending.evaluation == CallableEvaluation::Runtime {
-        if context.is_const_body() {
-            return Err(choices_control_flow::const_body_runtime_operation(
-                Some(member_name),
-                member_span,
-                context.const_declaration_span(),
-            )
-            .into());
-        }
-        return Ok(None);
+        return match context.compile_time_runtime_method_rejection(member_name, member_span) {
+            Some(diagnostic) => Err(diagnostic.into()),
+            None => Ok(None),
+        };
     }
     if !context.has_active_declaration_schedule() {
         return Err(InfrastructureFailure::internal(

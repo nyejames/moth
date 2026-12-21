@@ -81,9 +81,10 @@ use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::headers::{SourceTokenOwners, SyntheticContentPayload};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -156,6 +157,8 @@ pub(crate) struct ConstantHeaderInput<'a> {
 
 /// The declaring-module tables one constant header scope reads.
 struct ConstantHeaderScopeInput<'a> {
+    constant_name: Option<StringId>,
+    constant_declaration_span: Option<SourceSpan>,
     top_level_declarations: Rc<TopLevelDeclarationTable>,
     resolved_constants: Rc<ResolvedConstantSet>,
     resolved_type_aliases: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
@@ -235,9 +238,16 @@ impl ConstantResolutionSession {
             path_fork,
         } = input;
 
+        let constant_name = path_fork.component(header.declaration_path);
+        let constant_declaration_span = match &header.kind {
+            HeaderKind::Constant { declaration, .. } => declaration.span,
+            _ => header.name_span,
+        };
         let mut scope_context = self.constant_header_scope(
             header,
             ConstantHeaderScopeInput {
+                constant_name,
+                constant_declaration_span,
                 top_level_declarations,
                 resolved_constants,
                 resolved_type_aliases,
@@ -776,6 +786,8 @@ impl ConstantResolutionSession {
         input: ConstantHeaderScopeInput<'_>,
     ) -> ScopeContext {
         let ConstantHeaderScopeInput {
+            constant_name,
+            constant_declaration_span,
             top_level_declarations,
             resolved_constants,
             resolved_type_aliases,
@@ -800,6 +812,7 @@ impl ConstantResolutionSession {
         )
         .with_style_directives(&module_view.style_directives)
         .with_template_const_loop_iteration_limit(module_view.template_const_loop_iteration_limit)
+        .with_constant_initializer_site(constant_name, constant_declaration_span)
         // Keep full module declarations for path identity, but gate every file-local lookup
         // through the header-built visibility package so namespace bindings and aliases behave
         // exactly like they do in function/entry body contexts.

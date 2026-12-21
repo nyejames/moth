@@ -21,7 +21,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    PendingReceiverMethod, ReceiverMethodCatalog, ScopeContext,
+    PendingReceiverKey, PendingReceiverMethod, ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::receiver_methods::{
     BuildReceiverMethodCatalogInput, ReceiverMethodCatalogError, ReceiverMethodEntry,
@@ -455,7 +455,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     SignatureDefaultMode::DeferParameterDefaults,
                 )?;
             } else {
-                self.record_pending_receiver(header, signature, traits, strings)?;
+                let _ = self.record_pending_receiver(header, signature, traits, strings)?;
             }
         }
         self.const_body_receiver_catalog(headers, strings)?;
@@ -471,27 +471,27 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         signature: &FunctionSignatureSyntax,
         traits: &TraitEnvironment,
         strings: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
+    ) -> Result<Option<PendingReceiverKey>, ExpressionParseError> {
         if !self
             .module_symbols
             .receiver_method_paths
             .contains(&header.declaration_path)
         {
-            return Ok(());
+            return Ok(None);
         }
         let HeaderKind::Function {
             generic_parameters, ..
         } = &header.kind
         else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(parameter) = signature.parameters.first() else {
-            return Ok(());
+            return Ok(None);
         };
         use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
         let annotation = match &parameter.kind {
             SignatureMemberKind::DeclaredType(annotation) => annotation,
-            SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(()),
+            SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(None),
         };
         let is_const_contract = signature.evaluation == CallableEvaluation::Const;
         if is_const_contract
@@ -502,7 +502,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
                 ))
         {
-            return Ok(());
+            return Ok(None);
         }
         let visibility = self.header_visibility(header)?;
         let function_name = match self.path_fork.component(header.declaration_path) {
@@ -518,7 +518,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 traits,
                 strings,
             ) else {
-                return Ok(());
+                return Ok(None);
             };
             Some(
                 self.type_environment.register_generic_parameter_list(
@@ -539,7 +539,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 strings,
             ) {
                 Ok(scope) => scope,
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(None),
             }
         } else {
             None
@@ -568,7 +568,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 })
         };
         let Some(receiver @ ReceiverKey::Custom(_)) = receiver else {
-            return Ok(());
+            return Ok(None);
         };
         if validate_source_receiver_method_declaration(
             &receiver,
@@ -578,21 +578,23 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         )
         .is_err()
         {
-            return Ok(());
+            return Ok(None);
         }
-        if let Some(name) = self.path_fork.component(header.declaration_path) {
-            self.early_const_function_signatures
-                .borrow_mut()
-                .pending_receivers
-                .insert(
-                    (receiver, name),
-                    PendingReceiverMethod {
-                        path: header.declaration_path,
-                        evaluation: signature.evaluation,
-                    },
-                );
-        }
-        Ok(())
+        let Some(name) = self.path_fork.component(header.declaration_path) else {
+            return Ok(None);
+        };
+        let key = (receiver, name);
+        self.early_const_function_signatures
+            .borrow_mut()
+            .pending_receivers
+            .insert(
+                key.clone(),
+                PendingReceiverMethod {
+                    path: header.declaration_path,
+                    evaluation: signature.evaluation,
+                },
+            );
+        Ok(Some(key))
     }
 
     pub(super) fn unresolved_const_signature_type_dependencies(

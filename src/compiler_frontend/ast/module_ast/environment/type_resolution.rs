@@ -5,7 +5,8 @@
 //! a further dependency, so their declaration walk retains the initializer through publication.
 
 use super::builder::{
-    AstModuleEnvironmentBuilder, DeclarationPassLanes, field_definitions_from_declarations,
+    AstModuleEnvironmentBuilder, DeclarationPassLanes, DeferredReceiverProbe,
+    field_definitions_from_declarations,
 };
 use super::const_declaration_schedule::{ConstDeclarationSchedule, DeclarationStep, DefaultSlot};
 use crate::compiler_frontend::ast::ScopeContext;
@@ -1050,10 +1051,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // these deferred rows are retried, so each later const body does not rescan every
         // declaration in the module.
         let mut still_deferred = Vec::new();
-        for declaration_id in std::mem::take(&mut self.deferred_receiver_methods) {
-            let header = declaration_lanes.header(declaration_id, sorted_headers)?;
+        for mut probe in std::mem::take(&mut self.deferred_receiver_methods) {
+            let header = declaration_lanes.header(probe.declaration_id, sorted_headers)?;
             match self.resolve_one_function_signature(
-                declaration_id,
+                probe.declaration_id,
                 header,
                 trait_environment,
                 string_table,
@@ -1065,27 +1066,30 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     // The pending default remains unpublished and is retried by the ordinary
                     // signature pass after the full walk.
                     let HeaderKind::Function { signature, .. } = &header.kind else {
-                        still_deferred.push(declaration_id);
+                        still_deferred.push(probe);
                         continue;
                     };
-                    let already_pending = self
-                        .early_const_function_signatures
-                        .borrow()
-                        .pending_receivers
-                        .values()
-                        .any(|pending| pending.path == header.declaration_path);
-                    if !already_pending
-                        && let Err(error) = self.record_pending_receiver(
+                    let registered = probe.pending_key.as_ref().is_some_and(|key| {
+                        self.early_const_function_signatures
+                            .borrow()
+                            .pending_receivers
+                            .contains_key(key)
+                    });
+                    if !registered {
+                        match self.record_pending_receiver(
                             header,
                             signature,
                             trait_environment,
                             string_table,
-                        )
-                    {
-                        self.deferred_receiver_methods = still_deferred;
-                        return Err(error);
+                        ) {
+                            Ok(key) => probe.pending_key = key,
+                            Err(error) => {
+                                self.deferred_receiver_methods = still_deferred;
+                                return Err(error);
+                            }
+                        }
                     }
-                    still_deferred.push(declaration_id);
+                    still_deferred.push(probe);
                 }
                 Err(error) => {
                     self.deferred_receiver_methods = still_deferred;
@@ -1121,7 +1125,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     self.path_fork.component(parameter.id) == Some(receiver_name)
                 })
             {
-                self.deferred_receiver_methods.push(declaration_id);
+                self.deferred_receiver_methods.push(DeferredReceiverProbe {
+                    declaration_id,
+                    pending_key: None,
+                });
             }
         }
         Ok(())
