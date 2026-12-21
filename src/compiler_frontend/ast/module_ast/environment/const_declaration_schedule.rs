@@ -84,6 +84,8 @@ pub(super) struct ConstDeclarationSchedule<'a> {
     headers: &'a [Header],
     roots: std::slice::Iter<'a, DeclarationId>,
     local_ids: FxHashMap<PathId, DeclarationId>,
+    /// Maps each top-level and inline Custom Type path to its owning declaration.
+    shape_owners: FxHashMap<PathId, DeclarationId>,
     stack: Vec<Visit>,
     early_signatures: &'a EarlyConstFunctionSignatures,
     states: Vec<Status>,
@@ -100,6 +102,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
         early_signatures: &'a EarlyConstFunctionSignatures,
     ) -> Result<Self, InfrastructureFailure> {
         let mut local_ids = FxHashMap::default();
+        let mut shape_owners = FxHashMap::default();
         let mut states = Vec::new();
         let mut fields = FxHashMap::default();
         let mut parameters = FxHashMap::default();
@@ -126,36 +129,38 @@ impl<'a> ConstDeclarationSchedule<'a> {
                         }
                     }
                 }
-                if let HeaderKind::Custom { members, .. } = &header.kind
-                    && members.has_field_defaults()
-                {
+                if let HeaderKind::Custom { members, .. } = &header.kind {
+                    let has_defaults = members.has_field_defaults();
                     members.visit_definitions(
                         header.declaration_path,
                         None,
                         &mut |owner, syntax, _| {
-                            let lists = std::iter::once((None, &syntax.fields)).chain(
-                                syntax
-                                    .variants
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(index, variant)| (Some(index), &variant.fields)),
-                            );
-                            for (variant, list) in lists {
-                                for (index, member) in list.iter().enumerate() {
-                                    if member.default.is_some()
-                                        || matches!(member.kind, SignatureMemberKind::Inline(_))
-                                    {
-                                        fields.insert(
-                                            member.id,
-                                            DefaultSlot {
-                                                declaration: id,
-                                                owner,
-                                                variant,
-                                                index,
-                                                member,
-                                                status: Status::Unseen,
-                                            },
-                                        );
+                            shape_owners.insert(owner, id);
+                            if has_defaults {
+                                let lists = std::iter::once((None, &syntax.fields)).chain(
+                                    syntax
+                                        .variants
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(index, variant)| (Some(index), &variant.fields)),
+                                );
+                                for (variant, list) in lists {
+                                    for (index, member) in list.iter().enumerate() {
+                                        if member.default.is_some()
+                                            || matches!(member.kind, SignatureMemberKind::Inline(_))
+                                        {
+                                            fields.insert(
+                                                member.id,
+                                                DefaultSlot {
+                                                    declaration: id,
+                                                    owner,
+                                                    variant,
+                                                    index,
+                                                    member,
+                                                    status: Status::Unseen,
+                                                },
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -171,6 +176,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
             headers,
             roots: lanes.ordered.iter(),
             local_ids,
+            shape_owners,
             shape_states: vec![Status::Unseen; states.len()],
             contract_active: vec![false; states.len()],
             fields,
@@ -581,12 +587,16 @@ impl<'a> ConstDeclarationSchedule<'a> {
                 self.stack.push(Visit::EnterContract(id, site));
             }
             RequiredFact::Shape(path) => {
-                let id = *self.local_ids.get(&path).ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
-                        "a required type shape has no local declaration",
-                    )
-                })?;
+                let id = *self
+                    .shape_owners
+                    .get(&path)
+                    .or_else(|| self.local_ids.get(&path))
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                            "a required type shape has no local declaration",
+                        )
+                    })?;
                 if self.shape_states[id.index()] != Status::Complete {
                     self.stack.push(Visit::EnterShape(id));
                 }

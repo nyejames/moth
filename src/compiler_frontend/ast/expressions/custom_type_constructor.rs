@@ -118,6 +118,7 @@ pub(super) fn parse_custom_constructor(
         value_mode,
         syntax,
     } = input;
+    let start_position = token_stream.position();
     let constructor_span = Some(token_stream.current_span());
     let environment = type_interner.environment();
     let variants = environment.variants_for(type_id).unwrap_or(&[]);
@@ -257,6 +258,22 @@ pub(super) fn parse_custom_constructor(
         type_id,
         variant,
     );
+    // Complete exact field contracts (bound aliases and capacities) before typing any operand
+    // or seeding generic constructor state against provisional shell types.
+    if fields.has_provisional_types()
+        && context.lookups.is_none()
+        && context.has_active_declaration_schedule()
+    {
+        token_stream.set_position(start_position)?;
+        return Err(
+            crate::compiler_frontend::ast::directive_wait::DirectiveWait::for_fact(
+                crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact::Shape(
+                    nominal_path,
+                ),
+                constructor_span,
+            ),
+        );
+    }
     let has_parentheses = token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS;
     if let CustomConstructorTarget::Variant { name, span, .. } = target {
         if fields.is_empty() && has_parentheses {

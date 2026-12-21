@@ -97,6 +97,12 @@ impl<'a> ConstructorFieldViews<'a> {
         self.len() == 0
     }
 
+    /// True when the local member shell exists before strict `update_nominal_members` has
+    /// published exact field types into `TypeEnvironment`.
+    pub(crate) fn has_provisional_types(&self) -> bool {
+        self.common.has_provisional_types() || self.payload.has_provisional_types()
+    }
+
     pub(crate) fn get(&self, slot: usize) -> Option<ConstructorField> {
         if slot < self.common.len() {
             self.common.get(slot)
@@ -119,6 +125,11 @@ impl<'a> ConstructorFieldViews<'a> {
 }
 
 impl ConstructorFieldSlice<'_> {
+    fn has_provisional_types(&self) -> bool {
+        self.declarations
+            .is_some_and(|fields| !fields.is_empty() && fields.len() != self.definitions.len())
+    }
+
     fn len(&self) -> usize {
         self.declarations
             .map_or(self.definitions.len(), |fields| fields.len())

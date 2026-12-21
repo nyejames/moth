@@ -595,7 +595,20 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
                     Some(HeaderKind::Custom { members, .. }) if members.has_field_defaults()
                 )
             });
-        if has_const_function || has_custom_default {
+        // A Custom Type whose fields depend on a local capacity or alias must publish its exact
+        // contract before an earlier constructor types operands against provisional shell types.
+        let has_custom_type_prerequisite = !has_const_function
+            && !has_custom_default
+            && graph.ordered_paths().iter().any(|path| {
+                graph.header_for_path(path).is_some_and(|header| {
+                    matches!(header.kind, HeaderKind::Custom { .. })
+                        && header
+                            .local_ordering_hints
+                            .iter()
+                            .any(|hint| hint.fact() == OrderingFact::TypeValue)
+                })
+            });
+        if has_const_function || has_custom_default || has_custom_type_prerequisite {
             tracker.ordered_dependencies = Some(FxHashMap::default());
         }
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());

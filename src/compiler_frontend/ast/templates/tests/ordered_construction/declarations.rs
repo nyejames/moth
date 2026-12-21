@@ -943,3 +943,194 @@ fn selected_declaration_keeps_text_slot_boundaries() {
     }
     assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
 }
+
+#[test]
+fn task_3a_early_and_late_buffer_constructors_share_exact_field_type() {
+    // No warmup const function and no field defaults: capacity-dependent Buffer must still
+    // resolve its exact `[2 U16]` field contract before typing the early constructor operand.
+    let pretyped = "capacity #I32 = 2\n\
+        input #[2 U16] = [65535]\n\
+        early #= Buffer(items = input)\n\
+        Buffer = (items [capacity U16])\n\
+        late #= Buffer(items = input)\n\
+        out #= early.items\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(pretyped);
+    let ConstValuePayload::Collection(items) = folded_result(&ast) else {
+        panic!("expected folded Buffer.items collection: {pretyped}");
+    };
+    assert_eq!(items.len(), 1);
+    assert!(
+        matches!(
+            ast.const_values.payload(items[0]),
+            Some(ConstValuePayload::FixedScalar(value)) if value.as_u64() == Some(65535)
+        ),
+        "expected early Buffer pretyped field to fold 65535: {pretyped}"
+    );
+
+    let contextual = "capacity #I32 = 2\n\
+        early #= Buffer(items = [65535])\n\
+        Buffer = (items [capacity U16])\n\
+        late #= Buffer(items = [65535])\n\
+        out #= early.items\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(contextual);
+    let ConstValuePayload::Collection(items) = folded_result(&ast) else {
+        panic!("expected folded Buffer.items collection: {contextual}");
+    };
+    assert_eq!(items.len(), 1);
+    assert!(
+        matches!(
+            ast.const_values.payload(items[0]),
+            Some(ConstValuePayload::FixedScalar(value)) if value.as_u64() == Some(65535)
+        ),
+        "expected early Buffer contextual literal to fold 65535: {contextual}"
+    );
+
+    // Wrong capacity, wrong element type, and over-capacity literal must report exact `[2 U16]`
+    // in both early and late positions (never growable `[U16]` or `None`).
+    for operand in ["wrong_cap", "wrong_elem", "[1, 2, 3]"] {
+        for (position, early_decl, late_decl) in [
+            (
+                "early",
+                format!("item #= Buffer(items = {operand})\n"),
+                String::new(),
+            ),
+            (
+                "late",
+                String::new(),
+                format!("item #= Buffer(items = {operand})\n"),
+            ),
+        ] {
+            let source = format!(
+                "capacity #I32 = 2\n\
+                 wrong_cap #[3 U16] = [1, 2, 3]\n\
+                 wrong_elem #[2 I32] = [1, 2]\n\
+                 {early_decl}\
+                 Buffer = (items [capacity U16])\n\
+                 {late_decl}"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            if operand == "[1, 2, 3]" {
+                let (_, facts) = assert_capacity_overflow(&failure);
+                assert_eq!(
+                    (facts.capacity, facts.length),
+                    (Some(2), Some(3)),
+                    "{position}: {source}"
+                );
+                continue;
+            }
+            let rendered =
+                crate::compiler_frontend::compiler_messages::render::terse::format_terse_compilation_result(
+                    &failure,
+                );
+            let joined = rendered.join("\n");
+            assert!(
+                joined.contains("[2 U16]"),
+                "{position} {operand} must report exact expected type [2 U16], got:\n{joined}"
+            );
+            assert!(
+                !joined.contains("expected [U16]") && !joined.contains("expected None"),
+                "{position} {operand} leaked provisional expected type:\n{joined}"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_3a_unpublished_capacity_alias_reports_exact_target_without_demanding_default() {
+    // Translated to current bracket syntax from findings doc "Continuation and exact contract retry".
+    // When Outer runs before Inner's unused default, resolving Alias -> [2 Inner] must NOT demand
+    // Inner.n's default (`width`) or an unrelated failing constant.
+    for (label, suffix) in [
+        (
+            "with_unrelated_and_bad_width",
+            "width #I32 = second_missing\nunrelated #I32 = first_missing\n",
+        ),
+        ("with_bad_width", "width #I32 = second_missing\n"),
+        ("repaired_width", "width #I32 = 3\n"),
+    ] {
+        let source = format!(
+            "capacity #I32 = 2\n\
+             Outer = (n I32 = Wrapper(w = \"wrong\").w.length())\n\
+             Alias as [capacity Inner]\n\
+             Wrapper = (w Alias)\n\
+             Inner = (n I32 = width)\n\
+             {suffix}"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+        let rendered =
+            crate::compiler_frontend::compiler_messages::render::terse::format_terse_compilation_result(
+                &failure,
+            )
+            .join("\n");
+        assert!(
+            rendered.contains("[2 Inner]"),
+            "{label}: expected [2 Inner], got:\n{rendered}"
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "\"wrong\"", 7);
+    }
+
+    // With Inner before Outer and width repaired, Wrapper(w = "wrong") still sees exact [2 Inner]
+    // (never `None`).
+    let ordered_repaired = "Inner = (n I32 = width)\n\
+        capacity #I32 = 2\n\
+        Alias as [capacity Inner]\n\
+        Wrapper = (w Alias)\n\
+        Outer = (n I32 = Wrapper(w = \"wrong\").w.length())\n\
+        width #I32 = 3\n";
+    let failure = parse_single_file_ast_diagnostic(ordered_repaired);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let rendered =
+        crate::compiler_frontend::compiler_messages::render::terse::format_terse_compilation_result(
+            &failure,
+        )
+        .join("\n");
+    assert!(
+        rendered.contains("[2 Inner]"),
+        "ordered_repaired: expected [2 Inner], got:\n{rendered}"
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        ordered_repaired,
+        "\"wrong\"",
+        7,
+    );
+}
+
+#[test]
+fn task_3a_shared_capacity_and_own_failed_prerequisite() {
+    let valid = "width #I32 = 3\n\
+        input #[3 I32] = [1, 2, 3]\n\
+        Inner = (items [width I32], spare I32 = width)\n\
+        value #Inner = Inner(items = input, spare = 9)\n\
+        result = value.spare\n";
+    let (ast, _, _) = parse_single_file_ast(valid);
+    assert_eq!(folded_result_i32(&ast), i32_value(9), "{valid}");
+
+    let mismatch = "width #I32 = 3\n\
+        Inner = (items [width I32], spare I32 = width)\n\
+        value #Inner = Inner(items = \"bad\", spare = 9)\n";
+    let failure = parse_single_file_ast_diagnostic(mismatch);
+    let rendered =
+        crate::compiler_frontend::compiler_messages::render::terse::format_terse_compilation_result(
+            &failure,
+        )
+        .join("\n");
+    assert!(
+        rendered.contains("[3 I32]"),
+        "expected [3 I32], got:\n{rendered}"
+    );
+
+    let failed_cap = "bad_capacity #I32 = unknown_constant\n\
+        Bad = (items [bad_capacity I32] = missing_default)\n";
+    let failure = parse_single_file_ast_diagnostic(failed_cap);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0034", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        failed_cap,
+        "unknown_constant",
+        16,
+    );
+}
