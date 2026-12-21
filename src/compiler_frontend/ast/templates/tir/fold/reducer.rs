@@ -1084,26 +1084,43 @@ pub(super) enum FoldInsertion<'a> {
 ///      reclassifying or re-walking the template for authority.
 /// WHY: preparation is the sole semantic classifier. The identity check must
 ///      happen before reduction so a stale proof can never authorize output.
+pub(super) fn with_standalone_ordered_budget<T>(
+    fold_context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+    needed: bool,
+    run: impl FnOnce(&mut TirFoldContext<'_>) -> T,
+) -> T {
+    if !needed || fold_context.template_output_limits.is_some() {
+        return run(fold_context);
+    }
+    let (limits, work) = standalone_template_budget(fold_context.const_values, span);
+    fold_context.template_output_limits = Some(limits);
+    let previous_work = fold_context.template_work.replace(work);
+    let result = run(fold_context);
+    fold_context.template_output_limits = None;
+    fold_context.template_work = previous_work;
+    result
+}
+
+fn root_needs_standalone_ordered_budget(store: &TemplateIrStore, root: TemplateIrId) -> bool {
+    let Some(template) = store.get_template(root) else {
+        return false;
+    };
+    template.output.constructs_collection() || !store.ordered_slot_fold_sources(root).is_empty()
+}
+
 pub(crate) fn fold_prepared_template(
     prepared: &TemplatePreparation,
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
 ) -> Result<TemplateFoldResult, TemplateError> {
-    if fold_context.template_output_limits.is_none()
-        && let Some(root) = view.store().get_template(view.root_ref())
-        && (root.output.constructs_collection()
-            || !view
-                .store()
-                .ordered_slot_fold_sources(view.root_ref())
-                .is_empty())
-    {
-        let span = root.span;
-        let (limits, work) = standalone_template_budget(fold_context.const_values, span);
-        fold_context.template_output_limits = Some(limits);
-        let previous_work = fold_context.template_work.replace(work);
-        let result = finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, false));
-        fold_context.template_output_limits = None;
-        fold_context.template_work = previous_work;
+    let root_id = view.root_ref();
+    let needed = root_needs_standalone_ordered_budget(view.store(), root_id);
+    let span = view.store().get_template(root_id).and_then(|t| t.span);
+    if needed && fold_context.template_output_limits.is_none() {
+        let result = with_standalone_ordered_budget(fold_context, span, true, |fold_context| {
+            finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, false))
+        });
         return match result {
             Err(TemplateError::Budget(exhaustion)) => Ok(TemplateFoldResult::with_projection(
                 TemplateEmission::NoOutput,
@@ -2917,29 +2934,15 @@ fn fold_child_view(
 ) -> FoldStep<TemplateFoldResult> {
     let root = input.view.root_ref();
     let store = input.view.store();
-    let template = store.get_template(root);
-    let needs_budget = template.is_some_and(|template| {
-        template.output.constructs_collection() || !store.ordered_slot_fold_sources(root).is_empty()
-    });
-    if needs_budget && fold_context.template_output_limits.is_none() {
-        let span = template.and_then(|template| template.span);
-        let (limits, work) = standalone_template_budget(fold_context.const_values, span);
-        fold_context.template_output_limits = Some(limits);
-        let previous_work = fold_context.template_work.replace(work);
-        let result = if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
+    let needed = root_needs_standalone_ordered_budget(store, root);
+    let span = store.get_template(root).and_then(|template| template.span);
+    with_standalone_ordered_budget(fold_context, span, needed, |fold_context| {
+        if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
             fold_exact_view(input, fold_context)
         } else {
             fold_tir_template_with_view(fold_context, input, None)
-        };
-        fold_context.template_output_limits = None;
-        fold_context.template_work = previous_work;
-        return result;
-    }
-    if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
-        fold_exact_view(input, fold_context)
-    } else {
-        fold_tir_template_with_view(fold_context, input, None)
-    }
+        }
+    })
 }
 
 fn projected_loop_read(

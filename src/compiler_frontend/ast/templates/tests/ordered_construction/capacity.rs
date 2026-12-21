@@ -629,3 +629,34 @@ fn typed_control_heads_check_the_complete_wrapped_bound() {
         Some("invalid_collection_type.unproven_fixed_capacity"),
     );
 }
+
+#[test]
+fn ordered_loop_aggregate_uses_standalone_budget_and_enforces_limits() {
+    for (body, expected) in [
+        ("[cells, loop 0 to 2 |i|:[:x[i]]]", "<x0><x1>"),
+        ("[cells:[loop 0 to 2 |i|:[:x[i]]]]", "<x0><x1>"),
+        (
+            "[:[cells, loop 0 to 2 |i|:[:y[i]]][cells, loop 0 to 2 |i|:[:z[i]]]]",
+            "<y0><y1><z0><z1>",
+        ),
+        ("[cells, loop 0 to 0 |i|:[:never[i]]]", ""),
+        ("[cells, loop 0 to 2 |i|:[if false:[:nope[i]]]]", ""),
+    ] {
+        let source = format!(
+            "cells #String = [loop from [String] |s|:<[s]>]\n\
+            out #String = {body}\n\
+            result = out\n"
+        );
+        assert_folded_text_result(&source, expected);
+    }
+
+    let exact = "cells #[2 String] = [loop from [String] |s|:[:<[s]>]]\n\
+        out #[2 String] = [cells, loop 0 to 2 |i|:[:x[i]]]\n";
+    parse_single_file_ast(exact);
+
+    let exceeded = "cells #[2 String] = [loop from [String] |s|:[:<[s]>]]\n\
+        out #[2 String] = [cells, loop 0 to 3 |i|:[:x[i]]]\n";
+    let failure = parse_single_file_ast_diagnostic(exceeded);
+    let (_, facts) = assert_capacity_overflow(&failure);
+    assert_eq!((facts.capacity, facts.length), (Some(2), Some(3)));
+}

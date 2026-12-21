@@ -515,6 +515,27 @@ pub(super) fn fold_tir_loop(
         super::super::construction_output::ConstructionOutput::Text,
         |head| head.aggregate,
     );
+    if aggregate_output.is_ordered() && fold_context.template_output_limits.is_none() {
+        return super::reducer::with_standalone_ordered_budget(
+            fold_context,
+            loop_span,
+            true,
+            |fold_context| {
+                fold_tir_loop(
+                    header,
+                    header_sites,
+                    body_id,
+                    aggregate_wrapper,
+                    slot_source,
+                    output_state,
+                    fold_context,
+                    fold_input,
+                    loop_span,
+                    insertion,
+                )
+            },
+        );
+    }
     let body_estimate = if stream || aggregate_output.is_ordered() {
         0
     } else {

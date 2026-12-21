@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 2A. Ordered intermediate output | None | Reconcile standalone ordered budget in TIR fold and add regression coverage |
+| Active | 2B. Default scope | None | Reconcile ordinary slot default diagnostic with `ordinary_text_defaults_check_guard_only_payloads_before_folding` |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
