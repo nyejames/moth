@@ -262,23 +262,12 @@ pub(super) fn transfer_call_arguments_and_result(
     // WHAT: only a retained result that may alias an argument reads these roots.
     // WHY: `Fresh` results and calls without a result never inspect them, so building the sets
     //      would walk every argument expression for no consumer.
-    let mut arg_value_roots = InlineVec::Empty;
-    if retains_error || (retains_success && !matches!(success_lane, CallLane::Lookup)) {
-        for arg in args {
-            let argument_location = input
-                .context
-                .diagnostics
-                .value_error_span(arg.argument, input.location);
-            arg_value_roots.push(call_argument_value_roots(
-                input.context,
-                input.view,
-                input.validation.as_ref().map(|sink| sink.layout),
-                input.state,
-                arg.argument,
-                argument_location,
-            )?);
-        }
-    }
+    let arg_value_roots =
+        if retains_error || (retains_success && !matches!(success_lane, CallLane::Lookup)) {
+            compute_call_argument_value_roots(input, args)?
+        } else {
+            InlineVec::Empty
+        };
 
     if let CallStorage::Store(positions) = storage
         && input.view.entry_roots.is_some()
@@ -664,9 +653,15 @@ fn transfer_typed_user_call(
             success.and_then(|lane| qualified_ordered_factor(lane, selection))
         })
     };
+    let unknown_success =
+        input.validation.is_some() && !terminal && success.is_some_and(|lane| !lane.can_return());
+    let unknown_error = input.validation.is_some()
+        && !terminal
+        && error.is_some()
+        && facts.is_some_and(|facts| !facts.error.can_return());
     let captured =
         account_typed_call_arguments(input, &mut actuals, facts, site, &mut qualified, |index| {
-            retained.as_ref().is_some_and(|slots| slots[index])
+            unknown_success || unknown_error || retained.as_ref().is_some_and(|slots| slots[index])
         })?;
     let Some(facts) = facts else {
         input.consume_site(site);
@@ -788,9 +783,10 @@ fn transfer_typed_user_call(
         }
         return Ok(());
     }
-    let success = capture_typed_user_lane(input, &entries, &parameters, facts, results, false)?;
+    let mut success =
+        capture_typed_user_lane(input, &entries, &parameters, facts, results.clone(), false)?;
     if let Some(error) = error {
-        let failure = capture_typed_user_lane(
+        let mut failure = capture_typed_user_lane(
             input,
             &entries,
             &parameters,
@@ -798,14 +794,99 @@ fn transfer_typed_user_call(
             std::iter::once(error),
             true,
         )?;
+        if input.validation.is_some() && (success.is_none() || failure.is_none()) {
+            let arg_value_roots = compute_call_argument_value_roots(input, args)?;
+            if success.is_none() {
+                success = Some(capture_unknown_user_lane(
+                    input,
+                    &mut actuals,
+                    results,
+                    InvokeLane::Success,
+                    &arg_value_roots,
+                )?);
+            }
+            if failure.is_none() {
+                failure = Some(capture_unknown_user_lane(
+                    input,
+                    &mut actuals,
+                    std::iter::once(error),
+                    InvokeLane::Error,
+                    &arg_value_roots,
+                )?);
+            }
+        }
         input.stats.invoke.success.unreachable = success.is_none();
         input.stats.invoke.error.unreachable = failure.is_none();
         input.stats.invoke.success.captured = success;
         input.stats.invoke.error.captured = failure;
     } else {
+        if input.validation.is_some() && success.is_none() {
+            let arg_value_roots = compute_call_argument_value_roots(input, args)?;
+            success = Some(capture_unknown_user_lane(
+                input,
+                &mut actuals,
+                results,
+                InvokeLane::Success,
+                &arg_value_roots,
+            )?);
+        }
         publish_immediate_call(input, success)?;
     }
     Ok(())
+}
+
+fn compute_call_argument_value_roots(
+    input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    args: &[CallArgumentTransfer],
+) -> Result<InlineVec<RootSet>, BorrowCheckError> {
+    let mut arg_value_roots = InlineVec::Empty;
+    for arg in args {
+        let argument_location = input
+            .context
+            .diagnostics
+            .value_error_span(arg.argument, input.location);
+        arg_value_roots.push(call_argument_value_roots(
+            input.context,
+            input.view,
+            input.validation.as_ref().map(|sink| sink.layout),
+            input.state,
+            arg.argument,
+            argument_location,
+        )?);
+    }
+    Ok(arg_value_roots)
+}
+
+/// Conservatively model an ordinary HIR continuation whose callee summary has
+/// no returning lane during mandatory caller validation.
+///
+/// WHY: inferred absence of a return belongs to the callee's summary fixed point,
+/// not to the caller's static access obligations. Treating the continuation as
+/// returning unknown provenance lets the caller still check later borrows,
+/// updates and error handlers without altering the callee summary.
+fn capture_unknown_user_lane(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    actuals: &mut CallActuals<'_>,
+    destinations: impl Iterator<Item = HirLocalDestination> + Clone,
+    outcome: InvokeLane,
+    arg_value_roots: &[RootSet],
+) -> Result<CapturedCallBatch<CapturedLane>, BorrowCheckError> {
+    let post = capture_native_post(
+        input,
+        actuals,
+        destinations.clone(),
+        CallLane::new(CallReturns::External(&[]), outcome),
+        outcome,
+        arg_value_roots,
+    )?;
+    let destinations = capture_call_destinations(input, destinations)?;
+    Ok(CapturedCallBatch {
+        post: CapturedLane::Single(post),
+        destinations,
+        checkpoints: Vec::new(),
+        member_reads: Demand::default(),
+        detachment: None,
+    })
 }
 
 fn publish_immediate_call(

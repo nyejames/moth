@@ -1564,3 +1564,54 @@ fn package_facade_rejects_private_project_context_through_const_generic_and_reex
         .expect("read recovered HTML");
     assert!(recovered_html.contains("R=FIXED"));
 }
+
+#[test]
+fn imported_and_generic_nonreturning_callees_reject_caller_borrow_conflict() {
+    use crate::build_system::build::build_project;
+    use crate::compiler_frontend::build_config::BuildConfigInputSet;
+    use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
+    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
+    use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
+    use std::fs;
+
+    let builder = HtmlProjectBuilder::new();
+    for (name, dep_source, entry_source) in [
+        (
+            "imported",
+            Some("$export\nload {-> I32: assert(false, \"pending\")}\n"),
+            "@dep load\nn = load()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        ),
+        (
+            "generic",
+            None,
+            "load {-> I32: assert(false, \"pending\")}\ncheck type T {x T -> I32:\n n = load()\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\nio.line([:[check(1)]])\n",
+        ),
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        if let Some(dep_source) = dep_source {
+            let dep = root.join("dep");
+            fs::create_dir_all(&dep).expect("dep dir");
+            fs::write(dep.join("@mod.moth"), dep_source).expect("dep module");
+        }
+        fs::write(root.join("@config.moth"), "project #= (name = \"app\")\n").expect("config");
+        fs::write(root.join("@entry.moth"), entry_source).expect("entry");
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        let outcome = build_project(
+            &builder,
+            root.to_str().expect("UTF-8 path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .expect("build should return compilation outcome");
+        let Ok(CompilationOutcome::Diagnosed(reports)) = outcome else {
+            panic!("{name}: expected MOTH-BORROW-0007 diagnostic");
+        };
+        let codes: Vec<_> = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .map(|(_, view)| view.descriptor().code)
+            .collect();
+        assert_eq!(codes, vec!["MOTH-BORROW-0007"], "{name}");
+    }
+}

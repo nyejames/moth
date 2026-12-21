@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 3. Borrow validation on divergence | None | Keep caller borrow validation independent of inferred callee divergence |
+| Active | 4A. Direct common fields | None | Verify Choice common-field projection and add regression coverage |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
