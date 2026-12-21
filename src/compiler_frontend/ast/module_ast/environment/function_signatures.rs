@@ -53,7 +53,7 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
     GenericParameterList, TypeParameterId,
 };
 use crate::compiler_frontend::datatypes::ids::{
-    GenericParameterId, GenericParameterListId, TypeId,
+    GenericParameterId, GenericParameterListId, TypeId, builtin_type_ids,
 };
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
@@ -103,9 +103,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         trait_environment: &TraitEnvironment,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        // Pending runtime receiver rows are schedulable only while the declaration walk is
-        // active. Resolve the ones the completed Stage 3 facts now permit, then drop the
-        // remaining rows so the ordinary late pass owns their authored diagnostics.
+        // Runtime receiver contracts publish without their defaults. Refresh every contract that
+        // the completed Stage 3 facts now permit before the ordinary signature walk, using a
+        // readiness catalogue that leaves declaration validation at its final position.
         if self.receiver_methods_scanned {
             loop {
                 let previous = self.resolved_function_signatures_by_path.len();
@@ -118,6 +118,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 if self.resolved_function_signatures_by_path.len() == previous {
                     break;
                 }
+                self.const_body_receiver_catalog(sorted_headers, string_table)?;
+            }
+            if self.resolved_receiver_signature_count > 0 {
                 self.const_body_receiver_catalog(sorted_headers, string_table)?;
             }
         }
@@ -150,6 +153,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         trait_environment: &TraitEnvironment,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
+        if self
+            .resolved_function_signatures_by_path
+            .contains_key(&header.declaration_path)
+        {
+            if let HeaderKind::Function { signature, .. } = &header.kind
+                && signature.evaluation == CallableEvaluation::Runtime
+                && signature.has_defaults
+            {
+                self.complete_runtime_parameter_defaults(header, string_table)?;
+            }
+            return Ok(());
+        }
         self.resolve_signature_contract(
             declaration_id,
             header,
@@ -157,6 +172,134 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             string_table,
             SignatureDefaultMode::FoldNow,
         )
+    }
+
+    /// Fold a runtime receiver's pending parameter defaults at its ordinary late-pass position.
+    ///
+    /// WHAT: parses and folds each authored default through the same constant-expression path a
+    ///       `FoldNow` signature resolution uses, then publishes the slot to the resolved contract,
+    ///       the environment-time signature view and any generic template.
+    /// WHY: receiver contracts publish early without defaults so argument routing and ready-path
+    ///      compile-time rejection never depend on default completion.
+    fn complete_runtime_parameter_defaults(
+        &mut self,
+        header: &Header,
+        string_table: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        let HeaderKind::Function { signature, .. } = &header.kind else {
+            return Ok(());
+        };
+        let pending: Vec<(usize, PathId, TypeId)> = {
+            let early = self.early_const_function_signatures.borrow();
+            let resolved = self
+                .resolved_function_signatures_by_path
+                .get(&header.declaration_path);
+            signature
+                .parameters
+                .iter()
+                .enumerate()
+                .filter(|(_, parameter)| {
+                    parameter.default.is_some()
+                        && early.pending_defaults.contains_key(&parameter.id)
+                })
+                .filter_map(|(index, parameter)| {
+                    let type_id = resolved?.signature.parameters.get(index)?.type_id;
+                    Some((index, parameter.id, type_id))
+                })
+                .collect()
+        };
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let visibility = self.header_visibility(header)?;
+        let scope = self
+            .environment_header_scope(header, string_table)
+            .with_file_visibility(Arc::clone(&visibility))
+            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
+        let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Runtime parameter default has no prepared source token owner.",
+            )
+        })?;
+        let source_owner = signature_cursor(&owner_tokens)?;
+        let mut folded_defaults = Vec::with_capacity(pending.len());
+        {
+            let mut compatibility = TypeCompatibilityCache::new();
+            let mut type_interner =
+                AstTypeInterner::new(&mut self.type_environment, &mut compatibility);
+            for (index, _, type_id) in pending {
+                let member = &signature.parameters[index];
+                let parsed = parse_signature_default_expression(
+                    member,
+                    &source_owner,
+                    type_id,
+                    (type_id != builtin_type_ids::NONE).then_some(TypeMismatchContext::Declaration),
+                    &scope,
+                    &mut type_interner,
+                    &mut self.context.expression_builder,
+                    &mut self.context.const_values,
+                    string_table,
+                    self.path_fork,
+                )?;
+                let default = fold_signature_default(
+                    parsed,
+                    &scope,
+                    &type_interner,
+                    &mut self.context.expression_builder,
+                    &mut self.context.const_values,
+                    string_table,
+                )
+                .map_err(|error| signature_member_error_with_span(error, member))?;
+                folded_defaults.push((index, member.id, default));
+            }
+        }
+        for warning in scope.take_emitted_warnings() {
+            self.warnings.push(warning);
+        }
+        for (index, parameter_id, default) in folded_defaults {
+            self.publish_resolved_parameter_default(
+                header.declaration_path,
+                index,
+                parameter_id,
+                default,
+            );
+        }
+        Ok(())
+    }
+
+    /// Publish one folded parameter default to every resolved contract that carries it.
+    fn publish_resolved_parameter_default(
+        &mut self,
+        declaration_path: PathId,
+        index: usize,
+        parameter_id: PathId,
+        default: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+    ) {
+        if let Some(resolved) = self
+            .resolved_function_signatures_by_path
+            .get_mut(&declaration_path)
+            && let Some(parameter) = resolved.signature.parameters.get_mut(index)
+        {
+            parameter.default = Some(default);
+        }
+        {
+            let mut early = self.early_const_function_signatures.borrow_mut();
+            if let Some(signature) = early.signatures.get_mut(&declaration_path)
+                && let Some(parameter) = signature.signature.parameters.get_mut(index)
+            {
+                parameter.default = Some(default);
+            }
+            early.pending_defaults.remove(&parameter_id);
+        }
+        if let Some(template) = self
+            .generic_function_templates_by_path
+            .get_mut(&declaration_path)
+            && let Some(parameter) = template.signature.parameters.get_mut(index)
+        {
+            parameter.default = Some(default);
+        }
     }
 
     pub(super) fn resolve_signature_contract(
@@ -426,9 +569,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 early.pending_receivers.remove(&(receiver.clone(), name));
             }
             if default_mode == SignatureDefaultMode::DeferParameterDefaults {
-                for parameter in &signature.parameters {
-                    if parameter.default.is_some() {
-                        early.pending_defaults.insert(parameter.id, None);
+                if signature.has_defaults {
+                    for parameter in &signature.parameters {
+                        if parameter.default.is_some() {
+                            early.pending_defaults.insert(parameter.id, None);
+                        }
                     }
                 }
                 early
@@ -476,6 +621,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 let _ = self.record_pending_receiver(header, signature, traits, strings)?;
             }
         }
+        // Publish runtime receiver contracts without their defaults so compile-time consumers see
+        // exact receiver, parameter and access shapes before argument routing.
+        self.resolve_receiver_method_signatures(lanes, headers, traits, strings)?;
         self.const_body_receiver_catalog(headers, strings)?;
         Ok(())
     }
@@ -834,22 +982,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         )
         .map_err(|error| signature_member_error_with_span(error, member))?;
 
-        self.resolved_function_signatures_by_path
-            .get_mut(&header.declaration_path)
-            .expect("const default requires a resolved signature")
-            .signature
-            .parameters[index]
-            .default = Some(default);
-        let mut early = self.early_const_function_signatures.borrow_mut();
-        early
-            .signatures
-            .get_mut(&header.declaration_path)
-            .expect("const default requires an early signature")
-            .signature
-            .parameters[index]
-            .default = Some(default);
-        early.pending_defaults.remove(&member.id);
-        drop(early);
+        self.publish_resolved_parameter_default(header.declaration_path, index, member.id, default);
 
         let body_index = self
             .prepared_const_function_bodies
@@ -895,7 +1028,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return Ok(Rc::clone(&cached.catalog));
         }
 
-        let catalog = self.build_receiver_catalog(sorted_headers, string_table)?;
+        let catalog = self.build_receiver_catalog(sorted_headers, string_table, false)?;
         self.const_body_receiver_catalog = Some(CachedReceiverCatalog {
             receiver_signature_count: self.resolved_receiver_signature_count,
             catalog: Rc::clone(&catalog),
@@ -912,6 +1045,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &self,
         sorted_headers: &[Header],
         string_table: &mut StringTable,
+        validate_declarations: bool,
     ) -> Result<Rc<ReceiverMethodCatalog>, ExpressionParseError> {
         add_ast_counter(
             AstCounter::ReceiverCatalogHeadersScanned,
@@ -926,6 +1060,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             source_file_by_symbol_path: &self.module_symbols.canonical_source_by_symbol_path,
             path_fork: &*self.path_fork,
             string_table,
+            validate_declarations,
         })
         .map_err(|error| match error {
             ReceiverMethodCatalogError::Diagnostic(diagnostic) => {

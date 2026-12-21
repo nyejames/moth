@@ -709,7 +709,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // ------------------------
         //  Build receiver catalog
         // ------------------------
-        let receiver_methods = prepare!(self.build_receiver_catalog(sorted_headers, string_table))?;
+        let receiver_methods =
+            prepare!(self.build_receiver_catalog(sorted_headers, string_table, true))?;
         prepare!(self.validate_receiver_method_visibility_invariants(&receiver_methods))?;
 
         // Register compiler-owned builtin evidence rows for the complete cast plan. Must run

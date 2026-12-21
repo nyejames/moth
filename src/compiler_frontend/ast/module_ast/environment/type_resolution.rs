@@ -828,7 +828,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     header,
                                     trait_environment,
                                     string_table,
-                                    SignatureDefaultMode::FoldNow,
+                                    SignatureDefaultMode::DeferParameterDefaults,
                                 ) {
                                     Err(ExpressionParseError::DirectiveOperand(wait)) => {
                                         schedule.resume_after_wait(
@@ -1097,18 +1097,19 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut still_deferred = Vec::new();
         for mut probe in std::mem::take(&mut self.deferred_receiver_methods) {
             let header = declaration_lanes.header(probe.declaration_id, sorted_headers)?;
-            match self.resolve_one_function_signature(
+            match self.resolve_signature_contract(
                 probe.declaration_id,
                 header,
                 trait_environment,
                 string_table,
+                SignatureDefaultMode::DeferParameterDefaults,
             ) {
                 Ok(()) => {}
                 Err(ExpressionParseError::DirectiveOperand(_))
                 | Err(ExpressionParseError::Diagnostic(_)) => {
                     // Preserve the declared receiver identity for const-body classification.
-                    // The pending default remains unpublished and is retried by the ordinary
-                    // signature pass after the full walk.
+                    // Its contract remains unready and the ordinary late pass retries the authored
+                    // declaration at its sorted position.
                     let HeaderKind::Function { signature, .. } = &header.kind else {
                         still_deferred.push(probe);
                         continue;

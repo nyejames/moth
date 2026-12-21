@@ -320,13 +320,7 @@ pub(crate) fn add_constant_initializer_dependencies(
             HeaderKind::Function { signature, .. }
                 if signature.evaluation == CallableEvaluation::Const
         );
-        let function_has_defaults = matches!(
-            &header.kind,
-            HeaderKind::Function { signature, .. }
-                if signature.parameters.iter().any(|parameter| parameter.default.is_some())
-        );
         if !current_is_const_function
-            && !function_has_defaults
             && header.capacity_references.is_empty()
             && !matches!(
                 header.kind,
@@ -393,9 +387,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                 }
                 &declaration.initializer_references[..]
             }
-            HeaderKind::Function { signature, .. }
-                if current_is_const_function || function_has_defaults =>
-            {
+            HeaderKind::Function { signature, .. } if current_is_const_function => {
                 let source_id = *module_symbols
                     .source_ids_by_source
                     .get(&current_source_file)
@@ -403,7 +395,7 @@ pub(crate) fn add_constant_initializer_dependencies(
                         HeaderPreparationFailure::Infrastructure(
                             InfrastructureFailure::internal(
                                 CompilerStage::HeaderParsing,
-                                "function header has no prepared source identity",
+                                "const function body header has no prepared source identity",
                             )
                             .into(),
                         )
@@ -412,75 +404,79 @@ pub(crate) fn add_constant_initializer_dependencies(
                     HeaderPreparationFailure::Infrastructure(
                         InfrastructureFailure::internal(
                             CompilerStage::HeaderParsing,
-                            "function header has no canonical token owner",
+                            "const function body header has no canonical token owner",
                         )
                         .into(),
                     )
                 })?;
+                let view = TokenFactView::from_source_range(owner.tokens_ref(), header.tokens)
+                    .map_err(|error| {
+                        HeaderPreparationFailure::Infrastructure(
+                            InfrastructureFailure::internal(
+                                CompilerStage::HeaderParsing,
+                                format!(
+                                    "const function body token range could not be viewed: {error:?}"
+                                ),
+                            )
+                            .into(),
+                        )
+                    })?;
+                const_body_references =
+                    collect_scanned_symbol_references(view, source_id, string_table);
+                // Parameter and local names belong to the callable's body scope. The shallow
+                // token scan cannot resolve them, so exclude them here before they can create an
+                // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
+                // so a body-local spelling cannot be a top-level reference.
                 let parameter_names: FxHashSet<StringId> = signature
                     .parameters
                     .iter()
                     .filter_map(|parameter| path_fork.component(parameter.id))
                     .collect();
-                const_body_references = Vec::new();
-                if current_is_const_function {
-                    let view = TokenFactView::from_source_range(owner.tokens_ref(), header.tokens)
-                        .map_err(|error| {
-                            HeaderPreparationFailure::Infrastructure(
-                                InfrastructureFailure::internal(
-                                    CompilerStage::HeaderParsing,
-                                    format!(
-                                        "const function body token range could not be viewed: {error:?}"
-                                    ),
-                                )
-                                .into(),
-                            )
-                        })?;
-                    const_body_references =
-                        collect_scanned_symbol_references(view, source_id, string_table);
-                    // Parameter and local names belong to the callable's body scope. The shallow
-                    // token scan cannot resolve them, so exclude them here before they can create an
-                    // edge to a top-level declaration with the same spelling. Moth forbids shadowing,
-                    // so a body-local spelling cannot be a top-level reference.
-                    let mut locals = collect_body_local_bindings(view, string_table)
-                        .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
-                    locals.names.extend(parameter_names.iter().copied());
-                    const_body_references.retain(|reference| !locals.filters_reference(reference));
-                }
+                let mut locals = collect_body_local_bindings(view, string_table)
+                    .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
+                locals.names.extend(parameter_names.iter().copied());
+                const_body_references.retain(|reference| !locals.filters_reference(reference));
                 // Keep default occurrences separate from body and type prerequisites before
                 // any target deduplication. The scheduler requests them by parameter slot.
-                for parameter in &signature.parameters {
-                    if let Some(default) = parameter.default {
-                        let references =
-                            collect_default_references(default, owner.tokens_ref(), string_table)
-                                .map_err(|error| {
+                if signature.has_defaults {
+                    for parameter in &signature.parameters {
+                        if let Some(default) = parameter.default {
+                            let references = collect_default_references(
+                                default,
+                                owner.tokens_ref(),
+                                string_table,
+                            )
+                            .map_err(|error| {
                                 HeaderPreparationFailure::Infrastructure(error.into())
                             })?;
-                        default_references.extend(
-                            references
-                                .into_iter()
-                                .filter(|reference| !parameter_names.contains(&reference.name))
-                                .map(|reference| (reference, parameter.id)),
-                        );
-                    } else if current_is_const_function {
-                        // Nested callback contracts do not have a direct parameter-default
-                        // scheduler entry. Preserve their existing hard prerequisites.
-                        parameter.visit_dependencies(&mut |dependency| {
-                            if let SignatureDependency::Default(default) = dependency {
-                                let references = collect_default_references(
-                                    default,
-                                    owner.tokens_ref(),
-                                    string_table,
-                                )
-                                .map_err(|error| {
-                                    HeaderPreparationFailure::Infrastructure(error.into())
-                                })?;
-                                nested_default_references.extend(references.into_iter().filter(
-                                    |reference| !parameter_names.contains(&reference.name),
-                                ));
-                            }
-                            Ok::<_, HeaderPreparationFailure>(())
-                        })?;
+                            default_references.extend(
+                                references
+                                    .into_iter()
+                                    .filter(|reference| !parameter_names.contains(&reference.name))
+                                    .map(|reference| (reference, parameter.id)),
+                            );
+                        } else {
+                            // Nested callback contracts do not have a direct parameter-default
+                            // scheduler entry. Preserve their existing hard prerequisites.
+                            parameter.visit_dependencies(&mut |dependency| {
+                                if let SignatureDependency::Default(default) = dependency {
+                                    let references = collect_default_references(
+                                        default,
+                                        owner.tokens_ref(),
+                                        string_table,
+                                    )
+                                    .map_err(|error| {
+                                        HeaderPreparationFailure::Infrastructure(error.into())
+                                    })?;
+                                    nested_default_references.extend(
+                                        references.into_iter().filter(|reference| {
+                                            !parameter_names.contains(&reference.name)
+                                        }),
+                                    );
+                                }
+                                Ok::<_, HeaderPreparationFailure>(())
+                            })?;
+                        }
                     }
                 }
                 const_body_references.as_slice()

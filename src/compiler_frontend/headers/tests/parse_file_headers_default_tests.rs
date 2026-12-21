@@ -261,3 +261,26 @@ fn callable_default_preserves_body_newlines_inside_braces() {
     );
     assert_eq!(signature.parameters.len(), 2);
 }
+
+#[test]
+fn function_signature_retains_default_inventory_for_zero_default_walks() {
+    let (headers, _) = parse_single_file_headers_with_table(
+        "warmup #{-> I32: return 0}\n\
+         take {x I32, y I32 -> I32: return x + y}\n\
+         with_default {n I32 = 1 -> I32: return n}\n",
+    );
+    let signatures: Vec<_> = headers
+        .headers
+        .iter()
+        .filter_map(|header| match &header.kind {
+            HeaderKind::Function { signature, .. } => Some(signature),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signatures.len(), 3);
+    assert!(!signatures[0].has_defaults);
+    assert_eq!(signatures[1].parameters.len(), 2);
+    assert!(!signatures[1].has_defaults);
+    assert_eq!(signatures[2].parameters.len(), 1);
+    assert!(signatures[2].has_defaults);
+}

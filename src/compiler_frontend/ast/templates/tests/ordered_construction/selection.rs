@@ -1559,3 +1559,109 @@ fn local_constants_complete_required_calls_in_ordinary_and_const_bodies() {
         assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
     }
 }
+
+#[test]
+fn runtime_receiver_contract_routes_arguments_before_default_prerequisites() {
+    let self_default_missing_args = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show(wrong = 1)\n\
+        show {this Point, n I32 = answer -> I32: return n}\n";
+    let selected_const_body = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        width #I32 = 2\n\
+        answer #I32 = Point(1).show(wrong = 1)\n\
+        show {this Point, n I32 = Point(1).size([1, 2]) -> I32: return n}\n\
+        size #{this Point, items [width I32] -> I32: return items.length()}\n";
+    for source in [self_default_missing_args, selected_const_body] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0054",
+            Some("invalid_call_shape.named_argument_not_found"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "wrong", 5);
+    }
+
+    let supplied_slot = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show(n = 1)\n\
+        show {this Point, n I32 = answer -> I32: return n}\n";
+    let failure = parse_single_file_ast_diagnostic(supplied_slot);
+    assert_eq!(ast_error_count(&failure), 1, "{supplied_slot}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        supplied_slot,
+        "#I32 = Point(1).show(n = 1)",
+        1,
+    );
+}
+
+#[test]
+fn self_referential_runtime_receiver_default_keeps_known_method() {
+    let source = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        show {this Point, n I32 = Point(1).show(1) -> I32: return n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "show(1)", 4);
+}
+
+#[test]
+fn runtime_receiver_catalogue_collision_stays_behind_earlier_signature_error() {
+    let source = "Point = (show I32)\n\
+        warmup #{-> I32: return 0}\n\
+        broken {x Missing -> I32: return 0}\n\
+        width #I32 = 2\n\
+        show {this Point, n I32 = width -> I32: return n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0035", None);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "Missing", 7);
+}
+
+#[test]
+fn runtime_receiver_defaults_fold_once_at_their_late_position() {
+    let source = "Point = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        seed_point #{-> Point: return Point(9)}\n\
+        width #I32 = 2\n\
+        show {this Point, seed Point = seed_point(), n I32 = Point(1).size([1, 2]) -> I32: return n}\n\
+        size #{this Point, items [width I32] -> I32: return items.length()}\n\
+        answer = Point(1).show()\n";
+    let (ast, paths, strings) = parse_single_file_ast(source);
+    let show = ast
+        .nodes
+        .iter()
+        .find_map(|node| match &node.kind {
+            NodeKind::Function(path, signature, _)
+                if paths.component(*path).map(|id| strings.resolve(id)) == Some("show") =>
+            {
+                Some(signature)
+            }
+            _ => None,
+        })
+        .expect("runtime receiver method should be present");
+    let default = show.parameters[2]
+        .default
+        .expect("runtime receiver default should be retained in the signature");
+    assert!(matches!(
+        ast.const_values.payload(default),
+        Some(ConstValuePayload::FixedScalar(value)) if *value == i32_value(2)
+    ));
+    assert_eq!(
+        ast.const_values.execution_meter().borrow().entered_calls,
+        2,
+        "each runtime default callee evaluates once at the late signature position"
+    );
+}

@@ -252,6 +252,13 @@ pub struct FunctionSignatureSyntax {
     pub return_contract: FunctionReturnContractSyntax,
     /// Whether this callable runs only during compilation.
     pub evaluation: CallableEvaluation,
+    /// Whether any parameter or nested callback default was authored.
+    ///
+    /// WHAT: retained at parse time so declaration preparation can skip parameter walks for
+    ///       callables with no defaults.
+    /// WHY: dependency and scheduler passes run for every function in a module; rescanning
+    ///      zero-default parameter lists there is pure overhead.
+    pub(crate) has_defaults: bool,
 }
 
 impl SignatureMemberSyntax {
@@ -502,11 +509,22 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
         token_stream.advance(); // past the head/body colon
         FunctionReturnContractSyntax::Returns(Vec::new())
     };
+    let has_defaults = parameters.iter().any(signature_member_has_default);
     Ok(FunctionSignatureSyntax {
         parameters,
         return_contract,
         evaluation,
+        has_defaults,
     })
+}
+
+fn signature_member_has_default(member: &SignatureMemberSyntax) -> bool {
+    member.default.is_some()
+        || matches!(
+            &member.kind,
+            SignatureMemberKind::Callback(callback)
+                if callback.parameters.iter().any(signature_member_has_default)
+        )
 }
 
 /// Side outputs shared by a declaration's whole member tree, including nested callbacks.
@@ -1520,6 +1538,7 @@ pub(crate) fn parse_trait_requirement_signature_syntax(
         parameters,
         return_contract,
         evaluation: CallableEvaluation::Runtime,
+        has_defaults: false,
     })
 }
 

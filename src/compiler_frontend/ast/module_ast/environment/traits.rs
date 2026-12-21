@@ -871,6 +871,7 @@ fn signature_with_trait_this_as_parameter(
             FunctionReturnContractSyntax::Never => FunctionReturnContractSyntax::Never,
         },
         evaluation: signature.evaluation,
+        has_defaults: signature.has_defaults,
     }
 }
 

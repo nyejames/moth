@@ -145,6 +145,13 @@ pub(crate) struct BuildReceiverMethodCatalogInput<'a> {
     pub(crate) source_file_by_symbol_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) path_fork: &'a PathInternerFork,
     pub(crate) string_table: &'a StringTable,
+    /// Whether authored receiver declarations are validated at their final catalogue position.
+    ///
+    /// WHAT: readiness catalogues during declaration preparation index resolved contracts before
+    ///       their field-name/duplicate/source-location validation runs.
+    /// WHY: early preparation needs ready rows for dispatch, but declaration validation must keep
+    ///      its ordinary late-pass diagnostic order.
+    pub(crate) validate_declarations: bool,
 }
 
 /// Resolve a source-facing receiver name for diagnostics.
@@ -287,39 +294,41 @@ pub(crate) fn build_receiver_method_catalog(
             .into());
         };
 
-        validate_source_receiver_method_declaration(
-            receiver,
-            &method_source_file,
-            input.nominal_source_by_path,
-            header.name_span,
-        )?;
-
-        // A method belongs to the whole type, so even an inactive payload reserves its names.
-        if let Some(parameter) = resolved_signature.signature.parameters.first()
-            && input
-                .type_environment
-                .all_custom_fields(parameter.type_id)
-                .any(|field| input.path_fork.component(field.name) == Some(method_name))
-        {
-            return Err(invalid_receiver_declaration(
-                InvalidReceiverDeclarationReason::FieldNameConflict,
+        if input.validate_declarations {
+            validate_source_receiver_method_declaration(
+                receiver,
+                &method_source_file,
+                input.nominal_source_by_path,
                 header.name_span,
-            )
-            .into());
-        }
+            )?;
 
-        // ----------------------------
-        //  Check for duplicate receiver methods
-        // ----------------------------
-        let key = (receiver.to_owned(), method_name);
-        if let Some(existing_entries) = catalog.by_receiver_and_name.get(&key) {
-            for existing_entry in existing_entries {
-                if existing_entry.source_file == method_source_file {
-                    return Err(invalid_receiver_declaration(
-                        InvalidReceiverDeclarationReason::DuplicateMethod,
-                        header.name_span,
-                    )
-                    .into());
+            // A method belongs to the whole type, so even an inactive payload reserves its names.
+            if let Some(parameter) = resolved_signature.signature.parameters.first()
+                && input
+                    .type_environment
+                    .all_custom_fields(parameter.type_id)
+                    .any(|field| input.path_fork.component(field.name) == Some(method_name))
+            {
+                return Err(invalid_receiver_declaration(
+                    InvalidReceiverDeclarationReason::FieldNameConflict,
+                    header.name_span,
+                )
+                .into());
+            }
+
+            // ----------------------------
+            //  Check for duplicate receiver methods
+            // ----------------------------
+            let key = (receiver.to_owned(), method_name);
+            if let Some(existing_entries) = catalog.by_receiver_and_name.get(&key) {
+                for existing_entry in existing_entries {
+                    if existing_entry.source_file == method_source_file {
+                        return Err(invalid_receiver_declaration(
+                            InvalidReceiverDeclarationReason::DuplicateMethod,
+                            header.name_span,
+                        )
+                        .into());
+                    }
                 }
             }
         }
