@@ -1453,3 +1453,27 @@ fn task_4_core_only_pre_trait_work_preserves_user_trait_rejection() {
     );
     assert_ast_diagnostic(&failure, "MOTH-RULE-0075", None);
 }
+
+#[test]
+fn task_5_extended_span_dependency_order_follows_authored_order() {
+    // Task 3B deferred constant operands until argument routing, so `Holder`'s field default
+    // parses `right + left` directly and reports `right` first even when >4 MiB padding forces
+    // both operand sites to use extended spans.
+    let padding = " ".repeat(4 * 1024 * 1024 + 64);
+    let source = format!(
+        "Holder = (n I32 = {padding}right + left)\n\
+         left #I32 = 1 // 0\n\
+         right #I32 = \"wrong\"\n"
+    );
+    let failure = parse_single_file_ast_diagnostic(&source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+
+    // Distinct check with inline spans confirms the same winner (`right`).
+    let inline = "Holder = (n I32 = right + left)\n\
+         left #I32 = 1 // 0\n\
+         right #I32 = \"wrong\"\n";
+    let inline_failure = parse_single_file_ast_diagnostic(inline);
+    assert_eq!(ast_error_count(&inline_failure), 1, "{inline}");
+    assert_ast_diagnostic(&inline_failure, "MOTH-TYPE-0001", None);
+}

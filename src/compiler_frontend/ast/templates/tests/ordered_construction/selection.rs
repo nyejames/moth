@@ -1139,6 +1139,181 @@ fn finding_b_wrong_file_receiver_attachment_reports_nonlocal_source_type() {
 }
 
 #[test]
+fn task_5_imported_only_scheduled_receiver_resolves_and_validates() {
+    use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
+    use crate::compiler_frontend::AstBuildRequest;
+    use crate::compiler_frontend::CompilerFrontend;
+    use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+    use crate::compiler_frontend::headers::parse_file_headers::{
+        FileRole, HeaderParseOptions, bind_module_headers, prepare_file_from_tokens,
+        prepare_header_syntax,
+    };
+    use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceTable;
+    use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
+    use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
+    use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceDatabase};
+    use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
+    use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use crate::compiler_frontend::tests::parse_support::{
+        freeze_ast_diagnostic_failure, tokenize_source_for_test,
+    };
+    use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
+    use std::sync::Arc;
+
+    let run_files = |files: &[(&str, &str)]| -> Result<Ast, CompilationResult<()>> {
+        let directory = tempfile::tempdir().expect("fixture tempdir");
+        let mut canonical_files = Vec::new();
+        for (name, source) in files {
+            let path = directory.path().join(name);
+            std::fs::write(&path, source).expect("write fixture");
+            canonical_files.push(std::fs::canonicalize(path).expect("canonicalize"));
+        }
+        let root = std::fs::canonicalize(directory.path()).expect("canonicalize root");
+        let resolver = ProjectPathResolver::new_with_module_roots(
+            root.clone(),
+            root,
+            PreparedSourcePackageRoots::default(),
+            &crate::builder_surface::SourceFileKindRegistry::default(),
+            ModuleRootTable::empty(),
+        );
+        let entry = &canonical_files[0];
+        let mut strings = StringTable::new();
+        let sources = Arc::new(
+            SourceDatabase::build(&canonical_files, entry, Some(&resolver), &mut strings)
+                .expect("build sources"),
+        );
+        let styles = StyleDirectiveRegistry::built_ins();
+        let registry = Arc::new(ExternalPackageRegistry::new());
+        let mut frontend = CompilerFrontend::new(
+            Default::default(),
+            strings,
+            sources.fork_path_interner(),
+            &styles,
+            &registry,
+            Some(&resolver),
+            &sources,
+        );
+        let options = HeaderParseOptions {
+            selected_file: sources
+                .get_by_canonical_path(entry)
+                .map(|source| (source.id, FileRole::ActiveEntryRoot)),
+            ..Default::default()
+        };
+        let mut outputs = Vec::new();
+        let mut const_offset = 0;
+        let mut runtime_offset = 0;
+        for ((_, source), path) in files.iter().zip(&canonical_files) {
+            let mut spans = ExtendedSpanBuilder::new();
+            let (owner, syntax) = tokenize_source_for_test(
+                &mut frontend,
+                source,
+                path,
+                TokenizerEntryMode::SourceFile,
+                &mut spans,
+            )
+            .expect("tokenize fixture");
+            let logical_path = sources
+                .get_by_canonical_path(path)
+                .expect("registered source")
+                .logical_path;
+            let output = prepare_file_from_tokens(
+                owner,
+                logical_path,
+                syntax,
+                &options,
+                &mut frontend.string_table,
+                const_offset,
+                runtime_offset,
+                &mut spans,
+                &mut frontend.path_fork,
+            )
+            .expect("fixture headers should prepare");
+            const_offset += output.const_template_count;
+            runtime_offset += output.runtime_fragment_count;
+            outputs.push(output);
+        }
+        let syntax = prepare_header_syntax(
+            &mut outputs,
+            &mut frontend.string_table,
+            &mut |source, diagnostic| {
+                crate::compiler_frontend::compiler_messages::diagnostics::draft::validate_preparation_draft_spans(
+                    diagnostic, source,
+                )
+            },
+            &mut frontend.path_fork,
+        )
+        .expect("prepare headers");
+        let bound = bind_module_headers(
+            syntax,
+            &registry,
+            ExternalImportSourceResolutions::default(),
+            &Default::default(),
+            Some(&resolver),
+            &sources,
+            &mut frontend.string_table,
+            &mut frontend.path_fork,
+        )
+        .expect("bind headers");
+        let sorted = frontend
+            .sort_headers(bound, &ResolvedFileReferenceTable::default())
+            .expect("sort headers");
+        frontend
+            .headers_to_ast(
+                AstBuildRequest {
+                    sorted,
+                    module_anchor_path: entry,
+                    synthesizes_entry_start: true,
+                    capacity_estimate: Default::default(),
+                    resolved_file_references: ResolvedFileReferenceTable::default(),
+                    module_origin: None,
+                    source_module_origins: None,
+                    public_source_trait_origins: Arc::default(),
+                    build_config_values: Arc::new(Default::default()),
+                    builder_root_slots: None,
+                    provider_materialisations: None,
+                },
+                #[cfg(feature = "timers")]
+                None,
+            )
+            .map(|result| result.ast)
+            .map_err(freeze_ast_diagnostic_failure)
+    };
+
+    let provider = "Point = (value I32)\n\
+        show #{this Point, n I32 = 2 -> I32: return this.value + n}\n";
+
+    // Valid imported receiver called by a scheduled constant with no local const functions.
+    let valid_entry = "@types Point\n\
+        Holder = (seed I32 = 0)\n\
+        answer #I32 = Point(3).show(n = 4)\n\
+        result = answer\n";
+    let ast = run_files(&[("@entry.moth", valid_entry), ("types.moth", provider)])
+        .expect("imported scheduled receiver should resolve");
+    assert_eq!(folded_result_i32(&ast), i32_value(7), "{valid_entry}");
+
+    // Bad named argument on the imported receiver preserves call-shape error order.
+    let bad_label_entry = "@types Point\n\
+        Holder = (seed I32 = 0)\n\
+        answer #I32 = Point(3).show(wrong = 4)\n";
+    let failure = run_files(&[("@entry.moth", bad_label_entry), ("types.moth", provider)])
+        .err()
+        .expect("bad label should fail");
+    assert_eq!(ast_error_count(&failure), 1, "{bad_label_entry}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.named_argument_not_found"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        bad_label_entry,
+        "wrong",
+        5,
+    );
+}
+
+#[test]
 fn pending_runtime_receiver_row_survives_alias_prefix_walk() {
     let source = "Point = (value I32)\n\
         prefix_width #I32 = Point(1).seed()\n\

@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 5 underway | Tasks 1–4 complete (demand-driven alias roots, default-free nominal single publication) | None | Close extended-span order, D1 lexical diagnostics, finalisation boundaries and consumer parity |
+| Task 6 underway | Tasks 1–5 complete (`validate_environment_finalisation`, imported-receiver probe, parity verified) | None | Record outcomes for both parked syntax experiments (collection-item prewalk and whole-body fragments) |
 
 ## Prerequisites and completion boundary
 
@@ -168,13 +168,13 @@ Tasks 3 and 4 may be one retained implementation slice if their producers and co
 
 **Owners:** Ordinary and generic AST construction, imported const materialisation, type/default publication, source identity and existing diagnostic families.
 
-- [ ] Exercise ordinary calls, constructor defaults, generic validation, distinct concrete instances and imported/private-provider bodies through the same completion contracts. Different substitutions or consumer-local identities remain legitimate separate semantic contexts.
-- [ ] Preserve donor token/source ownership and translate local identities through the existing materialisation path. Share syntax only where it is context-independent. Freeze only after the last producer and reader has completed.
-- [ ] Assert finalisation rejects pending signatures, provisional members, unfinished defaults and unresolved continuations before HIR or public projection. Failed module/generated work publishes nothing.
-- [ ] Preserve deterministic diagnostics across legal source/provider creation orders and worker counts. Keep one primary error per failing ordinary body and the current recovery allowance/work guard. Do not create declaration-level recovery or global diagnostic buffering for this refactor.
-- [ ] Complete D1 explanations using proven binding, activation and scope facts from the actual owner. Preserve earlier-child/later-parent reuse and file reservation. Where no retained fact proves a local relationship, keep the normal unknown-name diagnostic rather than guessing from spelling or adding a diagnostic-only body scan.
-- [ ] Keep the cause and bounded authored chain for default/capacity/body cycles. Preserve independent errors within existing recovery boundaries and remove dependent duplicates. Update old repeated-cycle expectations deliberately.
-- [ ] Review public compatibility, exact types, structural resources, project/config provenance, access permissions and debug/release semantic parity.
+- [x] Exercise ordinary calls, constructor defaults, generic validation, distinct concrete instances and imported/private-provider bodies through the same completion contracts. Different substitutions or consumer-local identities remain legitimate separate semantic contexts.
+- [x] Preserve donor token/source ownership and translate local identities through the existing materialisation path. Share syntax only where it is context-independent. Freeze only after the last producer and reader has completed.
+- [x] Assert finalisation rejects pending signatures, provisional members, unfinished defaults and unresolved continuations before HIR or public projection. Failed module/generated work publishes nothing.
+- [x] Preserve deterministic diagnostics across legal source/provider creation orders and worker counts. Keep one primary error per failing ordinary body and the current recovery allowance/work guard. Do not create declaration-level recovery or global diagnostic buffering for this refactor.
+- [x] Complete D1 explanations using proven binding, activation and scope facts from the actual owner. Preserve earlier-child/later-parent reuse and file reservation. Where no retained fact proves a local relationship, keep the normal unknown-name diagnostic rather than guessing from spelling or adding a diagnostic-only body scan.
+- [x] Keep the cause and bounded authored chain for default/capacity/body cycles. Preserve independent errors within existing recovery boundaries and remove dependent duplicates. Update old repeated-cycle expectations deliberately.
+- [x] Review public compatibility, exact types, structural resources, project/config provenance, access permissions and debug/release semantic parity.
 
 **Exit:** All supported consumers and failure lanes use the completed facts correctly. Document any genuinely separate capability limit rather than concealing it behind parser rejection.
 

@@ -227,28 +227,12 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 
 ### Dependency order for extended spans follows target declaration order
 
-- Found: 2026-12 shared frontend preparation, Task 1 fact-key review.
-- Where: Stage 3 hands each owner's prerequisites to `const_declaration_schedule.rs` in target declaration order, because `Header.local_ordering_hints` is a hash set. The scheduler orders a dependency group by inline byte range with a stable fallback.
-- Observed: `Holder = (n I32 = right + left)` followed by `left #I32 = 1 // 0` and `right #I32 = 2 // 0` reports the `right` failure first. Inserting 4 MiB of spaces before `right` gives both sites extended spans, and the `left` failure is reported first. One cause is still reported per group.
-- Investigate: carry authored occurrence order from every hint producer through the Stage 3 handoff, without a per-insertion scan of the retained hints.
-
-### Required const calls in struct field defaults
-
-A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declaration `Box = |n I32 = one()|` reports `MOTH-RULE-0030` at `one()` on the pre-Phase 5 compiler. Compare the timing of struct field default folding with the function parameter default path. The canonical struct contract requires field defaults to evaluate at compile time.
+- Found: 2026-12 shared frontend preparation, Task 1 fact-key review; narrowed in Task 5.
+- Where: Stage 3 hands each owner's prerequisites to `const_declaration_schedule.rs` in target declaration order, because `Header.local_ordering_hints` is a hash set and `module_dependencies.rs` sorts by `(source_order, path_text, hint_span_order_range(site))`. The scheduler orders a dependency group by inline byte range with a `(u32::MAX, u32::MAX)` fallback for extended spans.
+- Status: the recorded `Holder = (n I32 = right + left)` field-default witness is resolved by Task 3B because constant operands now defer until `parse_signature_default_expression` parses `right + left` directly (verified with >4 MiB padding in `task_5_extended_span_dependency_order_follows_authored_order`). Non-default module constants still read Stage 3's `hard_edges` order when two operand sites both spill to extended spans.
+- Investigate: if extended-span module-constant diagnostic ordering becomes important, carry authored occurrence order from hint producers through the Stage 3 handoff without a per-insertion scan.
 
 ### A const body cannot name a constant-dependent alias or a choice declared later
-
-- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4` with `moth check --terse`.
-- Observed: with `capacity #I32 = 2`, a const `calculate` whose body declares `xs Items = {1, 2}`, then `result #I32 = calculate()` and finally `Items as {capacity I32}`, the body line reports `MOTH-RULE-0035` "Unknown type name 'Items'". Declaring the alias first renders `2`, and a later `Items as {I32}` checks cleanly because constant-free aliases publish before const bodies run. `Holder::Full(2)` in a const body called by an earlier constant reports `MOTH-RULE-0029` "Unknown variant" when the choice `Holder` is declared later and checks cleanly when it comes first.
-- Masked by a signature: when the body also calls a const receiver method whose parameter is typed `items Items`, the same `xs Items` line checks cleanly. Spelling that parameter `{2 I32}` restores `MOTH-RULE-0035` at the line, so acceptance currently depends on whether a prepared signature names the alias.
-- Where: a const body's alias use adds no Stage 3 edge (the `SourceTypeAlias` arm in `src/compiler_frontend/headers/constant_dependencies.rs`).
-- Open question: `declarations-dependencies-and-ordering.mtf` says function-body references create no ordering edges, while `constant-folding.mtf` gives same-file constants source order. Whether these forward uses are legal is undecided. Post-syntax preparation Task 1 classifies body-related prerequisites but does not settle source legality.
-
-### A const body constructs a later struct against a stale field shell
-
-- Found: reconciliation of the parked Phase 5 notes. Reproduced at `c148b60e4`.
-- Observed: `capacity_a #I32 = calculate()`, then `calculate #|| -> I32:` with `cell = Cell({1, 2, 3})` and `return cell.items.length()`, then `k #I32 = 2` and `Cell = |items {k I32}|`. `moth check` is clean and the built page renders `3`, exceeding the fixed capacity. With `k` and `Cell` declared first, the constructor argument reports `MOTH-TYPE-0001`, expecting `{2 I32}`.
-- Investigate: the early constructor reads the struct shell before its exact field contract exists. Post-syntax preparation Task 3 requires early and late construction to receive the same exact contract. Add this late-declaration control there.
 
 ### Repeated reads of a wide runtime template take longer during AST emission
 

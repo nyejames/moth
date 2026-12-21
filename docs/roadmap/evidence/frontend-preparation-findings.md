@@ -1166,6 +1166,24 @@ Closed on branch `moth-new-syntax` on top of `b2cc5ed042d480ecd62ac7676130653eba
 
 Plan Task 3 item 7 and Task 4 items 1–7 are ticked. Status advances to Task 5.
 
+### Task 5 closure
+
+Closed on branch `moth-new-syntax` on top of `2b92bd56b7ad880ad9900de0b752cf618a7372f7` (Task 4 complete).
+
+- **Finalisation boundary (`builder.rs`):** Added `validate_environment_finalisation` immediately before `build_resolved_public_type_roots` to reject any remaining `pending_defaults`, `pending_receivers`, active `declaration_schedule` entries, `DeclarationValue::PendingConstant` rows or `DeclarationValue::PendingDefault`/`Initializer` fields on structs and choice payloads before public-surface projection or HIR construction.
+- **Extended-span dependency order (`docs/bug-reports.md`):** `task_5_extended_span_dependency_order_follows_authored_order` verifies that `Holder = (n I32 = <4 MiB>right + left)` with `left #I32 = 1 // 0` and `right #I32 = "wrong"` reports `MOTH-TYPE-0001` (`right`) for both extended (>4 MiB) and inline spans, because Task 3B deferred constant operands until `parse_signature_default_expression` parses `right + left` directly. Narrowed the bug-queue entry to note that only non-default module constants still depend on Stage 3's `HashSet` order when both operands spill to extended spans. Also removed the two resolved Task 3 entries (`Required const calls in struct field defaults` and `A const body constructs a later struct against a stale field shell`).
+- **D1 lexical diagnostics:** Verified all eight D1 semantic outcomes remain intact (`scope_semantics` passes 1/1), `render/subject.rs` emits neutral `"conflicting declaration here"` for later declarations in `DUPLICATE_DECLARATION`, and `scope_context/lookup.rs` keeps proven namespace/type-alias/`start_body_binding_spans` explanations without adding diagnostic-only body or descendant-frame scans.
+- **Imported-only scheduled-receiver probe (`selection.rs`):** Added `task_5_imported_only_scheduled_receiver_resolves_and_validates`, exercising a provider exporting `Point` + `show` and a consumer with a scheduled Custom Type default (no local const functions) for both valid folded output (`7`) and bad-label rejection (`MOTH-RULE-0054`, `invalid_call_shape.named_argument_not_found`).
+
+**Verification:**
+
+- Rust unit tests: `ordered_construction public_interface generic_functions` passed 521/521 (2.27s), including `validate_environment_finalisation`, `task_5_extended_span_dependency_order_follows_authored_order` and `task_5_imported_only_scheduled_receiver_resolves_and_validates`.
+- `cargo fmt --check -p moth` and `CARGO_BUILD_JOBS=1 cargo clippy -p moth -p moth-cli` passed cleanly.
+- HTML integration suites (`MOTH_TEST_THREADS=1`, `--terse`): `--case scope_semantics` 1/1 (0.04s), `--tag generics` 355/355 (37.79s), `--tag imports` 67/67 (12.94s), `--tag const --tag functions` 163/163 (9.03s), `--tag const --tag receivers` 31/31 (1.44s), `--tag structs` 114/114 (7.27s), `--tag const --tag imports` 18/18 (3.81s), `const_function_folded_graph_import_success` 1/1 (0.20s), `numeric_known_shape_shared_pair_runtime` 1/1 (0.19s), `const_receiver_template_sites` 1/1 (0.18s), `const_receiver_uncalled_runtime_operation_rejected` 1/1 (0.02s).
+- Docs debug/release parity: `moth check docs --terse` clean (1.52s) and `moth build docs --release` built 95 output files (1.52s).
+
+Plan Task 5 items 1–7 are ticked. Status advances to Task 6.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.

@@ -803,6 +803,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             })
             .unwrap_or(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT);
 
+        // Assert no pending signatures, defaults, constants, or active schedule entries leak into
+        // public projection or downstream HIR construction.
+        prepare!(self.validate_environment_finalisation())?;
+
         let resolved_public_type_roots = prepare!(build_resolved_public_type_roots(
             BuildResolvedPublicTypeRootsInput {
                 sorted_headers,
@@ -899,6 +903,73 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 support_trait_roots,
             },
         ))
+    }
+
+    /// Assert that environment preparation left no pending, provisional, or active scheduler state.
+    ///
+    /// Runs before public-surface projection so incomplete facts can never enter module interfaces
+    /// or downstream HIR construction.
+    fn validate_environment_finalisation(&self) -> Result<(), InfrastructureFailure> {
+        {
+            let early = self.early_const_function_signatures.borrow();
+            if !early.pending_defaults.is_empty() {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "environment finalisation saw unfinished const parameter defaults",
+                ));
+            }
+            if !early.pending_receivers.is_empty() {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "environment finalisation saw unresolved pending receiver contracts",
+                ));
+            }
+            if early
+                .declaration_schedule
+                .as_ref()
+                .is_some_and(|schedule| !schedule.active.is_empty())
+            {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "environment finalisation saw active declaration-schedule facts",
+                ));
+            }
+        }
+        for declaration in self.declaration_table.iter() {
+            if matches!(declaration.value, DeclarationValue::PendingConstant) {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "environment finalisation saw an unresolved pending constant",
+                ));
+            }
+        }
+        for fields in self.resolved_struct_fields_by_path.values() {
+            if fields.iter().any(|field| {
+                matches!(
+                    field.value,
+                    DeclarationValue::PendingDefault | DeclarationValue::Initializer(_)
+                )
+            }) {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "environment finalisation saw an unfinished struct field default",
+                ));
+            }
+        }
+        for variants in self.choice_variant_shells_by_path.values() {
+            if variants.iter().flat_map(|v| v.fields()).any(|field| {
+                matches!(
+                    field.value,
+                    DeclarationValue::PendingDefault | DeclarationValue::Initializer(_)
+                )
+            }) {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "environment finalisation saw an unfinished choice payload default",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Assemble the completed immutable environment package consumed by body emission.
