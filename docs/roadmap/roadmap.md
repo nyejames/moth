@@ -33,11 +33,13 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-The [integrated corpus and qualification evidence](./evidence/syntax-corpus.md#integrated-qualification) records the delivered grammar, Custom Types, MON, [typed slots](../unified-bracket-construction-design.md#10-typed-slots) and [slot loops](./evidence/structural-slot-loops.md#phase-8b-results). [Richer loop bodies](#expanding-slot-loop-bodies) remain separate.
+- [Finish the syntax and const migration](./plans/syntax-integration-and-qualification-plan.md) - **Queued first. Merge gate for `moth-new-syntax`.** Repair project provenance, template execution, borrow checks, Custom Type projections, control flow and diagnostic order. Consolidate duplicated checks, harden the executable corpus and qualify the final tree before merging into `main`. Keep the V1 slot-loop limits through this checkpoint.
 
-- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued** after shared frontend preparation and remaining const integration. Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
+- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued after syntax and const qualification.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
 
 - [Structured documentation and template head comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued after constraint contracts.** Replace `$doc` with `--[...]` documentation in code. Support balanced line comments in template heads. Remove `$note` and `$todo` and keep TODOs ordinary comment text. Preserve body text and reuse compile-time documentation folding.
+
+- [Extend slot loops beyond direct placement](./plans/slot-loop-expansion-plan.md) - **Queued after structured comments.** Prove portable field reads and conditions first, then qualify constant signed steps and character sources. Decide computed expressions, private calls, per-item iteration and dynamic steps individually. Preserve caller order, donor diagnostics, fixed bounds and target limits.
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 
@@ -125,10 +127,6 @@ path to first-class Never values, bottom coercion, value-position Never calls
 or implicit ordinary-call divergence. The progress matrix keeps the same gaps
 on the Never return contracts row.
 
-## Expanding slot loop bodies
-
-Keep V1 limits visible in progress and diagnostics. Phase 8A admitted nested slot loops and deferred constant signed steps. A step needs a published step value, stepped folding and runtime iteration and its own reversed-index and zero-step checks. Until then a `by` step on a slot loop reports a targeted diagnostic. A `[Char]` source is also deferred. It needs the text receiver contract, scalar splitting that refuses unresolved resource text, runtime String iteration and scalar capacity proofs. Until then it reports a targeted diagnostic. Aim to bring slot loops closer to ordinary collection loops. Prove portable field reads and conditions first. Extend to computed expressions, private calls, nested iteration and dynamic steps as shared expression support permits. Require consistent local and imported behaviour, correct effect order, donor diagnostics and measured storage and evaluation costs before relaxing each limit. Revisit the architecture if that requires copying executable bodies per use. Ordinary loops over available collections keep their current capabilities. HTML-Wasm refuses a runtime slot loop application because it cannot yet lower the runtime collection the loop consumes. Constant applications fold before lowering and work on both targets. Lift the refusal with HTML-Wasm collection lowering.
-
 ## Builder slot and template constraints
 
 Runtime top-level named builder slots remain unsettled. Direct const root inserts
@@ -143,7 +141,7 @@ An imported insert declared with a collection type fills a matching ordered
 slot. An imported text insert still fills only character-text slots. Routing
 its operands into an ordered receiver needs receiver-dependent facts the public
 pattern does not carry, such as numeric intake and element versus splice roles.
-Keep this extension separate from slot loops. CSS utilities still target a
+This extension remains separate from the sequenced slot-loop work. CSS utilities still target a
 text style slot even when another slot in the same wrapper collects strings.
 
 `$required` is a later candidate whose value and exact behaviour need

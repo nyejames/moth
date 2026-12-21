@@ -6,7 +6,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Activation pending | Delivered coordinated syntax, unified Custom Types, shared frontend preparation and remaining const-function integration | Verify current owners and migrate the existing constraint verifier's inputs |
+| Queued | Activation pending | Final qualification of the integrated grammar, Custom Types, frontend preparation and const execution | Verify current owners and migrate the existing constraint verifier's inputs |
 
 ## Prerequisites and scope
 

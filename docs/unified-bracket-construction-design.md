@@ -1,9 +1,9 @@
 # Unified Bracket Construction for Moth
 
-The [corpus ledger](roadmap/evidence/syntax-corpus.md) records the source
-and MON migration. This document follows
-construction from the source rules through typing, constant evaluation,
-storage and lowering.
+This document follows construction from the source rules through typing,
+constant evaluation, storage and lowering. The [integration cases](../tests/cases/manifest.toml)
+and [MON parity tests](../src/compiler_tests/mon_syntax_parity/) exercise
+the shared notation and its source-specific boundaries.
 
 Sections 10-12 define structural composition with [template directives](docs/template-directives/template-directives.mtf). The later [comment migration](constraint-and-structured-comments-design.md) has its own schedule.
 
