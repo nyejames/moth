@@ -1090,6 +1090,39 @@ $runtime
 
 This control rendered `1`. Each authored default entered semantic parsing once, despite the two nominal publication visits. The old three-parse description is not a baseline for this tree.
 
+## Task 2 selected receiver handover
+
+Task 1 closed at `82009eef1`. Task 2 landed as local checkpoints `8eca4f074` through `e3c405362`, each with a green `just validate` run and all five worker limits set to one. The last run passed 4469 of 4469 cases. Task 2 is not closed. Plan items 1, 2, 5 and 7 are complete. Items 3, 4 and 6 wait on the three findings below.
+
+### Delivered design
+
+- Selecting a receiver method whose contract is pending returns the exact `RequiredFact::Contract(method)` request with the authored call site. This applies to const and runtime methods. The scheduler's `ResolveContract` step completes only that contract's type prerequisites through the existing alias and capacity owners, then resumes the suspended consumer. A nominal element's identity does not demand unrelated members or defaults.
+- The eager all-signature prerequisite queue, `pending_const_receiver_diagnostic`, the `ConstSignatureDependencyUnresolved` diagnostic and the parallel pending runtime classification are deleted.
+- Parser progress survives each wait in directive frames. `RetainedPostfix` keeps the receiver, typed prefix and one cursor in `progress.suspend_position`. `CopyPlace` keeps the materialised receiver, so `copy` validates its place without resolving the root again. Rejected member walks resume inside the interrupted argument list. Every consumer frame popped at resumption is pushed again when the resumed work waits again.
+- A runtime receiver contract publishes its receiver key, parameter types, access and default presence before its default values. Compile-time consumers route arguments first and then reach the ordinary ready-path rejection, so they never need a runtime default value. Runtime defaults complete in the ordinary late signature pass at its existing position. That pass publishes each folded slot to the resolved signature, the early view, the generic template signature and the final catalogue. No pending default reaches HIR, public projection or donor freezing.
+- The early receiver scan now resolves contracts with `DeferParameterDefaults`, so an abandoned early probe no longer folds defaults into shared stores.
+
+### Coverage
+
+- Integration cases `const_receiver_signature_capacity_chain_success` (`2`), `const_receiver_signature_capacity_bridge_success` (`4`), `const_receiver_signature_capacity_alias_success` (`2`) and `const_receiver_signature_capacity_cycle_rejected`. The cycle case differs from the chain case only by `size_b` to `size_a` and asserts one `MOTH-RULE-0033` with authored primary and related sites.
+- `runtime_receiver_default_selected_contract_success` (`2`) declares `size` after `show` so the early scan meets a pending contract. `generic_receiver_method_success` covers a generic receiver default omitted after a scheduled const function (`13`).
+- `const_receiver_named_order_rejected` and `const_receiver_stale_after_argument_rejected` cross real waits.
+- Owner tests in `ast/templates/tests/ordered_construction/selection.rs` cover nesting in a return, default, template, constructor and numeric caller, two-wait `copy` places, rejected chains, forward constant defaults (`7` and `MOTH-TYPE-0001`), pending runtime classification for shared, mutable and generic receivers, retained chains, template heads (`MOTH-SYNTAX-0022`) and call-shape order (`MOTH-RULE-0054`). `copy_place_resume_reuses_saved_root_without_materialising_it_again` checks the receiver is materialised once.
+
+### Open findings
+
+Each finding comes from the final closure review. None is a blocker for the accepted design, but each needs a decision.
+
+1. **Resumed constants lose the receiver catalogue.** In `type_resolution.rs` the resumed constant only receives the readiness catalogue when the module has const functions. With `Point = (value I32 = 0)`, `answer #I32 = Point(1).show(wrong = 1)`, `width #I32 = 2` and `show {this Point, n [width I32] -> I32: return 0}` in that order, the field default starts the scheduler and the contract completes. Lookup then reports `MOTH-RULE-0048` instead of `MOTH-RULE-0054` at `wrong`. Question: should every scheduled consumer receive the current catalogue, or should the completed wait hand its contract straight back to the interrupted lookup? The second keeps one owner for the selected fact and is the recommended direction.
+2. **A selected method can be used before its own attachment checks.** With `Point = (show I32)`, `warmup #{-> I32: return 0}`, `answer #I32 = Point(1).show()` and `show #{this Point -> I32: return 1}` in that order, the old catalogue reported the collision `MOTH-RULE-0041`. Now the caller reaches field dispatch and reports `FieldNotMethod` at `.show()`, which hides the declaration error. The check sits in `receiver_methods.rs` behind the final catalogue build. Question: which attachment checks belong to the selected contract and must pass before use? The recommendation is to run the declaration's own collision and attachment checks when its contract publishes and keep unselected declarations in the final pass.
+3. **Default presence costs a parameter walk.** `signature_members.rs` sets the retained default flag with `.any()` over the parameter list after parsing it, so functions without defaults still pay one walk. Question: can the member parser record the flag when it meets `=`, including inside nested callback signatures?
+
+The queue in `docs/bug-reports.md` still holds two earlier Task 1 findings: extended-span dependency order and field-default operand prerequisites that run before argument routing. Plan Task 3 owns the second.
+
+### Resuming
+
+Fix the three findings in one slice with a regression for each witness, then run the serial gate and a fresh review. When the review is clean, tick plan items 3, 4 and 6, set the status row to Task 3 and update the roadmap entry.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
