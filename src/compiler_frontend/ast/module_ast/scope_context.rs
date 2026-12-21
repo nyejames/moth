@@ -64,15 +64,13 @@ use crate::compiler_frontend::build_config::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, project_config, token_lexical,
+    project_config, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
-use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, CompilerStage, DiagnosticDraft,
-};
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticDraft};
+use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::generic_parameters::ActiveGenericTypeContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::datatypes::{CallableEvaluation, ReceiverKey};
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
@@ -460,7 +458,6 @@ pub(crate) type PendingReceiverKey = (ReceiverKey, StringId);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PendingReceiverMethod {
     pub(crate) path: PathId,
-    pub(crate) evaluation: CallableEvaluation,
 }
 
 #[derive(Default)]
@@ -667,17 +664,6 @@ impl ConstSignatureDependencyContext {
     }
 }
 
-/// The authored compile-time declaration whose initializer is being parsed.
-///
-/// WHAT: names the declaration and its diagnostic site when its initializer is parsed.
-/// WHY: a pending runtime receiver must reach the same non-foldable constant rejection a
-/// ready runtime receiver reaches after initializer derivation, including its authored site.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ConstantInitializerSite {
-    pub(crate) operation: Option<StringId>,
-    pub(crate) span: Option<SourceSpan>,
-}
-
 /// Shared state common to a scope and all its cloned children.
 ///
 /// WHAT: bundles all state that is identical across child scopes so cloning a
@@ -720,10 +706,6 @@ pub struct ScopeShared {
     pub(crate) const_body: bool,
     /// The authored declaration site a const-body eligibility diagnostic points back to.
     pub(crate) const_declaration_span: Option<SourceSpan>,
-    /// The module or local constant whose initializer currently holds this context.
-    pub(crate) constant_initializer_site: Option<ConstantInitializerSite>,
-    /// The signature member span of one constant parameter default expression.
-    pub(crate) constant_default_span: Option<SourceSpan>,
 
     // File-local visibility and resolved declarations.
     pub(crate) file_visibility: Option<Arc<FileVisibility>>,
@@ -1425,48 +1407,6 @@ impl ScopeContext {
         self.shared.const_declaration_span
     }
 
-    /// Classify a pending runtime receiver method exactly as a ready runtime method is
-    /// classified in the current compile-time context.
-    ///
-    /// WHAT: returns the const-body runtime-operation rejection or the non-foldable constant
-    ///       initializer rejection, and `None` when the context may execute runtime calls.
-    /// WHY: a pending signature can still identify its runtime evaluation, so an authored
-    ///      compile-time use must stay on the same rejection lane without inventing a call type.
-    pub(crate) fn compile_time_runtime_method_rejection(
-        &self,
-        member_name: StringId,
-        member_span: Option<SourceSpan>,
-    ) -> Option<DiagnosticDraft> {
-        if self.is_const_body() {
-            return Some(choices_control_flow::const_body_runtime_operation(
-                Some(member_name),
-                member_span,
-                self.const_declaration_span(),
-            ));
-        }
-        if !self.kind.is_constant_context() {
-            return None;
-        }
-        let mut diagnostic = match self.shared.constant_initializer_site {
-            Some(site) => choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                site.operation,
-                site.span,
-            ),
-            None => choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                None,
-                member_span,
-            ),
-        };
-        if self.shared.constant_initializer_site.is_none()
-            && let Some(span) = self.shared.constant_default_span
-        {
-            diagnostic = diagnostic.with_label(Some(span), None);
-        }
-        Some(diagnostic)
-    }
-
     /// Whether this const body may not read `declaration`.
     ///
     /// WHAT: true only inside a const body, for a declaration that is neither an authored
@@ -1575,8 +1515,6 @@ impl ScopeContext {
             style_directives: StyleDirectiveRegistry::built_ins(),
             const_body: false,
             const_declaration_span: None,
-            constant_initializer_site: None,
-            constant_default_span: None,
             file_visibility: None,
             resolved_type_aliases: None,
             generic_declarations_by_path: None,

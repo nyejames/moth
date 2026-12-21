@@ -804,6 +804,50 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     }
                 }
                 HeaderKind::Function { signature, .. }
+                    if signature.evaluation == CallableEvaluation::Runtime =>
+                {
+                    match step {
+                        DeclarationStep::RequireContract => {
+                            if !self
+                                .resolved_function_signatures_by_path
+                                .contains_key(&header.declaration_path)
+                            {
+                                let prerequisites =
+                                    self.unresolved_const_signature_type_dependencies(header)?;
+                                schedule.require_contract_prerequisites(&prerequisites)?;
+                            }
+                            continue;
+                        }
+                        DeclarationStep::ResolveContract => {
+                            if !self
+                                .resolved_function_signatures_by_path
+                                .contains_key(&header.declaration_path)
+                            {
+                                match self.resolve_signature_contract(
+                                    declaration_id,
+                                    header,
+                                    trait_environment,
+                                    string_table,
+                                    SignatureDefaultMode::FoldNow,
+                                ) {
+                                    Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                                        schedule.resume_after_wait(
+                                            declaration_id,
+                                            step,
+                                            &wait.requirements,
+                                        )?;
+                                        continue;
+                                    }
+                                    result => result?,
+                                }
+                                self.const_body_receiver_catalog(sorted_headers, string_table)?;
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                HeaderKind::Function { signature, .. }
                     if signature.evaluation == CallableEvaluation::Const =>
                 {
                     match step {
@@ -1036,7 +1080,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ///
     /// The function lane is scanned once per module. Later const bodies retry only the deferred
     /// rows, because every other receiver signature is already resolvable.
-    fn resolve_receiver_method_signatures(
+    pub(super) fn resolve_receiver_method_signatures(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],

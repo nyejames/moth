@@ -103,6 +103,28 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         trait_environment: &TraitEnvironment,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
+        // Pending runtime receiver rows are schedulable only while the declaration walk is
+        // active. Resolve the ones the completed Stage 3 facts now permit, then drop the
+        // remaining rows so the ordinary late pass owns their authored diagnostics.
+        if self.receiver_methods_scanned {
+            loop {
+                let previous = self.resolved_function_signatures_by_path.len();
+                self.resolve_receiver_method_signatures(
+                    declaration_lanes,
+                    sorted_headers,
+                    trait_environment,
+                    string_table,
+                )?;
+                if self.resolved_function_signatures_by_path.len() == previous {
+                    break;
+                }
+                self.const_body_receiver_catalog(sorted_headers, string_table)?;
+            }
+        }
+        self.early_const_function_signatures
+            .borrow_mut()
+            .pending_receivers
+            .clear();
         for &declaration_id in &declaration_lanes.functions {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             self.resolve_one_function_signature(
@@ -429,10 +451,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         traits: &TraitEnvironment,
         strings: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        self.early_const_function_signatures
-            .borrow_mut()
-            .pending_receivers
-            .clear();
         for &id in &lanes.functions {
             let header = lanes.header(id, headers)?;
             let HeaderKind::Function { signature, .. } = &header.kind else {
@@ -591,7 +609,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 key.clone(),
                 PendingReceiverMethod {
                     path: header.declaration_path,
-                    evaluation: signature.evaluation,
                 },
             );
         Ok(Some(key))

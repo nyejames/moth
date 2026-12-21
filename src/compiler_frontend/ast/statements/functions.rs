@@ -771,7 +771,6 @@ pub(crate) fn parse_signature_default_expression(
 ) -> SignatureResult<OwnedExpr> {
     let mut parameter_context = expression_context.to_owned();
     parameter_context.expected_result_type_ids = vec![type_id];
-    parameter_context = parameter_context.with_constant_default_span(member.span);
     let complete_here =
         parameter_context.has_const_functions() && !parameter_context.retains_required_calls();
     if complete_here {

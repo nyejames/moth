@@ -110,19 +110,6 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
     let Some(pending) = context.pending_receiver_method(&receiver_key, member_name) else {
         return Ok(None);
     };
-    if pending.evaluation == CallableEvaluation::Runtime {
-        return match context.compile_time_runtime_method_rejection(member_name, member_span) {
-            Some(diagnostic) => Err(diagnostic.into()),
-            None => Ok(None),
-        };
-    }
-    if !context.has_active_declaration_schedule() {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "a pending const receiver method was selected without an active declaration schedule",
-        )
-        .into());
-    }
     Ok(Some(SelectedReceiverMethod::Pending {
         contract: RequiredFact::Contract(pending.path),
         site: member_span,

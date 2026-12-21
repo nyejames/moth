@@ -15,8 +15,8 @@ use crate::compiler_frontend::ast::statements::value_production::{
 };
 use std::sync::Arc;
 
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::{CallableEvaluation, builtin_type_ids};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -1129,10 +1129,7 @@ fn pending_receiver_reports_exact_contract_fact() {
     let method_name = strings.intern("method");
     let receiver = ReceiverKey::Custom(scope);
     let signatures = EarlyConstFunctionSignatures::default();
-    let pending = PendingReceiverMethod {
-        path: method,
-        evaluation: CallableEvaluation::Const,
-    };
+    let pending = PendingReceiverMethod { path: method };
     signatures
         .borrow_mut()
         .pending_receivers

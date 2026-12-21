@@ -109,9 +109,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
             for &id in &lanes.ordered {
                 let header = lanes.header(id, headers)?;
                 local_ids.insert(header.declaration_path, id);
-                if let HeaderKind::Function { signature, .. } = &header.kind
-                    && signature.evaluation == CallableEvaluation::Const
-                {
+                if let HeaderKind::Function { signature, .. } = &header.kind {
                     for (index, parameter) in signature.parameters.iter().enumerate() {
                         if parameter.default.is_some() {
                             parameters.insert(
@@ -304,8 +302,12 @@ impl<'a> ConstDeclarationSchedule<'a> {
                         unreachable!()
                     };
                     // An earlier alias preparation can already have published this
-                    // default. The canonical signature, not a fresh walk, owns it.
-                    if !signatures_pending.contains_key(&path) {
+                    // const default. The canonical signature, not a fresh walk, owns it.
+                    // Runtime parameter facts only establish prerequisite completion before
+                    // the signature's folded default is typed.
+                    if signature.evaluation == CallableEvaluation::Const
+                        && !signatures_pending.contains_key(&path)
+                    {
                         continue;
                     }
                     let authored = signature.parameters[slot.index].span;
@@ -325,12 +327,20 @@ impl<'a> ConstDeclarationSchedule<'a> {
                         declaration: authored,
                     });
                     self.stack.push(Visit::LeaveParameter(path));
-                    self.stack.push(Visit::Step(
-                        id,
-                        DeclarationStep::ResolveParameter(slot.index),
-                    ));
+                    if signature.evaluation == CallableEvaluation::Const {
+                        self.stack.push(Visit::Step(
+                            id,
+                            DeclarationStep::ResolveParameter(slot.index),
+                        ));
+                    }
                     if let Some(prerequisites) = hard_edges.get(&path) {
-                        self.require_for_typing(prerequisites, &signatures.signatures)?;
+                        if signature.evaluation == CallableEvaluation::Runtime {
+                            // A runtime default folds its value expressions, so referenced
+                            // declarations must complete rather than expose a signature only.
+                            self.require(prerequisites);
+                        } else {
+                            self.require_for_typing(prerequisites, &signatures.signatures)?;
+                        }
                     }
                 }
                 Visit::LeaveParameter(path) => {
@@ -357,6 +367,17 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     self.stack.push(Visit::LeaveContract(id));
                     self.stack
                         .push(Visit::Step(id, DeclarationStep::ResolveContract));
+                    // Runtime signatures fold parameter defaults as part of their contract,
+                    // so each authored default's own prerequisites finish first.
+                    if let HeaderKind::Function { signature, .. } = &header.kind
+                        && signature.evaluation == CallableEvaluation::Runtime
+                    {
+                        for parameter in signature.parameters.iter().rev() {
+                            if parameter.default.is_some() {
+                                self.stack.push(Visit::EnterParameter(parameter.id, None));
+                            }
+                        }
+                    }
                     self.stack
                         .push(Visit::Step(id, DeclarationStep::RequireContract));
                 }

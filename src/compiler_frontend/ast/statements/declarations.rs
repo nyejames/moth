@@ -647,10 +647,6 @@ pub fn resolve_declaration_syntax(
         {
             expression_context.kind = ContextKind::Constant;
             expression_context.mark_local_const_initializer(context);
-            expression_context = expression_context.with_constant_initializer_site(
-                path_fork.component(qualified_name),
-                declaration_syntax.span,
-            );
             if context.in_const_initializer_body() {
                 // An explicit local constant is itself a mandatory declaration, not an
                 // operand of the selected branch.

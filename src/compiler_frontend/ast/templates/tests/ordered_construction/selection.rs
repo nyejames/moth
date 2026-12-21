@@ -615,6 +615,123 @@ fn pending_runtime_receiver_keeps_runtime_classification_in_const_body() {
 }
 
 #[test]
+fn pending_runtime_receiver_uses_ready_retained_chain_rejection() {
+    for default in ["2", "width"] {
+        let source = format!(
+            "Point = (value I32)\n\
+             capacity_a #I32 = calculate(Point(1))\n\
+             capacity_b #I32 = 2\n\
+             with_value #{{this Point, n I32 -> Point: return Point(n)}}\n\
+             calculate #{{base Point -> I32:\n\
+                 raw = 1\n\
+                 items [2 I32] = [1, 2]\n\
+                 base.with_value(raw).show()\n\
+                 return 2\n\
+             }}\n\
+             width #I32 = 2\n\
+             show {{this Point, n I32 = {default} -> I32: return n}}\n\
+             result = capacity_a\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.const_function_execution_unsupported"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "show", 4);
+        assert!(ast_error_label_spans(diagnostic).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn pending_runtime_receiver_preserves_template_head_owner() {
+    for default in ["2", "width"] {
+        let source = format!(
+            "Point = (value I32)\n\
+             warmup #{{-> I32: return 0}}\n\
+             width #I32 = 2\n\
+             answer #String = [..Point(1).show()]\n\
+             show {{this Point, n I32 = {default} -> String: return \"ok\"}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0022",
+            Some("invalid_template_structure.runtime_value_in_const_template_head"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "..", 2);
+        assert!(ast_error_label_spans(diagnostic).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn pending_runtime_receiver_preserves_call_shape_error_order() {
+    for default in ["2", "width"] {
+        let sources = [
+            format!(
+                "Point = (value I32)\n\
+                 warmup #{{-> I32: return 0}}\n\
+                 width #I32 = 2\n\
+                 answer #I32 = Point(1).show(wrong = 1)\n\
+                 show {{this Point, n I32 = {default} -> I32: return n}}\n"
+            ),
+            format!(
+                "Point = (value I32)\n\
+                 warmup #{{-> I32: return 0}}\n\
+                 width #I32 = 2\n\
+                 pick #{{x I32 = Point(1).show(wrong = 1) -> I32: return x}}\n\
+                 show {{this Point, n I32 = {default} -> I32: return n}}\n"
+            ),
+            format!(
+                "Point = (value I32)\n\
+                 warmup #{{-> I32: return 0}}\n\
+                 width #I32 = 2\n\
+                 Holder = (value I32 = Point(1).show(wrong = 1))\n\
+                 show {{this Point, n I32 = {default} -> I32: return n}}\n"
+            ),
+        ];
+        for source in sources {
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_eq!(ast_error_count(&failure), 1, "{source}");
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.named_argument_not_found"),
+            );
+            assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "wrong", 5);
+        }
+    }
+}
+
+#[test]
+fn pending_runtime_receiver_row_survives_alias_prefix_walk() {
+    let source = "Point = (value I32)\n\
+        prefix_width #I32 = Point(1).seed()\n\
+        Prefix as [prefix_width I32]\n\
+        answer #I32 = Point(1).show()\n\
+        width #I32 = 2\n\
+        show {this Point, n I32 = width -> I32: return n}\n\
+        size #{this Point, items [width I32] -> I32: return items.length()}\n\
+        seed #{this Point -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        "#I32 = Point(1).show()",
+        1,
+    );
+    assert!(ast_error_label_spans(diagnostic).is_empty(), "{source}");
+}
+
+#[test]
 fn runtime_receiver_default_rejects_forward_constant_type_mismatch() {
     let source = "Point = (value I32)\n\
         warmup #{-> I32: return 0}\n\
