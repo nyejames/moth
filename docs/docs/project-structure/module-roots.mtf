@@ -54,7 +54,7 @@ A root marker may be a symlink, but every root must resolve to a distinct physic
 
 ### The root vocabulary is closed
 
-Apart from the reserved `@config.moth`, only `@mod.moth`, `@package.moth` and `@entry.moth` are authored root files. Any other `.moth` filename whose stem starts with `@`, `+` or `#` is a project structure error:
+Only `@mod.moth`, `@package.moth` and `@entry.moth` are authored root files. Apart from `@config.moth` and `@resources.moth`, any other `.moth` filename whose stem starts with `@`, `+` or `#` is a project structure error:
 
 [codeblock, $code "text":
     @page.moth          rejected
@@ -68,11 +68,13 @@ Apart from the reserved `@config.moth`, only `@mod.moth`, `@package.moth` and `@
 
 The diagnostic is `MOTH-CONFIG-0001` (`InvalidModuleRootFileName`). It names the invalid filename and lists the three accepted root files. It does not guess whether the author meant an entry, a normal facade or a support facade.
 
-`@config.moth` is the one exact `@`-prefixed `.moth` filename outside the three roots. It configures the selected build root only, carries no module role and never enters the source graph. Case variants such as `@Config.moth` stay invalid.
+`@config.moth` configures the selected build root only, carries no module role and never enters the source graph. Case variants such as `@Config.moth` stay invalid.
 
 The rejected spellings are never reclassified as ordinary helper files. An ordinary `config.moth` helper keeps ordinary source rules and resolves through the dependency path `@config`, which never selects the build-only config file. Non-`.moth` files with an `@` prefix, such as `@theme.css`, remain ordinary resources.
 
-A `+` prefix is not a root marker in a non-`.moth` filename. An ordinary supported source such as `+notes.mtf` resolves through the same dependency path and visibility rules as any other helper source.
+`@resources.moth` marks a @../resources/#file-paths (shared resource
+directory). It creates no module. A document such as `+notes.mtf` follows
+the ordinary rules for file selections.
 
 ### Root-local declarations stay in their root
 

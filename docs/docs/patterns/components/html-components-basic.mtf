@@ -42,7 +42,8 @@ separately. The HTML builder resolves the CSS URL for this page.
 [codeblock, $code "moth":
     -- docs/@entry.moth
     @components docs_sidebar
-    @introduction content as introduction
+
+    introduction #= @introduction.mtf::Content
 
     sidebar #= docs_sidebar("Documentation")
     [in title:Functions]

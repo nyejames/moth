@@ -1,51 +1,19 @@
-A file path in an expression names one regular file in your project.
-Include its extension. The result is a `String`. See @#file-values
-(File values) for what the text contains.
-
-Together with dependency clauses, which bring in source and provider files, file paths are how the compiler learns that a file participates in a build. Nothing scans rendered HTML, CSS, Markdown or arbitrary strings to rediscover files.
-
-### Syntax
-
-A file path is an ordinary expression.
-
-[codeblock, $code "moth":
-    logo  #= @images/logo.svg
-    font  #= @fonts/cmunss.woff2
-    intro #= @docs/intro.mtf
-
-    icons [String] = [
-        @icons/add.svg,
-        @icons/remove.svg,
-    ]
-]
-
-A file path:
-
-- carries one explicit extension on its final component
-- resolves to an existing regular file
-- resolves from the owning module root rather than the physical source-file directory
-- cannot be followed by dependency selections
-- is not a directory
-- is not an external URL
-
-The explicit extension is what distinguishes one file value from a declaration namespace. `.mtf` and `.md` name content files and evaluate to their content. Every other accepted extension names a resource. `.moth` is the one recognised extension with no file value, because source declarations are consumed through dependency clauses.
-
-### Context decides the meaning
-
-The same explicit-extension spelling means different things in different positions.
-
-- In a dependency clause it names an already registered provider target.
-- In expression position it names one file value.
+A file expression starts with `@` and ends in a file extension followed
+by an optional selector. Choose the file by its path and the result by
+its @#file-values (selector). A receiving type never changes that choice.
 
 [codeblock, $code "moth":
     @vendor/drawing.js as drawing
 
-    drawing_url = @vendor/drawing.js
+    drawing_url #= @vendor/drawing.js
+    source #= @vendor/drawing.js::Utf8
+    icons #= @icons/*.svg
 ]
 
-The first binds the provider's namespace. The second is the file, as a resource string. These two owners never reinterpret one another's path family: a dependency clause does not become a file value, and a file value never exposes a provider namespace or invokes provider declaration semantics.
-
-Dependency-clause source rules are unchanged. `@docs/intro content` is the clause form and `@docs/intro.mtf content` stays a diagnostic, because dependency clauses require extensionless source paths. See @../packages/#dependency-paths (Dependency paths).
+The dependency clause binds a provider. The first constant holds a URL.
+The second holds the original JavaScript text. The last collects URLs.
+Only the dependency clause exposes declarations. A `.mtf` or `.md` file
+has no namespace to import. See @../packages/#dependency-paths (Dependency paths).
 
 ### Resolution
 
@@ -71,22 +39,73 @@ A tracked favicon remains a resource-bearing `String`:
 
 The path resolves from the owning module root, enters the normal resource
 pipeline and renders relative to the output artefact that observes it.
-`.moth` still has no file value.
 
-### Filesystem ownership
+### Selecting a directory's files
 
-A file path may address only a regular file inside the current module or package's private filesystem ownership.
+Use one unquoted star as the entire stem after an explicit directory,
+followed by one literal extension. `@posts/*.mtf` includes `hello.en.mtf`.
+It doesn't search subdirectories. A quoted star is data. Partial stars,
+`**`, wildcard directories, `@*.mtf` and `@posts/*.en.mtf` are invalid.
 
-- traversal starts at the owning module root
-- ordinary unrooted directories owned by that module may be traversed
-- reaching a child normal module or a support package stops traversal
-- another module's private file cannot be addressed directly, including a private `.mtf`
-- the project package facade is not a global resource escape
-- support-package visibility follows the existing scoped-package rules
-- canonical containment rejects symlink escape
-- strict case validation reuses the source-path policy
+Moth selects eligible regular files in ascending byte order of their UTF-8
+owner-relative names. Extensions are case-sensitive. An eligible file
+named `_draft.mtf` can match. A hidden directory such as `_drafts/` can't.
+Directories and compiler markers never match. Distinct authorised names
+remain distinct even when they refer to the same physical file.
 
-Cross-module content and resources travel through exported `String` constants or reachable function implementations. There is no public visibility table for files themselves.
+One match still gives a collection. An existing directory with no matches
+gives an empty collection of the selected type. A missing directory, an
+invalid selector, an inaccessible file or an ambiguous spelling is an
+error. A bad match never disappears from the result silently.
+
+### Sharing raw examples with other modules
+
+Create an empty `examples/@resources.moth` to share a directory named
+`examples`. The marker may contain whitespace and ordinary line comments
+only. Keep documentation and tasks elsewhere. It creates no module,
+entry, package or page. You can't select, import or download the marker.
+A marker at the build root publishes no name.
+
+[codeblock, $code "moth":
+    program #= @examples/hello.moth::Utf8
+    samples #= @examples/*.moth::File(Utf8)
+]
+
+Which files you can read depends on how you reach them.
+
+- Inside your own module, use local assets and render supported documents
+  with `::Content`. Moth source files that supply declarations stay private.
+- Through a resource-only directory, read raw files including `.moth`,
+  `.mtf` and `.md` examples. Moth doesn't compile them or follow references
+  inside them. You can request URLs, metadata, text or bytes.
+- Through a shared resource name alongside `@mod.moth`, `@entry.moth`,
+  `@package.moth` or `@config.moth`, only ordinary assets are available.
+  All three source extensions are protected, even for metadata.
+
+Shared access never includes `Content`, even as part of a larger selection.
+Moth checks these rules before enumerating a directory, including when
+no files match. It checks the marker even when nobody uses the directory.
+
+### Where access stops
+
+The nearest ancestor with `@mod.moth` or `@entry.moth` can use the shared
+name, as can normal sibling branches and their descendants. A support
+package can use it only when its own normal owner lies strictly below
+that ancestor. Same-scope support siblings, the marked directory's own
+private subtree and unrelated branches can't use it. A shared helper
+needs permission in each role that uses it.
+
+Ordinary subfolders belong to their owner. A nested module, support
+package or resource marker ends traversal. Reach a nested root through
+its own visible name. A module and resource root can share a name in
+the same directory. Distinct visible roots can't compete for that name,
+even with a change of case. Failed lookups stop at the selected owner.
+
+Paths must stay within the selected source tree, including after resolving
+aliases and symbolic links. Hidden directories, output folders, registered
+source trees, package libraries and reserved files remain protected.
+A standalone file can't search above its selected root. A package can
+export a selected value without giving the caller access to its files.
 
 ### Rejected spellings
 
@@ -96,7 +115,7 @@ These are diagnostics rather than file values:
 - `@./` and parent components such as `..`
 - `@@name`
 - a missing extension
-- a `.moth` file value
+- a `.moth` file belonging to a source module
 - a directory target
 - a missing target
 - a path followed by dependency selections
@@ -142,8 +161,9 @@ unreachable functions. Both branches of an ordinary `if` count, even when
 its condition is constant. Errors inside referenced content files still
 appear in diagnostics.
 
-Only resources used by a reachable output are read, hashed and emitted.
-A `.moth` path in an expression always fails before file lookup.
+Selecting bytes, text or content reads the input during compilation.
+A URL or metadata alone needs no payload read at that stage. Only URLs
+that reach an output cause the builder to publish original bytes.
 
 ### Resource identity
 

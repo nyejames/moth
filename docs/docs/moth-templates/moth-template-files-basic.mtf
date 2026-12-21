@@ -12,12 +12,12 @@ A `.mtf` file is Markdown that lives inside Moth's template world.
 
 No dependency clauses, no declarations, no frontmatter. Content only.
 
-### Bind the result
+### Display the result
+
+Save the text in `docs/intro.mtf`. In your entry, select the rendered
+content and spread its characters into the page.
 
 [codeblock, $code "moth":
-    @docs/intro content as intro
-
+    intro #= @docs/intro.mtf::Content
     [..intro]
 ]
-
-The `content` constant is the only thing a `.mtf` file exports.

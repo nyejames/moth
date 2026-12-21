@@ -1,23 +1,22 @@
-A file path tells the compiler that a file belongs to your project. Write the path with its extension, in the place where you would write any other value.
-
-### Naming a file
+Start a path with `@` and include the file extension. Moth looks from
+the root of the module, so moving a helper into a subfolder of the same
+module doesn't change the path.
 
 [codeblock, $code "moth":
     logo #= @images/logo.svg
+    intro #= @docs/intro.mtf::Content
+    articles #= @docs/*.mtf::Content
 ]
 
-`@images/logo.svg` resolves from the module root, so the same spelling works from any file in the module. The compiler checks that the file exists and is a real file, not a folder.
+`logo` is a link. `intro` contains rendered HTML. `articles` is a collection
+of rendered documents, one per matching file directly inside `docs/`.
 
-### Extensions matter
+### Sharing files
 
-An extension is required, and it tells the compiler what kind of file you mean.
-
-[codeblock, $code "moth":
-    logo  #= @images/logo.svg
-    intro #= @docs/intro.mtf
-]
-
-`@images/logo` has no extension and is rejected. `.mtf` and `.md` files give you their content. Every other accepted extension names a resource-bearing `String`, copied into your site when something you actually build uses it. `.moth` files are different: they hold declarations, so you bring those in with a dependency clause instead.
+Put an empty `@resources.moth` in a folder such as `examples/` to share raw
+files with nearby modules. If the folder contains only resources, you can
+even show the text of a Moth program with `@examples/hello.moth::Utf8`.
+Keep programs you want to compile outside that folder.
 
 ### Linking to your own pages
 
@@ -39,7 +38,5 @@ A web address somewhere else is not a project file, so write it as an ordinary s
 
 The compiler leaves strings alone. It never copies, rewrites or watches them.
 
-Direct root builder slots use the same module-root-relative resource paths as
-other source expressions. A tracked favicon remains a resource-bearing
-`String` and does not create a page URL, make `.moth` a file value, or remove
-the `@config.moth` path prohibition.
+You can put a tracked path directly in a builder slot such as `favicon`.
+You can't select files in `@config.moth`.

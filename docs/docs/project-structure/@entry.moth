@@ -43,7 +43,7 @@ listed = sync_navigation(sidebar_id)!
     normal API, `@package.moth` publishes a scoped support API and `@entry.moth`
     owns page runtime work. Any subset is valid. `$export` marks each public declaration or selected re-export in a facade.
     The HTML builder emits one directory-derived page for each `@entry.moth`.
-    No root-purpose directive exists.
+    Use `in routes` to publish static child pages and files from that entry.
 ]
 
 [section:

@@ -1,4 +1,4 @@
-A `.md` file is plain Markdown. The compiler renders it and hands the HTML to the builder.
+A `.md` file is plain Markdown. Use `::Content` in an HTML project to render it.
 
 ### The simplest content file
 

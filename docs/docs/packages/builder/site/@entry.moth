@@ -10,7 +10,7 @@
     sidebar_id
 
 [in title:["@builder/web/site"]]
-[in description:["Static site URL helpers from the HTML builder."]]
+[in description:["Static links and generated pages and files for the HTML builder."]]
 [in head:[language_theme_head]]
 
 [:[navbar]]
@@ -27,7 +27,7 @@ listed = sync_navigation(sidebar_id)!
 [section:
     [doc_level:
         [in key:site]
-        [in title:Static site URLs]
+        [in title:Static URLs and routes]
         [in advanced:[site_advanced]]
 
         [site_basic]

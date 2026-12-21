@@ -1,83 +1,37 @@
-Moth template content is bound with normal extensionless source dependency clause syntax. The bound `content` constant is a compile-time string.
+### Selecting and sharing content
 
-### Dependency syntax
-
-[codeblock, $code "moth":
-    @docs/intro
-
-    [..intro.content]
-]
-
-A bare namespace clause exposes `content` as a field. A direct selection binds it directly:
+In a facade, give the rendered document a name and export the constant.
 
 [codeblock, $code "moth":
-    @docs/intro content as intro_content
-
-    [..intro_content]
-]
-
-### Aliasing content
-
-Use `as` to give the bound content a local name. This is the standard form when multiple content files are depended on by the same page.
-
-### Compile-time string semantics
-
-The bound `content` is a `#String` compile-time constant. It has already folded by the time the declaring file uses it. It is not a runtime value.
-
-### Use in a page or template
-
-To compose the content inside another template, insert it directly in the body.
-
-[codeblock, $code "moth":
-    @docs/intro content as intro
-
-    [:<main>[intro]</main>]
-]
-
-The text body collects the characters of `intro`. In the earlier examples,
-`..` spreads the same characters in a direct entry fragment.
-
-### Explicit extensions are rejected for source content
-
-[codeblock, $code "moth":
-    @docs/intro.mtf content
-]
-
-This is rejected with `MOTH-IMPORT-0024`. Use `@docs/intro` without the `.mtf` extension.
-
-### The same content as a file value
-
-The explicit-extension spelling that a clause rejects is valid in expression position, where it evaluates to the same `content` string:
-
-[codeblock, $code "moth":
-    intro #= @docs/intro.mtf
-]
-
-Both forms name one compiled file and one `content` value. Use the clause when the bound name matters or the file is used repeatedly, and the direct file value when a template needs the content once. See @../resources/#file-values (File values).
-
-### Relative path resolution
-
-Content dependency clauses follow the same path resolution rules as normal source dependency clauses. Both `@intro` and `@docs/intro` resolve from the declaring file's owning module root; the latter selects `docs/intro` below that root. `@./...` has no supported meaning.
-
-### Dependencies from root or helper files
-
-A `.mtf` file can be depended on from a module root, a normal source file, or both. The dependency path resolves the same way regardless of the declaring file's role.
-
-### Bound content does not become a page fragment
-
-Binding a `.mtf` file and inserting its content into a template does not create a page fragment. The caller controls where the content appears. Only direct top-level templates in the entry-selected module root contribute page output or builder metadata.
-
-### Visibility and module boundary
-
-A `.mtf` file's `content` follows ordinary module visibility. To make it accessible across a module boundary, re-export it from the relevant facade:
-
-[codeblock, $code "moth":
+    -- guide/@mod.moth
     $export
-    @intro content as intro
+    introduction #= @docs/intro.mtf::Content
 ]
 
-### Concepts related to content dependencies
+The path starts at `guide/`. A consumer imports the constant through the
+facade. The caller doesn't need access to the file.
 
-- For moth template file structure see @#moth-template-files-files (Moth template files).
-- For scope rules see @#template-scope (Template scope).
-- For visibility rules see @../packages/#module-visibility (Module visibility).
+[codeblock, $code "moth":
+    @guide introduction as intro
+
+    [..intro]
+]
+
+The entry spreads the rendered characters into a page fragment. Inside
+a text body, use `["[intro]"]`. Selecting or exporting the value alone
+creates no page. Resource links inside it still render relative to each
+output that uses them.
+
+### Files and declarations
+
+Use the full extension in a file expression, even if no other file has
+the same stem. A helper named `intro.moth`, a template named `intro.mtf`
+and a document named `intro.md` can coexist. Only the helper supplies
+declarations for an extensionless dependency clause. A template doesn't
+supply a namespace or a member named `content`.
+
+Moth checks each selected file as a build input. Its body can select a
+helper under the ordinary @#template-scope (scope rules). Use
+`@docs/*.mtf::Content` to render the direct children of one directory.
+Use `::Utf8` to see the original text without evaluating it. See
+@../resources/#file-values (File values) for the other selectors.

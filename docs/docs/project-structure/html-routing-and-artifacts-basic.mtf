@@ -21,6 +21,21 @@ Imported modules never run their entries.
 
 `check` accepts a project with no entries. HTML `build` and `dev` need an entry somewhere below the selected project root, not necessarily at its root.
 
+### Adding a static child
+
+In `blog/@entry.moth`, add a page and link to it.
+
+[codeblock, $code "moth":
+    @builder/web/site Route
+
+    [$html:<a href="[@::hello]">Read the post</a>]
+    [in routes:[Route::Page(path = "hello", body = "<p>Hello!</p>")]]
+]
+
+The index lives at `blog/index.html` and the post at `blog/hello/index.html`.
+Moth checks that the link names a generated child. The post needs no
+startup code or separate entry file.
+
 ### Single files
 
 When you select one file directly, an ordinary `.moth` file or `@entry.moth` becomes a page:

@@ -57,7 +57,7 @@ A source directory recognises exactly three optional root files: `@mod.moth`, `@
 
 `@mod.moth` publishes a normal API facade. `@package.moth` publishes a scoped support facade, or the external project package surface when it sits at the selected project root. `@entry.moth` owns executable page or application work. Only entry roots may hold top-level runtime code, page fragments and direct builder slots.
 
-Apart from the reserved `@config.moth`, any other `@*.moth` or `+*.moth` spelling, such as `@page.moth`, is rejected as a structure error. The exact filename is the role. See @#module-roots (Module roots) for the full vocabulary and visibility rules.
+Apart from `@config.moth` and `@resources.moth`, any other `@*.moth` or `+*.moth` spelling, such as `@page.moth`, is rejected as a structure error. The exact filename is the role. See @#module-roots (Module roots) for the full vocabulary and visibility rules.
 
 A project produces an HTML page for each `@entry.moth` directory. Entry eligibility comes from file presence, not from the amount of authored activity:
 
@@ -68,6 +68,9 @@ A project produces an HTML page for each `@entry.moth` directory. Entry eligibil
 This metadata-only entry still produces a complete document. An empty `@entry.moth` is also eligible.
 
 Helpers in ordinary files stay inside the surrounding module. They never become entries on their own.
+
+An empty `@resources.moth` shares raw files with eligible nearby modules.
+It creates no API or page. See @../resources/#file-paths (File paths).
 
 ### Structural packages
 
