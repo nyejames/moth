@@ -69,7 +69,7 @@ Backing is semantic, not a file-format choice. Precompiling or emitting a `MothS
         [: MothSource]
     ]
     [td:
-        [: Annotated project-local `.js` file]
+        [: Annotated project-local `.js` or `.wat` file]
         [: ProjectLocal]
         [: ExternalBinding]
     ]

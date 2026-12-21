@@ -32,10 +32,6 @@ cannot be reclaimed as names by changing ASCII case or adding leading
 underscores, so `From`, `IN` and `_in` are also invalid names. Quoted text
 such as `"from"` is still ordinary data.
 
-These forms replace the retired `$slot`, `$supplied` and `$in` directives,
-which now report a diagnostic suggesting the matching `from`, `if from` or
-`in` spelling.
-
 ### Compose style utilities with named inserts
 
 A style utility can be a constant insert. Its name carries both the CSS and

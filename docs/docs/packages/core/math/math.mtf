@@ -1,25 +1,25 @@
-`@core/math` provides `F64` constants and helper functions. It belongs to the binding-backed Core package family with no prelude alias, so it requires an explicit dependency clause.
-
-`@core/math` carries Core origin with ExternalBinding backing. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
-
-### Dependency bindings
-
-Bind individual symbols or the whole namespace:
+Import the functions you need from `@core/math`. For example, you
+can limit the opacity of an image without changing its precision.
 
 [codeblock, $code "moth":
-    @core/math pi, sin, clamp
+    @core/math clamp
 
-    @core/math
+    opacity F32 = 1.25
+    bounded = clamp(opacity, 0.0, 1.0)
+]
+
+Here `opacity` sets the type of both bounds and the result. `bounded`
+is an `F32` with value `1.0`. For a function such as `sin`, use `F64`.
+
+[codeblock, $code "moth":
+    @core/math as math
 
     angle = math.pi / 2.0
     result = math.sin(angle)
 ]
 
-A namespace alias creates a file-local name:
-
-[codeblock, $code "moth":
-    @core/math as math
-]
+This Core package uses external bindings and has no implicit prelude
+alias. See @../../#package-origins-and-backing (Package origins and backing).
 
 ### Constants
 
@@ -348,8 +348,8 @@ All parameters use shared access. No function requires mutable access. Selection
 
 ### Unsupported source forms
 
-- Direct symbol-path clauses such as `@core/math/sin` face rejection. Use direct selections or a namespace clause.
-- Named arguments lack support. Binding-backed calls stay positional-only.
+- Select a name with `@core/math sin` or use a namespace.
+- Pass arguments by position.
 - The package does not expose receiver methods or opaque types.
 
 ### Numeric types

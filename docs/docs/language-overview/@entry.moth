@@ -29,20 +29,26 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Language basics
 
-    Moth aims to make code easy to reason about locally. You can often answer a question by reading a declaration and the expression that uses it. Start with a window size. What does it store, and what does the caller need to supply?
+    Imagine you're opening a window. You want to choose a width each
+    time, but a height of 720 works for most windows. Let's describe
+    that choice once and use it in two calls.
 
     ## Declare fields and supply arguments
 
     [codeblock, $code "moth":
-        Size = ( width I32, height I32 = 720 )
+        Size = (width I32, height I32 = 720)
 
         screen = Size(1280)
         wide = Size(height = 900, width = 1440)
     ]
 
-    `Size` declares a Custom Type. Parentheses after `=` enclose its field declarations. At a use site, parentheses after `Size` supply constructor arguments. In the first call, `1280` fills the first field and the declared default supplies the height. The second call names both fields, so you can read which dimension each number sets without counting positions.
+    `Size` is a Custom Type with two fields. In `Size(1280)` the
+    argument supplies the width. Moth fills in the default height, so
+    `screen` measures 1280 by 720.
 
-    The outer `=` binds a name to the completed value. Inside `Size(...)`, the label in a named argument identifies a field. For example, `height = 900` supplies a value to the constructor without creating a variable called `height` in the caller.
+    The second call names both arguments. You can supply them in either
+    order. Here `height = 900` sets a field on `wide`. It doesn't introduce
+    a local variable called `height`.
 
     ## Pass a value to a function
 
@@ -56,7 +62,10 @@ listed = sync_navigation(sidebar_id)!
         caption = describe(screen)
     ]
 
-    The braced head after a function name declares its parameters and return type. Here `size` names the argument inside `describe`. The fields `width` and `height` belong to the value itself. The colon starts the body. The template inserts the two dimensions into text, so `caption` holds `"1280 x 720"`.
+    Read `size Size -> String` as "take a size and return text".
+    The colon starts the body. The template reads the two fields and
+    inserts their values into the text. `caption` now holds `"1280 x 720"`.
+    Passing `wide` gives `"1440 x 900"`. The template controls the order.
 
     ## Keep the parts or join them
 
@@ -78,7 +87,7 @@ listed = sync_navigation(sidebar_id)!
     ## Follow a name through a block
 
     [codeblock, $code "moth":
-        State = (: Waiting, Ready = ( size Size ) )
+        State = (: Waiting, Ready = (size Size))
 
         label {
             state State -> String

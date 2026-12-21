@@ -80,7 +80,7 @@ A qualified reference creates an early provider-dependency fact, not a dependenc
 - **Core source-backed package**: `@core/html` and `@core/css` are compiler-provided Moth source packages and the fixed template prelude providers. Each publishes through a directly contained `@package.moth`. A source package that publishes routes exposes them beneath its registered package path, never as a new package root.
 - **Builder source-backed package**: `@builder/web/site` belongs to the HTML builder and publishes through a directly contained `@package.moth`. A `forms` route on that package is reached as `@builder/web/site/forms`.
 - **Builder binding-backed package**: `@builder/web/canvas` is a builder-owned runtime package with no source facade.
-- **JavaScript file**: project-local annotated JavaScript files require `.js` and a builder external import provider. The `.js` extension is kept.
+- **Annotated files** require a builder that supports the file type. Keep `.js` for JavaScript and `.wat` for WebAssembly text.
 
 ### Public route paths @#public-route-paths
 

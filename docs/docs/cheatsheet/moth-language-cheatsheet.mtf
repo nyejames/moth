@@ -360,8 +360,8 @@ A generic constructor needs a receiving type.
 
 Moth matches exact common fields and methods, including public builtins,
 per concrete type. Each required direct trait input of an ordinary free
-function is independent. Repeat a name like `Textual = DISPLAY_TEXT` to
-link types. A callback gets its signature from the receiving slot.
+function is independent. Declare `Textual = DISPLAY_TEXT` and repeat
+`Textual` to link types. A callback gets its signature from the receiving slot.
 
 [codeblock, $code "moth":
     label {
@@ -440,8 +440,8 @@ Use `$runtime` on the preceding line for a fragment that runs at startup.
 
 A bare file path gives a URL. Use `@intro.mtf::Content` for rendered text,
 `::Utf8` or `::Bytes` for source data and `@posts/*.mtf::File(Content)`
-for files with metadata. MON stores literal data against a schema. Text uses double quotes even
-when empty. See @../project-structure (Project structure), @../packages
+for files with metadata. Use `in routes` for static children and `@::hello`
+to link to one. MON stores literal data against a schema. Quote empty text. See @../project-structure (Project structure), @../packages
 (Packages), @../resources (Resources), @../moth-templates (Template files)
 and @../mon (MON).
 

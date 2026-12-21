@@ -205,17 +205,47 @@ or violations of the declared value contract.
 
 ### Scalar WAT dependencies
 
-An annotated `.wat` dependency supplies one core Wasm module. Put a
-`@moth.sig` comment immediately before a function with an inline export
-or its explicit function export. Use the same concrete signature grammar
-as JavaScript. Moth validates the assembled module, actual export type,
-imports and target capabilities before the builder loads the asset.
+Save this module as `vendor/limits.wat`. The annotation describes
+the Moth call. The inline export identifies the Wasm function to run.
 
-The scalar profile covers `I32`, `U32`, `I64`, `U64`, `F32` and `F64`.
-Signedness comes from the signature. A machine carrier alone never
-authorises another type, a memory layout or an error channel. The profile
-does not permit an authored start function, arbitrary host dependencies,
-WAT constants or generic annotations.
+[codeblock, $code "text":
+    (module
+      ;; @moth.sig min_i32 {left I32, right I32 -> I32}
+      (func $min_i32 (export "min_i32")
+        (param $left i32) (param $right i32) (result i32)
+        local.get $left
+        local.get $right
+        local.get $left
+        local.get $right
+        i32.lt_s
+        select))
+]
+
+[codeblock, $code "moth":
+    @vendor/limits.wat min_i32
+
+    limit = min_i32(12, 8)
+]
+
+The comparison selects the smaller signed integer, so `limit` is 8.
+Use the same concrete `@moth.sig` grammar as JavaScript. Place the
+comment immediately before the function with its inline export or before
+a separate function export in the same module. Whitespace and ordinary
+comments may intervene. A missing target, a non-function export,
+conflicting annotations or ambiguous exports are errors. A similar
+function name can't resolve an ambiguity.
+
+Moth checks the assembled module, actual export type, imports and target
+capabilities. The scalar profile covers `I32`, `U32`, `I64`, `U64`, `F32`
+and `F64`. The Moth signature determines signedness. Any other type needs
+an explicit adapter. A machine integer alone can't describe a string,
+a memory layout or an error. An `Error!` result needs a registered error
+adapter. Several machine results used by an adapter still represent at
+most one Moth success value.
+
+This WAT profile excludes generic annotations, constant bindings, an automatic start
+function and arbitrary host dependencies. A bare `@vendor/limits.wat` in
+an expression gives a resource URL and never invokes the provider.
 
 ### Trusted Core bindings
 
@@ -224,7 +254,9 @@ one closed numeric limit per parameter. Ordinary source inference fixes
 the concrete instance. Registration must supply an unambiguous implementation
 and a validated adapter for the target. Failure and access contracts remain
 the same across targets. A file annotation cannot grant itself trust or
-change a public generic signature. See @./core/math/ (Core math).
+change a public generic signature. For example, `min_i32` above accepts
+only `I32`. Import `min` from @./core/math/ (Core math) for an operation
+that preserves the concrete numeric type chosen at each call.
 
 ### Wasm components
 

@@ -30,7 +30,8 @@ can omit its name. In a method body you refer to the receiver as `this`.
 The second trait above uses the same type for the receiver, the argument
 to `same` and the result of `clone_value`. Use `This` directly in these
 positions. You can't nest it inside `This?`, `["[This]"]` or `Box of This`,
-or use it outside a trait requirement.
+or use it outside a trait requirement. Separate members with commas.
+A trailing comma is optional.
 
 ### What has to match?
 

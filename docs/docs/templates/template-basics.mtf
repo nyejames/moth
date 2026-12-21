@@ -255,8 +255,7 @@ A nested head containing only a comment contributes nothing. Ordinary
 assigned, returned and nested templates keep their own const/runtime rules.
 `$runtime` takes no operand and follows ordinary source-directive attachment
 to exactly one following direct entry fragment. It belongs above the fragment,
-not inside its template head. The former `~` and `#` fragment prefixes are
-invalid.
+not inside its template head.
 
 Page assembly is owned by Project Structure. Const-template rules, including
 builder slot contributions, are owned by @../constants/#const-templates (Const

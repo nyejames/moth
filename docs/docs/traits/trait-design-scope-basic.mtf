@@ -1,4 +1,4 @@
-Traits are for static reuse, not runtime flexibility.
+Use a trait when you can choose the operation at compile time. Use variants when you need to choose at runtime.
 
 ### Static reuse
 

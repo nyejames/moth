@@ -152,10 +152,11 @@ the annotation.
 ### Combining constraints
 
 Names may share a target and their order does not change the result.
-Combining `$fast_math` with `must NOT_USE_FAST_MATH` first selects the lexical fast mode, then rejects the
-boundary only when an actual relevant fast operation or contract is reachable.
-A Dec-only computation remains valid when its transitive calls also meet the
-safe guarantee, because Dec never enters fast mode. `$fast_math` with `must NOT_FAIL`
+You can combine `$fast_math` with `must NOT_USE_FAST_MATH`. Moth rejects
+the combination only if the code actually selects fast arithmetic or
+reaches a call that can't meet the guarantee.
+A computation using only `Dec` stays checked, so it qualifies when its
+callees also meet the guarantee. `$fast_math` with `must NOT_FAIL`
 is valid when the fast computation is proved trap-free.
 
 A fast range guard is a fast operation for this check. Combining `$fast_math`

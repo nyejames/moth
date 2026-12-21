@@ -24,3 +24,29 @@ because the consumer needs a `String`.
 Two types can satisfy the same trait and still represent different things.
 Use separate Custom Types for world and screen positions when a function
 must accept only one of them.
+
+### Using a builtin method
+
+[codeblock, $code "moth":
+    SIZED = {
+        length {This -> I32},
+    }
+
+    has_items {
+        value SIZED -> Bool
+    :
+        return value.length() > 0
+    }
+
+    letters = has_items("Moth")
+    scores [String = I32] = [=]
+    entries = has_items(scores)
+]
+
+Both calls work because strings and maps expose the same public
+`length()` signature. The first returns `true` and the second returns
+`false`. A field named `length` wouldn't satisfy this method requirement.
+
+Moth checks generic types one application at a time. If a trait requires
+`value String`, a box that stores a `String` can qualify even when the
+same box type applied to `I32` doesn't.
