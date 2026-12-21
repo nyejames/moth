@@ -1382,6 +1382,18 @@ pub(crate) enum DeferredArmPattern {
     PendingOption(PendingOptionPattern),
 }
 
+impl DeferredArmPattern {
+    /// True only when the resolved Custom Type pattern matches every value of its subject
+    /// (common-field capture with no variant tag restriction).
+    pub(crate) fn is_irrefutable_common(&self) -> bool {
+        matches!(
+            self,
+            Self::Ready(MatchPattern::Custom { tag: None, .. })
+                | Self::PendingChoice(PendingChoicePattern { tag: None, .. })
+        )
+    }
+}
+
 /// The declaration fixes selectors and any tag. Only body completion knows the instance
 /// whose substitutions determine the common and payload field types.
 #[derive(Debug, Clone)]

@@ -937,3 +937,40 @@ fn unreachable_tail_after_a_never_call_is_ignored() {
         "a statement after the standalone Never call cannot fall through and must not join the proof"
     );
 }
+
+#[test]
+fn unguarded_common_only_predicate_matches_are_exhaustive() {
+    for valid in [
+        "Point = (x I32)\nfetch {p Point -> I32:\n if p is |x| { return x }\n}\n",
+        "Holder = (n I32: A, B)\nfetch {h Holder -> I32:\n if h is |n| { return n }\n}\n",
+        "Point = (x I32)\nfetch {p Point -> I32:\n loop p is |x| { return x }\n}\n",
+        "Point = (x I32)\nfetch {p Point -> I32:\n loop p is |x| { break }\n return 0\n}\n",
+    ] {
+        let result = parse_single_file_ast_result(valid);
+        assert!(result.is_ok(), "expected exhaustive predicate: {valid}");
+    }
+
+    for fallthrough in [
+        "Point = (x I32)\nfetch {p Point -> I32:\n if p is |x| if x > 0 { return x }\n}\n",
+        "Holder = (n I32: A, B)\nfetch {h Holder -> I32:\n if h is A { return 1 }\n}\n",
+        "fetch {opt I32? -> I32:\n if opt is |v| { return v }\n}\n",
+        "Point = (x I32)\nfetch {p Point -> I32:\n loop p is |x| { break }\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(fallthrough);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0055",
+            Some("invalid_return_shape.function_may_fall_through"),
+        );
+    }
+
+    // Single-predicate value matches still require an explicit fallback branch.
+    let value_match =
+        "Point = (x I32)\nfetch {p Point -> I32:\n v = if p is |x| { then x }\n return v\n}\n";
+    let failure = parse_single_file_ast_diagnostic(value_match);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0042",
+        Some("invalid_control_flow_statement.value_if_missing_else"),
+    );
+}
