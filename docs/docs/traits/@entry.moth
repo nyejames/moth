@@ -32,57 +32,59 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Traits
 
-    See the @../progress/ (progress matrix) for current compiler support.
-
-    A trait describes the members a function needs. A type can meet that
-    contract even if its author has never imported the trait. Two types
-    with the same members still have distinct identities.
+    Suppose you want to move a unit or a camera to a new position.
+    The unit has a speed and the camera has a zoom level. Moving either
+    one needs just one field.
 
     [codeblock, $code "moth":
+        Position = (x F64, y F64)
+        Unit = (position Position, speed F64)
+        Camera = (position Position, zoom F64)
+
         POSITIONED = {
             position Position,
         }
 
-        Position = (x F64, y F64)
-        Unit = (position Position, speed F64)
-
         move_to {
-            entity ~POSITIONED,
-            destination Position
+            entity ~POSITIONED, destination Position
         :
             ~entity.position = destination
         }
+
+        origin = Position(0.0, 0.0)
+        unit ~= Unit(origin, 3.0)
+        camera ~= Camera(origin, 1.0)
+        move_to(~unit, Position(2.0, 4.0))
+        move_to(~camera, unit.position)
     ]
 
-    `Unit` qualifies because every value has a `position` field of exactly
-    the required type. A field in a variant payload or a method returning
-    a position cannot supply it. The `~` on the parameter permits the
-    write. A shared parameter permits reads only.
+    After the second call, the camera is at the unit's new position.
+    Both types satisfy `POSITIONED` because each has a common field
+    called `position` of exactly type `Position`. This is **structural
+    conformance**. Neither type needs to mention the trait. The `~` on
+    the parameter and at each call grants permission to write.
 
-    Builtin methods qualify by their public signatures. Maps and collections
-    use `length()` in V1. A fixed collection can fail on `push`, so it
-    cannot satisfy a requirement for a growable collection's infallible
-    `push`. A custom method called `clear` promises only what its contract
-    says. Its name grants no builtin storage or cleanup behaviour.
+    ## When should the types agree?
 
-    Each direct trait input introduces an independent type. Use a named
-    generic such as `Entity = POSITIONED` to require two inputs or an input
-    and its result to share one type. Write `Item = {}` for an unrestricted
-    generic. V1 has no marker traits or explicit conformance declarations.
+    [codeblock, $code "moth":
+        follow {
+            follower ~POSITIONED, target POSITIONED
+        :
+            ~follower.position = target.position
+        }
 
-    Direct trait names are limited to required inputs of ordinary free
-    functions. They cannot stand for results, errors, fields, nested types,
-    callback inputs, trait method parameters or extra receiver method
-    parameters. Defaulted, const and foreign inputs also need their ordinary
-    declared types. Traits have no runtime values. Use a Custom Type with
-    variants to return different kinds of values.
+        follow(~camera, unit)
+    ]
 
-    Exact conversion methods enable explicit `cast`. A type cannot
-    offer both `to_string` and `try_to_string` with the recognised
-    signatures for the same target. The compiler rejects a conflict as soon
-    as it knows both signatures, even if the program never casts the value.
-    For a generic type that can happen when you supply its type arguments.
-    Ordinary traits can overlap freely.
+    Each direct trait input gives `follow` a separate type parameter.
+    To require two values of the same type, declare `Entity = POSITIONED`
+    and write `follower ~Entity, target Entity`. The call above would
+    then fail, since `Camera` and `Unit` are distinct types.
+
+    See @#conformance (Conformance) for builtin methods and generic
+    instances or @#conversion-conflicts (Conversion conflicts) if two
+    methods match a single cast.
+
 ]
 
 [section:

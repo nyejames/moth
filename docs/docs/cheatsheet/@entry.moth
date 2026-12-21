@@ -15,7 +15,7 @@ listed = sync_navigation(sidebar_id)!
 
     Look for the name, the inputs and the body. Parentheses supply
     arguments, braces enclose code and square brackets build collections.
-    Each example stands on its own unless it refers to the one above.
+    Short examples assume the inputs named in them.
 ]
 
 [section, cheatsheet_content:]

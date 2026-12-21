@@ -5,9 +5,7 @@ Jump to @#declarations (bindings), @#functions (functions), @#numbers (numbers),
 
 ## Reading a declaration @#declarations
 
-Read from left to right. The name comes first. An optional type says what
-the name holds. A marker tells you when the value is available or who can
-change it.
+Write the name first, then an optional type.
 
 [codeblock, $code "moth":
     title = "Moth"             -- inferred String
@@ -22,7 +20,10 @@ change it.
 Use `snake_case` for values, constants and functions, `PascalCase` for types
 and variants and `UPPER_CASE` for traits. A name can't shadow a visible name.
 Newlines separate statements. Put spaces around binary operators and
-assignments. In code, `--` starts a line comment.
+assignments. `--` starts a line comment in code or a template head.
+Use `["[-- note]"]` inside a template body. Start a code line with
+`["--[:Description]"]` to document the next declaration. At the top of
+a file, leave a blank line after it to document the file.
 
 ### Shared and mutable access
 
@@ -43,8 +44,7 @@ See @../bindings (Bindings) and @../memory (Memory and lifetimes).
 
 ## Functions and calls @#functions
 
-A function puts its signature inside braces. The colon starts the body.
-Keep `{:` together when there are no parameters or results.
+Braces enclose a signature and body. Keep `{:` together for an empty head.
 
 [codeblock, $code "moth":
     greet {
@@ -74,6 +74,11 @@ the caller marks the existing value that grants it.
     total ~= 0
     increment(~total)
 ]
+
+Start a runtime head with `must NOT_FAIL,` to rule out escaping errors
+and traps, `must NOT_USE_FAST_MATH,` to exclude fast arithmetic or
+`must NOT_SUSPEND,` to exclude suspension. The first two can also go
+above a statement, one per line without commas.
 
 Write `name #{` for a compile-time function. Its arguments must be constant.
 An ordinary function still runs at runtime when passed constants.
@@ -322,14 +327,9 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-An alias gives a type another name. A file-private generic declaration
-uses `=` to name one limit. It has no value to fold with `#=`.
-`{}` accepts every eligible type and promises no operations. `NUMERIC`
-limits the choice to numbers. A trait like `DISPLAY_TEXT` requires
-matching members. Each function signature introduces its own
-parameters. A generic Custom Type lists its parameters after `of`.
-Its constructor needs a receiving type even when all the arguments have
-known types.
+`as` aliases a type. A file-private generic names one limit. Use `{}`
+for any eligible type, `NUMERIC` for numbers or a trait for members.
+A generic constructor needs a receiving type.
 
 [codeblock, $code "moth":
     UserId as I32
@@ -337,30 +337,6 @@ known types.
     Other = {}
     Pair of Item, Other = (first Item, second Other)
     pair Pair of String, I32 = Pair("count", 3)
-    -- Rejected: missing = Pair("count", 3)
-
-    Maybe of Item = (:
-        Some = (value Item),
-        Empty,
-    )
-    empty {
-        -> Maybe of Item
-    :
-        return Maybe::Empty
-    }
-    result Maybe of String = empty()
-]
-
-The receiving type tells `empty()` which `Item` to use. In `greater`, the
-two arguments must agree on one concrete numeric type.
-
-[codeblock, $code "moth":
-    Number = NUMERIC
-    greater {
-        left Number, right Number -> Bool
-    :
-        return left > right
-    }
 
     DISPLAY_TEXT = {
         display {This -> String},
@@ -382,12 +358,10 @@ two arguments must agree on one concrete numeric type.
     title = render(Label("Moth"))
 ]
 
-Each direct trait input of an ordinary free function introduces a fresh
-parameter. Use `Textual = DISPLAY_TEXT` and repeat `Textual` to link
-inputs and results. Traits can require common fields and receiver methods.
-They never change type identity. A callback also
-declares its signature in braces. The receiving parameter supplies the
-types and the caller supplies the body.
+Moth matches exact common fields and methods, including public builtins,
+per concrete type. Each required direct trait input of an ordinary free
+function is independent. Repeat a name like `Textual = DISPLAY_TEXT` to
+link types. A callback gets its signature from the receiving slot.
 
 [codeblock, $code "moth":
     label {
@@ -464,8 +438,9 @@ Use `$runtime` on the preceding line for a fragment that runs at startup.
     [:Welcome, [visitor]!]
 ]
 
-A `.mtf` file supplies Markdown content as a constant named `content`.
-MON stores literal data against a schema. Text uses double quotes even
+A bare file path gives a URL. Use `@intro.mtf::Content` for rendered text,
+`::Utf8` or `::Bytes` for source data and `@posts/*.mtf::File(Content)`
+for files with metadata. MON stores literal data against a schema. Text uses double quotes even
 when empty. See @../project-structure (Project structure), @../packages
 (Packages), @../resources (Resources), @../moth-templates (Template files)
 and @../mon (MON).

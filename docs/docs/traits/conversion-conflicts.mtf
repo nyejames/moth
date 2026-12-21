@@ -5,9 +5,15 @@ the operation and whether the caller needs to handle failure.
 
 For example, `to_string {This -> String}` and
 `try_to_string {This -> String, Error!}` conflict for the same receiver.
-Moth reports both signatures and the target. Keep the infallible method
-if it can handle all failures. Otherwise keep the fallible method.
-Rename the other operation if callers need to invoke it directly.
+Moth reports a conversion conflict for that receiver and target. The
+diagnostic names both methods, shows the two conflicting signatures
+and suggests a correction.
+
+Suppose `to_string` always returns a display label but `try_to_string`
+validates a file format. Which operation should `cast` use? If every value
+has a label, keep `to_string` and rename the other method to `encode`.
+If the cast should validate the format, keep `try_to_string` and rename
+the label method to `display`.
 
 - Moth rejects a conflict evident from the declarations even without a cast.
 - If `to_string` on `Box of Item` returns `Item` and `try_to_string`
