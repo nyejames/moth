@@ -6403,6 +6403,45 @@ fn ordinary_constant_argument_call_stays_a_hir_call_while_const_call_folds() {
     );
 }
 
+/// WHAT: an ordinary receiver method with constant operands stays a HIR call, while a required
+///       const receiver method folds before HIR.
+/// WHY: the const marker, not constant operands, selects compile-time execution for receivers
+///      exactly as it does for free functions.
+#[test]
+fn ordinary_receiver_method_stays_a_hir_call_while_const_method_folds() {
+    let mut project = failure_project(
+        "Point = (x I32)\n\
+         double {this Point  -> I32:\n    return this.x * 2\n}\n\
+         triple #{this Point  -> I32:\n    return this.x * 3\n}\n\
+         probe {  -> I32:\n    return Point(2).double() + Point(2).triple()\n}\n",
+    );
+    let ast = project.ast();
+    let hir = project
+        .lower_ast_result(ast)
+        .expect("ordinary and const receiver methods must lower");
+    let probe = named_hir_function(&project, &hir, "probe");
+    let double = named_hir_function(&project, &hir, "double").id;
+    let reachable = reachable_block_ids(&hir, probe.entry);
+    let local_calls: Vec<_> = hir
+        .blocks
+        .iter()
+        .filter(|block| reachable.contains(&block.id))
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            HirStatementKind::Call {
+                target: CallTarget::Local(id),
+                ..
+            } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        local_calls,
+        vec![double],
+        "the ordinary method must stay a runtime call and the const method must fold"
+    );
+}
+
 #[test]
 fn const_expression_failure_publishes_no_partial_ast() {
     let mut project = FrontendProject::new(

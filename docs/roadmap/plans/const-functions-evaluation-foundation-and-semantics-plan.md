@@ -1075,7 +1075,7 @@ These results predate generational access validation. The [C5 checkpoint](#c5-ch
 
 ## Phase 5: Support immutable const receiver methods
 
-**Status:** Paused by the owner. Preserve the implementation and recorded evidence below through the coordinated syntax cutover. Required post-syntax preparation owns the remaining signature dependency and shared readiness changes. Reconcile its delivered evidence here before closing Phase 5 or implementing any remaining receiver obligation.
+**Status:** Complete. Local and imported immutable const receiver methods, the selected-signature capacity dependency and shared readiness were delivered by the post-syntax preparation checkpoint. See [Phase 5 outcome](#phase-5-outcome).
 
 **Purpose:** Allow the existing const marker on eligible immutable source receiver methods and evaluate receiver calls through the one prepared executable/frame machine.
 
@@ -1093,35 +1093,35 @@ These results predate generational access validation. The [C5 checkpoint](#c5-ch
 
 ### Task 5.1: Trace receiver identity before choosing an API
 
-- [ ] Inspect method declaration and call parsing. Confirm how the current `name #|...|` modifier intersects with `this T` receiver declarations, including declaration-time restrictions. Use the owning foundation tree's supported grammar until the coordinated callable cutover delivers `name #{...}`.
-- [ ] Trace `ExpressionOperationView::MethodCall`, resolved callable target, receiver argument position, metadata, method visibility and success shape. The receiver is stored separately from other arguments. Locate the unconditional `MethodCall` refusal in `const_execution/eligibility.rs::classify_const_expression` and the `Call`-only handling in `const_execution/rewrite.rs::const_call_site`.
-- [ ] Inspect the independent gates in `module_ast/environment/function_signatures.rs` (all const receiver declarations rejected) and `field_access/receiver_calls/source_methods.rs` (calls in const bodies rejected, plus a distinct runtime-method-on-const-record refusal). Determine precisely which gate permits eligible const methods while preserving required-const callable eligibility and runtime-content restrictions. The old marker-based runtime refusal is a cutover boundary, not the permanent rule for named constants.
-- [ ] Inspect how nominal type publication carries same-file methods to consumers. Identify any missing const-evaluation summary in an existing callable record before introducing a new record.
-- [ ] Decide whether the method can be prepared as an ordinary `ConstFunctionExecutable` with its receiver bound as the first parameter. Prefer this shared route.
+- [x] Inspect method declaration and call parsing. Confirm how the current `name #|...|` modifier intersects with `this T` receiver declarations, including declaration-time restrictions. Use the owning foundation tree's supported grammar until the coordinated callable cutover delivers `name #{...}`.
+- [x] Trace `ExpressionOperationView::MethodCall`, resolved callable target, receiver argument position, metadata, method visibility and success shape. The receiver is stored separately from other arguments. Locate the unconditional `MethodCall` refusal in `const_execution/eligibility.rs::classify_const_expression` and the `Call`-only handling in `const_execution/rewrite.rs::const_call_site`.
+- [x] Inspect the independent gates in `module_ast/environment/function_signatures.rs` (all const receiver declarations rejected) and `field_access/receiver_calls/source_methods.rs` (calls in const bodies rejected, plus a distinct runtime-method-on-const-record refusal). Determine precisely which gate permits eligible const methods while preserving required-const callable eligibility and runtime-content restrictions. The old marker-based runtime refusal is a cutover boundary, not the permanent rule for named constants.
+- [x] Inspect how nominal type publication carries same-file methods to consumers. Identify any missing const-evaluation summary in an existing callable record before introducing a new record.
+- [x] Decide whether the method can be prepared as an ordinary `ConstFunctionExecutable` with its receiver bound as the first parameter. Prefer this shared route.
 
 ### Task 5.2: Accept the narrow receiver contract
 
-- [ ] Allow only a shared immutable `this T` receiver on an eligible same-file named Custom Type. On the foundation tree these are the existing nominal struct and choice owners, which remain in place until their coordinated replacement.
-- [ ] Require compile-time-known receiver and arguments. Use normal receiver-call syntax and the existing const marker. Keep ordinary receiver methods unaffected.
-- [ ] Reject `this ~T`, generic const methods, foreign/opaque/builtin receiver extension and cross-file receiver ownership.
-- [ ] Preserve nominal type identity, method visibility and required-const eligibility. Ordinary runtime methods stay ineligible inside required const evaluation. Once an eligible named constant is materialised at runtime, it keeps its ordinary named-type methods. Anonymous Custom Types gain no independently attached methods. Consume the unified identity/materialisation capability when delivered rather than keeping a blanket record-only method ban or implementing that future type replacement inside this phase.
-- [ ] Produce a source diagnostic at the authored declaration or call boundary, as appropriate. A never-called invalid const method must receive the established declaration-time eligibility check.
+- [x] Allow only a shared immutable `this T` receiver on an eligible same-file named Custom Type. On the foundation tree these are the existing nominal struct and choice owners, which remain in place until their coordinated replacement.
+- [x] Require compile-time-known receiver and arguments. Use normal receiver-call syntax and the existing const marker. Keep ordinary receiver methods unaffected.
+- [x] Reject `this ~T`, generic const methods, foreign/opaque/builtin receiver extension and cross-file receiver ownership.
+- [x] Preserve nominal type identity, method visibility and required-const eligibility. Ordinary runtime methods stay ineligible inside required const evaluation. Once an eligible named constant is materialised at runtime, it keeps its ordinary named-type methods. Anonymous Custom Types gain no independently attached methods. Consume the unified identity/materialisation capability when delivered rather than keeping a blanket record-only method ban or implementing that future type replacement inside this phase.
+- [x] Produce a source diagnostic at the authored declaration or call boundary, as appropriate. A never-called invalid const method must receive the established declaration-time eligibility check.
 
 ### Task 5.3: Execute through the existing callable path
 
-- [ ] Extend `const_execution/rewrite.rs::const_call_site` beyond `ExpressionOperationView::Call` to recognise the eligible `MethodCall` target, and update `eligibility.rs` without admitting arbitrary receiver calls. Align the declaration and source-method resolution gates identified in Task 5.1.
-- [ ] Evaluate the separately stored receiver once, before explicit arguments, then bind it as shared parameter zero through the C1-C5 live storage/access owner. Preserve actual identity, generation witness, permissions, provenance and normal method resolution without a synthetic second evaluation.
-- [ ] Reuse `ConstInterpreter::execute_body` and existing budgets. Do not build separate method frames, method registries or a method-specific value representation.
-- [ ] Reuse Phase 4 result-slot completion for a const method returning multiple values.
-- [ ] Confirm imported nominal methods execute from stable semantic interface facts without donor-local `ExprId` or `TypeId` leakage.
-- [ ] Keep ordinary receiver methods as runtime calls in every profile; explicitly marked const methods remain required compile-time calls.
+- [x] Extend `const_execution/rewrite.rs::const_call_site` beyond `ExpressionOperationView::Call` to recognise the eligible `MethodCall` target, and update `eligibility.rs` without admitting arbitrary receiver calls. Align the declaration and source-method resolution gates identified in Task 5.1.
+- [x] Evaluate the separately stored receiver once, before explicit arguments, then bind it as shared parameter zero through the C1-C5 live storage/access owner. Preserve actual identity, generation witness, permissions, provenance and normal method resolution without a synthetic second evaluation.
+- [x] Reuse `ConstInterpreter::execute_body` and existing budgets. Do not build separate method frames, method registries or a method-specific value representation.
+- [x] Reuse Phase 4 result-slot completion for a const method returning multiple values.
+- [x] Confirm imported nominal methods execute from stable semantic interface facts without donor-local `ExprId` or `TypeId` leakage.
+- [x] Keep ordinary receiver methods as runtime calls in every profile; explicitly marked const methods remain required compile-time calls.
 
 ### Task 5.4: Validate method semantics
 
-- [ ] Add or extend cases for nominal struct and choice receivers, explicit parameters, nested const calls, composite returns and multiple returns.
-- [ ] Cover imported receiver types, method visibility, runtime receiver refusal, mutable receiver rejection, generic rejection and invalid ownership. Add positive/negative regressions for every declaration, resolution, eligibility and call-rewrite gate, including an ordinary runtime method rejected in required const execution. When unified runtime materialisation is delivered, pair that rejection with an ordinary method on an eligible materialised named constant.
-- [ ] Cover template/string values returned by a const receiver method without making runtime templates legal.
-- [ ] Check receiver and argument evaluation order, failures and source provenance. Cover projected receivers, stale receiver access, returned aliases, imported methods and copies through the same dynamic checks.
+- [x] Add or extend cases for nominal struct and choice receivers, explicit parameters, nested const calls, composite returns and multiple returns.
+- [x] Cover imported receiver types, method visibility, runtime receiver refusal, mutable receiver rejection, generic rejection and invalid ownership. Add positive/negative regressions for every declaration, resolution, eligibility and call-rewrite gate, including an ordinary runtime method rejected in required const execution. When unified runtime materialisation is delivered, pair that rejection with an ordinary method on an eligible materialised named constant.
+- [x] Cover template/string values returned by a const receiver method without making runtime templates legal.
+- [x] Check receiver and argument evaluation order, failures and source provenance. Cover projected receivers, stale receiver access, returned aliases, imported methods and copies through the same dynamic checks.
 
 **Open signature dependency:** A const method can name a folded `#I32` in a fixed-capacity parameter or return type. The exact receiver can be selected before that capacity is ready. The following acyclic program should render `2`. It currently reports `MOTH-RULE-0047` at `size_b`.
 
@@ -1166,6 +1166,10 @@ target/debug/moth check tmp/phase5-capacity-chain.moth --terse
 The handoff worktree passed `just validate` with `TMPDIR` set to a writable workspace directory. The run passed 8,584 Moth unit tests and 4,195 integration cases. The release documentation build produced 95 files. Both preserved C5 replacements printed `660026` at 16 MiB.
 
 **Phase 5 exit:** Eligible immutable const methods use the same prepared executable and value evaluator as free const functions. No parallel dispatch or execution representation exists.
+
+### Phase 5 outcome
+
+The `const_receiver_*` integration suite (31 cases under `--tag const --tag receivers`) covers local and imported struct and choice receivers, defaults, multiple results, projected and stale receivers, evaluation order, cycles and every declaration, resolution and eligibility refusal. The open signature dependency above is delivered: a selected method's fixed-capacity signature completes before its operands are typed, and `const_receiver_signature_capacity_{chain,bridge,alias}_success` and `_cycle_rejected` pin the witness and its genuine cycle. `custom_type_nominal_runtime_method` keeps ordinary methods on a materialised named constant, and `const_function_receiver_call_rejected` keeps runtime methods out of const bodies. `ordinary_receiver_method_stays_a_hir_call_while_const_method_folds` pins the call boundary.
 
 **Docs:** Update `docs/docs/custom-types/receiver-methods.mtf`, `function-declarations.mtf` and the progress matrix.
 
