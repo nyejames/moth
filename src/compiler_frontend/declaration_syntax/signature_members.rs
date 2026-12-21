@@ -835,16 +835,9 @@ pub(super) fn parse_signature_members_syntax(
             }
 
             _ => {
-                let common_mistake = match token_stream.current_tag() {
-                    TokenTag::OPEN_PARENTHESIS => {
-                        Some(CommonSyntaxMistakeReason::SignatureParenthesisDelimiter)
-                    }
-                    TokenTag::AS => Some(CommonSyntaxMistakeReason::SignatureAsKeyword),
-                    _ => None,
-                };
-                if let Some(reason) = common_mistake {
+                if token_stream.current_tag() == TokenTag::AS {
                     return Err(token_lexical::common_syntax_mistake(
-                        reason,
+                        CommonSyntaxMistakeReason::SignatureAsKeyword,
                         current_source_span(token_stream),
                     )
                     .into());

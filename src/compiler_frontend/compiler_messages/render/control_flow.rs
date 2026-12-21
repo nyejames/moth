@@ -408,7 +408,7 @@ pub(crate) fn non_exhaustive_match_message(
             format!("Non-exhaustive choice match. Missing variants: [{variants}].")
         }
         NonExhaustiveMatchReason::OptionalPatterns => {
-            "Non-exhaustive optional-value match. Add `case none:` or `case |name|:` to cover all cases."
+            "Non-exhaustive optional-value match. Add `case none:` and a present-value capture arm (or `else`) to cover all cases."
                 .to_string()
         }
     }
@@ -433,12 +433,19 @@ pub(crate) fn render_non_exhaustive_match(
     facts: &NonExhaustiveMatchView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
+    let guidance = match facts.reason {
+        NonExhaustiveMatchReason::OptionalPatterns => vec![
+            "Use `case none:` for the absent branch and `case |name|:` for the present branch (or add `else:`)."
+                .to_owned(),
+        ],
+        _ => Vec::new(),
+    };
     RenderedPayload {
         message: non_exhaustive_match_message(
             facts.reason,
             diagnostic.string_ids(),
             context.string_table,
         ),
-        guidance: Vec::new(),
+        guidance,
     }
 }

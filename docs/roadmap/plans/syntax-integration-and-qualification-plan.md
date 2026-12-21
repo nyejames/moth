@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 5D. Current syntax diagnostics | None | Remove retired field-delimiter advice and keep pipes out of terse optional-match messages |
+| Active | 6. Remove duplication in owning slices | None | Consolidate scheduling, contract resolution, match exhaustiveness, and MON reader paths |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
