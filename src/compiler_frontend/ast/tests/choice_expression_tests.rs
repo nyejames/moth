@@ -293,3 +293,68 @@ fn rejects_newline_after_choice_separator_in_function_body() {
         ChoiceVariantSeparatorGap::After,
     );
 }
+
+#[test]
+fn direct_choice_constructor_projects_common_fields_and_checks_siblings() {
+    use crate::compiler_frontend::ast::const_values::ConstValuePayload;
+
+    let source = concat!(
+        "Holder = (n I32: Plain, Other = (extra I32))\n",
+        "Outer = (inner Holder: Wrap)\n",
+        "Box = (v I32 = Holder::Plain(2).n)\n",
+        "named #= Holder::Plain(2)\n",
+        "a #I32 = Holder::Plain(2).n\n",
+        "b #I32 = named.n\n",
+        "c #I32 = Outer::Wrap(Holder::Plain(2)).inner.n\n",
+        "d #I32 = Box().v\n",
+        "run {-> I32: return Holder::Plain(2).n}\n",
+        "summary #String = [:[a]|[b]|[c]|[d]]\n",
+        "result = summary\n",
+    );
+    let (ast, path_fork, string_table) = parse_single_file_ast(source);
+    let summary = start_function_body(&ast)
+        .iter()
+        .find_map(|node| match &node.kind {
+            NodeKind::VariableDeclaration(decl)
+                if path_fork
+                    .component(decl.id)
+                    .map(|id| string_table.resolve(id))
+                    == Some("result") =>
+            {
+                let init = ast.expressions.view(decl.value.initializer()?).ok()?;
+                match init.operation() {
+                    ExpressionOperationView::Constant(value) => Some(value),
+                    ExpressionOperationView::Reference(path) => {
+                        ast.const_values.value_for_path(&path)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .expect("expected folded summary constant");
+    match ast.const_values.payload(summary) {
+        Some(ConstValuePayload::String(
+            crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(text),
+        )) => assert_eq!(string_table.resolve(*text), "2|2|2|2"),
+        other => panic!("expected folded summary string, got {other:?}"),
+    }
+
+    let payload_dot =
+        "Holder = (n I32: Other = (extra I32))\nbad #I32 = Holder::Other(2, 9).extra\n";
+    let failure = parse_single_file_ast_diagnostic(payload_dot);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0048",
+        Some("invalid_field_access.choice_payload_projection"),
+    );
+
+    let sibling_div_zero =
+        "Holder = (n I32: Other = (extra I32))\nbad #I32 = Holder::Other(2, 1 // 0).n\n";
+    let failure = parse_single_file_ast_diagnostic(sibling_div_zero);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+}
