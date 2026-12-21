@@ -653,15 +653,15 @@ fn transfer_typed_user_call(
             success.and_then(|lane| qualified_ordered_factor(lane, selection))
         })
     };
-    let unknown_success =
-        input.validation.is_some() && !terminal && success.is_some_and(|lane| !lane.can_return());
-    let unknown_error = input.validation.is_some()
+    // Inferred divergence: the callee summary proves neither lane can return. Keep mandatory
+    // caller validation independent of it, while callees that return on one lane keep exact
+    // per-lane reachability.
+    let inferred_divergence = input.validation.is_some()
         && !terminal
-        && error.is_some()
-        && facts.is_some_and(|facts| !facts.error.can_return());
+        && facts.is_some_and(|facts| !facts.success.can_return() && !facts.error.can_return());
     let captured =
         account_typed_call_arguments(input, &mut actuals, facts, site, &mut qualified, |index| {
-            unknown_success || unknown_error || retained.as_ref().is_some_and(|slots| slots[index])
+            inferred_divergence || retained.as_ref().is_some_and(|slots| slots[index])
         })?;
     let Some(facts) = facts else {
         input.consume_site(site);
@@ -794,7 +794,7 @@ fn transfer_typed_user_call(
             std::iter::once(error),
             true,
         )?;
-        if input.validation.is_some() && (success.is_none() || failure.is_none()) {
+        if inferred_divergence {
             let arg_value_roots = compute_call_argument_value_roots(input, args)?;
             if success.is_none() {
                 success = Some(capture_unknown_user_lane(
@@ -820,7 +820,7 @@ fn transfer_typed_user_call(
         input.stats.invoke.success.captured = success;
         input.stats.invoke.error.captured = failure;
     } else {
-        if input.validation.is_some() && success.is_none() {
+        if inferred_divergence && success.is_none() {
             let arg_value_roots = compute_call_argument_value_roots(input, args)?;
             success = Some(capture_unknown_user_lane(
                 input,

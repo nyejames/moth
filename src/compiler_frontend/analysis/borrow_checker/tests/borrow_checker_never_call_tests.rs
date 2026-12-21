@@ -491,9 +491,9 @@ fn ordinary_nonreturning_callees_still_validate_caller_continuations() {
         // Fallible callee with neither lane returning: conflict in success continuation
         "load {-> I32, Error!: assert(false, \"pending\")}\n\
          run {-> I32:\n n = load() catch then 0\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
-        // Fallible callee returning only error: conflict in success continuation
-        "load {-> I32, Error!: return! Error(\"boom\")}\n\
-         run {-> I32:\n items ~= [1]\n view = items\n n = load() catch { return 0 }\n ~items.push(n)\n return view.length()\n}\n",
+        // Fallible callee with neither lane returning: conflict after `!` propagation
+        "load {-> I32, Error!: assert(false, \"pending\")}\n\
+         run {-> I32, Error!:\n n = load()!\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
     ] {
         assert_conflict(source);
     }
