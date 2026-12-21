@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 4 underway | Tasks 1–3 complete (exact field contracts, deferred operand waits, `ExpressionOp::PendingDefault`) | None | Inventory pre-trait prefix vs full walk and remove `ConstantWalkScope::UntilAliasesPublished` |
+| Task 5 underway | Tasks 1–4 complete (demand-driven alias roots, default-free nominal single publication) | None | Close extended-span order, D1 lexical diagnostics, finalisation boundaries and consumer parity |
 
 ## Prerequisites and completion boundary
 
@@ -141,7 +141,7 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 - [x] Use one omission contract for parameters and fields where their meaning matches. Preserve distinct routing policies. A pending field occupies its real field slot and retains its omission site. Do not drop it from a vector later zipped with all fields or encode it as an ordinary constant-reference declaration.
 - [x] Follow nested defaults through constructors and TIR using existing walkers. Preserve complete fields even when the caller only projects another field. A supplied slot contributes no default demand, while global validation still completes every authored default.
 - [x] Preserve declaring scope, supplied `none`, no deep merge, child-to-parent derived completion and named-child restrictions from Custom Types. Materialise each applied default as a fresh graph while preserving sharing within that graph and readonly referents.
-- [ ] Delete obsolete authored-default splicing, repeated shell conversions and strict reparse/fold calls after their consumers use the retained owner. Keep semantic checks previously hidden in those passes at explicit validation checkpoints. (Field-omission `Reference` placeholder removed in 3C; remaining repeated `complete_custom_members` pass consolidation continues in Task 4.)
+- [x] Delete obsolete authored-default splicing, repeated shell conversions and strict reparse/fold calls after their consumers use the retained owner. Keep semantic checks previously hidden in those passes at explicit validation checkpoints. (Field-omission `Reference` placeholder removed in 3C; default-free nominal `complete_custom_members` single publication completed in Task 4.)
 - [x] Verify the unpublished capacity-alias witness and both independent-error controls. The receiving type must display the exact alias target, not `None`. Preparing that type must not demand an unrelated nominal default.
 
 **Exit:** Exact early and late construction agree, repeated successful default parsing is removed and the completed AST contains no pending omission. The original three-to-one parser count is historical motivation, not a required post-syntax count or speedup claim.
@@ -152,13 +152,13 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 
 **Interfaces:** The trait consumer receives exact alias targets and complete required evidence. Validation checkpoints consume ready facts without reconstructing them or marking unchecked declarations complete.
 
-- [ ] Inventory every operation in the current pre-trait prefix and later full walk. Classify each as fact production, mandatory validation or genuinely different trait-aware work. Record which readiness operations Tasks 1-3 made redundant.
-- [ ] Keep the barrier that prevents trait requirements from consuming unavailable aliases. Preserve trait-specific rejection in ordinary type positions. Core-only metadata is not proof that a later user-trait validation already ran.
-- [ ] Replace the readiness-only ordinary prefix with completion of the alias targets required by the existing all-alias completeness barrier. Keep that bounded barrier initially rather than adding selective trait-request tracking. Reuse completed constants and canonical member facts.
-- [ ] Preserve each validation obligation at its semantic owner. Declaration/default checks still run in the deterministic ordinary validation traversal before successful publication. An earlier validation that genuinely protects a consumer stays before that consumer. Unrelated prefix work retained only for historical first-error priority can disappear.
-- [ ] Reuse the same completion state across alias preparation and remaining declarations. Delete repeated nominal readiness/scaffold work and repeated successful signature/default resolution. Remove `ConstantWalkScope::UntilAliasesPublished` and its prefix bookkeeping when no required consumer remains.
-- [ ] Keep mandatory validation of every remaining declaration/default before publication. Do not substitute a module-width bitset, cloned environment or additional validation pass when the existing ordered owner can record completion.
-- [ ] Record any other deliberate historical phase-order change with its real dependency/checkpoint justification and exact before/after diagnostic. Do not preserve an inaccurate provisional-type message merely to match a baseline.
+- [x] Inventory every operation in the current pre-trait prefix and later full walk. Classify each as fact production, mandatory validation or genuinely different trait-aware work. Record which readiness operations Tasks 1-3 made redundant.
+- [x] Keep the barrier that prevents trait requirements from consuming unavailable aliases. Preserve trait-specific rejection in ordinary type positions. Core-only metadata is not proof that a later user-trait validation already ran.
+- [x] Replace the readiness-only ordinary prefix with completion of the alias targets required by the existing all-alias completeness barrier. Keep that bounded barrier initially rather than adding selective trait-request tracking. Reuse completed constants and canonical member facts.
+- [x] Preserve each validation obligation at its semantic owner. Declaration/default checks still run in the deterministic ordinary validation traversal before successful publication. An earlier validation that genuinely protects a consumer stays before that consumer. Unrelated prefix work retained only for historical first-error priority can disappear.
+- [x] Reuse the same completion state across alias preparation and remaining declarations. Delete repeated nominal readiness/scaffold work and repeated successful signature/default resolution. Remove `ConstantWalkScope::UntilAliasesPublished` and its prefix bookkeeping when no required consumer remains.
+- [x] Keep mandatory validation of every remaining declaration/default before publication. Do not substitute a module-width bitset, cloned environment or additional validation pass when the existing ordered owner can record completion.
+- [x] Record any other deliberate historical phase-order change with its real dependency/checkpoint justification and exact before/after diagnostic. Do not preserve an inaccurate provisional-type message merely to match a baseline.
 
 **Exit:** The necessary alias barrier and validation obligations remain visible, with named repeated readiness operations removed. In the recorded successful-capacity mixed-error witness, the trait's unknown type may now precede the unrelated invalid constant. This is an allowed phase-order change. Repairing the trait must still expose that constant's type error. No diagnostic queue or redundant prefix survives solely to restore the previous winner.
 

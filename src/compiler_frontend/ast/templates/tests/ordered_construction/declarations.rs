@@ -238,14 +238,12 @@ fn a_default_call_needs_its_exact_signature_before_operand_typing() {
     let (ast, _, _) = parse_single_file_ast(&nested);
     assert_i32_items(&ast.const_values, folded_collection(&ast, &nested), &[1]);
 
-    // Reversed use order must not let set iteration pick the failing alias.
+    // Reversed use order must not let set iteration pick the failing capacity.
     let source = "choose #{value I32 = calculate([1], [2]) -> I32: return value}\n\
         capacity_a #I32 = choose()\n\
         capacity_b #I32 = 1 // 0\n\
         capacity_c #I32 = 2 // 0\n\
-        First as [capacity_b I32]\n\
-        Second as [capacity_c I32]\n\
-        calculate #{a Second, b First -> I32: return a.length()}\n\
+        calculate #{a [capacity_c I32], b [capacity_b I32] -> I32: return a.length()}\n\
         consume #{items [capacity_a I32] -> I32: return 1}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
@@ -262,6 +260,34 @@ fn a_default_call_needs_its_exact_signature_before_operand_typing() {
     assert_eq!(
         primary.start() as usize,
         second_capacity + "capacity_c #I32 = 2 ".len()
+    );
+    assert_eq!(primary.end(), primary.start() + 2);
+
+    // When both failures belong to top-level constant-dependent aliases, the demand-driven
+    // pre-trait alias barrier visits them in Stage 3 alias order (`First` before `Second`).
+    let alias_source = "choose #{value I32 = calculate([1], [2]) -> I32: return value}\n\
+        capacity_a #I32 = choose()\n\
+        capacity_b #I32 = 1 // 0\n\
+        capacity_c #I32 = 2 // 0\n\
+        First as [capacity_b I32]\n\
+        Second as [capacity_c I32]\n\
+        calculate #{a Second, b First -> I32: return a.length()}\n\
+        consume #{items [capacity_a I32] -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(alias_source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let primary = ast_error_primary_span(diagnostic)
+        .expect("authored diagnostic span")
+        .local()
+        .inline_range()
+        .expect("short span");
+    let first_capacity = alias_source.find("capacity_b #I32 = 1 // 0").unwrap();
+    assert_eq!(
+        primary.start() as usize,
+        first_capacity + "capacity_b #I32 = 1 ".len()
     );
     assert_eq!(primary.end(), primary.start() + 2);
 }
@@ -1333,4 +1359,97 @@ fn task_3c_pending_field_omissions_stay_in_real_slots() {
         out #I32 = Box(x = 1, y = 2).x\n";
     let failure = parse_single_file_ast_diagnostic(invalid_unused);
     assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+}
+
+#[test]
+fn task_4_capacity_alias_prefix_validates_trait_before_unrelated_constant() {
+    let both_invalid = "unrelated #I32 = \"wrong\"\n\
+        capacity #I32 = 2\n\
+        Alias as [capacity I32]\n\
+        BAD_TRAIT = {\n\
+            show {This -> Unknown}\n\
+        }\n";
+    let failure = parse_single_file_ast_diagnostic(both_invalid);
+    assert_eq!(ast_error_count(&failure), 1, "{both_invalid}");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0035", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        both_invalid,
+        "Unknown",
+        7,
+    );
+
+    // Repairing the trait exposes the unrelated invalid constant.
+    let bad_constant = both_invalid.replace("Unknown", "I32");
+    let failure = parse_single_file_ast_diagnostic(&bad_constant);
+    assert_eq!(ast_error_count(&failure), 1, "{bad_constant}");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        &bad_constant,
+        "\"wrong\"",
+        7,
+    );
+
+    // Repairing the unrelated constant keeps the trait error.
+    let bad_trait = both_invalid.replace("\"wrong\"", "1");
+    let failure = parse_single_file_ast_diagnostic(&bad_trait);
+    assert_eq!(ast_error_count(&failure), 1, "{bad_trait}");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0035", None);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &bad_trait, "Unknown", 7);
+}
+
+#[test]
+fn task_4_trait_requirement_uses_constant_dependent_alias() {
+    let source = "capacity #I32 = 2\n\
+        Words as [capacity I32]\n\
+        HAS_WORDS = {\n\
+            words {This -> Words}\n\
+        }\n\
+        Box = (a I32, b I32)\n\
+        words #{this Box -> Words:\n\
+            return [this.a, this.b]\n\
+        }\n\
+        out #Words = Box(a = 3, b = 4).words()\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[3, 4]);
+}
+
+#[test]
+fn task_4_core_only_pre_trait_work_preserves_user_trait_rejection() {
+    // A Custom Type not demanded by any waiting alias must still be validated
+    // against user traits in the full walk.
+    let via_alias_constant = "USER_TRAIT = {\n\
+            show {This -> I32}\n\
+        }\n\
+        Bad = (x USER_TRAIT, count I32)\n\
+        capacity #I32 = 2\n\
+        Alias as [capacity I32]\n";
+    let failure = parse_single_file_ast_diagnostic(via_alias_constant);
+    assert_eq!(ast_error_count(&failure), 1, "{via_alias_constant}");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0075", None);
+    let field_use = via_alias_constant.find("x USER_TRAIT").unwrap() + 2;
+    let primary = ast_error_primary_span(diagnostic)
+        .expect("authored diagnostic span")
+        .local()
+        .inline_range()
+        .expect("short span");
+    assert_eq!(primary.start() as usize, field_use);
+    assert_eq!(primary.end() as usize, field_use + "USER_TRAIT".len());
+
+    // Same rejection even when a constant referenced by a waiting alias touches `Bad`.
+    let touched_by_alias_prerequisite = "USER_TRAIT = {\n\
+            show {This -> I32}\n\
+        }\n\
+        Bad = (x USER_TRAIT, n I32)\n\
+        capacity #I32 = Bad(x = 1, n = 2).n\n\
+        Alias as [capacity I32]\n";
+    let failure = parse_single_file_ast_diagnostic(touched_by_alias_prerequisite);
+    assert_eq!(
+        ast_error_count(&failure),
+        1,
+        "{touched_by_alias_prerequisite}"
+    );
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0075", None);
 }

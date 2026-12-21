@@ -1142,6 +1142,30 @@ Verification (all five limits set to 1: `CARGO_BUILD_JOBS`, `MOTH_TEST_THREADS`,
 
 Plan Task 2 items 3, 4 and 6 are ticked. Status advances to Task 3 (capture baseline on this tree before starting Task 3A).
 
+### Task 4 closure
+
+Closed on branch `moth-new-syntax` on top of `b2cc5ed042d480ecd62ac7676130653eba071e2a` (Tasks 3A–3C complete). `ConstantWalkScope::UntilAliasesPublished`, its `aliases_left` counter and the `drain_active` scheduler flag are deleted.
+
+**Pre-trait prefix vs full-walk inventory:**
+
+- *Fact production (reused across both walks):* waiting `TypeAlias` targets (`resolved_type_aliases_by_path`), folded module constants (`resolved_module_constants`), prepared const-function bodies (`prepared_const_function_bodies`), resolved callable contracts (`resolved_function_signatures_by_path`) and completed field defaults (`DeclarationValue::Default(_)`).
+- *Mandatory validation (kept at its owner):* `validate_resolved_alias_completeness` in `builder.rs` before `resolve_trait_definitions`; core-trait checks on any member shapes actually demanded by waiting-alias prerequisites; full-trait validation and generic-parameter checks in `resolve_nominal_members_and_constants` for every Custom Type (including those reached during the core-only alias walk); and ordinary validation of every remaining constant, callable default and body in `declaration_lanes.ordered`.
+- *Redundant work removed:* the old prefix walk traversed unrelated declarations preceding the last waiting alias in `declaration_lanes.ordered`. `resolve_constant_dependent_aliases` now passes only `waiting_alias_ids` (from `declaration_lanes.aliases` in Stage 3 order) to `ConstDeclarationSchedule::new(lanes, headers, roots, early_signatures)`, enabled for constant-dependent-alias modules by `has_constant_dependent_alias` in `module_dependencies.rs`. In the full walk (`traits_complete = true`), a Custom Type with `!members.has_field_defaults()` now performs `MemberPass::Publish` during `ResolveShape` and skips the duplicate `complete_custom_members` call on `Resolve` (and conversely calls `mark_shape_complete` when `Resolve` runs first).
+
+**Deliberate phase-order changes:**
+
+1. *Successful capacity + bad trait + unrelated invalid constant* (`task_4_capacity_alias_prefix_validates_trait_before_unrelated_constant`): before Task 4, `unrelated #I32 = "wrong"` failed with `MOTH-TYPE-0001` during `UntilAliasesPublished` ahead of trait resolution. After Task 4, `BAD_TRAIT = { show {This -> Unknown} }` fails with `MOTH-RULE-0035` at `Unknown`; repairing `Unknown -> I32` exposes `MOTH-TYPE-0001` at `"wrong"`, and repairing `"wrong" -> 1` keeps `MOTH-RULE-0035`.
+2. *Reversed-use signature test with top-level constant-dependent aliases* (`a_default_call_needs_its_exact_signature_before_operand_typing`): before Task 4, `First as [capacity_b I32]` and `Second as [capacity_c I32]` reported `capacity_c` (`//` at byte 135) because `capacity_a -> choose -> calculate(a Second, b First)` preceded the aliases in `declaration_lanes.ordered`. After Task 4, the demand-driven pre-trait alias barrier resolves the top-level waiting alias roots in Stage 3 alias order (`First` before `Second`), reporting `capacity_b` (`//` at byte 110). The test retains reversed-use-order sorting coverage for `unresolved_const_signature_type_dependencies` via inline capacities (`calculate #{a [capacity_c I32], b [capacity_b I32]}`) and explicitly checks Stage 3 alias order for top-level aliases.
+
+**Verification:**
+
+- Before production edits: `task_4_capacity_alias_prefix_validates_trait_before_unrelated_constant` reproduced `MOTH-TYPE-0001` instead of `MOTH-RULE-0035`.
+- After production edits: `ordered_construction` passed 243/245 before fixing the `USER_TRAIT` field marker span and the expected top-level alias order in `a_default_call_needs_its_exact_signature_before_operand_typing`; targeted rerun (`a_default_call_needs_its_exact_signature_before_operand_typing` + all 3 `task_4_` tests) passed 4/4 (0.05s), including `touched_by_alias_prerequisite` returning `MOTH-RULE-0075`.
+- `cargo fmt --check -p moth` and `CARGO_BUILD_JOBS=1 cargo clippy -p moth -p moth-cli` passed cleanly.
+- HTML integration suites (`MOTH_TEST_THREADS=1`, `--terse`): `--tag aliases` 125/125 (6.87s), `--tag traits` 154/154 (8.35s), `--tag structs` 114/114 (7.56s), `--tag const --tag functions` 163/163 (9.34s), `--tag const --tag receivers` 31/31 (1.50s), `--case trait_requirement_capacity_alias_success` 1/1 (0.17s), `--case core_trait_type_with_capacity_alias_rejected` 1/1 (0.03s).
+
+Plan Task 3 item 7 and Task 4 items 1–7 are ticked. Status advances to Task 5.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.

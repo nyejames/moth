@@ -608,7 +608,22 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
                             .any(|hint| hint.fact() == OrderingFact::TypeValue)
                 })
             });
-        if has_const_function || has_custom_default || has_custom_type_prerequisite {
+        // A constant-dependent alias resolves before user traits through demand-driven roots so
+        // unrelated declarations do not run in the pre-trait alias barrier.
+        let has_constant_dependent_alias = !has_const_function
+            && !has_custom_default
+            && !has_custom_type_prerequisite
+            && graph.ordered_paths().iter().any(|path| {
+                graph.header_for_path(path).is_some_and(|header| {
+                    matches!(header.kind, HeaderKind::TypeAlias { .. })
+                        && !header.capacity_references.is_empty()
+                })
+            });
+        if has_const_function
+            || has_custom_default
+            || has_custom_type_prerequisite
+            || has_constant_dependent_alias
+        {
             tracker.ordered_dependencies = Some(FxHashMap::default());
         }
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());

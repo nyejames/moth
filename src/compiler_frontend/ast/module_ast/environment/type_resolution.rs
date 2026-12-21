@@ -61,6 +61,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
     SignatureMemberKind, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::headers::RequiredDependency;
+use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use std::sync::Arc;
 
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
@@ -75,15 +76,6 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use crate::timing_scope_attributed_opt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
-
-/// How far one Stage 3 constant walk runs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ConstantWalkScope {
-    /// Stop once every constant-dependent alias is published, before trait metadata exists.
-    UntilAliasesPublished,
-    /// Cover the whole ordered sequence with trait metadata available.
-    WholeModule,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberPass {
@@ -273,7 +265,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             self.walk_stage_three_declarations(
                 declaration_lanes,
                 sorted_headers,
-                ConstantWalkScope::WholeModule,
+                &declaration_lanes.ordered,
+                true,
                 trait_environment,
                 aliases_waiting_for_constants,
                 string_table,
@@ -477,12 +470,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
     /// Publish constant-dependent aliases before user trait definitions resolve.
     ///
-    /// WHAT: walks the Stage 3 sequence only as far as the last alias waiting for a constant,
-    /// folding the constants it passes so every alias target is complete.
-    /// WHY: a trait requirement may name such an alias (`names |This| -> Names`), and trait
-    /// resolution runs before the main constant pass. Without this prefix walk that requirement
-    /// would see no completed alias and report an unknown type name for legal source. Core traits
-    /// are already registered, so member shells resolved here keep their trait-name diagnostics.
+    /// WHAT: drives the declaration scheduler from only the alias roots waiting for a constant,
+    /// folding their transitive prerequisites so every alias target is complete.
+    /// WHY: a trait requirement may name such an alias (`names {This -> Names}`), and trait
+    /// resolution runs before the main constant pass. Demand-driven roots keep unrelated
+    /// declarations out of the pre-trait barrier while preserving core-trait checks on any member
+    /// shapes actually needed by those alias prerequisites.
     pub(in crate::compiler_frontend::ast) fn resolve_constant_dependent_aliases(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
@@ -495,38 +488,43 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return Ok(());
         }
 
+        let mut waiting_alias_ids = Vec::with_capacity(aliases_waiting_for_constants.len());
+        for &declaration_id in &declaration_lanes.aliases {
+            let header = declaration_lanes.header(declaration_id, sorted_headers)?;
+            if aliases_waiting_for_constants.contains(&header.declaration_path) {
+                waiting_alias_ids.push(declaration_id);
+            }
+        }
+
         self.walk_stage_three_declarations(
             declaration_lanes,
             sorted_headers,
-            ConstantWalkScope::UntilAliasesPublished,
+            &waiting_alias_ids,
+            false,
             core_traits,
             aliases_waiting_for_constants,
             string_table,
         )
     }
 
-    /// Walk the ordered Stage 3 declaration sequence for one scope.
+    /// Drive one [`ConstantResolutionSession`] over the supplied Stage 3 declaration roots.
     ///
-    /// WHAT: drives one [`ConstantResolutionSession`] across the ordered declaration sequence,
-    /// publishing each waiting alias, rebuilding each nominal's member shells and constructor
-    /// scaffold, and committing each folded constant at its own position.
+    /// WHAT: publishes waiting aliases, resolves required nominal member shapes and default slots,
+    /// and commits each folded constant through the shared declaration scheduler.
     /// WHY: Stage 3 already orders a capacity constant before `Items as [capacity T]` and that
-    /// alias before a constant typed by it. Walking one sequence honours both edges, so no
-    /// consumer sees a provisional alias target. The session owns the module view the pass reads,
-    /// so const-heavy modules prepare their side tables a fixed number of times.
-    ///
-    /// A module with constant-dependent aliases runs this walk twice: the bounded prefix walk
-    /// with core traits only, then the whole-module walk with full trait metadata. Constants the
-    /// prefix already committed are skipped, and a nominal reached by both walks has its member
-    /// shells rebuilt in each, with warnings emitted only by the initial shell pass. Shell
-    /// preparation is idempotent. Later declarations inside the prefix walk do consume the
-    /// prefix scaffold, and the full walk then rebuilds it with complete trait metadata before
-    /// whole-module consumers proceed.
+    /// alias before a constant typed by it. Running the pre-trait barrier from only the waiting
+    /// alias roots avoids validating unrelated declarations before user traits exist, while the
+    /// full-module walk covers every remaining declaration and validation checkpoint. Constants,
+    /// aliases, prepared const bodies and completed defaults are reused across both walks.
+    /// When full trait metadata is available and a nominal has no defaults, its shape pass already
+    /// performs full publication so the later declaration visit does not rebuild it.
+    #[allow(clippy::too_many_arguments)]
     fn walk_stage_three_declarations(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],
-        scope: ConstantWalkScope,
+        roots: &[DeclarationId],
+        traits_complete: bool,
         trait_environment: &TraitEnvironment,
         aliases_waiting_for_constants: &FxHashSet<PathId>,
         string_table: &mut StringTable,
@@ -580,11 +578,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             has_const_functions: self.has_const_functions,
         });
 
-        let mut aliases_left = aliases_waiting_for_constants.len();
-
         let early_signatures = Rc::clone(&self.early_const_function_signatures);
-        let mut schedule =
-            ConstDeclarationSchedule::new(declaration_lanes, sorted_headers, &early_signatures)?;
+        let mut schedule = ConstDeclarationSchedule::new(
+            declaration_lanes,
+            sorted_headers,
+            roots,
+            &early_signatures,
+        )?;
         let mut pending_constants = FxHashMap::default();
         let mut directive_waits = FxHashMap::default();
         if schedule.enabled() {
@@ -595,11 +595,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 string_table,
             )?;
         }
-        // Publishing the last alias may unblock an active body or default. Drain
-        // those continuations before dropping their scopes and typed roots.
-        while let Some((declaration_id, step)) =
-            schedule.next(scope == ConstantWalkScope::UntilAliasesPublished && aliases_left == 0)?
-        {
+        while let Some((declaration_id, step)) = schedule.next()? {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             match &header.kind {
                 HeaderKind::TypeAlias { .. }
@@ -611,8 +607,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     {
                         self.resolve_one_type_alias(header, string_table)?;
                     }
-
-                    aliases_left -= 1;
                 }
                 HeaderKind::Custom { members, .. } => {
                     if let DeclarationStep::ResolveField(path)
@@ -753,10 +747,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             result => result?,
                         }
                     } else if step == DeclarationStep::ResolveShape {
+                        let pass = if traits_complete && !members.has_field_defaults() {
+                            MemberPass::Publish
+                        } else {
+                            MemberPass::Shape
+                        };
                         self.complete_custom_members(
                             header,
                             Some(trait_environment),
-                            MemberPass::Shape,
+                            pass,
                             string_table,
                         )?;
                     } else if step != DeclarationStep::FinishDefaults
@@ -794,13 +793,19 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                 &defaults,
                             );
                         }
-                    } else {
+                    } else if step == DeclarationStep::FinishDefaults
+                        || !traits_complete
+                        || !schedule.shape_complete(declaration_id)
+                    {
                         self.complete_custom_members(
                             header,
                             Some(trait_environment),
                             MemberPass::Publish,
                             string_table,
                         )?;
+                        if traits_complete && !members.has_field_defaults() {
+                            schedule.mark_shape_complete(declaration_id);
+                        }
                     }
                 }
                 HeaderKind::Function { signature, .. }

@@ -99,6 +99,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
     pub(super) fn new(
         lanes: &'a DeclarationPassLanes,
         headers: &'a [Header],
+        roots: &'a [DeclarationId],
         early_signatures: &'a EarlyConstFunctionSignatures,
     ) -> Result<Self, InfrastructureFailure> {
         let mut local_ids = FxHashMap::default();
@@ -174,7 +175,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
         Ok(Self {
             lanes,
             headers,
-            roots: lanes.ordered.iter(),
+            roots: roots.iter(),
             local_ids,
             shape_owners,
             shape_states: vec![Status::Unseen; states.len()],
@@ -191,14 +192,20 @@ impl<'a> ConstDeclarationSchedule<'a> {
         self.lanes.const_declaration_prerequisites.is_some()
     }
 
+    pub(super) fn shape_complete(&self, id: DeclarationId) -> bool {
+        self.shape_states.get(id.index()).copied() == Some(Status::Complete)
+    }
+
+    pub(super) fn mark_shape_complete(&mut self, id: DeclarationId) {
+        if let Some(state) = self.shape_states.get_mut(id.index()) {
+            *state = Status::Complete;
+        }
+    }
+
     pub(super) fn next(
         &mut self,
-        drain_active: bool,
     ) -> Result<Option<(DeclarationId, DeclarationStep)>, ExpressionParseError> {
         let Some(hard_edges) = &self.lanes.const_declaration_prerequisites else {
-            if drain_active {
-                return Ok(None);
-            }
             return Ok(self.roots.next().map(|&id| (id, DeclarationStep::Resolve)));
         };
         let mut signatures = self.early_signatures.borrow_mut();
@@ -211,9 +218,6 @@ impl<'a> ConstDeclarationSchedule<'a> {
             )
         })?;
         loop {
-            if drain_active && ordering.active.is_empty() {
-                return Ok(None);
-            }
             let visit = if let Some(visit) = self.stack.pop() {
                 visit
             } else if let Some(&id) = self.roots.next() {
