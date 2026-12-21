@@ -1,0 +1,4 @@
+Envelope type T = (payload = (value T), settings = (limit I32 = 4))
+first ~Envelope of String = Envelope(payload = (value = "first"))
+second Envelope of I32 = Envelope(payload = (value = 7))
+~first.settings = second.settings

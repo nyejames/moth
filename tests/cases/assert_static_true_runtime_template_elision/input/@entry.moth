@@ -7,4 +7,5 @@ check {name String  -> String:
 }
 
 result = check("runtime")
-~[: [result]]
+$runtime
+[: [result]]

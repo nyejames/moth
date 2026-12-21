@@ -6,4 +6,5 @@ hidden_octet {flag Byte  -> [Byte]:
     return [flag]
 }
 
-~[:html wasm skips unreachable fixed width values]
+$runtime
+[:html wasm skips unreachable fixed width values]

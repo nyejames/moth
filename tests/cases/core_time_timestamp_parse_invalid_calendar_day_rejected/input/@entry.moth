@@ -7,9 +7,10 @@ parse {  -> I32, Error!:
 
 -- An invalid calendar day is rejected instead of rolling over
 code ~U32 = 0
-ignored = parse() catch |err|:
+ignored = parse() catch |err| {
     ~code = copy err.code
     then 0
-;
+}
 
-~[: timestamp_parse_calendar_invalid_day code=[code]]
+$runtime
+[: timestamp_parse_calendar_invalid_day code=[code]]

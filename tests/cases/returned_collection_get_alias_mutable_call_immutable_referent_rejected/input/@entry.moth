@@ -2,7 +2,7 @@
 -- that alias through a mutable alias and then pushing through the same alias must still respect
 -- the immutable referent's storage.
 
-Pair = | first [I32] |
+Pair = ( first [I32] )
 
 first {rows [[I32]]  -> [I32], Error!:
     return rows.get(0)!
@@ -13,9 +13,9 @@ overwrite {rows [[I32]]  -> I32:
     pair ~= Pair(first = data)
     writer ~[I32] = [0]
     ~writer = pair.first
-    ~writer = first(rows) catch:
+    ~writer = first(rows) catch {
         then [7]
-    ;
+    }
     ~writer.push(4)
     return rows.length()
 }

@@ -24,9 +24,9 @@ vacuous {  -> I32:
 }
 
 fallible_helper {value I32  -> I32, Error!:
-    if value < 0:
+    if value < 0 {
         return! Error("negative")
-    ;
+    }
     return value
 }
 

@@ -1,8 +1,8 @@
 @contracts DISPLAY_TEXT
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -10,6 +10,6 @@ display {this Label  -> String:
 
 Label must DISPLAY_TEXT
 
-Holder type T is DISPLAY_TEXT = |
+Holder type T is DISPLAY_TEXT = (
     value T,
-|
+)

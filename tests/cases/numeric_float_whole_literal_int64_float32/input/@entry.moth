@@ -13,31 +13,31 @@ echo_optional_float {value F32?  -> F32?:
 }
 
 matches_negative_decimal {value F32  -> Bool:
-    if value is:
-        -1.5 => return true
-        else => return false
-    ;
+    if value {
+        case -1.5: return true
+        else: return false
+    }
 }
 
 matches_negative_exponent {value F32  -> Bool:
-    if value is:
-        -15e-1 => return true
-        else => return false
-    ;
+    if value {
+        case -15e-1: return true
+        else: return false
+    }
 }
 
 matches_negative_threshold {value F32  -> Bool:
-    if value is:
-        >= -1.5 => return true
-        else => return false
-    ;
+    if value {
+        case >= -1.5: return true
+        else: return false
+    }
 }
 
 matches_optional_negative_decimal {value F32?  -> Bool:
-    if value is:
-        -1.5 => return true
-        else => return false
-    ;
+    if value {
+        case -1.5: return true
+        else: return false
+    }
 }
 
 return_large_float {  -> F32:
@@ -49,9 +49,9 @@ float_add_assign {  -> F32:
     return value
 }
 
-Box = |
+Box = (
     value F32,
-|
+)
 
 large_whole F32 = 18_446_744_073_709_551_615
 same_value F32 = 18_446_744_073_709_551_615.0
@@ -97,4 +97,5 @@ return_match = returned_value is large_whole
 peer_match = peer_sum is large_whole
 profile_text = format_float(profile_value)
 
-~[:profile=[profile_text] fixed-controls=[single_control]/[double_control] surfaces=[large_match]/[optional_present]/[optional_value_match]/[parameter_match]/[optional_parameter_present]/[optional_parameter_value_match]/[field_match]/[return_match]/[peer_match]/[large_compound_match] zero-signs=[negative_zero_atan2_is_negative]/[positive_zero_atan2_is_negative] negative-patterns=[negative_decimal_pattern_match]/[positive_decimal_pattern_control]/[negative_exponent_pattern_match]/[positive_exponent_pattern_control]/[negative_threshold_match]/[below_negative_threshold_control]/[positive_relational_control]/[optional_negative_pattern_match]/[optional_positive_pattern_control]]
+$runtime
+[:profile=[profile_text] fixed-controls=[single_control]/[double_control] surfaces=[large_match]/[optional_present]/[optional_value_match]/[parameter_match]/[optional_parameter_present]/[optional_parameter_value_match]/[field_match]/[return_match]/[peer_match]/[large_compound_match] zero-signs=[negative_zero_atan2_is_negative]/[positive_zero_atan2_is_negative] negative-patterns=[negative_decimal_pattern_match]/[positive_decimal_pattern_control]/[negative_exponent_pattern_match]/[positive_exponent_pattern_control]/[negative_threshold_match]/[below_negative_threshold_control]/[positive_relational_control]/[optional_negative_pattern_match]/[optional_positive_pattern_control]]

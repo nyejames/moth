@@ -7,10 +7,10 @@ forward {name String  -> String, I32, Error!:
     return first, count
 }
 
-first, count = forward("Ana") catch:
+first, count = forward("Ana") catch {
 
     then "fallback", 0
 
-;
+}
 io.line([: [first]])
 io.line([: [count]])

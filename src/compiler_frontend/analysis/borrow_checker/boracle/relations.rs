@@ -412,6 +412,81 @@ impl OriginRelations {
         &self.mixed_generation_sets
     }
 
+    /// Prove that a selection's parent and an independently fresh child are distinct
+    /// generations. Mixed sets or any competing relationship invalidate the proof.
+    pub(crate) fn selection_parent_is_distinct_from_child(
+        &self,
+        parents: &[ValueOriginId],
+        children: &[ValueOriginId],
+    ) -> bool {
+        !parents.is_empty()
+            && !children.is_empty()
+            && parents.iter().all(|parent| {
+                children.iter().all(|child| {
+                    parent != child
+                        && self
+                            .registrations
+                            .get(parent)
+                            .is_some_and(|row| row.is_fresh())
+                        && self
+                            .registrations
+                            .get(child)
+                            .is_some_and(|row| row.is_fresh())
+                        && !self
+                            .mixed_generation_sets
+                            .iter()
+                            .any(|set| set.contains(parent) || set.contains(child))
+                        && self
+                            .rows_by_pair
+                            .get(&normalized_pair(*parent, *child))
+                            .is_none_or(|rows| {
+                                rows.iter().all(|row| {
+                                    matches!(
+                                        row.evidence,
+                                        OriginRelationEvidence::AggregateChild {
+                                            parent: row_parent,
+                                            child: row_child,
+                                            ..
+                                        } if row_parent == *parent && row_child == *child
+                                    )
+                                })
+                            })
+                })
+            })
+    }
+
+    /// Include known children along an accessed path without discarding the fallback
+    /// parent generations. Joined or later-mutated values remain conservative.
+    pub(crate) fn include_projected_children(
+        &self,
+        origins: &[ValueOriginId],
+        projections: &[ProjectionElem],
+    ) -> Box<[ValueOriginId]> {
+        let mut all: BTreeSet<_> = origins.iter().copied().collect();
+        let mut frontier = all.clone();
+        for projection in projections {
+            let mut children = BTreeSet::new();
+            for row in self.rows.iter() {
+                if let OriginRelationEvidence::AggregateChild {
+                    parent,
+                    child,
+                    projection: child_projection,
+                } = row.evidence
+                    && child_projection == *projection
+                    && frontier.contains(&parent)
+                {
+                    children.insert(child);
+                }
+            }
+            all.extend(children.iter().copied());
+            frontier = children;
+            if frontier.is_empty() {
+                break;
+            }
+        }
+        all.into_iter().collect()
+    }
+
     /// Ask the one relation-owned origin-set overlap question.
     pub(crate) fn query_overlap(
         &self,

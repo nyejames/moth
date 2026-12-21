@@ -1,0 +1,1 @@
+rows #String = [$html:[loop from [String] |row|:<tr style="[from row_style]">[row]</tr>]]

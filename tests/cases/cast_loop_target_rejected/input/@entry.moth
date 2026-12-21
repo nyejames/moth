@@ -1,3 +1,3 @@
-loop cast true:
+loop cast true {
     break
-;
+}

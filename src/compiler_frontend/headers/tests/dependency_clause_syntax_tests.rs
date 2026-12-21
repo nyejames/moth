@@ -445,17 +445,17 @@ fn comma_continued_into_declaration_reports_continuation_entered_statement() {
         ),
         (
             "choice declaration",
-            "@core/html/tables data,\nStatus ::\n    Ready,\n;\n",
+            "@core/html/tables data,\nStatus = (:\n    Ready,\n)\n",
             "Status",
         ),
         (
             "struct declaration",
-            "@core/html/tables data,\nRow = |value I32|\n",
+            "@core/html/tables data,\nRow = (value I32)\n",
             "Row",
         ),
         (
             "trait declaration",
-            "@core/html/tables data,\nSHOW must:\n;\n",
+            "@core/html/tables data,\nSHOW = {\n}\n",
             "SHOW",
         ),
         (

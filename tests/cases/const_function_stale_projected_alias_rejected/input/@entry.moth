@@ -1,5 +1,5 @@
-Inner = |values [I32]|
-Outer = |inner Inner|
+Inner = (values [I32])
+Outer = (inner Inner)
 
 stale #{  -> I32:
     root ~= Outer(Inner([1]))
@@ -10,4 +10,5 @@ stale #{  -> I32:
 }
 
 result #I32 = stale()
-~[:result=[result]]
+$runtime
+[:result=[result]]

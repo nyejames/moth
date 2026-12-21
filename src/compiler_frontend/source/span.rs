@@ -59,8 +59,8 @@ pub struct SourceSpan {
 
 /// One authored range whose endpoints came from the same source. An oversized cover
 /// keeps both until the source owner can encode it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SourceSpanCover {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceSpanCover {
     pub(crate) anchor: Option<SourceSpan>,
     pub(crate) end: Option<SourceSpan>,
 }
@@ -68,6 +68,12 @@ pub(crate) struct SourceSpanCover {
 impl From<Option<SourceSpan>> for SourceSpanCover {
     fn from(anchor: Option<SourceSpan>) -> Self {
         Self { anchor, end: None }
+    }
+}
+
+impl From<SourceSpan> for SourceSpanCover {
+    fn from(anchor: SourceSpan) -> Self {
+        Some(anchor).into()
     }
 }
 

@@ -1,3 +1,4 @@
 @sub probe
 
-~[: result=[probe(1)] ]
+$runtime
+[: result=[probe(1)] ]

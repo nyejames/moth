@@ -3,4 +3,5 @@ build {flag Bool -> [1 String]:
 }
 
 consume {values [1 String] -> String: return "OK"}
-~[:[consume(build(true))]]
+$runtime
+[:[consume(build(true))]]

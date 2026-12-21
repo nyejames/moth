@@ -555,6 +555,7 @@ impl FrontendProject {
                     capacity_estimate: Default::default(),
                     resolved_file_references: ResolvedFileReferenceTable::default(),
                     module_origin: None,
+                    source_module_origins: None,
                     public_source_trait_origins: Arc::default(),
                     build_config_values: Arc::new(Default::default()),
                     builder_root_slots,
@@ -780,7 +781,7 @@ fn uncalled_import_projects_provider_request_without_making_it_visible() {
     let fixture = ImportedCallFixture::new(
         r#"
 $export
-Request :: Query,;
+Request = (: Query,)
 
 $export
 accept {request Request  -> String:
@@ -836,7 +837,7 @@ accept {request Request  -> String:
     let identity = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
         provider.module_origin.clone(),
         "Request".to_owned(),
-        OriginTypeCategory::Choice,
+        OriginTypeCategory::Custom,
     ));
     assert_eq!(
         context
@@ -869,7 +870,7 @@ fn compiles_single_file_program_through_borrow_check() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "Point = |\n    value I32,\n|\npoint = Point(1)\nloop 0 to 2 |i|:\n    io.line([: [point.value]])\n;\n",
+            "Point = (\n    value I32,\n)\npoint = Point(1)\nloop 0 to 2 |i| {\n    io.line([: [point.value]])\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -932,7 +933,7 @@ fn direct_root_named_insert_routes_to_registered_builder_slot() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "[$in sidebar: Sidebar]\n[: <main>Body</main>]\n[$in sidebar: Tail]\n[$in sidebar:]\n",
+            "[in sidebar: Sidebar]\n[: <main>Body</main>]\n[in sidebar: Tail]\n[in sidebar:]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -991,7 +992,7 @@ fn bodyless_builder_root_insert_keeps_its_colon_repair() {
         )
         .with_builder_root_slots(schema)
     };
-    let failure = project("[$in title]\n")
+    let failure = project("[in title]\n")
         .ast_result()
         .expect_ast_failure("the root insert needs a colon before it can route");
     assert_ast_diagnostic(
@@ -999,9 +1000,9 @@ fn bodyless_builder_root_insert_keeps_its_colon_repair() {
         "MOTH-SYNTAX-0021",
         Some("invalid_template_directive.missing_directive_body"),
     );
-    assert!(ast_first_error_rendered_message(&failure).contains("`[$in title:]`"));
+    assert!(ast_first_error_rendered_message(&failure).contains("`[in title:]`"));
 
-    let ast = project("[$in title:]\n").ast();
+    let ast = project("[in title:]\n").ast();
     let [fragment] = ast.const_top_level_fragments.as_slice() else {
         panic!("expected one repaired builder contribution");
     };
@@ -1017,7 +1018,7 @@ fn unregistered_direct_root_builder_slot_diagnoses_at_authored_site() {
     schema.register("sidebar");
 
     let mut project = FrontendProject::new(
-        &[("src/@entry.moth", "[$in title: Title]\n~[: body]\n")],
+        &[("src/@entry.moth", "[in title: Title]\n$runtime\n[: body]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1045,7 +1046,7 @@ fn runtime_direct_root_builder_slot_contribution_is_not_folded() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "runtime_value {  -> String:\n    return \"runtime\"\n}\n[$in sidebar: [runtime_value()]]\n",
+            "runtime_value {  -> String:\n    return \"runtime\"\n}\n[in sidebar: [runtime_value()]]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1068,10 +1069,7 @@ fn nested_insert_in_ordinary_root_fragment_stays_an_ordinary_helper() {
     schema.register("sidebar");
 
     let mut project = FrontendProject::new(
-        &[(
-            "src/@entry.moth",
-            "[: before [$in sidebar: Nested] after]\n",
-        )],
+        &[("src/@entry.moth", "[: before [in sidebar: Nested] after]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1094,7 +1092,7 @@ fn root_builder_insert_rejects_unresolved_template_slots() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "card #= [:<h1>[$slot title]</h1>]\n[$in sidebar: [card]]\n",
+            "card #= [:<h1>[from title]</h1>]\n[in sidebar: [card]]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1115,7 +1113,7 @@ fn aliased_root_insert_is_not_a_builder_message() {
     let mut schema = BuilderRootSlotSchema::default();
     schema.register("sidebar");
     let mut project = FrontendProject::new(
-        &[("src/@entry.moth", "part #= [$in sidebar: X]\n[:[part]]\n")],
+        &[("src/@entry.moth", "part #= [in sidebar: X]\n[:[part]]\n")],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
     )
@@ -1185,15 +1183,15 @@ fn multi_file_same_shape_static_branches_project_evidence_per_source() {
         &[
             (
                 "src/@entry.moth",
-                "@alpha alpha\n@bravo bravo\nfirst = alpha()\nbravo()\n~[: result=[first]]\n",
+                "@alpha alpha\n@bravo bravo\nfirst = alpha()\nbravo()\n$runtime\n[: result=[first]]\n",
             ),
             (
                 "src/alpha.moth",
-                "$fast_math\nalpha {  -> I32:\n    if 1 > 2:\n        return 100 + 1\n    else\n        return 0\n    ;\n}\n",
+                "$fast_math\nalpha {  -> I32:\n    if 1 > 2 {\n        return 100 + 1\n    else:\n        return 0\n    }\n}\n",
             ),
             (
                 "src/bravo.moth",
-                "$fast_math\nbravo {  -> I32:\n    if 1 < 2:\n        return 100 + 1\n    else\n        return 0\n    ;\n}\n",
+                "$fast_math\nbravo {  -> I32:\n    if 1 < 2 {\n        return 100 + 1\n    else:\n        return 0\n    }\n}\n",
             ),
         ],
         "src/@entry.moth",
@@ -1237,6 +1235,116 @@ fn multi_file_same_shape_static_branches_project_evidence_per_source() {
 
 #[test]
 fn frontend_diagnostics_preserve_source_spans() {
+    let source = "left #= (count = 2)\nright #= (count = 2)\nvalue ~= left\n~value = right\n";
+    let mut project = FrontendProject::new(
+        &[("src/@entry.moth", source)],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("distinct literal sites have distinct nominal types");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let labels: Vec<_> = diagnostic.durable_labels().collect();
+    assert_eq!(labels.len(), 2);
+    assert!(matches!(
+        labels[0].message,
+        DurableLabelMessage::ExpectedTypeOrigin
+    ));
+    assert!(matches!(
+        labels[1].message,
+        DurableLabelMessage::FoundTypeOrigin
+    ));
+    let spans = diagnostic_label_spans(diagnostic);
+    let expected_left = source.find('(').expect("left literal");
+    let expected_right = source.rfind('(').expect("right literal");
+    assert_eq!(
+        spans[0]
+            .expect("expected origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        expected_left
+    );
+    assert_eq!(
+        spans[1]
+            .expect("found origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        expected_right
+    );
+
+    let mut project = FrontendProject::new(
+        &[(
+            "src/@entry.moth",
+            "left #= (count = 2)\nvalue ~= left\n~value = left\n",
+        )],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    project.ast();
+
+    let mut project = FrontendProject::new(
+        &[
+            (
+                "src/@entry.moth",
+                "@helper left\nright #= (count = 2)\nvalue ~= left\n~value = right\n",
+            ),
+            ("src/helper.moth", "left #= (count = 2)\n"),
+        ],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("different source-owned literal sites are distinct");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let spans = diagnostic_label_spans(diagnostic);
+    assert_eq!(spans.len(), 2);
+    let left = spans[0].expect("helper literal origin");
+    let right = spans[1].expect("entry literal origin");
+    assert_ne!(left.source(), right.source());
+    assert_eq!(
+        right.source(),
+        diagnostic_primary_span(diagnostic)
+            .expect("assignment")
+            .source()
+    );
+
+    let source = "Left = (child = (count I32))\nRight = (child = (count I32))\nleft = Left(child = (count = 1))\nright = Right(child = (count = 1))\nvalue ~= left.child\n~value = right.child\n";
+    let mut project = FrontendProject::new(
+        &[("src/@entry.moth", source)],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    );
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("same-shaped children of different owners are distinct");
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let spans = diagnostic_label_spans(diagnostic);
+    assert_eq!(spans.len(), 2);
+    assert_eq!(
+        spans[0]
+            .expect("left child origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        source.find("child").expect("left child")
+    );
+    assert_eq!(
+        spans[1]
+            .expect("right child origin")
+            .local()
+            .inline_range()
+            .expect("inline span")
+            .start() as usize,
+        source.find("Right = (child").expect("right owner") + "Right = (".len()
+    );
+
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", "bad #= io.line(\"runtime host call\")\n")],
         "src/@entry.moth",
@@ -1333,7 +1441,7 @@ fn runtime_bool_condition_lowers_one_branch_diamond() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "threshold ~= 4\nresult ~= 0\nif threshold > 1:\n    ~result = 1\nelse\n    ~result = 2\n;\nio.line([: [result]])\n",
+            "threshold ~= 4\nresult ~= 0\nif threshold > 1 {\n    ~result = 1\nelse:\n    ~result = 2\n}\nio.line([: [result]])\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1353,7 +1461,7 @@ fn compile_time_true_condition_reaches_hir_without_a_branch() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "enabled #= true\nresult ~= 0\nif enabled:\n    ~result = 1\nelse\n    ~result = 2\n;\nio.line([: [result]])\n",
+            "enabled #= true\nresult ~= 0\nif enabled {\n    ~result = 1\nelse:\n    ~result = 2\n}\nio.line([: [result]])\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1373,7 +1481,7 @@ fn compile_time_false_condition_without_else_lowers_no_branch_body() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "disabled #= false\nresult ~= 0\nif disabled:\n    ~result = 1\n;\nio.line([: [result]])\n",
+            "disabled #= false\nresult ~= 0\nif disabled {\n    ~result = 1\n}\nio.line([: [result]])\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1393,7 +1501,7 @@ fn terminality_observes_the_selected_branch() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "enabled #= true\nchoose {  -> I32:\n    if enabled:\n        return 1\n    ;\n}\nio.line([: [choose()]])\n",
+            "enabled #= true\nchoose {  -> I32:\n    if enabled {\n        return 1\n    }\n}\nio.line([: [choose()]])\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1415,7 +1523,7 @@ fn never_body_ignores_return_in_inactive_static_branch() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "disabled #= false\nstop {  -> !:\n    if disabled:\n        return\n    ;\n    assert(false, \"stop\")\n}\n",
+            "disabled #= false\nstop {  -> !:\n    if disabled {\n        return\n    }\n    assert(false, \"stop\")\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1499,7 +1607,7 @@ fn inactive_static_branch_still_reports_type_errors_before_never_validation() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "disabled #= false\nstop {  -> !:\n    if disabled:\n        broken I32 = \"not a number\"\n    ;\n    assert(false, \"stop\")\n}\n",
+            "disabled #= false\nstop {  -> !:\n    if disabled {\n        broken I32 = \"not a number\"\n    }\n    assert(false, \"stop\")\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1551,7 +1659,7 @@ fn selected_terminating_value_if_body_replaces_its_receiver_before_hir() {
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "enabled #= true\ndisabled #= false\nchoose_then {  -> I32:\n    return if enabled:\n        return 1\n    else\n        then 2\n    ;\n}\nchoose_else {  -> I32:\n    return if disabled:\n        then 1\n    else\n        return 2\n    ;\n}\nio.line([: [choose_then()]-[choose_else()]])\n",
+            "enabled #= true\ndisabled #= false\nchoose_then {  -> I32:\n    return if enabled {\n        return 1\n    else:\n        then 2\n    }\n}\nchoose_else {  -> I32:\n    return if disabled {\n        then 1\n    else:\n        return 2\n    }\n}\nio.line([: [choose_then()]-[choose_else()]])\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1571,7 +1679,7 @@ fn selected_statement_branch_keeps_its_immediate_scope_before_nested_control_flo
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
-            "enabled #= false\nruntime ~= true\nif enabled:\n    then_value = 1\nelse\n    if runtime:\n        nested_value = 2\n    ;\n;\n",
+            "enabled #= false\nruntime ~= true\nif enabled {\n    then_value = 1\nelse:\n    if runtime {\n        nested_value = 2\n    }\n}\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -1627,13 +1735,13 @@ fn failure_api_project(source: &str) -> FrontendProject {
 #[test]
 fn synthetic_start_keeps_ast_builtin_error_slot_before_hir_narrowing() {
     for source in [
-        "value = \"plain\"\n~[:[value]]\n",
+        "value = \"plain\"\n$runtime\n[:[value]]\n",
         "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-         value = load()!\n~[:[value]]\n",
+         value = load()!\n$runtime\n[:[value]]\n",
         "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-         value = load() catch then \"recovered\"\n~[:[value]]\n",
-        "left ~= 6\nright ~= 7\nvalue = left * right\n~[:[value]]\n",
-        "left ~= 6\nright ~= 7\nvalue = left * right catch then 0\n~[:[value]]\n",
+         value = load() catch then \"recovered\"\n$runtime\n[:[value]]\n",
+        "left ~= 6\nright ~= 7\nvalue = left * right\n$runtime\n[:[value]]\n",
+        "left ~= 6\nright ~= 7\nvalue = left * right catch then 0\n$runtime\n[:[value]]\n",
     ] {
         let mut project = failure_project(source);
         let ast = project.ast();
@@ -2242,9 +2350,9 @@ fn implicit_failure_compound_writeback_and_range_update_join_private_lane() {
              return bump(amount)\n}\n\
          walk {start I32, end I32  -> I32:\n\
              seen ~I32 = 0\n\
-             loop start to & end by 1 |value, ordinal|:\n\
+             loop start through end by 1 |value, ordinal| {\n\
                  ~seen = copy value\n\
-             ;\n\
+             }\n\
              return seen\n}\n\
          safe_walk {start I32, end I32  -> I32, Error!:\n\
              return walk(start, end)\n}\n",
@@ -2658,9 +2766,9 @@ fn function_reaches_error_return(hir: &HirModule, entry: BlockId) -> bool {
 #[test]
 fn implicit_failure_custom_contract_requires_explicit_mapping_even_with_other_error_return() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          area {left I32, right I32, invalid Bool  -> I32, Failure!:\n\
-             if invalid:\n        return! Failure(\"invalid\")\n    ;\n\
+             if invalid {\n        return! Failure(\"invalid\")\n    }\n\
              return left * right\n}\n",
     );
     let messages = project
@@ -2686,10 +2794,10 @@ fn implicit_failure_custom_contract_requires_explicit_mapping_even_with_other_er
     assert_eq!(frozen_elided_call_hops(&messages), Some(0));
 
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          area {left I32, right I32  -> I32, Failure!:\n\
-             result = left * right catch |err|:\n\
-                 return! Failure(err.message)\n    ;\n    return result\n}\n",
+             result = left * right catch |err| {\n\
+                 return! Failure(err.message)\n    }\n    return result\n}\n",
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "area")[0]);
@@ -2761,7 +2869,7 @@ fn implicit_failure_catch_covers_multiply_and_add_not_only_last_operand() {
 
 #[test]
 fn implicit_failure_folded_catch_preserves_eligibility_without_escaping_failure() {
-    for handler in ["catch then 0", "catch |err|:\n        then 0\n    ;"] {
+    for handler in ["catch then 0", "catch |err| {\n        then 0\n    }"] {
         let mut project = failure_project(&format!(
             "three {{  -> I32:\n    value = 1 + 2 {handler}\n    return value\n}}\n"
         ));
@@ -2806,7 +2914,7 @@ fn implicit_failure_folded_catch_preserves_eligibility_without_escaping_failure(
 fn implicit_failure_folded_catch_still_type_checks_handler_values() {
     for handler in [
         "catch then \"wrong\"",
-        "catch |err|:\n        then \"wrong\"\n    ;",
+        "catch |err| {\n        then \"wrong\"\n    }",
     ] {
         let mut project = failure_project(&format!(
             "three {{  -> I32:\n    value I32 = 1 + 2 {handler}\n    return value\n}}\n"
@@ -3033,9 +3141,9 @@ fn implicit_failure_hir_two_numeric_operations_sequence_success_and_share_one_ha
 fn implicit_failure_nested_handler_catch_uses_its_own_error_continuation() {
     let mut project = failure_project(
         "recover {left I32, right I32  -> I32:\n\
-             value = left * right catch:\n\
+             value = left * right catch {\n\
                  recovered = left // right catch then 7\n        then recovered\n\
-             ;\n    return value\n}\n",
+             }\n    return value\n}\n",
     );
     let hir = project.hir();
     let (multiply, multiply_error_local) = numeric_producer(&hir, NumericOperator::Multiply);
@@ -3114,7 +3222,7 @@ fn implicit_failure_catch_covers_private_operands_arguments_and_typed_call() {
 #[test]
 fn implicit_failure_catch_covers_receiver_evaluation_and_method_arguments() {
     let mut project = failure_project(
-        "Box = | value I32 |\n\
+        "Box = ( value I32 )\n\
          make {value I32  -> Box, Error!:\n    return Box(value)\n}\n\
          amount {this Box, extra I32  -> I32, Error!:\n    return extra\n}\n\
          total {left I32, right I32, offset I32  -> I32:\n\
@@ -3139,7 +3247,7 @@ fn implicit_failure_catch_covers_receiver_evaluation_and_method_arguments() {
 fn implicit_failure_catch_accepts_multiple_builtin_errors_without_erasing_code_zero() {
     let mut project = failure_project(
         "load {value I32  -> I32, Error!:\n\
-             if value < 0:\n        return! Error(\"authored\", code = 0)\n    ;\n\
+             if value < 0 {\n        return! Error(\"authored\", code = 0)\n    }\n\
              return value\n}\n\
          total {left I32, right I32  -> I32:\n\
              value = load(left) + load(right) catch then 0\n    return value\n}\n",
@@ -3196,11 +3304,11 @@ fn implicit_failure_catch_accepts_multiple_builtin_errors_without_erasing_code_z
 #[test]
 fn implicit_failure_catch_accepts_one_custom_identity_without_numeric_failure() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          check {value Bool  -> Bool, Failure!:\n    return value\n}\n\
          recover {left Bool, right Bool  -> Bool:\n\
-             value = check(left) and check(right) catch |err|:\n\
-                 saved Failure = err\n        then false\n    ;\n    return value\n}\n",
+             value = check(left) and check(right) catch |err| {\n\
+                 saved Failure = err\n        then false\n    }\n    return value\n}\n",
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "recover")[0]);
@@ -3228,12 +3336,12 @@ fn implicit_failure_catch_accepts_one_custom_identity_without_numeric_failure() 
 #[test]
 fn implicit_failure_custom_catch_accepts_known_infallible_private_operand() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          identity {value Bool  -> Bool:\n    return value\n}\n\
          check {value Bool  -> Bool, Failure!:\n    return value\n}\n\
          recover {left Bool, right Bool  -> Bool:\n\
-             value = check(right) and identity(left) catch |err|:\n\
-                 saved Failure = err\n        then false\n    ;\n    return value\n}\n",
+             value = check(right) and identity(left) catch |err| {\n\
+                 saved Failure = err\n        then false\n    }\n    return value\n}\n",
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "recover")[0]);
@@ -3261,7 +3369,7 @@ fn implicit_failure_custom_catch_accepts_known_infallible_private_operand() {
 fn implicit_failure_custom_catch_projects_private_compatibility_checks_into_hir() {
     for protected in ["multiply(left, right)", "forward(left, right)"] {
         let mut project = failure_project(&format!(
-            "Failure = | message String |\n\
+            "Failure = ( message String )\n\
              multiply {{left I32, right I32  -> I32:\n    return left * right\n}}\n\
              forward {{left I32, right I32  -> I32:\n    return multiply(left, right)\n}}\n\
              load {{value I32  -> I32, Failure!:\n    return value\n}}\n\
@@ -3320,14 +3428,14 @@ fn implicit_failure_custom_catch_projects_private_compatibility_checks_into_hir(
 #[test]
 fn implicit_failure_custom_catch_reports_handler_compatibility_before_protected_work() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          helper_a {value I32  -> I32:\n    return value + 1\n}\n\
          helper_b {value I32  -> I32:\n    return value + 1\n}\n\
          load {value I32  -> I32, Failure!:\n    return value\n}\n\
          recover {value I32  -> I32:\n\
-             return load(helper_a(value)) catch:\n\
+             return load(helper_a(value)) catch {\n\
                  inner = load(helper_b(value)) catch then 0\n\
-                 then inner\n    ;\n}\n",
+                 then inner\n    }\n}\n",
     );
     let ast = project.ast();
     let outer_expression = returned_value(&ast, &named_function_body(&project, &ast, "recover")[0]);
@@ -3443,7 +3551,7 @@ fn implicit_failure_custom_catch_reports_handler_compatibility_before_protected_
 #[test]
 fn implicit_failure_catch_rejects_custom_numeric_and_distinct_typed_errors() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          load {value I32  -> I32, Failure!:\n    return value\n}\n\
          recover {left I32, right I32  -> I32:\n\
              return load(left) * right catch then 0\n}\n",
@@ -3462,7 +3570,7 @@ fn implicit_failure_catch_rejects_custom_numeric_and_distinct_typed_errors() {
     );
     for second_type in ["Other", "Error"] {
         let mut project = failure_project(&format!(
-            "Failure = | message String |\nOther = | message String |\n\
+            "Failure = ( message String )\nOther = ( message String )\n\
              first {{value Bool  -> Bool, Failure!:\n    return value\n}}\n\
              second {{value Bool  -> Bool, {second_type}!:\n    return value\n}}\n\
              recover {{left Bool, right Bool  -> Bool:\n\
@@ -3481,6 +3589,219 @@ fn implicit_failure_catch_rejects_custom_numeric_and_distinct_typed_errors() {
             2,
             "each incompatible error producer should remain labeled"
         );
+    }
+}
+
+#[test]
+fn deferred_catch_reports_incompatible_producers_before_typing_handler() {
+    for expression in ["first(n) + second(wide)", "second(wide) + first(n)"] {
+        let mut project = failure_project(&format!(
+            "Failure = (detail I32)\nOther = (other I32)\n\
+             first {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
+             second {{n I32 -> I32, Other!: return! Other(n) }}\n\
+             recover {{: n = 3\nwide #I32 = 7\n\
+             out = {expression} catch |err| then err.other\n}}\n"
+        ));
+        let failure = project
+            .ast_result()
+            .expect_ast_failure("incompatible producers");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0051",
+            Some("invalid_fallible_handling.incompatible_catch_error_types"),
+        );
+        assert_eq!(diagnostic_label_spans(diagnostic).len(), 2);
+    }
+}
+
+#[test]
+fn retained_postfix_validation_precedes_catch_conflicts() {
+    for binding in ["n = 3", "n I32 = 3"] {
+        for (expression, reason, marker) in [
+            (
+                "n? + 1",
+                "invalid_fallible_handling.not_option_expression",
+                '?',
+            ),
+            (
+                "outer(n?)! + 1",
+                "invalid_fallible_handling.not_option_expression",
+                '?',
+            ),
+            (
+                "make(n)!.get(0)! + 1",
+                "invalid_fallible_handling.explicit_propagation_catch_conflict",
+                '!',
+            ),
+            (
+                "outer(maybe(n)?)! + 1",
+                "invalid_fallible_handling.explicit_propagation_catch_conflict",
+                '!',
+            ),
+        ] {
+            let source = format!(
+                "make {{n I32 -> [I32], Error!: return [n]}}\nmaybe {{n I32 -> I32?: return n }}\nouter {{n I32 -> I32, Error!: return n }}\nrun {{-> I32?, Error!: {binding}\n out = {expression} catch then 0\nreturn none\n}}\n"
+            );
+            let mut project = failure_project(&source);
+            let failure = project
+                .ast_result()
+                .expect_ast_failure("bad propagation under catch");
+            let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0051", Some(reason));
+            let span = diagnostic_primary_span(diagnostic).expect("postfix span");
+            assert_eq!(
+                span.local().inline_range().unwrap().start() as usize,
+                source.rfind(marker).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn deferred_catch_reports_propagation_before_incompatible_producers() {
+    let source = "Failure = (detail I32)\nOther = (other I32)\n\
+        first {n I32 -> I32, Failure!: return n }\n\
+        second {n I32 -> I32, Other!: return n }\n\
+        recover {-> I32, Failure!: n = 3\n\
+        return first(n)! + second(n) catch |err| then err.detail\n}\n";
+    let mut project = failure_project(source);
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("postfix propagation conflicts");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.explicit_propagation_catch_conflict"),
+    );
+    let span = diagnostic_primary_span(diagnostic).expect("postfix span");
+    assert_eq!(
+        span.local().inline_range().expect("inline span").start() as usize,
+        source.rfind("first(n)!").expect("authored propagation") + "first(n)".len(),
+    );
+}
+
+#[test]
+fn deferred_catch_labels_nested_producers_in_evaluation_order() {
+    for expression in ["outer(inner(n))", "[inner(n) = outer(n)]"] {
+        let source = "Failure = (detail I32)\nOther = (other I32)\n\
+        inner {n I32 -> I32, Failure!: return n }\n\
+        outer {n I32 -> I32, Other!: return n }\n\
+        recover {: n = 3\n\
+        out = PROTECTED catch then 0\n}\n"
+            .replace("PROTECTED", expression);
+        let mut project = failure_project(&source);
+        let failure = project
+            .ast_result()
+            .expect_ast_failure("incompatible nested producers");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0051",
+            Some("invalid_fallible_handling.incompatible_catch_error_types"),
+        );
+        let starts: Vec<_> = diagnostic_label_spans(diagnostic)
+            .into_iter()
+            .map(|span| {
+                span.expect("producer span")
+                    .local()
+                    .inline_range()
+                    .expect("inline span")
+                    .start() as usize
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                source.rfind("inner(n)").expect("inner call"),
+                source.rfind("outer(").expect("outer call")
+            ]
+        );
+    }
+}
+
+#[test]
+fn deferred_collection_catch_preserves_nested_typed_producer() {
+    let mut project = failure_project(
+        "Failure = (detail I32)\n\
+         load {n I32 -> I32, Failure!: return! Failure(n) }\n\
+         recover {-> [I32]: n = 3\n\
+         values = [load(n), n] catch |err| then [err.detail]\n\
+         return values\n}\n",
+    );
+    project.ast();
+
+    for entries in ["load(n) = n", "n = load(n)"] {
+        let mut map = failure_project(&format!(
+            "Failure = (detail I32)\n\
+             load {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
+             recover {{-> I32: n = 3\n\
+             values = [{entries}] catch |err| {{ return err.detail }}\n\
+             return values.length\n}}\n"
+        ));
+        map.ast();
+    }
+
+    let mut unhandled = failure_project(
+        "Failure = (detail I32)\n\
+         load {n I32 -> I32, Failure!: return! Failure(n) }\n\
+         recover {-> [I32]: n = 3\n\
+         values = [load(n), n]\nreturn values\n}\n",
+    );
+    let failure = unhandled
+        .ast_result()
+        .expect_ast_failure("unhandled collection producer");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.unhandled_error_return"),
+    );
+}
+
+#[test]
+fn template_propagation_keeps_inner_unhandled_error_with_deferred_operand() {
+    for head in ["n I32:", ": n = 3\n"] {
+        let mut project = failure_project(&format!(
+            "Failure = (detail I32)\n\
+             load {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
+             recover {{{head} out = [:[load(n)]]! }}\n"
+        ));
+        let failure = project
+            .ast_result()
+            .expect_ast_failure("unhandled typed call");
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0051",
+            Some("invalid_fallible_handling.unhandled_error_return"),
+        );
+    }
+}
+
+#[test]
+fn deferred_collection_catch_fallback_receives_protected_type() {
+    for fallback in ["[]", "[cast err.detail]"] {
+        let mut project = failure_project(&format!(
+            "Failure = (detail I32)\n\
+             load {{n I32 -> I64, Failure!: return! Failure(n) }}\n\
+             need {{n I32:}}\n\
+             recover {{-> [I64]: n = 3\n\
+             values = [load(n)] catch |err| then {fallback}\n\
+             need(n)\nreturn values\n}}\n"
+        ));
+        project.ast();
+    }
+}
+
+#[test]
+fn deferred_collection_catch_uses_exact_sibling_shape_in_both_orders() {
+    for entries in ["n, load(n)", "load(n), n"] {
+        for fallback in ["[]", "[cast err.detail]"] {
+            let mut project = failure_project(&format!(
+                "Failure = (detail I16)\n\
+                 load {{n I32 -> I32, Failure!: return! Failure(7) }}\n\
+                 recover {{-> [I32]: n = 3\n\
+                 values = [{entries}] catch |err| then {fallback}\n\
+                 return values\n}}\n"
+            ));
+            project.ast();
+        }
     }
 }
 
@@ -3575,9 +3896,9 @@ fn implicit_failure_cast_catch_retains_operand_and_conversion_contracts() {
 fn implicit_failure_bound_catch_has_error_fields_unbound_catch_has_no_binding() {
     let mut project = failure_project(
         "bound {left I32, right I32  -> I32:\n\
-             value = left * right catch |err|:\n\
+             value = left * right catch |err| {\n\
                  saved Error = err\n        code U32 = err.code\n        message String = err.message\n\
-                 then 0\n    ;\n    return value\n}\n\
+                 then 0\n    }\n    return value\n}\n\
          unbound {left I32, right I32  -> I32:\n\
              value = left * right catch then 0\n    return value\n}\n",
     );
@@ -3628,11 +3949,11 @@ fn implicit_failure_handler_terminality_and_arity_are_checked_before_hir() {
     for handler in [
         "return 0",
         "assert(false, \"cannot recover\")",
-        "if choose:\n            then 0\n        else\n            return 1\n        ;",
+        "if choose {\n            then 0\n        else:\n            return 1\n        }",
     ] {
         let mut project = failure_project(&format!(
             "recover {{left I32, right I32, choose Bool  -> I32:\n\
-                 value = left * right catch:\n        {handler}\n    ;\n    return value\n}}\n"
+                 value = left * right catch {{\n        {handler}\n    }}\n    return value\n}}\n"
         ));
         let ast = project.ast();
         let expression = initializer(&ast, &named_function_body(&project, &ast, "recover")[0]);
@@ -3649,7 +3970,7 @@ fn implicit_failure_handler_terminality_and_arity_are_checked_before_hir() {
 
     let mut project = failure_project(
         "recover {left I32, right I32  -> I32:\n\
-             value = left * right catch:\n        io.line(\"not a fallback\")\n    ;\n\
+             value = left * right catch {\n        io.line(\"not a fallback\")\n    }\n\
              return value\n}\n",
     );
     let failure = project
@@ -3809,7 +4130,7 @@ fn implicit_failure_private_multi_success_catch_preserves_slot_order() {
 fn implicit_failure_in_handler_goes_outward_not_back_into_its_own_catch() {
     let mut project = failure_project(
         "recover {left I32, right I32  -> I32, Error!:\n\
-             value = left * right catch:\n        then left // right\n    ;\n    return value\n}\n",
+             value = left * right catch {\n        then left // right\n    }\n    return value\n}\n",
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "recover")[0]);
@@ -3874,10 +4195,10 @@ fn implicit_failure_in_handler_goes_outward_not_back_into_its_own_catch() {
     ));
 
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          load {value I32  -> I32, Error!:\n    return value\n}\n\
          recover {left I32, right I32  -> I32, Failure!:\n\
-             value = load(left) catch:\n        then left // right\n    ;\n    return value\n}\n",
+             value = load(left) catch {\n        then left // right\n    }\n    return value\n}\n",
     );
     let messages = project
         .failure_contract_boundary_result()
@@ -3907,7 +4228,7 @@ fn implicit_failure_catch_keeps_comma_and_logical_line_boundaries() {
         "recover {left I32, right I32  -> I32, I32:\n\
              earlier = left * right\n\
              later = left + right catch then 0\n\
-             return left * right, left + right catch:\n        then 0\n    ;\n}\n",
+             return left * right, left + right catch {\n        then 0\n    }\n}\n",
     );
     let ast = project.ast();
     let body = named_function_body(&project, &ast, "recover");
@@ -3948,7 +4269,7 @@ fn implicit_failure_catch_rejects_inner_argument_group_condition_template_and_co
         "bad {left I32, right I32  -> I32:\n\
              return (left * right catch then 0) + right\n}\n",
         "bad {left I32, right I32  -> I32:\n\
-             if left * right > 0 catch then false:\n        return 1\n    else\n        return 0\n    ;\n}\n",
+             if left * right > 0 catch then false {\n        return 1\n    else:\n        return 0\n    }\n}\n",
         "bad {left I32, right I32  -> String:\n\
              return [:value=[left * right catch then 0]]\n}\n",
         "value #= 1 * 2 catch then 0\n",
@@ -4124,8 +4445,8 @@ fn implicit_failure_error_alias_is_canonical_but_lookalike_is_not() {
         "Failure as Error\n\
          safe_product {left I32, right I32  -> I32, Failure!:\n    return left * right\n}\n\
          recover {left I32, right I32  -> I32:\n\
-             value = safe_product(left, right) + left catch |err|:\n\
-                 saved Error = err\n        then 0\n    ;\n    return value\n}\n",
+             value = safe_product(left, right) + left catch |err| {\n\
+                 saved Error = err\n        then 0\n    }\n    return value\n}\n",
     );
     let ast = project.ast();
     let error_type_id = builtin_error_type_id(&project, &ast);
@@ -4165,7 +4486,7 @@ fn implicit_failure_error_alias_is_canonical_but_lookalike_is_not() {
     assert_catch_lowering_succeeds(&mut project, ast);
 
     let mut project = failure_project(
-        "Failure = | message String, code U32 = 0 |\n\
+        "Failure = ( message String, code U32 = 0 )\n\
          safe_product {left I32, right I32  -> I32, Failure!:\n    return left * right\n}\n",
     );
     let messages = project
@@ -4188,7 +4509,7 @@ fn implicit_failure_error_wrapper_struct_is_not_canonical() {
     // A struct that merely wraps builtin Error keeps its nominal identity: it must not
     // receive builtin treatment in the error slot, even though its only field is an Error.
     let mut project = failure_project(
-        "Wrapped = | inner Error |\n\
+        "Wrapped = ( inner Error )\n\
          safe_product {left I32, right I32  -> I32, Wrapped!:\n    return left * right\n}\n",
     );
     let messages = project
@@ -4217,11 +4538,11 @@ fn implicit_failure_error_wrapper_struct_is_not_canonical() {
     // The same wrapper must not unlock builtin mixing under catch either: a Wrapped-typed
     // producer alongside implicit failure stays a custom/implicit mix.
     let mut project = failure_project(
-        "Wrapped = | inner Error |\n\
+        "Wrapped = ( inner Error )\n\
          load {value I32  -> I32, Wrapped!:\n    return value\n}\n\
          recover {left I32, right I32  -> I32:\n\
-             return load(left) * right catch |err|:\n\
-                 saved Wrapped = err\n        then 0\n    ;\n}\n",
+             return load(left) * right catch |err| {\n\
+                 saved Wrapped = err\n        then 0\n    }\n}\n",
     );
     let failure = project
         .ast_result()
@@ -4293,9 +4614,9 @@ fn implicit_failure_assertion_message_rejects_inferred_call_in_unreachable_code(
             "folded-false loop body",
             "message {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
              validate {left I32, right I32 :\n\
-                 loop false:\n\
+                 loop false {\n\
                      assert(true, message(left, right))\n\
-                 ;\n\
+                 }\n\
              }\n",
         ),
     ] {
@@ -4320,9 +4641,9 @@ fn inactive_assertion_message_obligations_report_the_first_authored_message() {
                   message_b {left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}\n\
                   validate {left I32, right I32, ready Bool :\n\
                       return\n\
-                      if ready:\n\
+                      if ready {\n\
                           assert(true, message_a(left, right))\n\
-                      ;\n\
+                      }\n\
                       assert(true, message_b(left, right))\n\
                   }\n";
     let mut project = failure_project(source);
@@ -4481,7 +4802,7 @@ fn implicit_failure_dormant_generic_contracts_validate_before_instantiation() {
     );
 
     let mut project = failure_api_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          product type T {marker T, left I32, right I32  -> I32, Failure!:\n\
              return left * right\n}\n",
     );
@@ -4527,9 +4848,9 @@ fn implicit_failure_range_loop_witnesses_retain_origin_labels() {
     for (scalar, end, zero) in [("I32", "10", "0"), ("F64", "10.0", "0.0")] {
         // Converged boundary: a custom error slot sees the HIR-projected contributor.
         let mut project = failure_api_project(&format!(
-            "Failure = | message String |\n\
+            "Failure = ( message String )\n\
              walk {{start {scalar}, step {scalar}  -> {scalar}, Failure!:\n\
-                 loop start to {end} by step |value|:\n        return value\n    ;\n\
+                 loop start to {end} by step |value| {{\n        return value\n    }}\n\
                  return {zero}\n}}\n"
         ));
         let messages = project
@@ -4557,7 +4878,7 @@ fn implicit_failure_range_loop_witnesses_retain_origin_labels() {
         // Dormant generic boundary: the finalizer reads the AST contributor directly.
         let mut project = failure_api_project(&format!(
             "$export\nwalk type T {{marker T, start {scalar}, step {scalar}  -> {scalar}:\n\
-                     loop start to {end} by step |value|:\n            return value\n        ;\n\
+                     loop start to {end} by step |value| {{\n            return value\n        }}\n\
                      return {zero}\n}}\n"
         ));
         let failure = project
@@ -4666,7 +4987,7 @@ fn implicit_failure_dormant_private_numeric_helper_retains_active_numeric_witnes
 fn implicit_failure_dormant_recursive_chain_with_numeric_origin_is_rejected() {
     let mut project = failure_api_project(
         "recursive {value I32, ready Bool  -> I32:\n\
-             if ready:\n        return value * 2\n    ;\n    return recursive(value, ready)\n}\n\
+             if ready {\n        return value * 2\n    }\n    return recursive(value, ready)\n}\n\
          $export\nwrapper type T {marker T, value I32, ready Bool  -> I32:\n\
                  return recursive(value, ready)\n}\n",
     );
@@ -4835,8 +5156,8 @@ fn implicit_failure_self_recursive_back_edge_keeps_overflow_origin_at_both_bound
     // WHY: both witness walkers must skip only the back-edge and retain the available
     //      multiplication origin instead of reporting only call hops.
     const HELPER: &str = "helper {value I32, ready Bool  -> I32:\n\
-         if ready:\n        return helper(value, ready)\n    ;\n    return value * 2\n}\n";
-    const FAILURE: &str = "Failure = | message String |\n";
+         if ready {\n        return helper(value, ready)\n    }\n    return value * 2\n}\n";
+    const FAILURE: &str = "Failure = ( message String )\n";
     let concrete_source = format!(
         "{FAILURE}{HELPER}boundary {{value I32, ready Bool -> I32, Failure!:\n    return helper(value, ready)\n}}\n"
     );
@@ -4880,9 +5201,9 @@ fn implicit_failure_self_recursive_back_edge_keeps_overflow_origin_at_both_bound
 #[test]
 fn implicit_failure_mutual_recursive_back_edge_keeps_overflow_origin_at_both_boundaries() {
     const HELPERS: &str = "first {value I32, ready Bool  -> I32:\n\
-         if ready:\n        return second(value, ready)\n    ;\n    return value * 2\n}\n\
+         if ready {\n        return second(value, ready)\n    }\n    return value * 2\n}\n\
          second {value I32, ready Bool  -> I32:\n    return first(value, ready)\n}\n";
-    const FAILURE: &str = "Failure = | message String |\n";
+    const FAILURE: &str = "Failure = ( message String )\n";
     let concrete_source = format!(
         "{FAILURE}{HELPERS}boundary {{value I32, ready Bool -> I32, Failure!:\n    return first(value, ready)\n}}\n"
     );
@@ -4924,7 +5245,7 @@ fn implicit_failure_origin_free_self_recursion_stays_infallible_at_concrete_boun
     // the concrete lane must agree through HIR summary convergence. The harness lowers plain
     // exports without public origins, so a custom error slot carries the concrete contract.
     let mut project = failure_project(
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          recurse {value I32  -> I32:\n    return recurse(value)\n}\n\
          boundary {value I32  -> I32, Failure!:\n    return recurse(value)\n}\n",
     );
@@ -4936,8 +5257,8 @@ fn implicit_failure_origin_free_self_recursion_stays_infallible_at_concrete_boun
 #[test]
 fn implicit_failure_dormant_custom_error_generic_receiver_uses_closed_trait_requirement_contract() {
     let mut project = failure_project(
-        "Failure = | message String |\n\
-         DISPLAY_TEXT must:\n    display |This| -> String\n;\n\
+        "Failure = ( message String )\n\
+         DISPLAY_TEXT = {\n    display {This -> String}\n}\n\
          render type T is DISPLAY_TEXT {value T  -> String, Failure!:\n\
              return value.display()\n}\n",
     );
@@ -4949,7 +5270,7 @@ fn implicit_failure_typed_map_catch_resolves_infallible_private_arguments_in_bot
     let helper = "key {value String  -> String:\n    return [:[value]]\n}\n";
     let caller = "recover {value String  -> I32:\n\
                       set_values ~= [\"key\" = 1]\n\
-                      ~set_values.set(key(value), 2) catch:\n    ;\n\
+                      ~set_values.set(key(value), 2) catch {\n    }\n\
                       get_values = [\"key\" = 1]\n\
                       found = get_values.get(key(value)) catch then 0\n\
                       remove_values ~= [\"key\" = 1]\n\
@@ -5346,7 +5667,7 @@ fn implicit_failure_custom_slot_keeps_writeback_origin() {
     let mut project = failure_project(
         // The wider U16 callee keeps the write-back a genuine mixed-domain conversion whose
         // producer must still name the custom-slot witness.
-        "Failure = | message String |\n\
+        "Failure = ( message String )\n\
          risky {amount U16  -> U16, Error!:\n    wide U32 = amount + 200\n    return cast wide\n}\n\
          bump {extra U16  -> U8, Failure!:\n    total ~U8 = 250\n    ~total += risky(extra) catch then extra\n    return total\n}\n",
     );
@@ -5505,7 +5826,7 @@ fn implicit_failure_failed_compound_writeback_keeps_target_after_rhs_catch() {
 fn implicit_failure_zero_success_statement_catch_covers_host_argument_evaluation() {
     let mut project = failure_project(
         "message {  -> String, Error!:\n    return \"ok\"\n}\n\
-         recover { :\n    io.line(message()) catch:\n        io.line(\"fallback\")\n    ;\n}\n",
+         recover { :\n    io.line(message()) catch {\n        io.line(\"fallback\")\n    }\n}\n",
     );
     let ast = project.ast();
     let body = named_function_body(&project, &ast, "recover");
@@ -5546,7 +5867,7 @@ fn implicit_failure_zero_success_host_catch_lowers_pending_numeric_argument() {
     let mut project = failure_project(
         "@builder/test/default consume\n\
          recover {left I32, right I32 :\n\
-             consume(left * right) catch:\n        io.line(\"fallback\")\n    ;\n}\n",
+             consume(left * right) catch {\n        io.line(\"fallback\")\n    }\n}\n",
     );
     let host_id = Arc::make_mut(&mut project.frontend.external_package_registry)
         .register_function(ExternalFunctionDef {
@@ -5617,7 +5938,7 @@ fn implicit_failure_zero_success_host_catch_lowers_pending_numeric_argument() {
 fn implicit_failure_catches_keep_external_float_checks_on_function_boundary() {
     let mut project = failure_project(
         "@builder/test/default measure\n\
-         Failure = | message String |\n\
+         Failure = ( message String )\n\
          load {value F64  -> F64, Failure!:\n    return value\n}\n\
          recover {value F64  -> F64:\n\
              result = load(measure(value)) catch then 0.0\n    return result\n}\n",
@@ -5708,7 +6029,7 @@ fn implicit_failure_builtin_catch_lowers_numeric_get_and_set_arguments() {
         (
             "recover {left I32, right I32 :\n\
                  items ~[I32] = [9]\n\
-                 ~items.set(0, left * right) catch:\n        io.line(\"fallback\")\n    ;\n}\n",
+                 ~items.set(0, left * right) catch {\n        io.line(\"fallback\")\n    }\n}\n",
             1,
             false,
         ),
@@ -5744,15 +6065,15 @@ fn implicit_failure_builtin_catch_lowers_numeric_get_and_set_arguments() {
 fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_contracts() {
     for (source, statement_index) in [
         (
-            "Box = | value I32 |\n\
+            "Box = ( value I32 )\n\
              touch {this Box  -> Error!:\n}\n\
-             recover {box Box :\n    box.touch() catch:\n        io.line(\"fallback\")\n    ;\n}\n",
+             recover {box Box :\n    box.touch() catch {\n        io.line(\"fallback\")\n    }\n}\n",
             0,
         ),
         (
             "recover {value I32 :\n\
                  items ~[I32] = [0]\n\
-                 ~items.set(0, value) catch:\n        io.line(\"fallback\")\n    ;\n}\n",
+                 ~items.set(0, value) catch {\n        io.line(\"fallback\")\n    }\n}\n",
             1,
         ),
     ] {
@@ -5779,7 +6100,7 @@ fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_c
     }
 
     let mut project = failure_project(
-        "Box = | value I32 |\n\
+        "Box = ( value I32 )\n\
          touch {this Box  -> Error!:\n}\n\
          bad {box Box :\n    box.touch()\n}\n",
     );
@@ -5905,8 +6226,8 @@ fn dead_statement_tail_keeps_selected_call_evidence_without_failure_contributors
              probe {value I32  -> I32:\n    live I32 = failing(value)\n    return live\n\
              dead I32 = failing(value)\n    return dead\n}\n\
              dead_only {value I32  -> I32:\n    return 0\n    unused I32 = value + 1\n\
-             loop 0 to value:\n        marker = 0\n    ;\n    return unused\n}\n\
-             ~[: probe=[probe(1)] dead=[dead_only(1)] ]\n",
+             loop 0 to value {\n        marker = 0\n    }\n    return unused\n}\n\
+             $runtime\n[: probe=[probe(1)] dead=[dead_only(1)] ]\n",
         )],
         "src/@entry.moth",
         StyleDirectiveRegistry::built_ins(),
@@ -6000,7 +6321,7 @@ fn authored_dead_nested_call_stays_skipped_selected_evidence() {
                   $infallible\n\
                   probe {value I32  -> I32:\n    return 4\n\
                   dead Bool = value is assert_positive(1)\n    return 0\n}\n\
-                  ~[: probe=[probe(1)] ]\n";
+                  $runtime\n[: probe=[probe(1)] ]\n";
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", source)],
         "src/@entry.moth",
@@ -6079,6 +6400,45 @@ fn ordinary_constant_argument_call_stays_a_hir_call_while_const_call_folds() {
         local_calls,
         vec![double],
         "the ordinary call must stay a runtime call and the const call must fold"
+    );
+}
+
+/// WHAT: an ordinary receiver method with constant operands stays a HIR call, while a required
+///       const receiver method folds before HIR.
+/// WHY: the const marker, not constant operands, selects compile-time execution for receivers
+///      exactly as it does for free functions.
+#[test]
+fn ordinary_receiver_method_stays_a_hir_call_while_const_method_folds() {
+    let mut project = failure_project(
+        "Point = (x I32)\n\
+         double {this Point  -> I32:\n    return this.x * 2\n}\n\
+         triple #{this Point  -> I32:\n    return this.x * 3\n}\n\
+         probe {  -> I32:\n    return Point(2).double() + Point(2).triple()\n}\n",
+    );
+    let ast = project.ast();
+    let hir = project
+        .lower_ast_result(ast)
+        .expect("ordinary and const receiver methods must lower");
+    let probe = named_hir_function(&project, &hir, "probe");
+    let double = named_hir_function(&project, &hir, "double").id;
+    let reachable = reachable_block_ids(&hir, probe.entry);
+    let local_calls: Vec<_> = hir
+        .blocks
+        .iter()
+        .filter(|block| reachable.contains(&block.id))
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            HirStatementKind::Call {
+                target: CallTarget::Local(id),
+                ..
+            } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        local_calls,
+        vec![double],
+        "the ordinary method must stay a runtime call and the const method must fold"
     );
 }
 
@@ -6253,8 +6613,8 @@ fn exported_no_slot_fast_range_loop_is_accepted() {
         "$export\n\
          $fast_math\n\
          loop_export {start F32, end F32, step F32  -> F32:\n\
-         \x20   loop start to end by step |i|:\n\
-         \x20   ;\n\
+         \x20   loop start to end by step |i| {\n\
+         \x20   }\n\
          \x20   return start\n\
          }\n",
     );

@@ -61,6 +61,7 @@ use crate::compiler_frontend::compiler_messages::CapacityResource;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::invalid_fallible_handling;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ValueReceiverContext};
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
@@ -1306,6 +1307,9 @@ pub(crate) fn validate_generic_function_bound_evidence(
 
     let mut selected_evidence = Vec::new();
     for (parameter, concrete_type_id) in parameter_list.parameters.iter().zip(type_arguments) {
+        if type_environment.exposes_anonymous_type(*concrete_type_id) {
+            return Err(names_declarations::anonymous_type_boundary(call_span).into());
+        }
         for trait_id in &parameter.trait_bounds {
             if context.generic_template_validation
                 && generic_parameter_declares_bound(*concrete_type_id, *trait_id, type_environment)

@@ -11,4 +11,5 @@ slot ~= 2
 pinned ~= slot
 number = replace(~slot)
 result = observe(~pinned, number)
-~[:[result]]
+$runtime
+[:[result]]

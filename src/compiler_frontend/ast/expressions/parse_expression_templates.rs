@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueMetadata, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
 use crate::compiler_frontend::ast::fixed_capacity::{construct_fixed_chars, fixed_char_receiver};
 use crate::compiler_frontend::ast::templates::create_template_node::{
@@ -35,8 +36,8 @@ use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::SUPPLIED_DIRECTIVE_NAME;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -124,7 +125,14 @@ pub(super) fn parse_template_expression(
             *value_mode,
         )?);
     }
-    let template_context = context.new_template_parsing_context();
+    // The initializer owns its numeric positions across mandatory directive waits.
+    let template_context = if let Some(DirectiveFrame::InitializerTemplate(saved)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::InitializerTemplate(_)))
+    {
+        saved.resume(context)
+    } else {
+        context.new_template_parsing_context()
+    };
     let expected = receiving.expected;
     let required = context.kind.is_constant_context()
         || context.retains_required_calls() && !context.in_discarded_payload();
@@ -136,7 +144,6 @@ pub(super) fn parse_template_expression(
             type_interner,
             expression_builder,
             const_values,
-            vec![],
             TemplatePosition::Value,
             receiving,
             string_table,
@@ -153,7 +160,6 @@ pub(super) fn parse_template_expression(
             type_interner,
             expression_builder,
             const_values,
-            vec![],
             TemplatePosition::Value,
             receiving,
             string_table,
@@ -174,6 +180,11 @@ pub(super) fn parse_template_expression(
                 complete_fragment: true,
             }))
         }
+        crate::compiler_frontend::ast::templates::error::TemplateError::DirectiveOperand(mut wait)
+            if template_context.is_numeric_body_root() => {
+            wait.frames.push(DirectiveFrame::InitializerTemplate(Box::new(template_context.suspend())));
+            ExpressionParseError::DirectiveOperand(wait)
+        }
         error => ExpressionParseError::from(error),
     })?;
 
@@ -193,9 +204,14 @@ pub(super) fn parse_template_expression(
     let result_type = output.result_type();
     // Only ordinary const-body values execute the construction against live operands.
     // A # initializer uses the same folded publication as a literal or a module constant.
-    if context.is_const_body()
-        && !context.kind.is_constant_context()
-        && output.constructs_collection()
+    if context.in_const_initializer_body()
+        && matches!(
+            template_kind,
+            TemplateType::String | TemplateType::StringFunction
+        )
+        || context.is_const_body()
+            && !context.kind.is_constant_context()
+            && output.constructs_collection()
     {
         maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
         return retain_template_expression(
@@ -254,15 +270,19 @@ pub(super) fn parse_template_expression(
         // A `$note` is a discarded child of a template body, never a value or a skip marker.
         TemplateType::Comment => Err(templates::note_outside_template_body(
             string_table.intern("note"),
-            template.body_only_directive_span.or(template_span),
+            template
+                .body_only_directive_span
+                .map_or(template_span, |cover| cover.anchor),
         )
         .into()),
 
-        // A `$supplied` guard is a body child, never a value: its presence belongs to the
+        // An `[if from ...]` guard is a body child, never a value: its presence belongs to the
         // receiving application, which an expression position never provides.
-        TemplateType::Supplied(_) => Err(templates::supplied_outside_template_body(
-            string_table.intern(SUPPLIED_DIRECTIVE_NAME),
-            template.body_only_directive_span.or(template_span),
+        TemplateType::Supplied(_) => Err(templates::presence_guard_outside_template_body(
+            string_table.intern(PRESENCE_GUARD_SPELLING),
+            template
+                .body_only_directive_span
+                .unwrap_or_else(|| template_span.into()),
         )
         .into()),
 
@@ -344,16 +364,15 @@ pub(crate) fn try_fold_template_expression(
 
     let root = view.root_template()?;
     let output = root.output;
-    let fresh = root.style.skip_parent_child_wrappers;
     let application = root.is_receiver_application;
     ast_log!("Template is foldable now. Folding...");
 
     let mut fold_result = {
         let mut fold_context =
             context.new_tir_fold_context(string_table, expression_builder, const_values);
-        if output.is_ordered() {
-            fold_context.eager_ordered_types = Some(types);
-        }
+        // A text root can still own an ordered site, such as a slot-loop source whose
+        // elements are typed aggregates.
+        fold_context.eager_ordered_types = Some(types);
         fold_prepared_template(preparation, view, &mut fold_context)?
     };
     if output.is_ordered()
@@ -410,13 +429,11 @@ pub(crate) fn try_fold_template_expression(
         expression_builder.constant(value, type_id, template_span, value_mode)?;
     let folded_expression = expression_builder
         .with_synthetic_interface_provenance(folded_expression, fold_result.provenance)?;
-    if skipped || fresh {
+    if skipped {
         drop(store);
         let mut store = context.template_ir_store.borrow_mut();
-        if skipped {
-            store.record_skipped_inline_fold(folded_expression.id());
-        }
-        if fresh || application {
+        store.record_skipped_inline_fold(folded_expression.id());
+        if application {
             store.record_inline_template_root(folded_expression.id(), reference.root);
         }
     }
@@ -439,9 +456,9 @@ pub(crate) fn retain_template_expression(
             &store,
             &*builder,
         )?;
-        let retain_root = store.get_template(root).is_some_and(|template| {
-            template.style.skip_parent_child_wrappers || template.is_receiver_application
-        });
+        let retain_root = store
+            .get_template(root)
+            .is_some_and(|template| template.is_receiver_application);
         (facts, retain_root)
     };
     let expression = if facts == Default::default() {

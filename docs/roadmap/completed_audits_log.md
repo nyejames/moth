@@ -8,6 +8,132 @@ Historical formal audit resolutions and the index of reports with no outstanding
 
 ## Closed reports
 
+- [AUD-0231 Syntax qualification — Diagnostics](./audits/closed_audits/AUD-0231-syntax-qualification-diagnostics.md). `eba1b30d72`. Fixed collection receivers distinguish nonempty immutable initializers from empty mutable bindings and field defaults. Growable and fixed controls check the literal opener.
+- [AUD-0232 Syntax qualification — Performance](./audits/closed_audits/AUD-0232-syntax-qualification-performance.md). `eba1b30d72`. Markdown classifies growing windows geometrically and restarts at a structural boundary. Resolved local call paths are selected during visibility and qualified-reference capture, not reverse-searched per const row. With four Rayon threads, interleaving the baseline and corrected debug CLI for one warmup and five measured `check --terse` runs, Markdown rows with a code slot and a complete link at widths 32/64/128 took median 23.22/25.45/32.38 ms before and 23.10/24.09/25.76 ms after. At the same widths a namespace with one called helper took 28.32/31.95/40.60 ms before and 28.52/32.05/40.36 ms after. No end-to-end namespace speedup claimed.
+- [AUD-0233 Syntax qualification — Redundancy](./audits/closed_audits/AUD-0233-syntax-qualification-redundancy.md). `eba1b30d72`. Const freezing consumes selected paths, without constructing discarded call sets for ordinary bodies. Imported constants cache only type and folded identity per origin; all local paths use one binding and registration sequence.
+- [AUD-0234 Syntax qualification — Tests](./audits/closed_audits/AUD-0234-syntax-qualification-tests.md). `eba1b30d72`. The enclosing catch tests read a custom field from both retained map positions and assert key-before-value labels for incompatible producers.
+- [AUD-0235 Syntax qualification — Style](./audits/closed_audits/AUD-0235-syntax-qualification-style.md). `eba1b30d72`. Classification carries FormatterAnchorId to the checked TIR lookup; nested list instances are matched by ID, not traversal order.
+- [AUD-0236 Syntax qualification — Comments](./audits/closed_audits/AUD-0236-syntax-qualification-comments.md). `eba1b30d72`. The catch owner distinguishes producer evaluation order, success shape and enclosing exits. The formatter contract names the unchanged input IDs and the TIR lookup explains their absolute child positions.
+- [AUD-0237 Syntax qualification — Documentation](./audits/closed_audits/AUD-0237-syntax-qualification-documentation.md). `eba1b30d72`. The ledger distinguishes three dual-site default diagnostics from the application-only wrong-receiver refusal.
+
+- [AUD-0227 Syntax corpus — Tests](./audits/closed_audits/AUD-0227-syntax-corpus-tests.md). `6d8a7123bf`. Quoted list and map braces survive source and codec comparisons and exact writer round trips. Unquoted braces still fail at the opener.
+- [AUD-0230 Syntax corpus — Documentation](./audits/closed_audits/AUD-0230-syntax-corpus-documentation.md). `6d8a7123bf`. The ledger distinguishes an empty Bool conditional from non-exhaustive selection and preserves the folded-graph guard effect order.
+
+- [AUD-0224 Syntax corpus — Diagnostics](./audits/closed_audits/AUD-0224-syntax-corpus-diagnostics.md). No findings at `0424424527`. Retired control, region, collection and map forms retain distinct errors at authored tokens. Missing trait assignment reaches callable naming rather than trait parsing. Empty-body rejection preserves the colon and entry-specific repair; capacity-only syntax, proven overflow and unknown bounds remain separate reasons. MON preserves its independent error code, field path and opener span. Freed identifiers and quoted structural words reach typed source and codec comparisons. Both expanded runtime fixtures retain warning prohibition and exact output on both targets. The ledger distinguishes deferred features, target refusals and intentional trailing-comma acceptance. No production diagnostic machinery changed. Coverage complete for changed handoffs; static review using supplied validation evidence, without rerunning builds or independently reproducing CLI output. **Clean — no findings.**
+- [AUD-0225 Syntax corpus — Performance](./audits/closed_audits/AUD-0225-syntax-corpus-performance.md). No findings at `0424424527`. Complete for changed handoffs. The root benchmark preserves one runtime render and the single-file CLI check. Root and documentation edits participate in workload fingerprinting. Expanded parity and receiver cases use existing test pipelines; both runtime scenarios extend existing backend executions rather than adding harness launches. No production compiler passes, caches, instrumentation or retained representations changed. No consequential structural performance finding. Prior 152-case preflight establishes benchmark validity, not timing equivalence. No builds or measurements run; cumulative performance qualification remains Phase 14. **Clean.**
+- [AUD-0226 Syntax corpus — Redundancy](./audits/closed_audits/AUD-0226-syntax-corpus-redundancy.md). No findings at `0424424527`. No consequential redundancy findings. Source and MON rejection tests exercise independent grammar owners; parity fixtures compare typed results rather than duplicating either parser. Empty-body receiver cases protect distinct contexts and exact sites. Repeated-slot unknown capacity differs from direct deferred-width and proven overflow cases. Existing primary integration scenarios absorb the migrated sibling-selection and empty-text equality controls without additional registrations; identical backend expectations remain independently enforced. The ledger records comparison evidence without replacing manifest ownership. No compatibility path, duplicate grammar, permanent migration scaffold or competing operational inventory was introduced. Declaration-local `type` remains intentionally executable. Read-only review; supplied validation evidence was not rerun. Unchanged compiler internals and Phase 14 qualification excluded.
+- [AUD-0228 Syntax corpus — Style](./audits/closed_audits/AUD-0228-syntax-corpus-style.md). No findings at `0424424527`. Complete for changed handoffs. Retirement tests retain explicit source shapes, diagnostic boundaries and valid neighbours. Capacity and empty-receiver cases use existing subsystem owners. MON fixtures distinguish schema, source and decoded values without adding another abstraction. Template and Unicode scenarios preserve readable runtime boundaries and explicit dual-backend expectations. The benchmark, progress updates and ledger distinguish executable syntax from deferred capabilities. No consequential Style findings. Read-only review; relied on supplied validation evidence without rerunning gates. No independent full-corpus qualification or review of unchanged compiler internals.
+- [AUD-0229 Syntax corpus — Comments](./audits/closed_audits/AUD-0229-syntax-corpus-comments.md). No findings at `0424424527`. The repeated-slot comment accurately distinguishes the receiver’s total emitted bound from the deferred fill. The sibling-markup comment agrees with both guard outcomes and exact HTML and HTML-Wasm expectations. Retirement, empty-receiver and capacity-only cases communicate their intent through named tests, diagnostic reasons and authored spans. MON fixtures retain the distinction between legal identifiers and quoted data through typed comparisons. The benchmark root retains its placement explanation and explicit runtime fragment. No consequential misleading, missing or noisy comments were introduced. Existing unrelated comment debt and public documentation quality are outside this review. Prior validation evidence was supplied; no builds, tests or edits performed.
+
+- [AUD-0217 Naming and regions — Diagnostics](./audits/closed_audits/AUD-0217-names-regions-diagnostics.md). `c40c09102e`. JS naming failures retain the Moth import site. Placement guidance distinguishes region statements and runtime entry fragments from declaration modifiers.
+- [AUD-0218 Naming and regions — Performance](./audits/closed_audits/AUD-0218-names-regions-performance.md). `c40c09102e`. Entry headers retain and move typed runs rather than recapturing their operands. Static comparison: 3 runtime runs on speed-test and 96 three-modifier runs on the stacked input eliminate 3 and 288 repeated captures respectively; they retain that many prepared annotations until consumption, plus one range per run. Three debug CLI checks per input gave median peak RSS 487,997,440 → 488,161,280 and 36,700,160 → 36,732,928 bytes respectively. Process RSS is not an isolated allocation metric. No speed claim.
+- [AUD-0219 Naming and regions — Redundancy](./audits/closed_audits/AUD-0219-names-regions-redundancy.md). `c40c09102e`. The entry cursor consumes prepared annotations. Preparation no longer transports a never-produced warning bag; AST warnings move directly to their consumers.
+- [AUD-0220 Naming and regions — Tests](./audits/closed_audits/AUD-0220-names-regions-tests.md). `c40c09102e`. Root declaration targets and both authored placement spellings now exercise their intended rejection sites.
+- [AUD-0221 Naming and regions — Style](./audits/closed_audits/AUD-0221-names-regions-style.md). `c40c09102e`. The bracket owner validates the runtime marker and eligible companions together before recording the entry range.
+- [AUD-0222 Naming and regions — Comments](./audits/closed_audits/AUD-0222-names-regions-comments.md). `c40c09102e`. Dispatch now explains immediate fragment emission, ordinary re-entry and the corresponding constraint boundary.
+- [AUD-0223 Naming and regions — Documentation](./audits/closed_audits/AUD-0223-names-regions-documentation.md). `c40c09102e`. The support matrix and generated progress page describe preceding-line `$runtime` instead of the removed tilde prefix.
+
+- [AUD-0210 MON cutover — Diagnostics](./audits/closed_audits/AUD-0210-mon-cutover-diagnostics.md). `ad85886e67`. Named receivers report the expected name. Anonymous receivers explain that the qualifier must be omitted. The same distinction survives default validation.
+- [AUD-0211 MON cutover — Performance](./audits/closed_audits/AUD-0211-mon-cutover-performance.md). `ad85886e67`. Move the charged variant name into the completion path and recover it for the result. The long-name case completes both omitted groups within 600 decoded bytes. No timing claim.
+- [AUD-0212 MON cutover — Redundancy](./audits/closed_audits/AUD-0212-mon-cutover-redundancy.md). `ad85886e67`. The source wrapper and MON fixture now share each literal, including escaped duplicate keys. Typed receiver envelopes and error expectations remain independent.
+- [AUD-0213 MON cutover — Tests](./audits/closed_audits/AUD-0213-mon-cutover-tests.md). `ad85886e67`. Added host-required parent and text-default rejection, positional common-to-payload routing with duplicate detection, and encoder expansion controls for both groups.
+- [AUD-0214 MON cutover — Style](./audits/closed_audits/AUD-0214-mon-cutover-style.md). `ad85886e67`. Restore supplied-field paths to a saved parent length. Default completion moves owned field and variant names back into the output. Supplied output-label exhaustion stays at the parent constructor.
+- [AUD-0215 MON cutover — Comments](./audits/closed_audits/AUD-0215-mon-cutover-comments.md). `ad85886e67`. FieldView documents why an empty payload still selects argument diagnostics.
+
+- [AUD-0216 MON cutover — Documentation](./audits/closed_audits/AUD-0216-mon-cutover-documentation.md). No findings at `ead2d112a6`. Examples and rendered guidance agree on the 0.2.0 grammar, explicit Rust schemas, completed defaults and the source/data boundary.
+
+- Syntax Phase 10 exit: [AUD-0203 Diagnostics](./audits/closed_audits/AUD-0203-custom-types-diagnostics.md). `d1febb4dd6`. Preserved source-owned declaration labels and bounded imported or generated origin names, earlier capture sites, authored variant spellings, operation-specific guidance, and consumer-side budget attribution. Imported donor fields without an owned site carry names rather than fabricated labels.
+- Syntax Phase 10 exit: [AUD-0204 Performance](./audits/closed_audits/AUD-0204-custom-types-performance.md). `d1febb4dd6`. Reuse the common lookup, borrow constructor slots and guard selections, and attach defaults to published identities. The cost findings were structural, not timing claims.
+- Syntax Phase 10 exit: [AUD-0205 Redundancy](./audits/closed_audits/AUD-0205-custom-types-redundancy.md). `d1febb4dd6`. One field lookup and ordered constructor view, staged imported identity reuse, one blueprint restoration owner and option-only detached extraction. Choice payloads use projected places.
+- Syntax Phase 10 exit: [AUD-0206 Tests](./audits/closed_audits/AUD-0206-custom-types-tests.md). `d1febb4dd6`. Required inline and named children, hidden specialisations, map and generic boundaries, precise capture reasons and cycle-family selection have independent controls.
+- Syntax Phase 10 exit: [AUD-0207 Style](./audits/closed_audits/AUD-0207-custom-types-style.md). `d1febb4dd6`. Mutable-place classification has one owner. Capture registration names the guard and body authority explicitly.
+- Syntax Phase 10 exit: [AUD-0208 Comments](./audits/closed_audits/AUD-0208-custom-types-comments.md). `d1febb4dd6`. Corrected scheduled default, inherited constructor, selector, guarded dispatch, retained template, folded layout and allocation-reference explanations.
+- Syntax Phase 10 exit: [AUD-0209 Documentation](./audits/closed_audits/AUD-0209-custom-types-documentation.md). `d1febb4dd6`. Progress and style guidance distinguish received literals, source contextual variants and common capture renames from MON and Unicode deferrals.
+
+`just validate` passed 10,341 Rust outcomes, 4,452 project outcomes and the docs check. `just clippy-features`, `just boracle` and `just test-honesty-audit` passed (337 advisories, no hard or integrity violations). `target/debug/moth tests --case <id> --terse` covered 186 projects and 218 outcomes; 48 selected projects passed 55 release outcomes. `target/debug/moth build docs --release` produced 95 files; inspected Progress and style guidance.
+
+- Syntax Phase 9 exit: [AUD-0196 Diagnostics](./audits/closed_audits/AUD-0196-braced-control-flow-diagnostics.md). `e1bdf6f9bd`. Separate executable semicolons, retain loop ownership through guards, distinguish channel operands, use a neutral head boundary and label the stopping token.
+- Syntax Phase 9 exit: [AUD-0197 Performance](./audits/closed_audits/AUD-0197-braced-control-flow-performance.md). `e1bdf6f9bd`. Bound newline lookahead to the current run. There is no persistent cache or token loss.
+- Syntax Phase 9 exit: [AUD-0198 Redundancy](./audits/closed_audits/AUD-0198-braced-control-flow-redundancy.md). `e1bdf6f9bd`. Share binary and ordered publication, remove the fallback index and ordinary predicate wrapper, and give lexical readiness checks one binding stack.
+- Syntax Phase 9 exit: [AUD-0199 Tests](./audits/closed_audits/AUD-0199-braced-control-flow-tests.md). `e1bdf6f9bd`. Require ordered runtime effects, mandatory fallback, both closure hosts and forbidden readiness hosts. Admit independent guard effects and reject replacement through an alias.
+- Syntax Phase 9 exit: [AUD-0200 Style](./audits/closed_audits/AUD-0200-braced-control-flow-style.md). `e1bdf6f9bd`. Represent one scheduled initializer operation and use a common name for ordinary and recovery arm scans.
+- Syntax Phase 9 exit: [AUD-0201 Comments](./audits/closed_audits/AUD-0201-braced-control-flow-comments.md). `e1bdf6f9bd`. Correct wait ownership, receiver completion and declaration punctuation guidance.
+- Syntax Phase 9 exit: [AUD-0202 Documentation](./audits/closed_audits/AUD-0202-braced-control-flow-documentation.md). `e1bdf6f9bd`. Align executable scopes, constant decisions, highlighted words and feature lane claims with current support.
+
+Syntax Phase 9 verification at `e1bdf6f9bd`: `just validate` passed (10,261 Rust outcomes, 4,410 project outcomes and clean docs). `just clippy-features` and all 28 counter-enabled TIR preparation tests passed. `just test-honesty-audit` reported 337 advisories and no hard or integrity violations. `target/debug/moth build docs --release` produced 95 files. Independent correctness review and follow-up covered depth and retained scans, channel scope including inline catches, constant suspension, guard effects, borrow protection and private failure splitting. Limitations: no runtime Channels, editor host, exhaustive target matrix or merge qualification.
+
+- Syntax Phase 7 exit: [AUD-0175 Diagnostics](./audits/closed_audits/AUD-0175-folded-maps-diagnostics.md). `965e9f69da`. Const-function refusals name the unsupported operation and duplicate map keys point at the earlier key.
+
+- Syntax Phase 7 exit: [AUD-0176 Performance](./audits/closed_audits/AUD-0176-folded-maps-performance.md). `965e9f69da`. Folded the const-body check into the content walk. Matched controls moved by -1.9% to +0.4%.
+
+- Syntax Phase 7 exit: [AUD-0177 Redundancy](./audits/closed_audits/AUD-0177-folded-maps-redundancy.md). `965e9f69da`. Public folded maps reuse the generic map entry.
+
+- Syntax Phase 7 exit: [AUD-0178 Tests](./audits/closed_audits/AUD-0178-folded-maps-tests.md). `965e9f69da`. Map order, key mutation, HIR identity, key locations and graph accounting have independent oracles. Two-route identity stays with its existing witness.
+
+- Syntax Phase 7 exit: [AUD-0179 Style](./audits/closed_audits/AUD-0179-folded-maps-style.md). `965e9f69da`. No findings. New map arms sit beside their collection and record equivalents.
+
+- Syntax Phase 7 exit: [AUD-0180 Comments](./audits/closed_audits/AUD-0180-folded-maps-comments.md). `965e9f69da`. Corrected the MON parity explanation of folded maps.
+
+- Syntax Phase 7 exit: [AUD-0181 Documentation](./audits/closed_audits/AUD-0181-folded-maps-documentation.md). `965e9f69da`. The Const functions reference states the map pass-through and construction boundary.
+
+- Syntax Phase 8 exit: [AUD-0182 Diagnostics](./audits/closed_audits/AUD-0182-typed-template-publication-diagnostics.md). `e3d0d73151`. Donor and conflict sites label imported wrappers at their donor slots through aliases, guard children, composed owners and nested decorators.
+
+- Syntax Phase 8 exit: [AUD-0183 Performance](./audits/closed_audits/AUD-0183-typed-template-publication-performance.md). `e3d0d73151`. Published template sites are charged in the const execution budget and ordered runs publish once.
+
+- Syntax Phase 8 exit: [AUD-0184 Redundancy](./audits/closed_audits/AUD-0184-typed-template-publication-redundancy.md). `e3d0d73151`. Mixed-config leftovers are gone and the default-template sidecar and nonportable refusal path are deleted.
+
+- Syntax Phase 8 exit: [AUD-0185 Tests](./audits/closed_audits/AUD-0185-typed-template-publication-tests.md). `e3d0d73151`. Parity, rejection lines, directory mode, lowering copy reads and ancestry evaluation counts have independent oracles.
+
+- Syntax Phase 8 exit: [AUD-0186 Style](./audits/closed_audits/AUD-0186-typed-template-publication-style.md). `e3d0d73151`. The const-template payload is boxed and harvest sites live in the layout walk.
+
+- Syntax Phase 8 exit: [AUD-0187 Comments](./audits/closed_audits/AUD-0187-typed-template-publication-comments.md). `e3d0d73151`. No findings. Pattern, site, replay and deletion comments match current ownership.
+
+- Syntax Phase 8 exit: [AUD-0188 Documentation](./audits/closed_audits/AUD-0188-typed-template-publication-documentation.md). `e3d0d73151`. No findings. Progress, roadmap, overview and index match typed publication and the imported text-insert limit.
+
+- Syntax Phase 8B exit: [AUD-0189 Diagnostics](./audits/closed_audits/AUD-0189-structural-slot-composition-diagnostics.md). `c2e9ce55b8`. Correct slot-loop sites and labels, mandatory binding and valid repairs.
+
+- Syntax Phase 8B exit: [AUD-0190 Performance](./audits/closed_audits/AUD-0190-structural-slot-composition-performance.md). `c2e9ce55b8`. Drop replay-only sequence nodes and empty-key buckets. Six matched probes reduced node counts without increasing allocation calls.
+
+- Syntax Phase 8B exit: [AUD-0191 Redundancy](./audits/closed_audits/AUD-0191-structural-slot-composition-redundancy.md). `c2e9ce55b8`. Remove the runtime classifier, draft and summary residue. Simplify receiver detection and key spans.
+
+- Syntax Phase 8B exit: [AUD-0192 Tests](./audits/closed_audits/AUD-0192-structural-slot-composition-tests.md). `c2e9ce55b8`. Restore distinct runtime, aggregate and V1 witnesses. Retire duplicate fixtures with surviving assertions.
+
+- Syntax Phase 8B exit: [AUD-0193 Style](./audits/closed_audits/AUD-0193-structural-slot-composition-style.md). `c2e9ce55b8`. Separate type detection from cursor movement and place surviving tests with their owners.
+
+- Syntax Phase 8B exit: [AUD-0194 Comments](./audits/closed_audits/AUD-0194-structural-slot-composition-comments.md). `c2e9ce55b8`. Correct view, capture, planning, keyword and fixture comments and document test module boundaries.
+
+- Syntax Phase 8B exit: [AUD-0195 Documentation](./audits/closed_audits/AUD-0195-structural-slot-composition-documentation.md). `c2e9ce55b8`. Distinguish stored child grouping from element count and explain the implicit Markdown boundary.
+
+Syntax Phase 8B verification at `c2e9ce55b8`: `just validate` passed (10,249 Rust test outcomes and 4,389 project outcomes, docs clean). `just test-honesty-audit` reported no hard or integrity findings. `cargo check -p moth --lib --features benchmark_counters`, `target/debug/moth build docs --release` and the native Tree-sitter `npm run validate` with Node 24.21.0 and npm 11.19.0 passed. ExitSlotIntegration and ExitSlotConsumers reviewed the combined changes. Editor Wasm, VS Code hosts and merge qualification were not run. The VS Code tokenisation test requires a different host revision. The pre-existing two header-test Clippy warnings remain outside this checkpoint.
+
+- Syntax Phase 6 exit: [AUD-0168 Diagnostics](./audits/closed_audits/AUD-0168-template-receiver-replay-diagnostics.md). `a20017b1e8`. No findings. Receiver mismatches keep both types and the inspected edge reports trailing tokens at their span.
+
+- Syntax Phase 6 exit: [AUD-0169 Performance](./audits/closed_audits/AUD-0169-template-receiver-replay-performance.md). `a20017b1e8`. No findings. Plan-wide wrapper-set reuse adds no scans. Matched debug counters are unchanged.
+
+- Syntax Phase 6 exit: [AUD-0170 Redundancy](./audits/closed_audits/AUD-0170-template-receiver-replay-redundancy.md). `a20017b1e8`. No findings. The direct-child rule removed the wrapper lending chain and its parallel state.
+
+- Syntax Phase 6 exit: [AUD-0171 Tests](./audits/closed_audits/AUD-0171-template-receiver-replay-tests.md). `a20017b1e8`. No findings. Nested fills have exact output and capacity oracles beside named and shared-head controls.
+
+- Syntax Phase 6 exit: [AUD-0172 Style](./audits/closed_audits/AUD-0172-template-receiver-replay-style.md). `a20017b1e8`. Named the two decisions behind the runtime handoff early return.
+
+- Syntax Phase 6 exit: [AUD-0173 Comments](./audits/closed_audits/AUD-0173-template-receiver-replay-comments.md). `a20017b1e8`. Removed the stale equivalence claim from the wrapper-set module header.
+
+- Syntax Phase 6 exit: [AUD-0174 Documentation](./audits/closed_audits/AUD-0174-template-receiver-replay-documentation.md). `a20017b1e8`. No findings. The direct-child rule matches canonical owners, executable probes and rendered output.
+
+- Syntax Phase 6: [AUD-0161 Diagnostics](./audits/closed_audits/AUD-0161-template-receiver-replay-diagnostics.md). `267827cb9a`. All three receiver mismatches report both types. The typed reason, primary range and declaration label are unchanged.
+
+- Syntax Phase 6: [AUD-0162 Performance](./audits/closed_audits/AUD-0162-template-receiver-replay-performance.md). `267827cb9a`. Distinct slot sites reuse the resolved conditional set, not source attachments. Matched traversal and copy counts are unchanged.
+
+- Syntax Phase 6: [AUD-0164 Tests](./audits/closed_audits/AUD-0164-template-receiver-replay-tests.md). `267827cb9a`. Copied pending text, retained control summaries, generic Markdown calls and overflow sites have independent oracles.
+
+- Syntax Phase 6: [AUD-0165 Style](./audits/closed_audits/AUD-0165-template-receiver-replay-style.md). `267827cb9a`. Seven fixes cover failure lanes, signature clarity, named intake and replay state, guard order, declaration cursors and prose. Three proposed extractions were rejected.
+
+- Syntax Phase 6: [AUD-0166 Comments](./audits/closed_audits/AUD-0166-template-receiver-replay-comments.md). `267827cb9a`. Verified insert-child projection, retained prefix boundaries and inherited wrapper emission.
+
+- Syntax Phase 6: [AUD-0167 Documentation](./audits/closed_audits/AUD-0167-template-receiver-replay-documentation.md). `267827cb9a`. Verified rendered code markup, application versus child decoration and explicit freshness qualifiers.
+
+- Syntax Phase 6: [AUD-0163 Redundancy](./audits/closed_audits/AUD-0163-template-receiver-replay-redundancy.md). `267827cb9a`. No findings. One retained operand owner and shared control-root traversal replace the parallel paths. Pending schemas and completed layouts serve different decisions.
+
 - Syntax Phase 5: [AUD-0155 Tests](./audits/closed_audits/AUD-0155-discarded-operands-tests.md). `45bade7668`. The first unbounded argument wins at column 36. Making only that receiver fit selects its sibling at column 54 in both schedules.
 - Syntax Phase 5: [AUD-0157 Comments](./audits/closed_audits/AUD-0157-discarded-operands-comments.md). `45bade7668`. Removed the unconditional eligibility claim from the accessor. The retained field contract distinguishes ordinary and required checks.
 - Syntax Phase 5: [AUD-0159 Tests](./audits/closed_audits/AUD-0159-discarded-validation-tests.md). `45bade7668`. No findings. Confirmed sibling-order regression protection.

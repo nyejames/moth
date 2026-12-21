@@ -16,8 +16,9 @@ use super::support::{
 fn decimal_schema(scale: u16) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", SchemaType::Decimal { scale })],
         },
     )])
@@ -49,7 +50,7 @@ fn accepted_decimal(
     fixture(
         name,
         format!("value = Box(number = {spelling})"),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         decimal_schema(scale),
         SourceExpectation::Accept,
         MonExpectation::Accept(decimal_expected(expected_text)),
@@ -64,7 +65,7 @@ fn inexact_decimal(name: &str, spelling: &str, scale: u16) -> ParityFixture {
     fixture(
         name,
         literal.clone(),
-        format!("Box = | number {} |\n", decimal_type_name(scale)),
+        format!("Box = ( number {} )\n", decimal_type_name(scale)),
         decimal_schema(scale),
         source_invalid_number(
             NumberLiteralErrorReason::InexactNumberScale(scale_identity),

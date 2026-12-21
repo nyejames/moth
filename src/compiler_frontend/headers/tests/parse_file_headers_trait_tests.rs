@@ -4,11 +4,11 @@ use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMe
 #[test]
 fn trait_declaration_headers_parse_requirement_shells() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "DISPLAYABLE must:\n\
-             display |This| -> String\n\
-             reset |~This|\n\
-             copy_value |This, other This| -> This\n\
-         ;\n",
+        "DISPLAYABLE = {\n\
+             display {This -> String},\n\
+             reset {~This},\n\
+             copy_value {This, other This -> This}\n\
+         }\n",
     );
 
     let trait_header = headers
@@ -48,7 +48,7 @@ fn trait_declaration_headers_parse_requirement_shells() {
 
 #[test]
 fn empty_marker_trait_declaration_is_a_valid_header() {
-    let headers = parse_single_file_headers("MARKER must:\n;\n");
+    let headers = parse_single_file_headers("MARKER = {\n}\n");
 
     let trait_header = headers
         .headers
@@ -136,7 +136,7 @@ fn uint_conformance_header_parses_as_builtin_trait_conformance() {
 #[test]
 fn trait_requirement_rejects_lowercase_this_receiver() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |this|\n;\n",
+        "BAD = {\n    wrong {this}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -150,9 +150,22 @@ fn trait_requirement_rejects_lowercase_this_receiver() {
 }
 
 #[test]
+fn trait_receiver_requires_a_head_boundary() {
+    let source = "BAD = {\n    wrong {This I32}\n}\n";
+    let errors = expect_header_error(
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
+        "a receiver cannot run into a parameter type",
+    );
+    assert!(errors.diagnostics.views().any(|diagnostic| {
+        diagnostic.reason_key() == Some("invalid_signature_member.expected_head_member_boundary")
+            && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, "I32", 0))
+    }));
+}
+
+#[test]
 fn trait_requirement_rejects_missing_this_receiver() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |value I32|\n;\n",
+        "BAD = {\n    wrong {value I32}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -170,7 +183,7 @@ fn trait_requirement_rejects_missing_this_receiver() {
 #[test]
 fn trait_requirement_rejects_mutable_this_after_receiver() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, ~This|\n;\n",
+        "BAD = {\n    wrong {This, ~This}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -188,7 +201,7 @@ fn trait_requirement_rejects_mutable_this_after_receiver() {
 #[test]
 fn trait_requirement_rejects_composed_this_type_forms() {
     let result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, values [This]|\n;\n",
+        "BAD = {\n    wrong {This, values [This]}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -205,7 +218,7 @@ fn trait_requirement_rejects_composed_this_type_forms() {
 #[test]
 fn trait_requirement_rejects_method_bodies_and_reversed_mutability() {
     let method_body_result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This|:\n        return \"bad\"\n    ;\n;\n",
+        "BAD = {\n    wrong {This:\n        return \"bad\"\n    }\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -219,7 +232,7 @@ fn trait_requirement_rejects_method_bodies_and_reversed_mutability() {
     }));
 
     let reversed_mutability_result = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This ~|\n;\n",
+        "BAD = {\n    wrong {This ~}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -254,9 +267,9 @@ fn trait_conformance_rejects_missing_trait_name() {
 }
 
 #[test]
-fn trait_declaration_and_reference_names_must_be_all_caps() {
+fn trait_declaration_names_must_be_all_caps() {
     let declaration_result = parse_single_file_headers_with_entry(
-        "Displayable must:\n;\n",
+        "Displayable = {\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -267,26 +280,8 @@ fn trait_declaration_and_reference_names_must_be_all_caps() {
 
     assert!(declaration_errors.diagnostics.views().any(|diagnostic| {
         diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
+            .family_view::<names_declarations::IdentifierNamingConventionView>()
             .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
-    }));
-
-    let conformance_result = parse_single_file_headers_with_entry(
-        "Card must Displayable\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let conformance_errors = expect_header_error(
-        conformance_result,
-        "trait references should require all-caps names",
-    );
-
-    assert!(conformance_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
     }));
 }
 
@@ -317,8 +312,8 @@ fn trait_incompatibility_headers_parse_single_and_continued_trait_lists() {
 #[test]
 fn trait_incompatibility_reuses_subject_trait_name_without_duplicate_error() {
     let headers = parse_single_file_headers(
-        "A must:\n\
-         ;
+        "A = {\n\
+         }
 \
          A must not B\n",
     );
@@ -395,43 +390,6 @@ fn trait_incompatibility_rejects_semicolon_terminator() {
 }
 
 #[test]
-fn trait_incompatibility_subject_and_reference_names_must_be_all_caps() {
-    let declaration_result = parse_single_file_headers_with_entry(
-        "Displayable must not Other\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let declaration_errors = expect_header_error(
-        declaration_result,
-        "incompatibility subjects should require all-caps names",
-    );
-
-    assert!(declaration_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
-    }));
-
-    let reference_result = parse_single_file_headers_with_entry(
-        "DISPLAYABLE must not Other\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let reference_errors = expect_header_error(
-        reference_result,
-        "incompatibility trait references should require all-caps names",
-    );
-
-    assert!(reference_errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key() == Some("invalid_declaration.invalid_trait_name")
-    }));
-}
-
-#[test]
 fn trait_this_outside_trait_declaration_is_targeted() {
     let result = parse_single_file_headers_with_entry(
         "value This = 1\n",
@@ -448,64 +406,66 @@ fn trait_this_outside_trait_declaration_is_targeted() {
     }));
 }
 
-/// Trait declarations obey the same closer contract as functions and choices.
-///
-/// WHAT: inline and empty multiline marker traits stay legal.
-/// WHY: the trait shell consumes its own declaration `;`, so AST never sees a misplaced closer.
 #[test]
-fn trait_scope_layout_accepts_inline_and_multiline_closers() {
-    let cases = [
-        ("inline empty marker trait", "MARKER must:;\n"),
-        (
-            "inline trait requirement",
-            "MARKER must: name |This| -> String;\n",
-        ),
-        ("multiline empty marker trait", "MARKER must:\n;\n"),
-    ];
-
-    for (case, source) in cases {
-        let outcome =
-            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-        expect_header_success(outcome, case);
+fn trait_requirements_allow_a_trailing_comma_and_adjacent_closers() {
+    for source in [
+        "MARKER = {name {This -> String},}\n",
+        "MARKER = {\n    name {This -> String}}\n",
+    ] {
+        let headers = parse_single_file_headers(source);
+        assert!(headers.headers.iter().any(|header| matches!(
+            &header.kind, HeaderKind::Trait { declaration } if declaration.requirements.len() == 1
+        )));
     }
 }
 
 #[test]
-fn multiline_trait_closer_after_a_requirement_reports_the_closer_and_must_colon() {
-    let source = "MARKER must:\n    name |This| -> String;\n";
+fn a_newline_does_not_separate_trait_requirements() {
+    let source = "DISPLAY = {name {This -> String}\n reset {~This}}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "multiline trait closer after code",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 0),
-        )],
-    );
+    let errors = expect_header_error(outcome, "missing requirement comma");
+    assert!(errors.diagnostics.views().any(|diagnostic| {
+        diagnostic.descriptor().code == "MOTH-SYNTAX-0001"
+            && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, "reset", 0))
+    }));
 }
 
 #[test]
 fn trait_closer_trailing_code_reports_the_first_trailing_token() {
-    for (source, trailing) in [
-        ("MARKER must:\n; io.line(\"x\")\n", "io"),
-        ("MARKER must:\n;}\n", "}"),
-    ] {
-        let outcome =
-            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    let source = "MARKER = {\n} io.line(\"x\")\n";
+    let outcome = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    assert_scope_layout_diagnostic(
+        outcome,
+        "trait closer trailing code",
+        "invalid_scope_layout.content_after_closer",
+        source_span_for(source, "io", 0),
+        source_span_for(source, "}", 0),
+    );
+}
 
-        assert_scope_layout_diagnostic(
-            outcome,
-            "trait closer trailing code",
-            "invalid_scope_layout.content_after_closer",
-            source_span_for(source, trailing, 0),
-            &[(
-                ExpectedScopeLayoutLabel::EarlierCloser,
-                source_span_for(source, ";", 0),
-            )],
-        );
-    }
+#[test]
+fn omitting_trait_assignment_leaves_a_callable_not_a_trait() {
+    let source = "MARKER {}\n";
+    let outcome =
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(outcome, "callable names must use snake case");
+    assert!(errors.diagnostics.views().any(|diagnostic| {
+        diagnostic
+            .family_view::<names_declarations::IdentifierNamingConventionView>()
+            .is_some()
+            && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, "MARKER", 0))
+    }));
+}
+
+#[test]
+fn must_requires_a_relation_not_a_trait_body() {
+    let source = "MARKER must:;\n";
+    let outcome =
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(outcome, "retired trait spelling");
+    assert!(errors.diagnostics.views().any(|diagnostic| {
+        diagnostic.reason_key() == Some("invalid_declaration.trait_conformance_missing_trait")
+            && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, ":", 0))
+    }));
 }

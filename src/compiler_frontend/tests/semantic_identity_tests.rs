@@ -7,11 +7,16 @@
 //! WHY: these are pure value invariants owned by `compiler_frontend::semantic_identity`, so they
 //!      own a focused test beside the module rather than an end-to-end case.
 
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, FunctionOriginKind, ModuleRootRole, OriginConstantId, OriginDeclarationId,
-    OriginFunctionId, OriginTraitId, OriginTypeCategory, OriginTypeId, PublicExportRoute,
-    StableModuleOriginIdentity, StableOwnedSourceIdentity, StablePackageIdentity,
+    ConstSiteOrigin, ConstSiteOwner, CustomTypeMemberRouteSegment, ExportBinding,
+    FunctionOriginKind, GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModuleRootRole,
+    OriginConstantId, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeCategory,
+    OriginTypeId, PublicExportRoute, StableModuleOriginIdentity, StableOwnedSourceIdentity,
+    StablePackageIdentity,
 };
 
 use std::collections::HashSet;
@@ -34,7 +39,7 @@ fn other_module_origin(logical_path: &str) -> StableModuleOriginIdentity {
 }
 
 fn struct_type(module: StableModuleOriginIdentity, name: &str) -> OriginTypeId {
-    OriginTypeId::new(module, name.to_owned(), OriginTypeCategory::Struct)
+    OriginTypeId::new(module, name.to_owned(), OriginTypeCategory::Custom)
 }
 
 #[test]
@@ -74,17 +79,81 @@ fn declaration_category_alters_type_identity() {
     let module = module_origin("shapes");
     let name = "Shape";
 
-    let structure = OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Struct);
-    let choice = OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Choice);
+    let custom = OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Custom);
     let alias = OriginTypeId::new(
-        module.clone(),
+        module,
         name.to_owned(),
         OriginTypeCategory::TransparentAlias,
     );
 
-    assert_ne!(structure, choice, "struct and choice must differ");
-    assert_ne!(structure, alias, "struct and transparent alias must differ");
-    assert_ne!(choice, alias, "choice and transparent alias must differ");
+    assert_ne!(
+        custom, alias,
+        "Custom Type and transparent alias must differ"
+    );
+}
+
+#[test]
+fn hidden_member_routes_preserve_owner_and_distinguish_variants() {
+    let owner = struct_type(module_origin("shapes"), "Shape");
+    let common = owner.with_member(CustomTypeMemberRouteSegment::CommonField("data".into()));
+    let payload = owner.with_member(CustomTypeMemberRouteSegment::VariantField {
+        variant: "Ready".into(),
+        field: "data".into(),
+    });
+    let other_payload = owner.with_member(CustomTypeMemberRouteSegment::VariantField {
+        variant: "Failed".into(),
+        field: "data".into(),
+    });
+    let nested = payload.with_member(CustomTypeMemberRouteSegment::CommonField("child".into()));
+
+    assert_ne!(common, payload);
+    assert_ne!(payload, other_payload);
+    assert_eq!(nested.defining_name(), "Shape");
+    assert_eq!(nested.module_origin(), owner.module_origin());
+    assert_eq!(nested.member_route().len(), 2);
+}
+
+#[test]
+fn const_literal_sites_do_not_collide_with_named_types_or_other_sites() {
+    let module = module_origin("shapes");
+    let constant = OriginConstantId::new(module.clone(), "value".into());
+    let site = |position| {
+        OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::Declaration(OriginDeclarationId::Constant(constant.clone())),
+            ordinal: position,
+        })
+    };
+    let first = site(0);
+    assert_eq!(first, site(0));
+    assert_ne!(first, site(1));
+    assert_ne!(
+        first,
+        OriginTypeId::new(module, "value".into(), OriginTypeCategory::Custom)
+    );
+    assert!(first.const_site().is_some());
+}
+
+#[test]
+fn const_site_origin_keeps_concrete_generated_context() {
+    let function = OriginFunctionId::new_free(module_origin("shapes"), "make".into());
+    let site = |argument| {
+        OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::GeneratedFunction(GeneratedFunctionIdentity::new(
+                GeneratedDeclarationIdentity::Public(function.clone()),
+                vec![CanonicalTypeIdentity::Builtin(argument)].into_boxed_slice(),
+                Box::new([]),
+            )),
+            ordinal: 0,
+        })
+    };
+    assert_eq!(
+        site(CanonicalBuiltinType::Bool),
+        site(CanonicalBuiltinType::Bool)
+    );
+    assert_ne!(
+        site(CanonicalBuiltinType::Bool),
+        site(CanonicalBuiltinType::Char)
+    );
 }
 
 #[test]
@@ -216,7 +285,7 @@ fn hashset_deduplication_is_independent_of_insertion_order() {
     let square = OriginTypeId::new(
         module.clone(),
         "Square".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
 
     // Insert the same values in two different orders. The invariant is equality and deduplication

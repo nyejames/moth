@@ -19,7 +19,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidDeclarationView, InvalidSignatureMemberView, InvalidStructDefaultValueView,
     MissingDeclarationInitializerView, ReservedBuiltinNameView, ReservedNameCollisionView,
     TypeUsedAsValueView, UnknownNameView, UnknownNamespaceMemberView, UnknownTypeNameView,
-    UnknownValueNameView, ValueUsedAsTypeView, decode_invalid_declaration_reason,
+    UnknownValueNameView, UnsupportedRuntimeMemberView, ValueUsedAsTypeView,
+    decode_invalid_declaration_reason,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -30,13 +31,24 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::display::builtin_type_annotation_spellings;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 
+pub(crate) fn render_unsupported_runtime_member(
+    _diagnostic: &DiagnosticView<'_>,
+    facts: &UnsupportedRuntimeMemberView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let path = context.string_table.resolve(facts.path);
+    RenderedPayload {
+        message: format!(
+            "The constant member `{path}` cannot be materialised at runtime. Project a runtime-eligible member instead."
+        ),
+        guidance: Vec::new(),
+    }
+}
+
 pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberReason) -> String {
     match reason {
-        InvalidSignatureMemberReason::ChoicePayloadMutable => {
-            "Choice payload fields cannot be marked mutable.".to_string()
-        }
-        InvalidSignatureMemberReason::ChoicePayloadDefaultValue => {
-            "Choice payload fields cannot have default values.".to_string()
+        InvalidSignatureMemberReason::MutableField => {
+            "Fields cannot be marked mutable. Use a mutable parent or capture and mark the write with `~`.".to_string()
         }
         InvalidSignatureMemberReason::CompileTimeParameterDeferred => {
             "The '#' binding marker is not supported in parameter or field lists. Compile-time parameters are deferred.".to_string()
@@ -64,8 +76,8 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         InvalidSignatureMemberReason::CallbackNestingLimit => {
             "Callback signatures are nested too deeply.".to_string()
         }
-        InvalidSignatureMemberReason::ExpectedCallbackMemberBoundary => {
-            "Expected `,`, `->` or `}` after the callback parameter.".to_string()
+        InvalidSignatureMemberReason::ExpectedHeadMemberBoundary => {
+            "Expected `,`, `->` or `}` after the parameter or receiver.".to_string()
         }
         InvalidSignatureMemberReason::ExpectedParameter => {
             "Expected a parameter declaration (`name Type`).".to_string()
@@ -90,15 +102,12 @@ fn identifier_naming_convention_message(
     string_table: &dyn StringTableResolver,
 ) -> String {
     let style_name = match expected_style {
-        NamingConvention::CamelCase => "CamelCase",
-        NamingConvention::LowercaseWithUnderscores => "lowercase_with_underscores",
-        NamingConvention::UppercaseWithUnderscores => "UPPER_CASE_WITH_UNDERSCORES",
-        NamingConvention::LowercaseOrUppercaseWithUnderscores => {
-            "lowercase_with_underscores or UPPER_CASE_WITH_UNDERSCORES"
-        }
+        NamingConvention::CamelCase => "PascalCase",
+        NamingConvention::LowercaseWithUnderscores => "snake_case",
+        NamingConvention::UppercaseWithUnderscores => "UPPER_CASE",
     };
     format!(
-        "Identifier '{}' should use {}",
+        "Identifier '{}' must use {}",
         string_table.resolve(name),
         style_name
     )
@@ -313,10 +322,6 @@ pub(crate) fn invalid_declaration_message(
             let type_name_str = string_table.resolve(type_name);
             format!("Cannot create a type alias for external type '{type_name_str}'. External types are opaque and cannot be aliased.")
         }
-        InvalidDeclarationReason::InvalidGenericParameterName { parameter_name } => {
-            let parameter_name_str = string_table.resolve(parameter_name);
-            format!("Invalid generic parameter name '{parameter_name_str}'. Generic parameter names must be PascalCase or a single uppercase letter.")
-        }
         InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
             let parameter_name_str = string_table.resolve(parameter_name);
             format!("Duplicate generic parameter '{parameter_name_str}'. Parameter names must be unique.")
@@ -332,9 +337,6 @@ pub(crate) fn invalid_declaration_message(
         InvalidDeclarationReason::GenericTraitsUnsupported => {
             "Generic trait declarations are outside Moth's trait design scope. Trait declarations cannot have generic parameters."
                 .to_string()
-        }
-        InvalidDeclarationReason::InvalidTraitName => {
-            format!("{name_text} is not a valid trait name. Trait names must use all-caps identifiers such as 'DISPLAYABLE'.")
         }
         InvalidDeclarationReason::TraitConformanceMissingTrait => {
             "Trait conformance declarations must name at least one trait after 'must'."
@@ -616,7 +618,7 @@ pub(crate) fn invalid_receiver_declaration_message(
                 .to_string()
         }
         Code::FieldNameConflict => {
-            "Struct declares both a field and a method with the same name.".to_string()
+            "A Custom Type cannot declare a field and a method with the same name.".to_string()
         }
         Code::DuplicateMethod => "Duplicate receiver method for this receiver and name.".to_string(),
         Code::DuplicateVisibleMethod => {

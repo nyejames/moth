@@ -1,3 +1,6 @@
+//! Tests code highlighting and HTML escaping directly, including how the
+//! formatter preserves opaque pieces among highlighted text.
+
 use crate::compiler_frontend::ast::templates::formatter_contract::{
     FormatterInput, FormatterInputPiece, FormatterOpaqueKind, FormatterOpaquePiece,
     FormatterOutputPiece, FormatterTextPiece,
@@ -212,13 +215,11 @@ fn code_formatter_wraps_an_opaque_only_body() {
 #[test]
 fn moth_highlighter_uses_final_syntax_word_roles() {
     let highlighted = highlight_code_html(
-        "if case into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String string _string Char None True False async yield checked block group region",
+        "if case when into select through import return assert is not and or Int Uint Float I8 I16 I32 I64 U8 U16 U32 U64 Byte F16 F32 F64 Dec Dec0 Dec1 Dec256 Bool String string _string Char None True False async yield checked block group region",
         CodeLanguage::Moth,
     );
 
-    for word in [
-        "if", "case", "into", "select", "through", "return", "assert",
-    ] {
+    for word in ["if", "case", "when", "into", "through", "return", "assert"] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")),
             "expected keyword span for {word:?} in: {highlighted}"
@@ -228,7 +229,9 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
         !highlighted.contains("<span class='moth-code-keyword'>import</span>"),
         "import must remain an ordinary identifier: {highlighted}"
     );
-    for word in ["async", "yield", "checked", "block", "group", "region"] {
+    for word in [
+        "async", "yield", "checked", "select", "block", "group", "region",
+    ] {
         assert!(
             !highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")),
             "{word} must remain an ordinary identifier: {highlighted}"
@@ -259,7 +262,7 @@ fn moth_highlighter_uses_final_syntax_word_roles() {
         );
     }
 
-    for word in ["async", "yield", "checked"] {
+    for word in ["async", "yield", "checked", "select"] {
         let call = highlight_code_html(&format!("{word}()"), CodeLanguage::Moth);
         assert!(call.contains(&format!("<span class='moth-code-function'>{word}</span>")));
     }
@@ -287,7 +290,7 @@ fn moth_highlighter_wraps_literals_and_keeps_non_keywords_plain() {
 
     assert_eq!(
         highlighted,
-        "<span class='moth-code-literal'>true</span> <span class='moth-code-literal'>false</span> <span class='moth-code-literal'>none</span> in fn group region where"
+        "<span class='moth-code-literal'>true</span> <span class='moth-code-literal'>false</span> <span class='moth-code-literal'>none</span> <span class='moth-code-keyword'>in</span> fn group region where"
     );
 }
 
@@ -631,34 +634,38 @@ fn moth_highlighter_marks_contracts_with_bounded_context() {
     let interrupted = highlight_code_html("Label must FIRST String,\nPI", CodeLanguage::Moth);
     assert!(interrupted.contains("<span class='moth-code-contract'>FIRST</span>"));
     assert!(interrupted.contains("<span class='moth-code-type'>String</span>"));
-    assert!(interrupted.ends_with("\nPI"), "{interrupted}");
+    assert!(
+        interrupted.ends_with("\n<span class='moth-code-nominal'>PI</span>"),
+        "{interrupted}"
+    );
 }
 
 #[test]
-fn moth_highlighter_keeps_all_caps_constants_non_contract() {
-    let highlighted = highlight_code_html("PI TAU E MAX_SIZE", CodeLanguage::Moth);
-
-    assert_eq!(
-        highlighted,
-        "PI TAU <span class='moth-code-nominal'>E</span> MAX_SIZE"
-    );
+fn moth_highlighter_keeps_value_names_non_contract() {
+    let highlighted = highlight_code_html("pi tau e max_size", CodeLanguage::Moth);
+    assert_eq!(highlighted, "pi tau e max_size");
     assert!(!highlighted.contains("moth-code-contract"));
 }
 
 #[test]
 fn moth_highlighter_marks_directives_and_import_paths() {
     let directives = highlight_code_html(
-        "$md $code $slot $in $before $after $html $css",
+        "$md $code from in $note $raw $html $css",
         CodeLanguage::Moth,
     );
-    for directive in [
-        "$md", "$code", "$slot", "$in", "$before", "$after", "$html", "$css",
-    ] {
+    for directive in ["$md", "$code", "$note", "$raw", "$html", "$css"] {
         assert!(
             directives.contains(&format!(
                 "<span class='moth-code-directive'>{directive}</span>"
             )),
             "expected directive span for {directive:?} in: {directives}"
+        );
+    }
+    // The structural slot forms are keywords, not registered directives.
+    for keyword in ["from", "in"] {
+        assert!(
+            directives.contains(&format!("<span class='moth-code-keyword'>{keyword}</span>")),
+            "expected keyword span for {keyword:?} in: {directives}"
         );
     }
 
@@ -679,12 +686,12 @@ fn moth_highlighter_marks_directives_and_import_paths() {
 #[test]
 fn moth_highlighter_marks_dependency_selections_and_aliases() {
     let highlighted = highlight_code_html(
-        "@core/math sin as sine,\n    PI as pi\nimport = 1",
+        "@core/math sin as sine,\n    pi as circle\nimport = 1",
         CodeLanguage::Moth,
     );
 
     assert!(highlighted.contains("<span class='moth-code-string'>@core/math</span>"));
-    for name in ["sin", "sine", "PI", "pi"] {
+    for name in ["sin", "sine", "pi", "circle"] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-nominal'>{name}</span>")),
             "dependency name {name:?} should use the nominal role: {highlighted}"
@@ -914,7 +921,7 @@ fn highlighted_output_preserves_every_source_byte_exactly_once() {
         "héllo π_value 名前",
         "-- comment <&>",
         "\"quoted <&>\" and 'single'",
-        "$md($slot)",
+        "$md(from)",
         "@core/io print, line",
         "a //= b += c .. d :: e -> f => g",
         "return! cast! value",
@@ -1492,7 +1499,9 @@ fn moth_contract_names_use_compiler_uppercase_policy() {
         "single-letter conformance name must be a contract, got: {conformance}"
     );
 
-    for name in ["TRAIT2", "HTTP_2"] {
+    let titlecase = highlight_code_html("Label must ǅ", CodeLanguage::Moth);
+    assert!(!titlecase.contains("moth-code-contract"), "{titlecase}");
+    for name in ["TRAIT2", "HTTP_2", "帳"] {
         let highlighted = highlight_code_html(&format!("Label must {name}"), CodeLanguage::Moth);
         assert!(
             highlighted.contains(&format!("<span class='moth-code-contract'>{name}</span>")),

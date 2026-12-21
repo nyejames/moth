@@ -1,3 +1,6 @@
+//! Checks built-in directive classifications, head compatibility and
+//! diagnostic suggestions. Structural slot keywords stay outside the registry.
+
 use super::*;
 
 #[test]
@@ -6,8 +9,25 @@ fn supported_directives_for_diagnostic_uses_stable_registry_order() {
 
     assert_eq!(
         registry.supported_directives_for_diagnostic(DirectiveOccurrence::TemplateHead),
-        "'$before', '$after', '$fresh', '$slot', '$supplied', '$in', '$note', '$raw', '$md', '$html', '$css', '$escape_html', '$code'"
+        "'$note', '$raw', '$md', '$html', '$css', '$escape_html', '$code'"
     );
+}
+
+#[test]
+fn structural_slot_forms_are_not_registered_directives() {
+    let registry = StyleDirectiveRegistry::built_ins();
+
+    // `from`, `in` and `if from` are template-head keywords; the retired `$slot`,
+    // `$supplied`, `$in`, `$before`, `$after` and `$fresh` spellings have no
+    // registry entry or alias.
+    for name in [
+        "slot", "supplied", "in", "before", "after", "fresh", "from", "if from",
+    ] {
+        assert!(
+            registry.find(name).is_none(),
+            "'{name}' must not be a registered directive"
+        );
+    }
 }
 
 #[test]
@@ -16,7 +36,7 @@ fn diagnostic_suggestions_are_limited_to_the_occurrence() {
 
     assert_eq!(
         registry.supported_directives_for_diagnostic(DirectiveOccurrence::Source),
-        "'$export', '$config', '$doc', '$todo', '$fast_math', '$safe_math', '$infallible'",
+        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math', '$safe_math', '$infallible'",
         "a source position must not suggest template-only directives"
     );
     assert!(
@@ -59,20 +79,7 @@ fn export_and_config_are_source_modifiers() {
         }
     ));
 
-    for template_directive in [
-        "before",
-        "after",
-        "fresh",
-        "slot",
-        "in",
-        "note",
-        "raw",
-        "md",
-        "html",
-        "css",
-        "escape_html",
-        "code",
-    ] {
+    for template_directive in ["note", "raw", "md", "html", "css", "escape_html", "code"] {
         let directive = built_ins
             .find(template_directive)
             .unwrap_or_else(|| panic!("missing '${template_directive}' directive"));
@@ -136,7 +143,7 @@ fn constraint_sets_union_and_report_their_active_modes() {
 fn frontend_built_ins_have_expected_classification() {
     let built_ins = StyleDirectiveRegistry::built_ins();
 
-    for required in ["before", "after", "slot", "in", "fresh", "note", "raw"] {
+    for required in ["note", "raw"] {
         let directive = built_ins
             .find(required)
             .unwrap_or_else(|| panic!("missing core built-in directive '{required}'"));
@@ -168,31 +175,38 @@ fn frontend_built_ins_have_expected_classification() {
 fn frontend_built_in_head_compatibility_profiles_match_contract() {
     let built_ins = StyleDirectiveRegistry::built_ins();
 
-    let slot = built_ins.find("slot").expect("missing '$slot' directive");
+    let slot = TemplateHeadCompatibility::slot_declaration();
     assert_eq!(
-        slot.head_compatibility.presence_tags,
-        TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::SLOT_DIRECTIVE
+        slot.presence_tags,
+        TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::SLOT_DECLARATION
     );
+    assert_eq!(slot.required_absent_tags, TemplateHeadTag::MEANINGFUL_ITEM);
+    assert_eq!(slot.blocks_future_tags, TemplateHeadTag::MEANINGFUL_ITEM);
     assert_eq!(
-        slot.head_compatibility.required_absent_tags,
-        TemplateHeadTag::MEANINGFUL_ITEM
-    );
-    assert_eq!(
-        slot.head_compatibility.blocks_future_tags,
-        TemplateHeadTag::MEANINGFUL_ITEM
-    );
-    assert_eq!(
-        slot.head_compatibility.conflict_reason,
-        Some(TemplateHeadConflictReason::SlotDirectiveMustBeExclusive)
+        slot.conflict_reason,
+        Some(TemplateHeadConflictReason::SlotDeclarationMustBeExclusive)
     );
 
-    let in_directive = built_ins.find("in").expect("missing '$in' directive");
     assert_eq!(
-        in_directive.head_compatibility,
+        TemplateHeadCompatibility::insert_directive(),
         TemplateHeadCompatibility::blocks_same(
-            TemplateHeadTag::IN_DIRECTIVE,
+            TemplateHeadTag::INSERT_DIRECTIVE,
             TemplateHeadConflictReason::DuplicateExclusiveDirective,
         )
+    );
+
+    // A guard may follow a formatter, but nothing may follow the guard.
+    let guard = TemplateHeadCompatibility::presence_guard();
+    let formatter = built_ins
+        .find("md")
+        .expect("missing '$md' directive")
+        .head_compatibility
+        .presence_tags;
+    assert!(!guard.required_absent_tags.intersects(formatter));
+    assert!(guard.blocks_future_tags.intersects(formatter));
+    assert_eq!(
+        guard.conflict_reason,
+        Some(TemplateHeadConflictReason::PresenceGuardMustBeExclusive)
     );
 
     let note = built_ins.find("note").expect("missing '$note' directive");

@@ -16,15 +16,16 @@ scenario using a Moth-authored catalogue while Rust still supplies gameplay.
 ## 1. Register typed entry destinations
 
 - [ ] Trace `BuilderDefinitionDraft::finish`, `BuilderSurface` and
-  `BuilderRootSlotSchema` on the activation tree. Expose named text and
-  sequence destinations through one immutable surface. Text stays the
-  default. A sequence names a source package and exported nominal type.
+  `BuilderRootSlotSchema` on the activation tree. Expose the existing entry destination contracts
+  through one immutable public surface. Retain text defaults and the
+  distinction between one value and ordered content. Use the shared
+  package and export identity for nominal elements.
   Check invalid and duplicate names at registration. Resolve the export
   through the normal graph before checking an affected insert. Never
   inject a source binding or activate an imported entry.
 - [ ] Let the fixture provide `ActorDef`, `Resource`, `Scenario` and `Launch`
-  through an explicit package facade. Register `actors`, `resources`,
-  `scenarios` and `start` as sequences. Test the same nominal type through
+  through an explicit package facade. Register `actors`, `resources` and
+  `scenarios` as sequences and `start` as one required `Launch`. Test the same nominal type through
   aliases and re-exports. Reject missing or private exports, local
   lookalikes, runtime contributions and unknown destinations.
 - [ ] Accept the following selected entry with declared constants in scope.
@@ -32,10 +33,10 @@ scenario using a Moth-authored catalogue while Rust still supplies gameplay.
   package builds and HTML text and route behaviour.
 
 ```moth
-[$in resources:[power]]
-[$in actors:[generator][vehicles]]
-[$in scenarios:[tutorial][battle]]
-[$in start:[Launch::Scenario(battle.id)]]
+[in resources:[power]]
+[in actors:[generator][vehicles]]
+[in scenarios:[tutorial][battle]]
+[in start, Launch::Scenario(battle.id)]
 ```
 
 ## 2. Read values and schemas
@@ -70,8 +71,9 @@ scenario using a Moth-authored catalogue while Rust still supplies gameplay.
   validated result for emission. Don't call a side-effecting build to check.
 - [ ] Accept structured builder diagnostics with owner-bound primary and
   related sites. Test duplicate keys from two loop iterations and two
-  packages, missing dependencies and zero, multiple or unresolved launch
-  targets. Require stable order, both conflict origins and the same reasons
+  packages, missing dependencies and unresolved launch targets. Check
+  absent and duplicate start inserts in the shared receiver checks.
+  Require stable order, both conflict origins and the same reasons
   in check and build. Retain typed infrastructure failures separately.
 - [ ] Let the fixture resolve exactly one default launch against included
   scenarios, independent of order. Reject the entire candidate before
@@ -85,6 +87,10 @@ scenario using a Moth-authored catalogue while Rust still supplies gameplay.
   equal values and an asset observed twice but emitted once. Exercise a
   changed default, resource and dependency through rebuilds. Verify no
   implicit import registration or accidental activation of dormant content.
+- [ ] Compare a concrete catalogue definition built directly with one from
+  an imported const helper through a re-export. Assert repeated instances,
+  completed defaults and resource origins. Record any need for generic
+  const evaluation separately. Never execute a runtime handler to load data.
 - [ ] Keep output reservation and publication in the existing build owner.
   Preserve the native unsupported-capability check until real lowering
   lands. Review allocations and deletion opportunities. Run fixture,

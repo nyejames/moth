@@ -214,7 +214,7 @@ Suspending a task preserves its live values and access restrictions through resu
 
 The `io` prelude and host packages provide operations for waiting on timers and host IO. A host can wake a suspended task or send an independent value through a scoped channel. It cannot re-enter a running Moth execution or keep a reference beyond its lifetime. Registrations belong to an invocation or a builder lifecycle. Cancellation and teardown prevent a late event from waking a destroyed instance.
 
-The compiler infers whether a callable may suspend, including transitive calls and its implicit join. Ordinary runtime functions require no annotation. The optional compiler-owned `$no_suspend` constraint requests proof that the annotated function cannot suspend on any reachable path. It does not enable a different execution mode, require callers to annotate themselves or imply that the function is infallible. Unknown foreign effects cannot establish the guarantee. Const functions remain compile-time only and cannot use Channels, task operations or runtime IO.
+The compiler infers whether a callable may suspend, including transitive calls and its implicit join. Ordinary runtime functions require no annotation. The optional compiler-owned `must NOT_SUSPEND` constraint requests proof that the annotated function cannot suspend on any reachable path. It does not enable a different execution mode, require callers to annotate themselves or imply that the function is infallible. Unknown foreign effects cannot establish the guarantee. Const functions remain compile-time only and cannot use Channels, task operations or runtime IO.
 
 ### Deadlock
 

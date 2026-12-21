@@ -1,7 +1,7 @@
 $export
-PUBLIC_DISPLAY must:
-    display |This| -> String
-;
+PUBLIC_DISPLAY = {
+    display {This -> String}
+}
 
 $export
 render type Item is PUBLIC_DISPLAY {item Item  -> String:

@@ -16,56 +16,56 @@ stop_forever {  -> !:
 
 call_skipped {value I32  -> I32:
     $safe_math
-    result I32 = 1 + 1 catch |error|:
+    result I32 = 1 + 1 catch |error| {
         return witness(value)
-    ;
+    }
     return result
 }
 
 never_skipped {value I32  -> I32:
     $safe_math
-    result I32 = 1 + 1 catch |error|:
+    result I32 = 1 + 1 catch |error| {
         stop_forever()
-    ;
+    }
     return result
 }
 
 guard_skipped {value I32, limit I32  -> Bool:
     $safe_math
-    result = calm(value) < calm(1) catch |error|:
+    result = calm(value) < calm(1) catch |error| {
         seen ~= 0
         $fast_math
-        loop 0 to limit:
+        loop 0 to limit {
             ~seen = seen
-        ;
+        }
         return seen > 0
-    ;
+    }
     return result
 }
 
 ordered_guard_skipped {value I32, limit I32  -> Bool:
     $safe_math
-    result = calm_early(value) < calm_early(1) catch |error|:
+    result = calm_early(value) < calm_early(1) catch |error| {
         seen ~= 0
         $fast_math
-        loop 0 to limit by 1:
+        loop 0 to limit by 1 {
             ~seen = seen
-        ;
+        }
         return seen > 0
-    ;
+    }
     return result
 }
 
 literal_guard_skipped {limit I32  -> I32:
     $safe_math
-    result I32 = 10 // 2 catch |error|:
+    result I32 = 10 // 2 catch |error| {
         seen ~= 0
         $fast_math
-        loop 0 to limit by 1:
+        loop 0 to limit by 1 {
             ~seen = seen
-        ;
+        }
         return seen
-    ;
+    }
     return result
 }
 
@@ -73,4 +73,5 @@ calm {value I32  -> I32:
     return value
 }
 
-~[:ok=guard_skipped(2, 3)]
+$runtime
+[:ok=guard_skipped(2, 3)]

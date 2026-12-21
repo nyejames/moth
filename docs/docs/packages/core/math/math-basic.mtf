@@ -32,14 +32,27 @@ values. Use them directly in expressions.
 - `sin`, `cos`, `tan` for trigonometry
 - `atan2(y, x)` for arc tangent of two values
 - `sqrt`, `pow`, `log` for powers and logarithms
-- `abs`, `floor`, `ceil`, `round`, `trunc` for rounding
+- `abs` for magnitude
+- `floor`, `ceil`, `round`, `trunc` for rounding
 - `asin`, `acos`, `atan` for inverse trigonometry
 - `cbrt`, `hypot(x, y)` for roots and norms
 - `expm1`, `log1p` for precise small-value helpers
 - `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` for the hyperbolics
 - `min(a, b)`, `max(a, b)`, `clamp(x, min, max)` for comparisons
 
-All functions take `F64` values and return `F64`. Angles use radians.
+`min`, `max`, `clamp` and `abs` preserve the numeric type you pass.
+Use the same type for all arguments in a call. Handle failure from `abs`
+even for floats. The smallest signed integer has no positive counterpart
+in its own type.
+
+[codeblock, $code "moth":
+    @core/math abs
+
+    delta I8 = -128
+    distance I8 = abs(delta) catch then 127
+]
+
+Other functions take `F64` values and return `F64`. Angles use radians.
 Undefined or infinite results fail the shared finite-result boundary rather
 than returning `NaN` or infinity. That boundary is a fatal integrity guard,
 not an ordinary `catch`able failure: it halts execution unless an enclosing

@@ -9,15 +9,16 @@ nonfinite_float {  -> F64, Error!:
 }
 
 int_code ~U32 = 0
-overflow_value = overflow_int() catch |int_err|:
+overflow_value = overflow_int() catch |int_err| {
     ~int_code = copy int_err.code
     then 0
-;
+}
 
 float_code ~U32 = 0
-nonfinite_value = nonfinite_float() catch |float_err|:
+nonfinite_value = nonfinite_float() catch |float_err| {
     ~float_code = copy float_err.code
     then 0.0
-;
+}
 
-~[: numeric recovery codes=[int_code]/[float_code]]
+$runtime
+[: numeric recovery codes=[int_code]/[float_code]]

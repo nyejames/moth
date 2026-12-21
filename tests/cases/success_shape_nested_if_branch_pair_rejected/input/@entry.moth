@@ -4,12 +4,12 @@ pair {  -> I32, I32:
 
 
 
-value I32 = if true:
-    if false:
+value I32 = if true {
+    if false {
         then pair()
-    else
+    else:
         then 30
-    ;
-else
+    }
+else:
     then 40
-;
+}

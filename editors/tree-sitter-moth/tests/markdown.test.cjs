@@ -174,8 +174,8 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         });
     });
 
-    await t.test("supplied guards inherit the MTF default but keep a local formatter override", () => {
-        const source = "[$supplied title: *Inherited*]\n[$supplied title, $raw: *Suppressed*]";
+    await t.test("presence guards inherit the MTF default but keep a local formatter override", () => {
+        const source = "[if from title: *Inherited*]\n[$raw, if from title: *Suppressed*]";
         createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.italic": ["*Inherited*"] }));
         });

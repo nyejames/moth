@@ -1,1 +1,1 @@
-insert #= [$in style: [: red]]
+insert #= [in style: [: red]]

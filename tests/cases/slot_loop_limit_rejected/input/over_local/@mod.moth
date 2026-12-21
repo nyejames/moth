@@ -1,0 +1,4 @@
+local #String = [loop from [String] |cell|:[cell];]
+fits #String = [local:[:a][:b]]
+$export
+over_local #String = [:[fits]|[local:[:a][:b][:c]]]

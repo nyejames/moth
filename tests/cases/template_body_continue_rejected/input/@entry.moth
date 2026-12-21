@@ -1,6 +1,7 @@
 items = [1]
 
-~[:
+$runtime
+[:
     [loop items |item|:
         [item]
         [continue]

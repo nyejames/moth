@@ -3,4 +3,5 @@ measure {values [2 I32] -> I32:
     return counts.get(0) catch then 0
 }
 values [2 I32] = [1]
-~[:[measure(values)]]
+$runtime
+[:[measure(values)]]

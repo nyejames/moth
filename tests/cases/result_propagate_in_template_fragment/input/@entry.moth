@@ -8,9 +8,9 @@ render {  -> String, Error!:
     return [:propagate_template content=[make_content()!]]
 }
 
-result = render() catch:
+result = render() catch {
 
     then "template_fallback"
 
-;
+}
 io.line([: [result]])

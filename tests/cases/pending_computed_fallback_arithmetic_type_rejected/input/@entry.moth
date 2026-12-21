@@ -9,4 +9,5 @@ probe {  -> String:
     return [:[value]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

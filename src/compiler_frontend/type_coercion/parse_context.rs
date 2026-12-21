@@ -12,12 +12,17 @@
 //!      literal immediately, because there is no post-parse coercion that can recover a
 //!      literal that already overflowed its default `I32`/`F64` materialisation.
 
+use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastTarget, cast_target_for_receiving_type,
 };
+use crate::compiler_frontend::compiler_messages::InvalidCastReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -51,7 +56,7 @@ impl ExpectedType {
 
 /// Explicit cast target supplied by a receiving boundary.
 ///
-/// WHAT: carries the builtin target type from a typed boundary into expression
+/// WHAT: carries the cast destination from a typed boundary into expression
 ///      parsing so that a leading `cast` keyword can resolve its
 ///      target without making ordinary expression parsing globally type-directed.
 /// WHY: `ExpectedType` owns parse-time literal context only; cast target
@@ -69,12 +74,27 @@ pub(crate) enum CastTargetContext {
     /// The boundary is explicit, but the target is not one of the builtin cast targets.
     TargetNotBuiltin { target_type_id: TypeId },
 
-    /// The receiving boundary has an explicit builtin target type.
-    ExplicitBoundary {
+    /// The receiving boundary has an explicit cast destination.
+    Target(CastDestination),
+}
+
+/// Where one authored `cast` lands, once its receiving boundary is known.
+///
+/// WHAT: either a concrete builtin target classified from the boundary type, or the ordered
+///       entry whose still-pending type becomes that target at body completion.
+/// WHY: an ordered entry target may be selected before its numeric leaf settles. Keeping the
+///      entry's construction shape on the cast retains the selected receiver without inventing
+///      a concrete target or letting the cast source, an argument or a later consumer choose it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CastDestination {
+    /// The boundary already resolved a concrete builtin target.
+    Concrete {
         target_type_id: TypeId,
         target: BuiltinCastTarget,
         requires_optional_wrap_after_cast: bool,
     },
+    /// The cast fills an ordered entry whose element type is still pending.
+    PendingOrderedEntry(KnownShapeId),
 }
 
 /// Returns the expected type that should be passed into expression parsing
@@ -89,7 +109,9 @@ pub(crate) fn parse_expectation_for_type_id(
     target_id: TypeId,
     type_environment: &TypeEnvironment,
 ) -> ExpectedType {
-    if type_environment.is_option(target_id) {
+    if type_environment.is_option(target_id)
+        || type_environment.custom_type_for(target_id).is_some()
+    {
         return ExpectedType::Known(target_id);
     }
 
@@ -176,11 +198,35 @@ pub(crate) fn cast_target_context_for_type_id(
         target_id
     };
 
-    CastTargetContext::ExplicitBoundary {
+    CastTargetContext::Target(CastDestination::Concrete {
         target_type_id,
         target: resolution.target,
         requires_optional_wrap_after_cast: resolution.requires_optional_wrap_after_cast,
-    }
+    })
+}
+
+/// Extracts the cast destination a boundary context supplies, or its shared diagnostic.
+///
+/// WHAT: returns the concrete or pending destination of an authored cast, and maps a missing,
+///       generic or non-builtin boundary target to the one cast-specific diagnostic reason.
+/// WHY: parse-time validation and body completion must report the same invalid-target policy;
+///      keeping the mapping here prevents the two paths from drifting or duplicating reasons.
+pub(crate) fn cast_destination_for_context(
+    context: CastTargetContext,
+    span: Option<SourceSpan>,
+) -> Result<CastDestination, DiagnosticDraft> {
+    let (reason, target_type_id) = match context {
+        CastTargetContext::Target(destination) => return Ok(destination),
+        CastTargetContext::None => (InvalidCastReason::MissingExplicitTarget, None),
+        CastTargetContext::TargetIsGenericParameter { target_type_id } => (
+            InvalidCastReason::TargetIsGenericParameter,
+            Some(target_type_id),
+        ),
+        CastTargetContext::TargetNotBuiltin { target_type_id } => {
+            (InvalidCastReason::TargetNotBuiltin, Some(target_type_id))
+        }
+    };
+    Err(calls_data::invalid_cast(reason, None, target_type_id, span))
 }
 
 /// Known collection shape at the literal boundary, including its exact type and capacity.

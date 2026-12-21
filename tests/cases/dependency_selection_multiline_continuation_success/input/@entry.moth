@@ -1,5 +1,5 @@
 @core/math sin,
-    PI
+    pi
 
-value = sin(PI / 2.0)
+value = sin(pi / 2.0)
 io.line([:dependency-continuation [value]])

@@ -10,19 +10,19 @@ fn callable_default_rejects_adjacent_members_and_non_continuations_before_retent
             "second",
         ),
         (
-            "f #{first I32 = cast \"4\" catch |err|:\n then 4\n second I32 = f()\n -> I32: return first}\n",
+            "f #{first I32 = cast \"4\" catch |err| {\n then 4\n }\n second I32 = f()\n -> I32: return first}\n",
             "second",
         ),
         (
-            "f {first I32 = cast \"4\" catch |err|:\n then 4\n second I32 = 9\n -> I32: return first}\n",
+            "f {first I32 = cast \"4\" catch |err| {\n then 4\n }\n second I32 = 9\n -> I32: return first}\n",
             "second",
         ),
         (
-            "f #{first String = cast 1 catch:\n then @note.txt\n second I32 = f()\n -> String: return first}\n",
+            "f #{first String = cast 1 catch {\n then @note.txt\n }\n second I32 = f()\n -> String: return first}\n",
             "second",
         ),
         (
-            "f {first String = cast 1 catch:\n then @note.txt\n second I32 = 4\n -> String: return first}\n",
+            "f {first String = cast 1 catch {\n then @note.txt\n }\n second I32 = 4\n -> String: return first}\n",
             "second",
         ),
         (
@@ -102,9 +102,9 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
         // function parameter ending at the return arrow
         ("label {prefix String = -> String:\n}\n", Some(("->", 0))),
         // struct field ending at a comma
-        ("Options = |\n    width I32 =,\n|\n", Some((",", 0))),
-        // struct field ending at the closing pipe
-        ("Options = |\n    width I32 =|\n", Some(("|", 1))),
+        ("Options = (\n    width I32 =,\n)\n", Some((",", 0))),
+        // custom field ending at the closing parenthesis
+        ("Options = (\n    width I32 =)\n", Some((")", 0))),
         // a newline does not end the head; the colon owns the missing value
         ("label {prefix String =\n: }\n", Some((":", 0))),
         // braced head without a body after the authored `=`
@@ -152,7 +152,7 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
 #[test]
 fn special_member_default_reasons_win_over_missing_default_value() {
     let trait_requirement = parse_single_file_headers_with_entry(
-        "BAD must:\n    wrong |This, value I32 =|\n;\n",
+        "BAD = {\n    wrong {This, value I32 =}\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -169,18 +169,15 @@ fn special_member_default_reasons_win_over_missing_default_value() {
     }));
 
     let choice = parse_single_file_headers_with_entry(
-        "Response ::\n    Err |\n        message String = |,\n    Success,\n;\n",
+        "Response = (: Err = (message String =), Success)\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
-    let choice_errors =
-        expect_header_error(choice, "choice payload field defaults must be rejected");
+    let choice_errors = expect_header_error(choice, "missing payload default must be rejected");
     assert!(choice_errors.diagnostics.views().any(|diagnostic| {
         diagnostic
             .family_view::<names_declarations::InvalidSignatureMemberView>()
-            .is_some_and(|facts| {
-                facts.reason == InvalidSignatureMemberReason::ChoicePayloadDefaultValue
-            })
+            .is_some_and(|facts| facts.reason == InvalidSignatureMemberReason::MissingDefaultValue)
     }));
 }
 
@@ -230,5 +227,69 @@ fn authored_default_expression_survives_newline_and_multiline_continuation() {
             literal_count == 2
         }),
         "an operator-continued default should retain both string literals"
+    );
+}
+
+#[test]
+fn callable_default_preserves_body_newlines_inside_braces() {
+    let source =
+        "f {first I32 = (cast \"4\") catch |err| {\n    n = 4\n    then n\n}, later I32: }";
+    let (headers, _) = parse_single_file_headers_with_table(source);
+    let signature = first_function_signature(&headers);
+    let mut tokens = default_tokens(&headers, &signature.parameters[0]);
+    let tags: Vec<_> = std::iter::from_fn(|| tokens.advance())
+        .map(|token| token.tag())
+        .collect();
+    let body_start = tags
+        .iter()
+        .position(|tag| *tag == TokenTag::OPEN_CURLY)
+        .expect("the default should retain its catch body");
+    assert_eq!(
+        &tags[body_start..],
+        &[
+            TokenTag::OPEN_CURLY,
+            TokenTag::NEWLINE,
+            TokenTag::SYMBOL,
+            TokenTag::ASSIGN,
+            TokenTag::NUMERIC_LITERAL,
+            TokenTag::NEWLINE,
+            TokenTag::THEN,
+            TokenTag::SYMBOL,
+            TokenTag::NEWLINE,
+            TokenTag::CLOSE_CURLY,
+        ],
+    );
+    assert_eq!(signature.parameters.len(), 2);
+}
+
+#[test]
+fn function_signature_retains_default_inventory_for_zero_default_walks() {
+    let (headers, _) = parse_single_file_headers_with_table(
+        "warmup #{-> I32: return 0}\n\
+         take {x I32, y I32 -> I32: return x + y}\n\
+         with_default {n I32 = 1 -> I32: return n}\n\
+         multiline {n I32 = if true\n    then 1\n    else 2 -> I32: return n}\n\
+         callback_default {apply {x I32 = 1 -> I32} -> I32: return apply()}\n\
+         after_defaults {x I32 -> I32: return x}\n",
+    );
+    let signatures: Vec<_> = headers
+        .headers
+        .iter()
+        .filter_map(|header| match &header.kind {
+            HeaderKind::Function { signature, .. } => Some(signature),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signatures.len(), 6);
+    assert!(!signatures[0].has_defaults, "no parameters");
+    assert_eq!(signatures[1].parameters.len(), 2);
+    assert!(!signatures[1].has_defaults, "parameters without defaults");
+    assert_eq!(signatures[2].parameters.len(), 1);
+    assert!(signatures[2].has_defaults, "contiguous default");
+    assert!(signatures[3].has_defaults, "multiline default");
+    assert!(signatures[4].has_defaults, "nested-callback-only default");
+    assert!(
+        !signatures[5].has_defaults,
+        "following declaration without defaults must reset has_defaults"
     );
 }

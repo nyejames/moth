@@ -1,0 +1,3 @@
+cells #String = [in style, loop from [String] |item|:[item]]
+$runtime
+[:[cells:]]

@@ -1,11 +1,11 @@
 $export
-Label = |
+Label = (
     text String,
-|
+)
 $export
-DomainError ::
+DomainError = (:
     Invalid,
-;
+)
 $export
 label_from_text {text String  -> Label:
     return Label(text)
@@ -16,10 +16,10 @@ label_to_i32 {label Label  -> I32, Error!:
 }
 $export
 mapped_label_to_i32 {label Label, mapped_code ~U32  -> I32, DomainError!:
-    result = private_label_to_i32(label) catch |cast_error|:
+    result = private_label_to_i32(label) catch |cast_error| {
         ~mapped_code = copy cast_error.code
         return! DomainError::Invalid
-    ;
+    }
     return result
 }
 

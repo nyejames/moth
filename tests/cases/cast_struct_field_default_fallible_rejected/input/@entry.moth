@@ -1,10 +1,10 @@
 -- A known-invalid conversion in a struct field default is a compile-time
 -- diagnostic. A local catch cannot turn it into a fallback value.
 
-CountBox = |
-    count I32 = cast "not an integer" catch:
+CountBox = (
+    count I32 = cast "not an integer" catch {
         then 0
-    ,
-|
+    },
+)
 
 value = CountBox()

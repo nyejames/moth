@@ -1,5 +1,6 @@
 show = true
 
-~[if show:
-    [$in body: content]
+$runtime
+[if show:
+    [in body: content]
 ]

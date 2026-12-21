@@ -1,6 +1,10 @@
+//! Follows nested templates through finalisation to check what folds, what
+//! enters the owned runtime handoff and which helpers cannot escape into it.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::{DeclarationValue, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     PlaceProjection, PlaceRecord, SuccessShape,
 };
@@ -11,8 +15,8 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicTemplateSlotKey,
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -62,7 +66,6 @@ fn conditional_tir_root_normalizes_into_owned_runtime_handoff() {
                 builtin_type_ids::BOOL,
                 location,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -102,6 +105,7 @@ fn conditional_tir_root_normalizes_into_owned_runtime_handoff() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -169,7 +173,6 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
                 builtin_type_ids::BOOL,
                 location,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -208,6 +211,7 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -295,7 +299,6 @@ fn registered_runtime_template(
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference expression")
         .id();
@@ -359,6 +362,7 @@ fn ordinary_runtime_template_handoff_uses_module_tir_store() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -554,6 +558,7 @@ fn folded_template_preserves_selected_effective_dynamic_provenance() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -627,6 +632,7 @@ fn runtime_template_expression_normalization_replaces_template_with_owned_handof
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -705,7 +711,6 @@ fn runtime_template_expression_handoff_uses_finalized_expression_overlay_view() 
                 builtin_type_ids::STRING,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -752,6 +757,7 @@ fn runtime_template_expression_handoff_uses_finalized_expression_overlay_view() 
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -848,6 +854,7 @@ fn nested_runtime_template_normalizes_through_final_view() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -915,10 +922,6 @@ fn find_runtime_handoff_in_node(
             if let Some(wrapper) = aggregate_wrapper {
                 find_runtime_handoff_in_node(expressions, wrapper, found);
             }
-        }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_handoff_in_node(expressions, child, found);
-            find_runtime_handoff_in_node(expressions, wrapper, found);
         }
         _ => {}
     }
@@ -989,6 +992,7 @@ fn nested_const_template_folds_through_final_view() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
             },
             TemplatePreparationMode::Value,
         )
@@ -1001,7 +1005,7 @@ fn nested_const_template_folds_through_final_view() {
     );
 }
 
-/// Normalizes one standalone `$in` root whose body is built by `build_body`.
+/// Normalizes one standalone `in` root whose body is built by `build_body`.
 ///
 /// The store, template expression and finalization context are fixed so both artifact tests spell
 /// only their distinct body shape.
@@ -1054,6 +1058,7 @@ fn normalize_slot_insert_root(
         string_table,
         template_ir_store,
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -1061,7 +1066,7 @@ fn normalize_slot_insert_root(
     normalize_expression_templates(&mut expression, &mut context)
 }
 
-/// Asserts one normalization run rejected a standalone `$in` helper and returns its primary site.
+/// Asserts one normalization run rejected a standalone `in` helper and returns its primary site.
 fn helper_rejection_primary_span(
     result: Result<(), TemplateNormalizationError>,
 ) -> Option<SourceSpan> {
@@ -1123,7 +1128,7 @@ fn helper_artifact_rejected_after_final_view_traversal() {
     );
 }
 
-/// Proves that a root `$in` helper stays a structural helper when its own
+/// Proves that a root `in` helper stays a structural helper when its own
 /// content is runtime-dependent.
 ///
 /// WHAT: the TIR root is a `SlotInsert` whose body is one dynamic expression.
@@ -1145,7 +1150,6 @@ fn dynamic_slot_insert_helper_artifact_rejected_after_final_view_traversal() {
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference expression")
         .id();
@@ -1178,7 +1182,7 @@ fn dynamic_slot_insert_helper_artifact_rejected_after_final_view_traversal() {
     assert_eq!(
         helper_rejection_primary_span(result),
         Some(directive_span),
-        "helper diagnostic must name the authored `$in` token, not the template opener"
+        "helper diagnostic must name the authored `in` token, not the template opener"
     );
 }
 
@@ -1225,6 +1229,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         string_table: &mut string_table,
         template_ir_store,
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -1240,6 +1245,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         &mut expressions,
         &mut constants,
         &path_fork,
+        &mut string_table,
     )
     .expect("normalized inactive assertion messages should discard successfully");
 
@@ -1260,25 +1266,109 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     assert!(normalized.occurrence_facts().is_none());
 }
 
-fn stored_title_insert(constants: &mut ConstValueStore) -> ConstValueId {
+fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTable) -> ConstValueId {
+    let title = strings.intern("title");
     constants
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
-                        "title".into(),
-                    )),
-                    pieces: Vec::new(),
-                    conditional_child_wrappers: Vec::new(),
-                    folded_provenance: SyntheticInterfaceProvenance::empty(),
-                }
-                .into(),
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::SlotInsert(SlotKey::Named(title)),
+                        output: TemplateOutput::Text,
+                        receivers: Vec::new(),
+                        pieces: Vec::new(),
+                        folded_provenance: SyntheticInterfaceProvenance::empty(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
                 folded: None,
             },
             None,
         )
         .unwrap()
+}
+
+#[test]
+fn folded_field_selection_skips_unsupported_siblings_and_reports_nested_path() {
+    use crate::compiler_frontend::ast::const_values::store::ConstValueField;
+
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let mut paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let outer = paths
+        .try_intern_portable_path("Settings", &mut strings)
+        .unwrap();
+    let nested_name = strings.intern("nested");
+    let bad_name = strings.intern("helper");
+    let good_name = strings.intern("enabled");
+    let nested_path = paths.try_intern_child(outer, nested_name).unwrap();
+    let bad_path = paths.try_intern_child(nested_path, bad_name).unwrap();
+    let good_path = paths.try_intern_child(outer, good_name).unwrap();
+    let bad = stored_title_insert(&mut constants, &mut strings);
+    let good = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .unwrap();
+    let nested = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Record(vec![ConstValueField {
+                name: bad_path,
+                value: bad,
+            }]),
+            None,
+        )
+        .unwrap();
+    let root = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Record(vec![
+                ConstValueField {
+                    name: nested_path,
+                    value: nested,
+                },
+                ConstValueField {
+                    name: good_path,
+                    value: good,
+                },
+            ]),
+            None,
+        )
+        .unwrap();
+    let aggregate = expressions
+        .constant(
+            root,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .unwrap();
+    let projection = expressions
+        .field_access(
+            aggregate,
+            good_name,
+            0,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .unwrap();
+
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
+    let path = scratch.unsupported_member_path(root, &constants).unwrap();
+    assert_eq!(scratch.string_table.resolve(path), "nested.helper");
+    assert!(
+        scratch
+            .validate_folded_read(expressions.view_owned(projection).unwrap(), &constants)
+            .unwrap()
+    );
+    assert!(
+        scratch
+            .validate_folded_read(expressions.view_owned(aggregate).unwrap(), &constants)
+            .is_err()
+    );
 }
 
 fn discard_fixture_node(kind: NodeKind) -> AstNode {
@@ -1311,7 +1401,7 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
     let insert_path = paths
         .try_intern_portable_path("insert", &mut strings)
         .unwrap();
-    let artifact = stored_title_insert(&mut constants);
+    let artifact = stored_title_insert(&mut constants, &mut strings);
     constants
         .bind_body_local(insert_path, artifact, artifact.index())
         .unwrap();
@@ -1402,7 +1492,7 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
         .unwrap()
         .id();
     let original = outer;
-    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths);
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
     scratch.visited_reads = Some(Vec::new());
 
     discard_nonexecutable_template_artifacts_in_expression(
@@ -1454,7 +1544,7 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
     let paths = PathInternerFork::empty();
     let mut strings = StringTable::new();
     let mode = ValueMode::ImmutableOwned;
-    let artifact = stored_title_insert(&mut constants);
+    let artifact = stored_title_insert(&mut constants, &mut strings);
     let mut spans = ExtendedSpanBuilder::new();
     let mut test_span = |start| {
         Some(SourceSpan::new(
@@ -1506,7 +1596,7 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
             )
             .unwrap()
             .id();
-        let mut scratch = ArtifactDiscardScratch::new(&constants, &paths);
+        let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
         assert_eq!(
             helper_rejection_primary_span(discard_nonexecutable_template_artifacts_in_expression(
                 &mut expression,
@@ -1604,7 +1694,7 @@ fn signature_parameter<'a>(
 #[test]
 fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature() {
     // Receiver ownership publishes this private method through Counter's public surface.
-    let source = "$export\nCounter = | count I32 = 0 |\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
+    let source = "$export\nCounter = ( count I32 = 0 )\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("an ordinary receiver method with a template default should finalize");
@@ -1729,7 +1819,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
     // signatures are the retained normalization owner. Aligned generic receivers cannot yet
     // author an extra defaulted parameter, so the retained template default rides the
     // supported exported generic free function sharing `synchronize_normalized_public_defaults`.
-    let source = "$export\nCell type T = |\n    value T,\n|\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
+    let source = "$export\nCell type T = (\n    value T,\n)\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("generic receiver and function roots with retained defaults should finalize");
@@ -1754,7 +1844,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
         .roots
         .iter()
         .filter(|root| {
-            matches!(&root.kind, ResolvedPublicTypeRootKind::Struct { .. })
+            matches!(&root.kind, ResolvedPublicTypeRootKind::Custom { .. })
                 && path_display_name(root.path, &path_fork, &string_table).as_deref()
                     == Some("Cell")
         })
@@ -1809,7 +1899,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
 
 #[test]
 fn finalization_keeps_private_receiver_methods_out_of_public_roots_and_fills_call_defaults() {
-    let source = "Counter = | count I32 = 0 |\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
+    let source = "Counter = ( count I32 = 0 )\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth").expect(
             "a private receiver method on a private struct should finalize and stay callable",

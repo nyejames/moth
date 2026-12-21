@@ -8,6 +8,7 @@
 use crate::compiler_frontend::ast::ContextKind;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::expression::{
@@ -22,7 +23,7 @@ use crate::compiler_frontend::ast::expressions::failure_classification::{
     explicit_propagation_catch_diagnostic, pending_body_failure_facts, pending_catch_failure_facts,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::{
-    DeferredCustomCatchCheck, ExpressionFailureFacts, FailureDisposition,
+    DeferredCustomCatchCheck, ExpressionFailureFacts, FailureDisposition, TypedErrorProducer,
 };
 use crate::compiler_frontend::ast::expressions::option_propagation::finish_option_propagation;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
@@ -60,13 +61,12 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
+use super::call_success_is_optional;
 use super::catch_handler::{
     CatchFallibleHandler, CatchFallibleHandlerSite, CatchHandlerBody, DeferredCatchHandler,
     FallibleSuccessContract, ParsedCatchHandler, ReadyCatchSite, RetainedCatchHandler,
-    parse_catch_fallible_handler_typed, parse_catch_without_error_binding_typed,
-    parse_inline_catch_fallible_handler_typed, parse_inline_catch_without_error_binding_typed,
+    parse_catch_handler,
 };
-use super::{EXPRESSION_STAGE, FUNCTION_CALL_STAGE, call_success_is_optional};
 
 pub(crate) struct HandledFallibleCall {
     pub(crate) name: PathId,
@@ -109,7 +109,6 @@ struct FallibleHandlingSite<'a> {
     error_return: GenericErrorReturn,
     value_required: bool,
     value_required_span: Option<SourceSpan>,
-    compilation_stage: &'a str,
     allow_boundary_catch: bool,
 }
 
@@ -465,35 +464,51 @@ pub(super) fn producer_catch_site(
     }))
 }
 
-/// Derives the catch site from compatible failure facts without a direct error channel.
-///
-/// WHAT: selects the expression's compatible error producer and the success slot types of its
-///       result kind, replacing the expression when the producer selection rewrote it.
-/// WHY: both the completed-expression catch and a catch resumed at the body root attach to the
-///      same derived site, so the derivation lives here instead of in two parser paths.
-pub(super) fn completed_catch_attachment(
-    mut expression: OwnedExpr,
+/// Selects one recovery site for both eager expression completion and numeric-body resumption.
+pub(super) fn resolved_catch_site(
+    expression: OwnedExpr,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
-    _const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-    span: Option<SourceSpan>,
+    catch_span: Option<SourceSpan>,
 ) -> Result<(OwnedExpr, TypeId, Vec<TypeId>), ExpressionParseError> {
-    let error_type_id = compatible_expression_error_type(
-        &mut expression,
-        expression_builder,
-        context,
-        type_interner.environment(),
-        string_table,
-        span,
-    )?;
-    let result_type_ids = expression_builder
-        .view_owned(expression)?
-        .success_types()
-        .to_vec();
+    match producer_catch_site(expression, expression_builder)? {
+        ProducerCatchOutcome::Producer(mut producer) => {
+            producer.validate_recovery(
+                expression_builder,
+                context,
+                type_interner.environment(),
+                string_table,
+                catch_span,
+            )?;
+            producer.recovery(expression_builder)
+        }
+        ProducerCatchOutcome::NoErrorChannel(mut expression) => {
+            let error_type_id = compatible_expression_error_type(
+                &mut expression,
+                expression_builder,
+                context,
+                type_interner.environment(),
+                string_table,
+                catch_span,
+            )?;
+            let result_type_ids = expression_builder
+                .view_owned(expression)?
+                .success_types()
+                .to_vec();
+            Ok((expression, error_type_id, result_type_ids))
+        }
+    }
+}
 
-    Ok((expression, error_type_id, result_type_ids))
+/// A protected expression is already typed when its handler suspends. Keep its exact result
+/// contract and owner-local ID outside the handler's statement continuation.
+pub(crate) struct CatchExpressionFrame {
+    position: usize,
+    protected: OwnedExpr,
+    site: ReadyCatchSite,
+    value_required_span: Option<SourceSpan>,
 }
 
 /// Resolve one handler only after ordinary operators and nested producers have completed.
@@ -520,39 +535,86 @@ pub(crate) fn parse_completed_expression_catch(
         .into());
     }
 
-    if expression_builder
-        .view_owned(expression)?
-        .error_type()
-        .is_some()
-    {
-        let value_required = !expression_builder
-            .view_owned(expression)?
-            .success_types()
-            .is_empty();
-        return parse_fallible_handling_suffix_for_expression(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            expression,
-            value_required,
-            true,
-            string_table,
-            path_fork,
-        );
-    }
-
-    let (expression, error_type_id, result_type_ids) = completed_catch_attachment(
+    let position = token_stream.position();
+    let value_required_span = expression_builder.view_owned(expression)?.span();
+    let (protected, error_return_type_id, success_result_type_ids) = resolved_catch_site(
         expression,
         context,
         type_interner,
         expression_builder,
-        const_values,
         string_table,
         Some(token_stream.current_span()),
     )?;
-    let protected_span = expression_builder.view_owned(expression)?.span();
+    finish_catch_expression(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        CatchExpressionFrame {
+            position,
+            protected,
+            site: ReadyCatchSite {
+                error_return_type_id,
+                success_result_type_ids,
+            },
+            value_required_span,
+        },
+        true,
+        string_table,
+        path_fork,
+    )
+}
+
+/// Resumes the catch at either expression completion or the dispatch step that built a cast.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "resumption borrows the same parser owners as fresh catch completion"
+)]
+pub(crate) fn resume_catch_expression(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<Option<OwnedExpr>, ExpressionParseError> {
+    let Some(DirectiveFrame::CatchExpression(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::CatchExpression(_)))
+    else {
+        return Ok(None);
+    };
+    token_stream.set_position(frame.position)?;
+    finish_catch_expression(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        *frame,
+        true,
+        string_table,
+        path_fork,
+    )
+    .map(Some)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "catch completion retains the owner-local protected value and forwards parser borrows"
+)]
+fn finish_catch_expression(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    frame: CatchExpressionFrame,
+    allow_boundary_catch: bool,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<OwnedExpr, ExpressionParseError> {
     let handling = parse_catch_handling_suffix(
         token_stream,
         context,
@@ -560,38 +622,48 @@ pub(crate) fn parse_completed_expression_catch(
         expression_builder,
         const_values,
         FallibleHandlingSite {
-            success_contract: FallibleSuccessContract::Known(&result_type_ids),
-            error_return: GenericErrorReturn::Concrete(error_type_id),
-            value_required: !result_type_ids.is_empty(),
-            value_required_span: protected_span,
-            compilation_stage: EXPRESSION_STAGE,
-            allow_boundary_catch: true,
+            success_contract: FallibleSuccessContract::Known(&frame.site.success_result_type_ids),
+            error_return: GenericErrorReturn::Concrete(frame.site.error_return_type_id),
+            value_required: !frame.site.success_result_type_ids.is_empty(),
+            value_required_span: frame.value_required_span,
+            allow_boundary_catch,
         },
         None,
         string_table,
         path_fork,
-    )?;
-    let handling = match handling {
-        ParsedFallibleSuffix::Ready(handling) => handling,
-        // The handler body retained numeric continuations: protect the completed expression as
-        // this site protects it and let the body root rebuild the pair.
-        ParsedFallibleSuffix::Retained(handler) => {
-            let handled_span = expression_builder.view_owned(expression)?.span();
-            return Err(retain_catch_handler(
-                expression,
-                ReadyCatchSite {
-                    error_return_type_id: error_type_id,
-                    success_result_type_ids: result_type_ids,
-                },
-                *handler,
-                handled_span,
-            ));
+    );
+    match handling {
+        Ok(ParsedFallibleSuffix::Ready(handling)) => {
+            let mut recovered = wrap_catch_expression(
+                expression_builder,
+                frame.protected,
+                handling,
+                frame.site.success_result_type_ids,
+            )?;
+            complete_catch_failure_fact(
+                &mut recovered,
+                expression_builder,
+                frame.site.error_return_type_id,
+                context,
+            )?;
+            Ok(recovered)
         }
-    };
-    let mut recovered =
-        wrap_catch_expression(expression_builder, expression, handling, result_type_ids)?;
-    complete_catch_failure_fact(&mut recovered, expression_builder, error_type_id, context)?;
-    Ok(recovered)
+        Ok(ParsedFallibleSuffix::Retained(handler)) => {
+            let span = expression_builder.view_owned(frame.protected)?.span();
+            Err(retain_catch_handler(
+                frame.protected,
+                frame.site,
+                *handler,
+                span,
+            ))
+        }
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::CatchExpression(Box::new(frame)));
+            Err(ExpressionParseError::DirectiveOperand(wait))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn complete_catch_failure_fact(
@@ -631,6 +703,34 @@ pub(crate) fn complete_catch_failure_fact(
     input.operation = ExpressionOp::ValueBlock(block);
     *expression = expression_builder.commit_replacement(input)?;
     Ok(())
+}
+
+/// Report both authored producers before a handler can be typed against either one.
+pub(crate) fn incompatible_catch_producers(
+    first: TypedErrorProducer,
+    second: TypedErrorProducer,
+    catch_span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let mut diagnostic = choices_control_flow::invalid_fallible_handling(
+        InvalidFallibleHandlingReason::IncompatibleCatchErrorTypes {
+            first_error_type_id: first.error_type_id,
+            second_error_type_id: second.error_type_id,
+            first_producer_span: first.span,
+            second_producer_span: second.span,
+        },
+        catch_span,
+    );
+    for producer in [first, second] {
+        if let Some(span) = producer.span {
+            diagnostic = diagnostic.with_label(
+                Some(span),
+                Some(LabelDraftMessage::TypedFailureProducer {
+                    error_type_id: producer.error_type_id,
+                }),
+            );
+        }
+    }
+    diagnostic
 }
 
 pub(crate) fn compatible_expression_error_type(
@@ -674,32 +774,7 @@ pub(crate) fn compatible_expression_error_type(
     let first = facts.summary.first_typed;
     if let Some(first) = first {
         if let Some(producer) = facts.summary.conflicting_typed {
-            let mut diagnostic = choices_control_flow::invalid_fallible_handling(
-                InvalidFallibleHandlingReason::IncompatibleCatchErrorTypes {
-                    first_error_type_id: first.error_type_id,
-                    second_error_type_id: producer.error_type_id,
-                    first_producer_span: first.span,
-                    second_producer_span: producer.span,
-                },
-                catch_span,
-            );
-            if let Some(span) = first.span {
-                diagnostic = diagnostic.with_label(
-                    Some(span),
-                    Some(LabelDraftMessage::TypedFailureProducer {
-                        error_type_id: first.error_type_id,
-                    }),
-                );
-            }
-            if let Some(span) = producer.span {
-                diagnostic = diagnostic.with_label(
-                    Some(span),
-                    Some(LabelDraftMessage::TypedFailureProducer {
-                        error_type_id: producer.error_type_id,
-                    }),
-                );
-            }
-            return Err(diagnostic.into());
+            return Err(incompatible_catch_producers(first, producer, catch_span).into());
         }
 
         if facts.summary.first_implicit.is_some() {
@@ -836,7 +911,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_expression(
             error_return: GenericErrorReturn::Concrete(site.error_return_type_id),
             value_required,
             value_required_span: site_span,
-            compilation_stage: EXPRESSION_STAGE,
             allow_boundary_catch,
         },
         None,
@@ -1071,70 +1145,9 @@ fn parse_catch_handling_suffix(
     token_stream.advance();
     let catch_context = context.activate_pending_catch_assignment_targets();
 
-    match token_stream.current_tag() {
-        // `catch then ...` — inline value-producing fallback with no error binding.
-        TokenTag::THEN => parse_inline_catch_without_error_binding(
-            token_stream,
-            &catch_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            site,
-            string_table,
-            path_fork,
-        ),
-
-        // `catch:` — no error binding, just a fallback body.
-        TokenTag::COLON => parse_catch_without_error_binding(
-            token_stream,
-            &catch_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            site,
-            warnings,
-            string_table,
-            path_fork,
-        ),
-
-        // `catch |err|:` or `catch |err| then ...` — bind the error value before recovery.
-        TokenTag::TYPE_PARAMETER_BRACKET => parse_catch_handler(
-            token_stream,
-            &catch_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            site,
-            warnings,
-            string_table,
-            path_fork,
-        ),
-
-        _ => Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler,
-            Some(token_stream.current_span()),
-        )
-        .into()),
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "inline catch keeps stream, scope, site and mutable parse resources apart"
-)]
-fn parse_inline_catch_without_error_binding(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    site: FallibleHandlingSite<'_>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedFallibleSuffix, ExpressionParseError> {
-    let handler = parse_inline_catch_without_error_binding_typed(
+    let handler = parse_catch_handler(
         token_stream,
-        context,
+        catch_context,
         type_interner,
         expression_builder,
         const_values,
@@ -1142,50 +1155,6 @@ fn parse_inline_catch_without_error_binding(
             success_contract: site.success_contract,
             error_return: site.error_return,
             value_required: site.value_required,
-            compilation_stage: site.compilation_stage,
-            value_required_span: site.value_required_span,
-        },
-        string_table,
-        path_fork,
-    )?;
-
-    Ok(match handler {
-        ParsedCatchHandler::Ready(CatchFallibleHandler { error, body }) => {
-            ParsedFallibleSuffix::Ready(FallibleHandling::Handler { error, body })
-        }
-        // The fallback still holds numeric origins: the handler travels to the body root with the
-        // protected value instead of attaching here.
-        ParsedCatchHandler::Retained(handler) => ParsedFallibleSuffix::Retained(handler),
-    })
-}
-
-/// Delegates to `parse_catch_without_error_binding_typed` for `catch:` (no error binding).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "catch without binding keeps stream, scope, site, warnings and mutable parse resources apart"
-)]
-fn parse_catch_without_error_binding(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    site: FallibleHandlingSite<'_>,
-    warnings: Option<&mut DiagnosticBag>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedFallibleSuffix, ExpressionParseError> {
-    let handler = parse_catch_without_error_binding_typed(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        CatchFallibleHandlerSite {
-            success_contract: site.success_contract,
-            error_return: site.error_return,
-            value_required: site.value_required,
-            compilation_stage: site.compilation_stage,
             value_required_span: site.value_required_span,
         },
         warnings,
@@ -1199,101 +1168,6 @@ fn parse_catch_without_error_binding(
         }
         ParsedCatchHandler::Retained(handler) => ParsedFallibleSuffix::Retained(handler),
     })
-}
-
-/// Delegates to the block or inline binding parser for `catch |err|`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "catch binding keeps stream, scope, site, warnings and mutable parse resources apart"
-)]
-fn parse_catch_handler(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    site: FallibleHandlingSite<'_>,
-    warnings: Option<&mut DiagnosticBag>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedFallibleSuffix, ExpressionParseError> {
-    let handler_site = CatchFallibleHandlerSite {
-        success_contract: site.success_contract,
-        error_return: site.error_return,
-        value_required: site.value_required,
-        compilation_stage: site.compilation_stage,
-        value_required_span: site.value_required_span,
-    };
-
-    let handler = if next_catch_binding_is_inline(token_stream) {
-        // The inline parser owns its own outcome: a fallback whose numeric origins are still
-        // unresolved returns the retained handler for the body root.
-        parse_inline_catch_fallible_handler_typed(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            handler_site,
-            warnings,
-            string_table,
-            path_fork,
-        )?
-    } else {
-        parse_catch_fallible_handler_typed(
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            handler_site,
-            warnings,
-            string_table,
-            path_fork,
-        )?
-    };
-
-    Ok(match handler {
-        ParsedCatchHandler::Ready(CatchFallibleHandler { error, body }) => {
-            ParsedFallibleSuffix::Ready(FallibleHandling::Handler { error, body })
-        }
-        ParsedCatchHandler::Retained(handler) => ParsedFallibleSuffix::Retained(handler),
-    })
-}
-
-fn next_catch_binding_is_inline(token_stream: &AstCursor) -> bool {
-    let mut index = token_stream.position().checked_add(1);
-    while let Some(probe) = index {
-        if probe >= token_stream.length() {
-            return false;
-        }
-        let Some(token) = token_stream.token_ref_at(probe) else {
-            return false;
-        };
-        match token.tag() {
-            TokenTag::TYPE_PARAMETER_BRACKET => {
-                let mut lookahead = probe.checked_add(1);
-                while let Some(next) = lookahead {
-                    if next >= token_stream.length() {
-                        return false;
-                    }
-                    let Some(token) = token_stream.token_ref_at(next) else {
-                        return false;
-                    };
-                    match token.tag() {
-                        TokenTag::NEWLINE => lookahead = next.checked_add(1),
-                        tag => return tag == TokenTag::THEN,
-                    }
-                }
-                return false;
-            }
-
-            TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => return false,
-
-            _ => index = probe.checked_add(1),
-        }
-    }
-    false
 }
 
 // --------------------------
@@ -1336,7 +1210,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_call_expression(
             error_return: GenericErrorReturn::Concrete(error_return_type_id),
             value_required,
             value_required_span: call.call_span,
-            compilation_stage: FUNCTION_CALL_STAGE,
             allow_boundary_catch,
         },
         warnings,
@@ -1425,7 +1298,6 @@ pub(crate) fn parse_fallible_handling_suffix_for_host_call_expression(
             error_return: GenericErrorReturn::Concrete(call.error_type_id),
             value_required,
             value_required_span: call.call_span,
-            compilation_stage: FUNCTION_CALL_STAGE,
             allow_boundary_catch,
         },
         warnings,
@@ -1589,7 +1461,6 @@ pub(crate) fn parse_fragment_handling_suffix(
     authored_failure_lane: bool,
     value_required: bool,
     value_required_span: Option<SourceSpan>,
-    compilation_stage: &str,
     allow_boundary_catch: bool,
     warnings: Option<&mut DiagnosticBag>,
     string_table: &mut StringTable,
@@ -1651,7 +1522,6 @@ pub(crate) fn parse_fragment_handling_suffix(
                 error_return: GenericErrorReturn::Concrete(error_type_id),
                 value_required,
                 value_required_span,
-                compilation_stage,
                 allow_boundary_catch,
             },
             warnings,
@@ -1671,7 +1541,6 @@ pub(crate) fn parse_fragment_handling_suffix(
             error_return,
             value_required,
             value_required_span,
-            compilation_stage,
             allow_boundary_catch,
         },
         warnings,
@@ -1682,7 +1551,7 @@ pub(crate) fn parse_fragment_handling_suffix(
 
 /// Input bundle for `parse_cast_catch_handling_suffix`.
 ///
-/// WHAT: carries the success type and boundary permission for a `cast ... catch:` handler.
+/// WHAT: carries the success type and boundary permission for a cast recovery handler.
 /// WHY: cast failure is not a `Result`-typed value, so the shared fallible-handling parser
 ///      needs a small, cast-specific site description.
 pub(crate) struct CastCatchSite {
@@ -1715,54 +1584,24 @@ pub(crate) fn parse_cast_catch_handling_suffix(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<OwnedExpr, ExpressionParseError> {
-    let handler = parse_catch_handling_suffix(
+    let position = token_stream.position();
+    finish_catch_expression(
         token_stream,
         context,
         type_interner,
         expression_builder,
         const_values,
-        FallibleHandlingSite {
-            success_contract: FallibleSuccessContract::Known(&[site.success_type_id]),
-            error_return: GenericErrorReturn::Concrete(site.error_type_id),
-            value_required: true,
-            value_required_span: site.value_required_span,
-            compilation_stage: EXPRESSION_STAGE,
-            allow_boundary_catch: site.allow_boundary_catch,
-        },
-        None,
-        string_table,
-        path_fork,
-    )?;
-
-    let cast_span = expression_builder.view_owned(cast_expression)?.span();
-
-    match handler {
-        ParsedFallibleSuffix::Ready(handler) => {
-            let mut recovered = wrap_catch_expression(
-                expression_builder,
-                cast_expression,
-                handler,
-                vec![site.success_type_id],
-            )?;
-            complete_catch_failure_fact(
-                &mut recovered,
-                expression_builder,
-                site.error_type_id,
-                context,
-            )?;
-            Ok(recovered)
-        }
-
-        // The handler body retained numeric continuations: protect the cast exactly as this site
-        // protects it and let the body root rebuild the pair.
-        ParsedFallibleSuffix::Retained(handler) => Err(retain_catch_handler(
-            cast_expression,
-            ReadyCatchSite {
+        CatchExpressionFrame {
+            position,
+            protected: cast_expression,
+            site: ReadyCatchSite {
                 error_return_type_id: site.error_type_id,
                 success_result_type_ids: vec![site.success_type_id],
             },
-            *handler,
-            cast_span,
-        )),
-    }
+            value_required_span: site.value_required_span,
+        },
+        site.allow_boundary_catch,
+        string_table,
+        path_fork,
+    )
 }

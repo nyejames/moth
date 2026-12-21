@@ -3,13 +3,13 @@ load {  -> String, Error!:
 }
 
 show {  -> String:
-    value = load() catch:
+    value = load() catch {
         fallback #= (
             text = "fallback",
         )
 
         then fallback.text
-    ;
+    }
 
     return value
 }

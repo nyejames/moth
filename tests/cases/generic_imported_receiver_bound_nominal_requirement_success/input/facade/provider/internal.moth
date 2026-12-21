@@ -1,14 +1,14 @@
-Helper = |
+Helper = (
     text String,
-|
+)
 
-HELPER_SOURCE must:
-    helper_for |This| -> Helper
-;
+HELPER_SOURCE = {
+    helper_for {This -> Helper}
+}
 
-Maker = |
+Maker = (
     label String,
-|
+)
 
 helper_for {this Maker  -> Helper:
     return Helper(text = this.label)
@@ -20,9 +20,9 @@ make_maker {  -> Maker:
     return Maker(label = "maker")
 }
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 render type T is HELPER_SOURCE {this Box of T  -> String:
     return this.value.helper_for().text

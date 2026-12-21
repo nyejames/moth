@@ -2,7 +2,7 @@
 -- alias's value provenance stays on mutable storage: replacing the projected field's value does
 -- not borrow the immutable `rows` parameter.
 
-Pair = | first [I32] |
+Pair = ( first [I32] )
 
 first {rows [[I32]]  -> [I32], Error!:
     return rows.get(0)!

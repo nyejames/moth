@@ -40,7 +40,7 @@ pub(crate) mod authored_failure_validation;
 pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
-mod directive_wait;
+pub(in crate::compiler_frontend) mod directive_wait;
 pub(crate) mod file_value_resolution;
 mod fixed_capacity;
 pub(crate) mod generic_bounds;
@@ -69,8 +69,8 @@ pub(crate) mod expressions {
     pub(crate) mod call_argument;
     pub(crate) mod call_arguments;
     pub(crate) mod call_validation;
-    pub(crate) mod choice_constructor;
     pub(crate) mod constructor_views;
+    pub(crate) mod custom_type_constructor;
     pub(crate) mod error;
     pub(crate) mod eval_expression;
     pub(crate) mod expression;
@@ -97,7 +97,6 @@ pub(crate) mod expressions {
     pub(crate) mod parse_expression_qualified_references;
     pub(crate) mod parse_expression_templates;
     pub(crate) mod source_function_calls;
-    pub(crate) mod struct_instance;
 }
 
 pub(crate) mod statements {
@@ -107,11 +106,14 @@ pub(crate) mod statements {
     pub(crate) mod body_return;
     pub(crate) mod body_symbol;
     pub(crate) mod branching;
+    pub(crate) mod channels;
     pub(crate) mod collections;
     pub(crate) mod condition_validation;
     pub(crate) mod control_flow_exits;
     pub(crate) mod declarations;
-    pub(crate) mod declared_regions;
+    #[cfg(test)]
+    #[path = "tests/declared_regions_tests.rs"]
+    mod declared_regions_tests;
     pub(crate) mod diagnostics;
     pub(crate) mod fallible_handling;
     pub(crate) mod functions;
@@ -151,7 +153,9 @@ pub(crate) use module_ast::environment::{
 pub(crate) use module_ast::environment::{ResolvedTraitParameterFact, ResolvedTraitReceiverFact};
 pub(crate) use module_ast::scope_context::ScopeDeclarationRef;
 pub use module_ast::scope_context::{ContextKind, ScopeContext};
-pub(crate) use module_ast::scope_context::{FileValueResolutionServices, Stage0ResolutionFacts};
+pub(crate) use module_ast::scope_context::{
+    FileValueResolutionServices, LiteralDomain, Stage0ResolutionFacts,
+};
 pub(crate) use receiver_methods::{ReceiverMethodCatalog, ReceiverMethodEntry};
 
 // Imports for the AST entry point and body-parsing helper.
@@ -589,7 +593,7 @@ impl Ast {
             .build(
                 &headers,
                 AstEnvironmentInput {
-                    declaring_const_methods: None,
+                    declaring_const_callables: None,
                     module_symbols,
                     binding_environment,
                     source_token_owners: source_token_owners.clone(),
@@ -676,9 +680,10 @@ impl AstHeaderCounterSnapshot {
             match &header.kind {
                 HeaderKind::Function { .. } => function_count += 1,
 
-                HeaderKind::Struct { .. } => struct_count += 1,
-
-                HeaderKind::Choice { .. } => choice_count += 1,
+                HeaderKind::Custom { members, .. } if members.variants.is_empty() => {
+                    struct_count += 1
+                }
+                HeaderKind::Custom { .. } => choice_count += 1,
 
                 HeaderKind::Constant { .. } => constant_count += 1,
 
@@ -688,7 +693,7 @@ impl AstHeaderCounterSnapshot {
 
                 HeaderKind::TypeAlias { .. }
                 | HeaderKind::ConstTemplate { .. }
-                | HeaderKind::StartFunction
+                | HeaderKind::StartFunction { .. }
                 | HeaderKind::TraitIncompatibility { .. } => {}
             }
         }

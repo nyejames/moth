@@ -10,7 +10,7 @@ code = "MOTH-RULE-0063"
 occurrence = 1
 reason = "invalid_compile_time_path.missing_target"
 path = "input/dropped_payload/@entry.moth"
-line = 4
+line = 5
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0063"
@@ -29,7 +29,7 @@ code = "MOTH-RULE-0063"
 occurrence = 1
 reason = "invalid_compile_time_path.missing_target"
 path = "input/dropped_payload/@entry.moth"
-line = 4
+line = 5
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-RULE-0063"

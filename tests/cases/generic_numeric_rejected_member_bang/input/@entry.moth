@@ -1,4 +1,4 @@
-Packet type T = |value T|
+Packet type T = (value T)
 wrap_packet type T {value T  -> Packet of T:
     return Packet(value)
 }
@@ -14,4 +14,5 @@ read_item {  -> String, Error!:
     return packet.get_values().missing!
 }
 text = read_item() catch then "failed"
-~[:[text]]
+$runtime
+[:[text]]

@@ -287,6 +287,39 @@ fn reachable_template_fails_without_rewriting_caller_roots() {
 }
 
 #[test]
+fn freeze_rejects_pending_field_default_inside_a_completed_struct() {
+    let mut builder = AstExpressionBuilder::new().unwrap();
+    let pending = builder
+        .pending_default(PathId::ROOT, builtin_type_ids::BOOL, None)
+        .expect("pending default leaf");
+    let fields = builder
+        .append_constructor_fields(
+            vec![ConstructorField {
+                name: PathId::ROOT,
+                authored_ordinal: None,
+                slot: 0,
+                value: pending,
+            }],
+            None,
+        )
+        .expect("struct fields");
+    let parent = row(&mut builder, ExpressionOp::Struct { fields });
+    let mut roots = Roots {
+        expressions: vec![parent.id()],
+        places: Vec::new(),
+    };
+    let error = builder
+        .freeze(&mut roots)
+        .expect_err("pending field default must be rejected before freeze");
+    assert!(
+        error.message().contains("pending field default"),
+        "unexpected freeze error: {}",
+        error.message()
+    );
+    assert_eq!(roots.expressions, vec![parent.id()]);
+}
+
+#[test]
 fn shared_ranges_and_shared_dag_edges_are_remapped_once() {
     let mut builder = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();

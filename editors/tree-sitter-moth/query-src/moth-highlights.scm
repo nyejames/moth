@@ -33,8 +33,6 @@
 (choice_variant name: (identifier) @constant.enum)
 (field_declaration name: (identifier) @property)
 (field_declaration qualifier: "~" @operator)
-(builtin_type) @type.builtin
-(type_name (identifier) @type)
 (qualified_type (identifier) @module . ".")
 (qualified_type (identifier) @type .)
 (generic_parameters "type" @keyword.type)

@@ -1,0 +1,21 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''
+
+<td style="">0=</td>
+<td style="">0=Priya</td><td style="">1=24</td>
+<td style="">0=ab</td>
+<td style="">0=spliced</td><td style="">1=value</td>
+<td style="">0=named</td><td style="">1=cell</td>
+<td style="">0=spliced</td><td style="">1=value</td>
+<td style="x;">0=a</td><td style="x;">1=b</td>
+<section style=""></section>
+<a>L1</a><a>L2</a><b>R1</b>
+245|3123|222
+<td style="">0=live</td><td style="">1=source</td>|
+|<b>k</b>one|<b>k</b>two
+aYbY
+<td style="">0=1 GBP</td><td style="">1=3 GBP</td>|<td style="">0=1</td><td style="">1=3</td>|<td style="">0=yes</td>|<td style="">0=45</td>|<td style="">0=0123</td><td style="">1=03</td>|4'''

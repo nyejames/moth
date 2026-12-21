@@ -10,16 +10,16 @@ middle {  -> String, I32, Error!:
 }
 
 outer {  -> String, I32, Error!:
-    value, numeric_value = middle() catch |err|:
+    value, numeric_value = middle() catch |err| {
         return! err
-    ;
+    }
     return value, numeric_value
 }
 
-result, count = outer() catch:
+result, count = outer() catch {
 
     then "outer_handler", 0
 
-;
+}
 io.line([: [result]])
 io.line([: [count]])

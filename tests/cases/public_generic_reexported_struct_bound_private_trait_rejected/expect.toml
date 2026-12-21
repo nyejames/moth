@@ -5,7 +5,7 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0074"]
 message_contains = [
-    "Public generic struct 'Box' exposes private trait bound 'LOCAL_DISPLAY'. Make the trait public in the module that declares it, or keep the struct private.",
+    "Public generic Custom Type 'Box' exposes private trait bound 'LOCAL_DISPLAY'. Make the trait public in the module that declares it, or keep the Custom Type private.",
 ]
 
 [[backends.html.diagnostic_assertions]]

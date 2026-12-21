@@ -490,6 +490,7 @@ fn core_prelude_interface_with_root_and_nested_constant(
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                 nested_text.to_owned(),
             )),
+            template_sites: Vec::new(),
         }),
     });
     interface
@@ -532,6 +533,7 @@ fn constant_core_prelude_interface(
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     folded_text.to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: Vec::new(),
@@ -611,7 +613,7 @@ impl MothTemplateScopeFixture {
         fs::write(
             &html_root_file,
             r#"$export
-p #String = [$html:<p style="[$slot style]">[$slot]</p>]
+p #String = [$html:<p style="[from style]">[from]</p>]
 $export
 collision #= "html"
 $export
@@ -619,7 +621,7 @@ html_defaults #= HtmlDefaults(color = "green")
 $export @forms
 nested_html #= "nested"
 $export
-HtmlDefaults = | color String |
+HtmlDefaults = (color String)
 $export
 render_html {  -> String:
     return "runtime"
@@ -634,13 +636,13 @@ render_html {  -> String:
         fs::write(
             &css_root_file,
             r#"$export
-center #String = [$in style:text-align: center;]
+center #String = [in style:text-align: center;]
 $export
 css_runtime {  -> String:
     return "runtime"
 }
 $export
-CssToken = | color String |
+CssToken = (color String)
 css_private #= "private"
 "#,
         )
@@ -809,6 +811,7 @@ css_private #= "private"
                 module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
                 qualified_reference_targets,
                 module_origin: None,
+                literal_domain: None,
                 public_source_trait_origins: Arc::default(),
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             })
@@ -1531,16 +1534,6 @@ fn explicit_nested_raw_directive_overrides_moth_template_markdown_default() {
 }
 
 #[test]
-fn explicit_nested_non_formatter_directive_overrides_moth_template_markdown_default() {
-    let (ast, string_table, path_fork) = ast_from_moth_template_source("[$fresh:# Nested]");
-
-    assert_eq!(
-        folded_content_value(&ast, &string_table, &path_fork),
-        "# Nested"
-    );
-}
-
-#[test]
 fn moth_template_compile_time_if_folds_inside_content_constant() {
     let (ast, string_table, path_fork) = ast_from_moth_template_source("[if true: visible]");
 
@@ -1590,16 +1583,11 @@ fn unescaped_outer_close_diagnostic_flows_through_pipeline_preparation() {
     else {
         panic!("unescaped implicit Moth template close should fail during preparation");
     };
-    let FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-        warnings,
-        diagnostic,
-        ..
-    }) = error
+    let FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError { diagnostic, .. }) = error
     else {
         panic!("unescaped template close must be a source diagnostic");
     };
 
-    assert!(warnings.as_slice().is_empty());
     let diagnostic_bag = diagnostic_view_for_test(diagnostic);
     let diagnostic = diagnostic_bag
         .first()
@@ -2123,6 +2111,7 @@ fn same_package_constant_reexport_enters_the_flat_prelude() {
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "from css constants".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: Vec::new(),

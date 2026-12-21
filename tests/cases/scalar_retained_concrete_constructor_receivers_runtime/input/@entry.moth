@@ -18,26 +18,26 @@
 --    one: the authored field order is preserved and `mark_step` runs exactly
 --    once, which the mutable carrier observes after the constructor completes.
 
-CountBox = |
+CountBox = (
     amount U64,
-|
+)
 
 receive_u64 {value U64  -> String:
     return cast value
 }
 
-CodeChoice ::
-    Filled |
+CodeChoice = (:
+    Filled = (
         code U64,
-    |,
+    ),
     Empty,
-;
+)
 
 describe_code {chosen CodeChoice  -> String:
-    if chosen is:
-        Filled(code) => return receive_u64(code)
-        Empty => return "empty"
-    ;
+    if chosen {
+        case Filled |code|: return receive_u64(code)
+        case Empty: return "empty"
+    }
 }
 
 step_count ~U32 = 0
@@ -47,10 +47,10 @@ mark_step {seen ~U32  -> U32:
     return 7
 }
 
-OrderedBox = |
+OrderedBox = (
     order U32,
     amount U64,
-|
+)
 
 -- 1. The nominal U64 field is this origin's only width constraint.
 pending = 4_294_967_296
@@ -72,4 +72,5 @@ failure = Error(message = "full u32", code = pending_code32)
 -- 5. The ready side-effecting argument stays in field order with the retained one.
 ordered = OrderedBox(order = mark_step(~step_count), amount = pending)
 
-~[:field=[receive_u64(box.amount)] origin=[pending] choice=[describe_code(selected)] nested=[receive_u64(nested.amount)] code=[failure.code] order=[ordered.order] marked=[step_count]]
+$runtime
+[:field=[receive_u64(box.amount)] origin=[pending] choice=[describe_code(selected)] nested=[receive_u64(nested.amount)] code=[failure.code] order=[ordered.order] marked=[step_count]]

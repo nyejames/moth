@@ -297,10 +297,13 @@ pub(super) fn prepublish_facade_routes(
     let source_origin_lookup = project_module_graph
         .build_source_origin_lookup(source_tree_index)
         .map_err(PreparedFailure::from)?;
-    let source_module_origins = Arc::new(SourceModuleOriginTable::from_graph_ownership(
-        source_files,
-        &source_origin_lookup,
-    ));
+    let source_module_origins = Arc::new(
+        SourceModuleOriginTable::from_graph_ownership(source_files, &source_origin_lookup)
+            .with_owned_sources(
+                source_files,
+                &project_module_graph.build_owned_source_identity_lookup(source_tree_index),
+            ),
+    );
     drop(source_origin_lookup);
 
     let preparation_context = ModulePreparationContext {
@@ -636,7 +639,6 @@ mod tests {
             string_base_len: 0,
             path_fork: PathInternerFork::empty(),
             source_byte_len: 0,
-            warnings: Vec::new(),
         }
     }
 }

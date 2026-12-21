@@ -1,10 +1,10 @@
 -- io.line([: []]) does not accept struct values through Display-style coercion.
 -- AST currently rejects struct values passed to io.line([: []]).
 
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 point = Point(1, 2)
 io.line(point)

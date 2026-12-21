@@ -1,9 +1,9 @@
 choose {condition Bool  -> I32:
-    result = if condition:
+    result = if condition {
         then 30
-    else
+    else:
         then 40
-    ;
+    }
     return result
 }
 

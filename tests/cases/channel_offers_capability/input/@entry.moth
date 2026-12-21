@@ -1,0 +1,11 @@
+loop {
+    if {
+        when incoming = << reader if ready:
+            if true { io.line(incoming) }
+            break
+        when incoming = << backup: io.line(incoming)
+        when << other: continue
+        when message >> writer: break
+        else:
+    }
+}

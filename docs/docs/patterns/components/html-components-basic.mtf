@@ -2,10 +2,10 @@ A template wrapper can expose a slot for its text and one for inline styles.
 A style helper supplies a named insert to the same element.
 
 [codeblock, $code "moth":
-    heading #= [$html:<h2 style="[$slot style]">[$slot]</h2>]
-    strong #= [$html:<strong>[$slot]</strong>]
-    heavy #= [$in style:font-weight: 700;]
-    red #= [$in style:color: red;]
+    heading #= [$html:<h2 style="[from style]">[from]</h2>]
+    strong #= [$html:<strong>[from]</strong>]
+    heavy #= [in style:font-weight: 700;]
+    red #= [in style:color: red;]
 
     [heading, heavy, red:Build status]
     [heading, red:Build status: [strong:experimental]]
@@ -42,11 +42,12 @@ separately. The HTML builder resolves the CSS URL for this page.
 [codeblock, $code "moth":
     -- docs/@entry.moth
     @components docs_sidebar
-    @introduction content as introduction
+
+    introduction #= @introduction.mtf::Content
 
     sidebar #= docs_sidebar("Documentation")
-    [$in title:Functions]
-    [$in stylesheets:[sidebar.stylesheet]]
+    [in title:Functions]
+    [in stylesheets:[sidebar.stylesheet]]
     [..sidebar.body]
     [..introduction]
 ]
@@ -61,13 +62,13 @@ A smaller helper can stay a template rather than become a new type:
 [codeblock, $code "moth":
     card #= [$html:
         <article class="card">
-            <h2>[$slot title]</h2>
-            [$slot]
+            <h2>[from title]</h2>
+            [from]
         </article>
     ]
 
     [card:
-        [$in title:Functions]
+        [in title:Functions]
         Body content
     ]
 ]

@@ -9,13 +9,13 @@ identity {value I32  -> I32:
 probe {flag Bool  -> Bool:
     slot ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         seed ~= 5
         ~slot = identity(seed)
         ~writer = slot
-    else
+    else:
         return false
-    ;
+    }
     snapshot = copy slot
     return writer is snapshot
 }

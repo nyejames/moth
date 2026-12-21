@@ -1,403 +1,215 @@
-//! Choice payload and option-present capture lowering for HIR match arms.
-//!
-//! WHAT: allocates capture locals, rewrites guard capture reads, and emits payload extraction
-//! assignments for choice-variant and present-option match arms.
-//! WHY: capture materialization has different timing from generic CFG lowering: guards are
-//! evaluated in the match terminator, while capture assignments execute inside arm blocks.
-//!
-//! NOTE: payload field aliases (for example `Variant(field as local_name) =>`) are a frontend
-//! AST binding concern only. HIR extraction uses `field_index` and `binding_path`; the alias
-//! spelling never reaches HIR and does not affect variant layout or payload extraction.
+//! Pattern capture locals and projected-place bindings shared by HIR control-flow hosts.
 
-use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
-use crate::compiler_frontend::ast::statements::match_patterns::{MatchArm, MatchPattern};
+use crate::compiler_frontend::ast::statements::match_patterns::{CaptureSelector, MatchPattern};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::hir::blocks::HirLocal;
-use crate::compiler_frontend::hir::expression_rewrite::rewrite_expression_bottom_up;
-use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirExpressionStore};
-use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
-};
+use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirProjection};
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
-use crate::compiler_frontend::hir::hir_side_table::HirSideTable;
-use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId, LocalId, RegionId};
+use crate::compiler_frontend::hir::hir_side_table::GuardCapture;
+use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
+use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
-use rustc_hash::FxHashMap;
-
-struct MatchCaptureLoweringContext {
-    scrutinee_hir: HirValueId,
-    choice_id: ChoiceId,
-    parent_region: RegionId,
-}
 
 impl<'a> HirBuilder<'a> {
-    /// Register capture locals for one match arm so guards and bodies can reference them.
-    pub(crate) fn register_match_arm_capture_locals(
+    /// Register fresh capture locals in the current block, without extending name scope.
+    pub(in crate::compiler_frontend::hir) fn register_pattern_capture_locals(
         &mut self,
-        arm: &MatchArm,
-        scrutinee_ast: ExpressionView<'_>,
-        span: &Option<SourceSpan>,
+        pattern: &MatchPattern,
+        phase: super::CapturePhase,
     ) -> Result<Vec<LocalId>, HirConstructionFailure> {
-        match &arm.pattern {
-            MatchPattern::ChoiceVariant {
-                nominal_path,
-                captures,
-                ..
-            } => {
-                if captures.is_empty() {
-                    return Ok(Vec::new());
-                }
-
-                let _choice_id = self.choice_id_for_scrutinee_type(
-                    nominal_path,
-                    scrutinee_ast.value_type_id()?,
-                    span,
-                )?;
-                let region = self.current_region_or_error()?;
-
-                let mut local_ids = Vec::with_capacity(captures.len());
+        let mut locals = Vec::new();
+        match pattern {
+            MatchPattern::Custom { captures, .. } => {
                 for capture in captures {
-                    let field_ty = self.lower_type_id(capture.type_id)?;
-                    let local_id = self.allocate_local_id();
-                    let block_id = self.current_block_id_or_error()?;
-
-                    self.register_local_in_block(
-                        block_id,
-                        HirLocal {
-                            id: local_id,
-                            ty: field_ty,
-                            mutable: false,
-                            region,
-                            span: capture.binding_span,
-                        },
-                    )?;
-
-                    self.locals_by_name.insert(capture.binding_path, local_id);
-                    self.side_table
-                        .bind_local_name(local_id, capture.binding_path);
-                    local_ids.push(local_id);
+                    locals.push(self.register_pattern_capture_local(
+                        capture.binding_path,
+                        capture.type_id,
+                        phase.allows_mutation(capture.mutable),
+                        capture.binding_span,
+                    )?);
                 }
-
-                Ok(local_ids)
             }
             MatchPattern::OptionPresentCapture {
                 binding_path,
                 inner_type_id,
+                mutable,
                 binding_span,
                 ..
             } => {
-                let ty = self.lower_type_id(*inner_type_id)?;
-                let region = self.current_region_or_error()?;
-                let local_id = self.allocate_local_id();
-                let block_id = self.current_block_id_or_error()?;
-
-                self.register_local_in_block(
-                    block_id,
-                    HirLocal {
-                        id: local_id,
-                        ty,
-                        mutable: false,
-                        region,
-                        span: *binding_span,
-                    },
-                )?;
-
-                self.locals_by_name.insert(*binding_path, local_id);
-                self.side_table.bind_local_name(local_id, *binding_path);
-
-                Ok(vec![local_id])
+                locals.push(self.register_pattern_capture_local(
+                    *binding_path,
+                    *inner_type_id,
+                    phase.allows_mutation(*mutable),
+                    *binding_span,
+                )?);
             }
-
-            _ => Ok(Vec::new()),
+            _ => {}
         }
+        Ok(locals)
     }
 
-    /// Replace guard reads of capture locals with direct payload reads from the scrutinee.
-    pub(super) fn substitute_match_guard_captures(
+    fn register_pattern_capture_local(
         &mut self,
-        guard: HirValueId,
-        arm: &MatchArm,
-        capture_locals: &[LocalId],
-        scrutinee_ast: ExpressionView<'_>,
-        scrutinee_hir: HirValueId,
-        span: &Option<SourceSpan>,
-    ) -> Result<HirValueId, HirConstructionFailure> {
-        let context = self.match_capture_context(arm, scrutinee_ast, scrutinee_hir, span)?;
-        let substitutions =
-            self.build_guard_capture_substitutions(arm, capture_locals, &context)?;
-
-        if substitutions.is_empty() {
-            return Ok(guard);
-        }
-
-        substitute_local_expressions(
-            &mut self.module.expressions,
-            &mut self.side_table,
-            guard,
-            &substitutions,
-        )
+        path: PathId,
+        type_id: TypeId,
+        mutable: bool,
+        span: Option<SourceSpan>,
+    ) -> Result<LocalId, HirConstructionFailure> {
+        let ty = self.lower_type_id(type_id)?;
+        self.register_authored_local(path, ty, mutable, span, span)
     }
 
-    /// Define capture locals by materializing choice payloads at arm entry.
-    pub(crate) fn emit_match_arm_capture_assignments(
+    /// Materialise a computed subject once; an authored place remains the original place.
+    pub(crate) fn match_subject_place(
         &mut self,
-        arm: &MatchArm,
-        capture_locals: &[LocalId],
-        scrutinee_hir: HirValueId,
-        scrutinee_ast: ExpressionView<'_>,
-        span: &Option<SourceSpan>,
+        mut value: HirValueId,
+        span: Option<SourceSpan>,
+    ) -> Result<(HirValueId, HirPlace), HirConstructionFailure> {
+        if !matches!(
+            self.module.expressions.expression(value).kind,
+            HirExpressionKind::Load(_)
+        ) {
+            let mut prelude = Vec::new();
+            (_, value) = self.stage_operand_value(&mut prelude, value, span)?;
+            self.flush_expression_prelude(&mut prelude)?;
+        }
+        let HirExpressionKind::Load(place) = self.module.expressions.expression(value).kind else {
+            return Err(InfrastructureFailure::hir_transformation(
+                "Match subject did not materialise as a place",
+            )
+            .into());
+        };
+        Ok((value, place))
+    }
+
+    /// Define aliases to selected storage, never copies of the selected values.
+    pub(crate) fn emit_pattern_capture_assignments(
+        &mut self,
+        pattern: &MatchPattern,
+        locals: &[LocalId],
+        subject: HirPlace,
+        subject_type: TypeId,
+        mut guard_captures: Option<&mut Vec<GuardCapture>>,
     ) -> Result<(), HirConstructionFailure> {
-        match &arm.pattern {
-            MatchPattern::ChoiceVariant { tag, captures, .. } => {
-                let context =
-                    self.match_capture_context(arm, scrutinee_ast, scrutinee_hir, span)?;
-
-                if captures.is_empty() {
-                    return Ok(());
-                }
-
-                debug_assert_eq!(
-                    captures.len(),
-                    capture_locals.len(),
-                    "capture count must match registered local count"
-                );
-
-                for (capture, &local_id) in captures.iter().zip(capture_locals.iter()) {
-                    let field_ty = self.lower_type_id(capture.type_id)?;
-                    let payload_get = self.make_capture_payload_get(
-                        &context,
-                        *tag,
-                        capture.field_index,
-                        field_ty,
-                        &capture.span,
-                    )?;
-
-                    // Authored capture materialization: each arm-entry assignment
-                    // carries the capture's binding span, falling back to the
-                    // field span when the binding is identity-free.
-                    self.emit_statement_kind_with_span(
-                        HirStatementKind::Write {
-                            target: HirWriteTarget::DefineLocal(local_id),
-                            value: payload_get,
+        match pattern {
+            MatchPattern::Custom { tag, captures, .. } => {
+                debug_assert_eq!(captures.len(), locals.len());
+                for (capture, &local) in captures.iter().zip(locals) {
+                    let projection = match capture.selector {
+                        CaptureSelector::Common(index) => {
+                            let index = u32::try_from(index).map_err(|_| {
+                                InfrastructureFailure::hir_transformation(
+                                    "Common field selector exceeds HIR index capacity",
+                                )
+                            })?;
+                            HirProjection::Field(self.common_field_id_for_type(
+                                subject_type,
+                                index,
+                                capture.type_id,
+                            )?)
+                        }
+                        CaptureSelector::Payload(field) => HirProjection::Payload {
+                            choice: self.choice_id_for_type(subject_type)?,
+                            variant: tag.ok_or_else(|| {
+                                InfrastructureFailure::hir_transformation(
+                                    "Payload capture without variant",
+                                )
+                            })?,
+                            field,
                         },
-                        &capture.span,
-                        capture.binding_span.or(capture.span),
+                    };
+                    if let Some(output) = &mut guard_captures {
+                        output.push(GuardCapture { projection });
+                    }
+                    self.emit_capture_alias(
+                        local,
+                        subject,
+                        projection,
+                        capture.type_id,
+                        capture.span,
+                        capture.binding_span,
                     )?;
                 }
-
-                Ok(())
             }
-
             MatchPattern::OptionPresentCapture {
                 inner_type_id,
-                span: pattern_span,
+                span,
                 binding_span,
                 ..
             } => {
-                if capture_locals.is_empty() {
-                    return Ok(());
+                if let Some(&local) = locals.first() {
+                    let projection = HirProjection::OptionInner;
+                    if let Some(output) = &mut guard_captures {
+                        output.push(GuardCapture { projection });
+                    }
+                    self.emit_capture_alias(
+                        local,
+                        subject,
+                        projection,
+                        *inner_type_id,
+                        *span,
+                        *binding_span,
+                    )?;
                 }
-                let local_id = capture_locals[0];
-                let binding_fallback_span = (*binding_span).or(*pattern_span);
-                let field_ty = self.lower_type_id(*inner_type_id)?;
-                let region = self.current_region_or_error()?;
-                let payload_get = self.make_expression(
-                    &binding_fallback_span,
-                    HirExpressionKind::VariantPayloadGet {
-                        carrier: HirVariantCarrier::Option,
-                        source: scrutinee_hir,
-                        variant_index: OPTION_SOME_VARIANT_INDEX,
-                        field_index: 0,
-                    },
-                    field_ty,
-                    ValueKind::RValue,
-                    region,
-                )?;
-                // Authored option capture materialization carries the binding span.
-                self.emit_statement_kind_with_span(
-                    HirStatementKind::Write {
-                        target: HirWriteTarget::DefineLocal(local_id),
-                        value: payload_get,
-                    },
-                    &binding_fallback_span,
-                    *binding_span,
-                )?;
-                Ok(())
             }
-
-            _ => Ok(()),
+            _ => {}
         }
+        Ok(())
     }
 
-    /// Lower an arm body while capture names resolve to that arm's local IDs.
-    pub(crate) fn with_arm_capture_bindings<T>(
+    fn emit_capture_alias(
         &mut self,
-        arm: &MatchArm,
-        capture_locals: &[LocalId],
+        local: LocalId,
+        subject: HirPlace,
+        projection: HirProjection,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+        binding_span: Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let place = subject.with_projection(projection, &mut self.module.expressions, span)?;
+        let ty = self.lower_type_id(type_id)?;
+        let region = self.current_region_or_error()?;
+        let value = self.make_expression(
+            &span,
+            HirExpressionKind::Load(place),
+            ty,
+            ValueKind::Place,
+            region,
+        )?;
+        self.emit_statement_kind_with_span(
+            HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(local),
+                value,
+            },
+            &span,
+            binding_span.or(span),
+        )?;
+        self.side_table
+            .record_pattern_capture_subject(local, subject);
+        Ok(())
+    }
+
+    pub(crate) fn with_pattern_capture_bindings<T>(
+        &mut self,
+        pattern: &MatchPattern,
+        locals: &[LocalId],
         f: impl FnOnce(&mut Self) -> Result<T, HirConstructionFailure>,
     ) -> Result<T, HirConstructionFailure> {
-        let bindings = arm_capture_bindings(arm, capture_locals);
+        let bindings: Vec<_> = match pattern {
+            MatchPattern::Custom { captures, .. } => captures
+                .iter()
+                .zip(locals)
+                .map(|(capture, &local)| (capture.binding_path, local))
+                .collect(),
+            MatchPattern::OptionPresentCapture { binding_path, .. } => locals
+                .first()
+                .map(|&local| vec![(*binding_path, local)])
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         self.with_temporary_local_bindings(bindings, f)
     }
-
-    fn match_capture_context(
-        &mut self,
-        arm: &MatchArm,
-        scrutinee_ast: ExpressionView<'_>,
-        scrutinee_hir: HirValueId,
-        span: &Option<SourceSpan>,
-    ) -> Result<MatchCaptureLoweringContext, HirConstructionFailure> {
-        let MatchPattern::ChoiceVariant { nominal_path, .. } = &arm.pattern else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "Match capture context requires a choice-variant pattern",
-            )
-            .into());
-        };
-
-        let choice_id =
-            self.choice_id_for_scrutinee_type(nominal_path, scrutinee_ast.value_type_id()?, span)?;
-        let parent_region = self.current_region_or_error()?;
-
-        Ok(MatchCaptureLoweringContext {
-            scrutinee_hir,
-            choice_id,
-            parent_region,
-        })
-    }
-
-    fn build_guard_capture_substitutions(
-        &mut self,
-        arm: &MatchArm,
-        capture_locals: &[LocalId],
-        context: &MatchCaptureLoweringContext,
-    ) -> Result<FxHashMap<LocalId, HirValueId>, HirConstructionFailure> {
-        let MatchPattern::ChoiceVariant { tag, captures, .. } = &arm.pattern else {
-            return Ok(FxHashMap::default());
-        };
-
-        if captures.is_empty() {
-            return Ok(FxHashMap::default());
-        }
-
-        debug_assert_eq!(
-            captures.len(),
-            capture_locals.len(),
-            "capture count must match registered local count"
-        );
-
-        let mut substitutions = FxHashMap::default();
-        for (capture, &local_id) in captures.iter().zip(capture_locals.iter()) {
-            let field_ty = self.lower_type_id(capture.type_id)?;
-            let payload_get = self.make_capture_payload_get(
-                context,
-                *tag,
-                capture.field_index,
-                field_ty,
-                &capture.span,
-            )?;
-            substitutions.insert(local_id, payload_get);
-        }
-
-        Ok(substitutions)
-    }
-
-    fn make_capture_payload_get(
-        &mut self,
-        context: &MatchCaptureLoweringContext,
-        variant_index: usize,
-        field_index: usize,
-        field_ty: TypeId,
-        span: &Option<SourceSpan>,
-    ) -> Result<HirValueId, HirConstructionFailure> {
-        self.make_expression(
-            span,
-            HirExpressionKind::VariantPayloadGet {
-                carrier: HirVariantCarrier::Choice {
-                    choice_id: context.choice_id,
-                },
-                source: context.scrutinee_hir,
-                variant_index,
-                field_index,
-            },
-            field_ty,
-            ValueKind::RValue,
-            context.parent_region,
-        )
-    }
-
-    pub(super) fn choice_id_for_scrutinee_type(
-        &mut self,
-        nominal_path: &PathId,
-        scrutinee_type_id: TypeId,
-        span: &Option<SourceSpan>,
-    ) -> Result<ChoiceId, HirConstructionFailure> {
-        if !self
-            .type_environment
-            .custom_type_for(scrutinee_type_id)
-            .is_some_and(|definition| definition.has_variants())
-        {
-            return Err(InfrastructureFailure::hir_transformation(
-                "Choice pattern capture used with non-choice scrutinee type",
-            )
-            .into());
-        }
-
-        let generic_key = match self
-            .type_environment
-            .type_id_to_type_identity_key(scrutinee_type_id)
-        {
-            Some(TypeIdentityKey::GenericInstance(key)) => Some(key),
-            _ => None,
-        };
-
-        match generic_key {
-            Some(key) => {
-                self.resolve_or_register_generic_choice(&key, nominal_path, scrutinee_type_id, span)
-            }
-            None => self.resolve_choice_id(nominal_path),
-        }
-    }
-}
-
-fn arm_capture_bindings(arm: &MatchArm, capture_locals: &[LocalId]) -> Vec<(PathId, LocalId)> {
-    match &arm.pattern {
-        MatchPattern::ChoiceVariant { captures, .. } => captures
-            .iter()
-            .zip(capture_locals.iter())
-            .map(|(capture, &local_id)| (capture.binding_path, local_id))
-            .collect(),
-        MatchPattern::OptionPresentCapture { binding_path, .. } => {
-            if let Some(&local_id) = capture_locals.first() {
-                vec![(*binding_path, local_id)]
-            } else {
-                Vec::new()
-            }
-        }
-        _ => Vec::new(),
-    }
-}
-
-pub(super) fn substitute_local_expressions(
-    store: &mut HirExpressionStore,
-    side_table: &mut HirSideTable,
-    expression: HirValueId,
-    substitutions: &FxHashMap<LocalId, HirValueId>,
-) -> Result<HirValueId, HirConstructionFailure> {
-    rewrite_expression_bottom_up(
-        store,
-        side_table,
-        expression,
-        &mut |rewritten| match &rewritten.kind {
-            HirExpressionKind::Load(place) | HirExpressionKind::Copy(place)
-                if place.projections.is_empty() =>
-            {
-                substitutions.get(&place.root).copied()
-            }
-            _ => None,
-        },
-    )
 }

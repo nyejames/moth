@@ -2,7 +2,8 @@ overflow {  -> I32, Error!:
     return 2147483647 + 1
 }
 
-recovered = overflow() catch:
+recovered = overflow() catch {
     then 0
-;
-~[: [recovered]]
+}
+$runtime
+[: [recovered]]

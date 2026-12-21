@@ -1,0 +1,39 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021"]
+message_contains = ["Slot keys are bare names. Write `[loop from rows [String] ...]` without pipes."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 1
+reason = "invalid_template_directive.piped_slot_key"
+path = "input/declaration/@entry.moth"
+line = 1
+column = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 2
+reason = "invalid_template_directive.piped_guard_key"
+path = "input/guard/@entry.moth"
+line = 1
+column = 23
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 3
+reason = "invalid_template_directive.piped_insert_key"
+path = "input/insert/@entry.moth"
+line = 2
+column = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 4
+reason = "invalid_template_directive.piped_loop_slot_key"
+path = "input/slot_loop/@entry.moth"
+line = 1
+column = 23

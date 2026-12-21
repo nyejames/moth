@@ -3,4 +3,5 @@ invalid #{input I32  -> I32:
     return slot
 }
 
-~[: uncalled]
+$runtime
+[: uncalled]

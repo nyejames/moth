@@ -97,7 +97,7 @@ pub(crate) struct BuiltinErrorManifest {
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) resolved_struct_fields_by_path: FxHashMap<PathId, Vec<Declaration>>,
     pub(crate) folded_defaults_by_field_path: FxHashMap<PathId, PublicFoldedValue>,
-    pub(crate) struct_source_by_path: FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
     pub(crate) ast_struct_nodes: Vec<AstNode>,
 }
 
@@ -146,8 +146,8 @@ pub(crate) fn register_builtin_error_types(
     let mut resolved_struct_fields_by_path = FxHashMap::default();
     resolved_struct_fields_by_path.insert(error_path, error_fields);
 
-    let mut struct_source_by_path = FxHashMap::default();
-    struct_source_by_path.insert(error_path, PathId::ROOT);
+    let mut nominal_source_by_path = FxHashMap::default();
+    nominal_source_by_path.insert(error_path, PathId::ROOT);
 
     let ast_struct_nodes = vec![AstNode {
         kind: NodeKind::StructDefinition(
@@ -166,7 +166,7 @@ pub(crate) fn register_builtin_error_types(
         declarations,
         resolved_struct_fields_by_path,
         folded_defaults_by_field_path,
-        struct_source_by_path,
+        nominal_source_by_path,
         ast_struct_nodes,
     }
 }
@@ -226,7 +226,7 @@ fn type_declaration(id: PathId, type_id: TypeId, span: Option<SourceSpan>) -> De
         type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableReference,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: span,
         config_contract: None,
     }

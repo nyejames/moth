@@ -23,11 +23,9 @@ use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, NumericSemantics};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
-use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::{HirBuilder, LoopExitPolicy};
-use crate::compiler_frontend::hir::hir_side_table::{HirLocalOriginKind, HirLocation};
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::numeric::{
     GeneratedNumericDelivery, HirNumericOp, HirNumericOperands, LoopStepFailureCause,
@@ -240,8 +238,6 @@ pub(crate) type LoopFirstEntry<'a> =
 /// All backedges reach the ordinary body without visiting it.
 pub(crate) struct LoopBodyEmitter<'a, F> {
     pub(crate) first_entry: Option<LoopFirstEntry<'a>>,
-    /// Runs on a normal exit after the first entry, never if the loop skips.
-    pub(crate) entered_exit: Option<LoopFirstEntry<'a>>,
     pub(crate) body: F,
 }
 
@@ -249,7 +245,6 @@ impl<F> LoopBodyEmitter<'_, F> {
     pub(crate) fn repeating(body: F) -> Self {
         Self {
             first_entry: None,
-            entered_exit: None,
             body,
         }
     }
@@ -283,26 +278,6 @@ fn lower_loop_first_entry(
             builder.emit_jump_from_current_block(body, span, "loop.first.body")?;
         }
     }
-    Ok(())
-}
-
-fn lower_loop_entered_exit(
-    builder: &mut HirBuilder<'_>,
-    emitter: Option<LoopFirstEntry<'_>>,
-    span: &Option<SourceSpan>,
-    entered_exit: BlockId,
-    exit: BlockId,
-) -> Result<(), HirConstructionFailure> {
-    if let Some(emitter) = emitter
-        && !builder.discard_unreachable_empty_block(entered_exit)?
-    {
-        builder.set_current_block(entered_exit)?;
-        emitter(builder)?;
-        if !builder.block_has_explicit_terminator(builder.current_block_id_or_error()?)? {
-            builder.emit_jump_from_current_block(exit, span, "loop.entered.exit")?;
-        }
-    }
-    builder.set_current_block(exit)?;
     Ok(())
 }
 
@@ -357,11 +332,6 @@ impl<'a> HirBuilder<'a> {
         let body_region = self.create_child_region(parent_region);
         let body_block = self.create_block(body_region, span_ref, "while-body");
         let exit_block = self.create_block(parent_region, span_ref, "while-exit");
-        let entered_exit = if emitter.entered_exit.is_some() {
-            self.create_block(parent_region, span_ref, "while-entered-exit")
-        } else {
-            exit_block
-        };
 
         let first_entry = loop_first_entry_target(
             self,
@@ -370,7 +340,7 @@ impl<'a> HirBuilder<'a> {
             parent_region,
             body_block,
         );
-        let first_header = if emitter.first_entry.is_some() || entered_exit != exit_block {
+        let first_header = if emitter.first_entry.is_some() {
             self.create_block(parent_region, span_ref, "while-first-header")
         } else {
             header_block
@@ -395,7 +365,7 @@ impl<'a> HirBuilder<'a> {
             self.emit_while_loop_test(
                 header_block,
                 condition,
-                (body_block, entered_exit),
+                (body_block, exit_block),
                 condition_is_folded_true,
                 span_ref,
                 span,
@@ -404,7 +374,7 @@ impl<'a> HirBuilder<'a> {
         lower_loop_first_entry(self, emitter.first_entry, span_ref, first_entry, body_block)?;
 
         self.set_current_block(body_block)?;
-        self.push_loop_targets(entered_exit, header_block);
+        self.push_loop_targets(exit_block, header_block);
         let body_result = (emitter.body)(self);
         let body_breaks = self.current_loop_saw_break();
         self.pop_loop_targets();
@@ -440,13 +410,7 @@ impl<'a> HirBuilder<'a> {
             return Ok(self.set_current_block(header_block)?);
         }
 
-        lower_loop_entered_exit(
-            self,
-            emitter.entered_exit,
-            span_ref,
-            entered_exit,
-            exit_block,
-        )
+        Ok(self.set_current_block(exit_block)?)
     }
 
     fn emit_while_loop_test(
@@ -605,17 +569,6 @@ impl<'a> HirBuilder<'a> {
             ..runtime
         };
         self.emit_range_loop_header_checks(expressions, range, initial, span_ref, span)?;
-        let runtime = if emitter.entered_exit.is_some() {
-            RangeLoopRuntime {
-                blocks: RangeLoopBlocks {
-                    exit: self.create_block(parent_region, span_ref, "range-entered-exit"),
-                    ..blocks
-                },
-                ..runtime
-            }
-        } else {
-            runtime
-        };
         lower_loop_first_entry(
             self,
             emitter.first_entry,
@@ -641,13 +594,7 @@ impl<'a> HirBuilder<'a> {
             self.discard_unreachable_range_step_blocks(blocks)?;
         }
 
-        lower_loop_entered_exit(
-            self,
-            emitter.entered_exit,
-            span_ref,
-            runtime.blocks.exit,
-            blocks.exit,
-        )
+        Ok(self.set_current_block(blocks.exit)?)
     }
 
     fn create_range_loop_blocks(
@@ -1582,6 +1529,43 @@ impl<'a> HirBuilder<'a> {
         )
     }
 
+    /// Lowers a slot loop whose ordered source has already been evaluated.
+    pub(crate) fn lower_slot_collection_loop_from_value(
+        &mut self,
+        bindings: &LoopBindings,
+        source: HirValueId,
+        collection_type: TypeId,
+        element_type: TypeId,
+        span_ref: &Option<SourceSpan>,
+        emitter: LoopBodyEmitter<
+            '_,
+            impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
+        >,
+    ) -> Result<(), HirConstructionFailure> {
+        let runtime =
+            self.create_collection_loop_runtime((collection_type, element_type), None, span_ref)?;
+        let LoopBodyEmitter {
+            first_entry,
+            mut body,
+        } = emitter;
+        let emit_body = |builder: &mut HirBuilder<'_>, runtime: CollectionLoopRuntime<'_>| {
+            let visible_bindings =
+                builder.emit_collection_loop_bindings(bindings, runtime, span_ref)?;
+            builder.with_temporary_local_bindings(visible_bindings, |builder| body(builder))
+        };
+        self.lower_collection_loop_from_value(
+            source,
+            runtime,
+            span_ref,
+            *span_ref,
+            *span_ref,
+            LoopBodyEmitter {
+                first_entry,
+                body: emit_body,
+            },
+        )
+    }
+
     /// Builds the one collection-loop CFG shared by statements and runtime templates.
     ///
     /// WHAT: evaluates the source into a compiler temporary, snapshots its length, then either
@@ -1616,7 +1600,6 @@ impl<'a> HirBuilder<'a> {
         let source = self.lower_expression_value_to_current_block(iterable)?;
         let LoopBodyEmitter {
             first_entry,
-            entered_exit,
             mut body,
         } = emitter;
         let emit_body = |builder: &mut HirBuilder<'_>, runtime: CollectionLoopRuntime<'_>| {
@@ -1632,7 +1615,6 @@ impl<'a> HirBuilder<'a> {
             None,
             LoopBodyEmitter {
                 first_entry,
-                entered_exit,
                 body: emit_body,
             },
         )
@@ -1700,20 +1682,9 @@ impl<'a> HirBuilder<'a> {
             ..runtime
         };
         let exit = runtime.blocks.exit;
-        let runtime = if emitter.entered_exit.is_some() {
-            CollectionLoopRuntime {
-                blocks: CollectionLoopBlocks {
-                    exit: self.create_block(parent_region, span_ref, "collection-entered-exit"),
-                    ..runtime.blocks
-                },
-                ..runtime
-            }
-        } else {
-            runtime
-        };
         match runtime.mode {
             CollectionLoopMode::Default { header } => {
-                let first_header = if emitter.first_entry.is_some() || runtime.blocks.exit != exit {
+                let first_header = if emitter.first_entry.is_some() {
                     self.create_block(parent_region, span_ref, "loop-collection-first-header")
                 } else {
                     header
@@ -1775,13 +1746,7 @@ impl<'a> HirBuilder<'a> {
             self.discard_unreachable_collection_step_blocks(blocks)?;
         }
 
-        lower_loop_entered_exit(
-            self,
-            emitter.entered_exit,
-            span_ref,
-            runtime.blocks.exit,
-            exit,
-        )
+        Ok(self.set_current_block(exit)?)
     }
 
     fn create_collection_loop_runtime<'source>(
@@ -2529,26 +2494,8 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
-        let region = self.current_region_or_error()?;
-        let block_id = self.current_block_id_or_error()?;
-        let local_id = self.allocate_local_id();
-        // Authored loop binding uses the explicit `Declaration.binding_span`
-        // (the binding-name anchor), never an initializer span.
-        let local = HirLocal {
-            id: local_id,
-            ty,
-            mutable: false,
-            region,
-            span: binding.binding_span,
-        };
-
-        self.side_table.map_local_source(&local);
-        self.register_local_in_block(block_id, local)?;
-        self.side_table.bind_local_name(local_id, binding.id);
-        self.side_table
-            .bind_local_origin(local_id, HirLocalOriginKind::User, None, None);
-        self.side_table
-            .map_ast_to_hir(*span_ref, HirLocation::Local(local_id));
+        let local_id =
+            self.register_authored_local(binding.id, ty, false, binding.binding_span, *span_ref)?;
 
         // Authored binding materialization carries the explicit binding span.
         // Jumps and numeric step updates elsewhere stay spanless as generated

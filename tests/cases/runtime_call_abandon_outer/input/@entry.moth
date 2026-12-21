@@ -4,19 +4,20 @@ outer {target ~I32, number I32  -> I32:
 }
 
 later {fail Bool  -> I32, Error!:
-    if fail:
+    if fail {
         return! Error("later")
-    ;
+    }
     return 1
 }
 
 probe {fail Bool  -> I32:
     slot ~= 2
-    result = outer(~slot, later(fail)) catch:
+    result = outer(~slot, later(fail)) catch {
         ~slot = 3
         then 0
-    ;
+    }
     return slot
 }
 
-~[:[probe(false)],[probe(true)]]
+$runtime
+[:[probe(false)],[probe(true)]]

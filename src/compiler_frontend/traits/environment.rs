@@ -139,7 +139,7 @@ impl TraitEnvironment {
         // Core cast traits never use mutable source access; `cast` must not
         // require mutable access or consume the source. `DISPLAYABLE` follows
         // the same convention because user receiver methods implement
-        // `display |This| -> String` immutably.
+        // `display {This -> String}` immutably.
         let receiver = TraitReceiverRequirement::Immutable { this_type };
         // Fallible core cast traits propagate the cast failure through a dedicated `Error!`
         // return channel so the resolved expression keeps the user-authored source's existing

@@ -3,14 +3,15 @@
 -- `$safe_math` must accept the guard in both profiles.
 $safe_math
 skipped_literal_guard {limit I32  -> I32:
-    result I32 = 10 // 2 catch |error|:
+    result I32 = 10 // 2 catch |error| {
         $fast_math
-        loop 0 to limit |value, ordinal|:
+        loop 0 to limit |value, ordinal| {
             assert(false)
-        ;
+        }
         return 0
-    ;
+    }
     return result
 }
 
-~[: [skipped_literal_guard(2)]]
+$runtime
+[: [skipped_literal_guard(2)]]

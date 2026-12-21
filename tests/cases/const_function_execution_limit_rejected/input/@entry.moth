@@ -1,6 +1,6 @@
 spin #{  -> I32:
-    loop true:
-    ;
+    loop {
+    }
     return 0
 }
 

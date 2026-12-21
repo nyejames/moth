@@ -14,6 +14,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntax, PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::style_directives::{PreparedEntryRun, SourceDirectiveAnnotation};
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
 };
@@ -31,6 +32,7 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub(crate) struct AstCursor<'a> {
     cursor: TokenCursor<'a>,
+    entry_runs: Option<&'a mut std::vec::IntoIter<PreparedEntryRun>>,
     /// Canonical source ownership retained for bounded parser handoffs.
     canonical_owner: Option<Arc<SourceTokens>>,
     /// Optional frozen donor identity for retained foreign bodies.
@@ -45,7 +47,6 @@ pub(crate) struct AstCursor<'a> {
     synthetic_eof: Option<SourceSpan>,
     /// Retains structural evidence so nested-control lookahead and head intake agree.
     head_roles: RefCell<FxHashMap<usize, PrescannedHeadRole>>,
-    callable_closer: Option<TokenIndex>,
 }
 
 impl<'a> AstCursor<'a> {
@@ -53,11 +54,43 @@ impl<'a> AstCursor<'a> {
         Self {
             cursor,
             canonical_owner,
+            entry_runs: None,
             payload_strings: None,
             synthetic_eof: None,
-            callable_closer: None,
             head_roles: RefCell::default(),
         }
+    }
+
+    /// Only the root cursor consumes prepared runs. Nested statement bodies capture
+    /// their own annotations, even when they share the entry's source token owner.
+    pub(crate) fn set_entry_runs(&mut self, runs: &'a mut std::vec::IntoIter<PreparedEntryRun>) {
+        self.entry_runs = Some(runs);
+    }
+
+    pub(crate) fn take_entry_annotations(
+        &mut self,
+    ) -> Result<Option<Vec<SourceDirectiveAnnotation>>, InfrastructureFailure> {
+        let Some(runs) = self.entry_runs.as_mut() else {
+            return Ok(None);
+        };
+        let Some(next) = runs.as_slice().first() else {
+            return Ok(None);
+        };
+        if self.cursor.position() != next.range.start() {
+            return Ok(None);
+        }
+        let target = self
+            .cursor
+            .parser_position_at_range_end(next.range)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "prepared directive run crossed an entry sequence gap",
+                )
+            })?;
+        let run = runs.next().expect("the current run was just borrowed");
+        self.set_position(target)?;
+        Ok(Some(run.annotations))
     }
 
     /// Construct an owner-retaining canonical cursor directly from one canonical source owner.
@@ -148,21 +181,6 @@ impl<'a> AstCursor<'a> {
         self.cursor.parser_length()
     }
 
-    /// Preserve the owning callable's excluded brace across narrower body cursors.
-    pub(crate) fn record_callable_closer(&mut self) {
-        let boundary = self.cursor.range().end();
-        self.callable_closer = self
-            .source_tokens()
-            .token(boundary)
-            .ok()
-            .filter(|token| token.tag() == TokenTag::CLOSE_CURLY)
-            .map(|token| token.index());
-    }
-
-    pub(crate) fn callable_closer(&self) -> Option<TokenIndex> {
-        self.callable_closer
-    }
-
     pub(crate) fn current(&self) -> Option<TokenRef<'a>> {
         let token = self.cursor.current()?;
         self.visible_at(self.cursor.parser_position(), token)
@@ -239,14 +257,30 @@ impl<'a> AstCursor<'a> {
         position
     }
 
-    pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
-        let opening = self.token_ref_at(opening_position)?.index();
+    /// Returns the canonical closer and its parser position, if visible.
+    /// Start bodies and signature defaults keep each bracket pair in one run.
+    /// A narrower view can omit the closer: it still bounds lookahead, not cursor movement.
+    pub(crate) fn bracket_closer_at(
+        &self,
+        opening_position: usize,
+    ) -> Option<(TokenIndex, Option<usize>)> {
+        let opening = self.token_ref_at(opening_position)?;
+        if opening.tag() != TokenTag::TEMPLATE_HEAD {
+            return None;
+        }
+        let opening = opening.index();
         let closing = self.source_tokens().bracket_closer(opening)?;
         let position = opening_position + (closing.index() - opening.index());
-        // A bounded or segmented view need not contain the retained closer.
-        self.token_ref_at(position)
+        let visible = self
+            .token_ref_at(position)
             .filter(|token| token.index() == closing)
-            .map(|_| position)
+            .map(|_| position);
+        Some((closing, visible))
+    }
+
+    pub(crate) fn bracket_closer_position(&self, opening_position: usize) -> Option<usize> {
+        let (_, visible) = self.bracket_closer_at(opening_position)?;
+        visible
     }
 
     /// Skip a lexically complete child bracket, leaving its inner delimiters to its parser.
@@ -554,7 +588,6 @@ impl<'a> AstCursor<'a> {
         let nested = self.nested(range)?;
         let mut cursor = Self::new_with_owner(nested, self.canonical_owner.clone());
         cursor.payload_strings = self.payload_strings;
-        cursor.callable_closer = self.callable_closer;
         Ok(cursor)
     }
 
@@ -608,7 +641,6 @@ impl<'a> AstCursor<'a> {
         let mut child = Self::new_with_owner(self.cursor, self.canonical_owner.clone());
         child.payload_strings = self.payload_strings;
         child.synthetic_eof = self.synthetic_eof;
-        child.callable_closer = self.callable_closer;
         child.set_position(start)?;
         child.cursor.narrow_parser_window(start, end)?;
         Ok(child)

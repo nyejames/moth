@@ -1,0 +1,31 @@
+$export
+cells #String = [$html:[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
+$export
+named_cells #String = [$html:[loop from rows [String] |row, index|:<td style="[from style]">[index]=[row]</td>]]
+$export
+positional_cells #String = [$html:[loop from 1 [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
+$export
+stamped_cells #String = [$html:<section style="[from style]">[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]</section>]
+$export
+guarded_cells #String = [$html:[if from show:[loop from [String] |cell|:<i>[cell]</i>]]]
+$export
+styled_cells #String = [$html:[loop from [String] |cell|:<li style="[from style]">[cell]</li>]]
+words #[String] = ["bound", "cells"]
+$export
+bound_cells #String = [styled_cells:[words][in style:[from style]]]
+$export
+identity #[I32] = [loop from [I32] |v|:[v]]
+$export
+flatten #[I32] = [loop from [[I32]] |row|:[row]]
+$export
+rows_wrap #[[I32]] = [loop from [[I32]] |row|:[row]]
+$export
+pair_cells #String = [$html:[loop from left [String] |l|:<a>[l]</a>]<hr>[loop from right [String] |r|:<b>[r]</b>]]
+$export
+grid #String = [loop from [String] |row, i|:[loop from cols [String] |col, j|:[row][i][col][j];]]
+$export
+relay #String = [cells:[from rows]]
+$export
+nested #String = [loop from [String] |word|:[[:x[word]]]]
+$export
+defaulted #String = [styled_cells:[from rows = words]]

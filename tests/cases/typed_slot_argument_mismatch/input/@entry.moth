@@ -1,2 +1,2 @@
-wrap #[I32] = [:[0][$slot 1]]
+wrap #[I32] = [:[0][from 1]]
 result = [wrap, "wrong":]

@@ -1,0 +1,6 @@
+-- [rows:] is a structural child of the conditional body. It does not receive
+-- the following X as fill, even though its application body composes two cells.
+rows #String = [$html:[loop from [String] |cell|:<tr style="[from row_style = "background: red;"]">[cell]</tr>]]
+
+$runtime
+[if true:[rows:[:a][:b]]X]

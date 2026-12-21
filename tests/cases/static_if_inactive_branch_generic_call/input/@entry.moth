@@ -20,11 +20,12 @@ active ~= 0
 inactive ~= ""
 labels ~[String] = []
 
-if enabled:
+if enabled {
     ~active = identity(41) + 1
-else
+else:
     ~inactive = identity("never-generated")
     append_label(~labels)
-;
+}
 
-~[:inactive_work active=[active] inactive=[inactive] labels=[labels.length()]]
+$runtime
+[:inactive_work active=[active] inactive=[inactive] labels=[labels.length()]]

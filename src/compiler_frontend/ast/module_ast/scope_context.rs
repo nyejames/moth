@@ -32,6 +32,7 @@
 use crate::compiler_frontend::ast::AstConstraintBoundary;
 use crate::compiler_frontend::ast::AstDocFragment;
 use crate::compiler_frontend::ast::AstFastOperationWitness;
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, Declaration};
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -42,7 +43,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericRequestSlot, GenericRequestTicket,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
-    AstModuleLookups, DeclarationSemanticKind, ResolvedConstantSet, TopLevelDeclarationTable,
+    AstModuleLookups, ResolvedConstantSet, TopLevelDeclarationTable,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     NumericBindingId, NumericClassId, NumericConstructionState, NumericContinuation,
@@ -54,7 +55,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::templates::template_folding::TirFoldContext;
-use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+use crate::compiler_frontend::ast::templates::tir::{TemplateIrStore, TemplateSiteOwners};
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
@@ -62,14 +63,14 @@ use crate::compiler_frontend::build_config::{
     BuildInputName, ConfigResolutionServices, ResolvedBuildConfigMap,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    project_config, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticDraft};
 use crate::compiler_frontend::datatypes::ReceiverKey;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::ActiveGenericTypeContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant;
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
@@ -97,7 +98,6 @@ use crate::compiler_frontend::source::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 
@@ -376,6 +376,16 @@ fn validate_frozen_reference(
     }
 }
 
+/// Stable owner available when a local literal must cross the module boundary.
+#[derive(Clone)]
+pub(crate) enum LiteralDomain {
+    Source {
+        origins: Arc<crate::compiler_frontend::source_module_origin::SourceModuleOriginTable>,
+        public_paths: Arc<FxHashSet<PathId>>,
+    },
+    Generated(Rc<crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity>),
+}
+
 /// Shared Stage 0 and module-resource services used by AST value semantics.
 #[derive(Clone)]
 pub(crate) struct FileValueResolutionServices {
@@ -390,6 +400,7 @@ pub(crate) struct FileValueResolutionServices {
     pub(crate) qualified_reference_targets:
         Arc<crate::compiler_frontend::headers::binding_environment::QualifiedReferenceTargets>,
     pub(crate) module_origin: Option<StableModuleOriginIdentity>,
+    pub(crate) literal_domain: Option<LiteralDomain>,
     /// Public trait declarations that own a stable source-derived origin in this module.
     ///
     /// Shared helper traits are registered with their defining `Shared` origin rather than the
@@ -419,6 +430,7 @@ impl FileValueResolutionServices {
             module_resources: Rc::clone(&self.module_resources),
             qualified_reference_targets: Arc::clone(&self.qualified_reference_targets),
             module_origin: self.module_origin.clone(),
+            literal_domain: self.literal_domain.clone(),
             public_source_trait_origins: std::sync::Arc::clone(&self.public_source_trait_origins),
             frozen_identity_handle: self.frozen_identity_handle.clone(),
         })
@@ -439,21 +451,222 @@ pub(crate) type ConstFunctionExecutables = Rc<RefCell<FxHashMap<PathId, ConstFun
 ///      must observe rows appended after their scope was cloned.
 pub(crate) type EarlyConstFunctionSignatures = Rc<RefCell<ConstSignaturePreparation>>;
 
+/// The exact receiver and method name of one retained receiver-method row.
+pub(crate) type PendingReceiverKey = (ReceiverKey, StringId);
+
+/// A receiver method identity retained while its signature awaits declaration facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingReceiverMethod {
+    pub(crate) path: PathId,
+    pub(crate) source_file: PathId,
+    pub(crate) declaration_span: Option<SourceSpan>,
+}
+
 #[derive(Default)]
 pub(crate) struct ConstSignaturePreparation {
     pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
     /// An exact nominal method whose signature still needs a declaration to finish.
-    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), (PathId, Option<SourceSpan>)>,
+    pub(crate) pending_receivers: FxHashMap<PendingReceiverKey, PendingReceiverMethod>,
+    /// Local nominal owning-file map published by `register_nominal_identities`, used by early
+    /// receiver attachment validation before the final validated catalogue exists.
+    pub(crate) nominal_source_by_path: Option<Rc<FxHashMap<PathId, PathId>>>,
     pub(crate) declaration_schedule: Option<ConstSignatureDependencyContext>,
     /// Authored defaults are available for argument routing before their syntax is typed.
     /// Typed roots remain here until declaration-time folding publishes their content.
     pub(crate) pending_defaults: FxHashMap<PathId, Option<ExprId>>,
 }
 
-/// The ordered declaration prerequisites and active chain of the current preparation pass.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RequiredFact {
+    Declaration(PathId),
+    Shape(PathId),
+    Contract(PathId),
+    Parameter(PathId),
+    Field(PathId),
+}
+
+impl RequiredFact {
+    pub(crate) fn path(self) -> PathId {
+        match self {
+            Self::Declaration(path)
+            | Self::Shape(path)
+            | Self::Contract(path)
+            | Self::Parameter(path)
+            | Self::Field(path) => path,
+        }
+    }
+}
+
+/// An active request retains its use and, for defaults, its declaration site.
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveRequiredFact {
+    pub(crate) fact: RequiredFact,
+    pub(crate) site: Option<SourceSpan>,
+    pub(crate) declaration: Option<SourceSpan>,
+}
+
+/// The active required-fact chain of the current preparation pass.
 pub(crate) struct ConstSignatureDependencyContext {
-    pub(crate) prerequisites: Rc<FxHashMap<PathId, Vec<PathId>>>,
-    pub(crate) active: Vec<(PathId, Option<SourceSpan>)>,
+    pub(crate) active: Vec<ActiveRequiredFact>,
+}
+
+impl ConstSignatureDependencyContext {
+    /// Report one active cycle through its earliest declared participant.
+    ///
+    /// WHAT: selects the earliest declaration header in the active cycle for the diagnostic path
+    ///       and primary site, then reserves member/default evidence before bounded participant
+    ///       sites. The closure site stays as a participant label when room remains.
+    /// WHY: a cycle reached through a prerequisite relation still points at the authored
+    ///      declaration rather than the last dependency occurrence, and the bounded witness keeps
+    ///      both member declarations and dependency sites.
+    pub(crate) fn cycle_diagnostic(
+        &self,
+        fact: RequiredFact,
+        primary: Option<SourceSpan>,
+        selected: Option<SourceSpan>,
+    ) -> DiagnosticDraft {
+        let start = self.active.iter().position(|active| active.fact == fact);
+        let cycle = &self.active[start.unwrap_or(self.active.len())..];
+        let contract_cycle = cycle
+            .iter()
+            .any(|active| matches!(active.fact, RequiredFact::Contract(_)));
+        if !contract_cycle {
+            // Keep the ordinary declaration cycle bounded to its active suffix and selected
+            // member declarations exactly as authored.
+            let declaration = start.and_then(|index| match self.active[index].fact {
+                RequiredFact::Declaration(_) => None,
+                _ => self.active[index].declaration,
+            });
+            let primary = primary.or(declaration);
+            let mut diagnostic = project_config::circular_dependency(fact.path(), primary);
+            let suffix = &self.active[start.map_or(self.active.len(), |index| index + 1)..];
+            let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
+            let mut count = 0;
+            {
+                let mut reserve = |site: Option<SourceSpan>| {
+                    if let Some(site) = site
+                        && count < reserved.len()
+                        && Some(site) != primary
+                        && !reserved[..count].contains(&Some(site))
+                    {
+                        reserved[count] = Some(site);
+                        count += 1;
+                    }
+                    count == reserved.len()
+                };
+                reserve(declaration);
+                for active in suffix {
+                    if matches!(
+                        active.fact,
+                        RequiredFact::Parameter(_) | RequiredFact::Field(_)
+                    ) && (reserve(active.declaration) || reserve(active.site))
+                    {
+                        break;
+                    }
+                }
+            }
+            for site in reserved[..count].iter().copied() {
+                diagnostic = diagnostic
+                    .with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
+            }
+            for active in suffix {
+                if count == reserved.len() {
+                    break;
+                }
+                let Some(site) = active.site else {
+                    continue;
+                };
+                if Some(site) == primary || reserved[..count].contains(&Some(site)) {
+                    continue;
+                }
+                reserved[count] = Some(site);
+                count += 1;
+                diagnostic = diagnostic.with_label(
+                    Some(site),
+                    Some(LabelDraftMessage::DependencyCycleParticipant),
+                );
+            }
+            return diagnostic;
+        }
+        let earliest = |declaration_only: bool| {
+            cycle
+                .iter()
+                .filter(|active| {
+                    !declaration_only || matches!(active.fact, RequiredFact::Declaration(_))
+                })
+                .filter_map(|active| {
+                    let span = if matches!(active.fact, RequiredFact::Declaration(_)) {
+                        active
+                            .declaration
+                            .into_iter()
+                            .chain(active.site)
+                            .min_by_key(|span| {
+                                crate::compiler_frontend::headers::hint_span_order_range(*span)
+                            })?
+                    } else {
+                        active.declaration.or(active.site)?
+                    };
+                    Some((
+                        crate::compiler_frontend::headers::hint_span_order_range(span),
+                        active.fact,
+                        span,
+                    ))
+                })
+                .min_by_key(|(order, _, _)| *order)
+        };
+        let chosen = earliest(true)
+            .or_else(|| earliest(false))
+            .map(|(_, fact, span)| (fact, span));
+        let (diagnostic_fact, declaration) = match chosen {
+            Some((chosen_fact, span)) => (chosen_fact, Some(span)),
+            None => (fact, start.and_then(|index| self.active[index].declaration)),
+        };
+        let primary = declaration;
+        let mut diagnostic = project_config::circular_dependency(diagnostic_fact.path(), primary);
+        let mut reserved = [None; project_config::MAX_CYCLE_PARTICIPANTS];
+        let mut count = 0;
+        {
+            let mut reserve = |site: Option<SourceSpan>| {
+                if let Some(site) = site
+                    && count < reserved.len()
+                    && Some(site) != primary
+                    && !reserved[..count].contains(&Some(site))
+                {
+                    reserved[count] = Some(site);
+                    count += 1;
+                }
+                count == reserved.len()
+            };
+            // The omission or receiver site that closed a signature demand must stay in
+            // the witness even when contract labels otherwise exhaust the participant budget.
+            reserve(selected);
+            for active in cycle {
+                if matches!(active.fact, RequiredFact::Contract(_)) {
+                    reserve(active.declaration);
+                    reserve(active.site);
+                }
+            }
+            for active in cycle {
+                if matches!(
+                    active.fact,
+                    RequiredFact::Parameter(_) | RequiredFact::Field(_) | RequiredFact::Contract(_)
+                ) {
+                    reserve(active.declaration);
+                    reserve(active.site);
+                }
+            }
+            for active in cycle {
+                if reserve(active.site) {
+                    break;
+                }
+            }
+        }
+        for site in reserved[..count].iter().copied() {
+            diagnostic =
+                diagnostic.with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
+        }
+        diagnostic
+    }
 }
 
 /// Shared state common to a scope and all its cloned children.
@@ -546,6 +759,8 @@ pub struct ScopeShared {
     ///      in the same parse. Recording beside the expression graph keeps the evidence alive and
     ///      gives deferred completion the same sink as ordinary parsing.
     pub(crate) fast_operation_witnesses: Rc<RefCell<Vec<AstFastOperationWitness>>>,
+    /// The module TIR store's donor table for imported template sites.
+    pub(crate) template_site_owners: Rc<TemplateSiteOwners>,
     pub(crate) source_build_config_values: Option<Arc<ResolvedBuildConfigMap>>,
     /// Names of source `$config` contracts declared by this module.
     pub(crate) source_build_config_contract_names: Option<Arc<FxHashSet<BuildInputName>>>,
@@ -590,17 +805,6 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     // Core scope identity.
     pub kind: ContextKind,
     pub scope: PathId,
-
-    /// Preserves an enclosing match arm's line boundary in child expression contexts.
-    pub(crate) match_arm_boundary: bool,
-
-    /// The nearest still-open scope opener enclosing this body.
-    ///
-    /// WHAT: the opener whose physical line a nested `:`-opened block or branch body must not
-    ///       share. `None` only at the compiler-owned entry start, which has no enclosing scope.
-    /// WHY: each opener site installs its own opening site on the child contexts it parses, so the
-    ///      nested-opener rule reads one inherited fact instead of maintaining an opener stack.
-    pub(crate) enclosing_opener: Option<ScopeOpening>,
 
     /// True only on a statement-match arm body. Nested children of that arm stay false.
     ///
@@ -688,14 +892,16 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     /// Copied into child scopes and retained numeric rows. Resumption
     /// temporarily restores the authored policy on the body root.
     pub(crate) numeric_policy: Cell<NumericPolicy>,
-    // Compile-time operands inline authored constants without changing lexical scope kind.
-    inline_authored_constants: Cell<bool>,
     required_calls: RequiredCalls,
     /// Lexical scope outside a body-local constant's declaration-owned initializer.
     const_initializer_scope: Option<ScopeFrameId>,
+    /// Typed calls folded while preparing this body, retained for provider replay only.
+    pub(crate) declaration_const_callees: Option<Rc<RefCell<Vec<PathId>>>>,
 
     // Control flow state.
     pub loop_depth: usize,
+    /// Number of enclosing ordered predicates on this path, including prior false edges.
+    pub(crate) ordered_depth: usize,
 }
 
 impl ScopeContext {
@@ -721,7 +927,52 @@ impl ScopeContext {
     }
 
     pub(crate) fn schedules_required_calls(&self) -> bool {
-        self.required_calls == RequiredCalls::Scheduled
+        matches!(
+            self.required_calls,
+            RequiredCalls::Scheduled | RequiredCalls::ScheduledInitializerBody
+        )
+    }
+
+    pub(crate) fn has_active_declaration_schedule(&self) -> bool {
+        self.shared
+            .early_const_function_signatures
+            .as_ref()
+            .is_some_and(|early| early.borrow().declaration_schedule.is_some())
+    }
+
+    /// An independent declaration's handler locals must finish before the
+    /// enclosing body. Nested handlers join that same interpreted body.
+    pub(crate) fn enter_initializer_handler(&mut self, independent_body: bool) {
+        if self.is_local_const_initializer() && !self.in_const_initializer_body() {
+            self.open_const_initializer_body();
+            if independent_body {
+                self.numeric_construction = Rc::new(RefCell::new(NumericConstructionState::new()));
+                self.numeric_body_root = true;
+            }
+        }
+    }
+
+    pub(crate) fn open_const_initializer_body(&mut self) {
+        self.required_calls = if self.schedules_required_calls() {
+            RequiredCalls::ScheduledInitializerBody
+        } else {
+            RequiredCalls::LocalInitializerBody
+        };
+    }
+
+    pub(crate) fn in_const_initializer_body(&self) -> bool {
+        matches!(
+            self.required_calls,
+            RequiredCalls::LocalInitializerBody | RequiredCalls::ScheduledInitializerBody
+        )
+    }
+
+    pub(crate) fn close_const_initializer_body(&mut self) {
+        self.required_calls = if self.schedules_required_calls() {
+            RequiredCalls::Scheduled
+        } else {
+            RequiredCalls::Local
+        };
     }
 
     pub(crate) fn in_discarded_payload(&self) -> bool {
@@ -744,15 +995,40 @@ impl ScopeContext {
     /// discarded payload. Keep the lexical scope kind for operand diagnostics.
     pub(crate) fn directive_operand_scope(&self) -> Option<Self> {
         let ordinary = !self.in_required_declaration();
-        (ordinary || self.in_discarded_payload()).then(|| {
-            let mut scope = self.new_expression_policy_context();
-            scope.numeric_policy.get_mut().discarded = false;
-            scope.numeric_policy.get_mut().staging_operands = false;
-            if ordinary {
-                scope.retain_declaration_calls();
-            }
-            scope
-        })
+        let interpreted = self.in_const_initializer_body();
+        let static_const_body = self.is_const_body();
+        (ordinary
+            || interpreted
+            || static_const_body
+            || self.in_discarded_payload()
+            || self.enclosing_callable.is_some()
+            || self.loop_depth > 0)
+            .then(|| {
+                let mut scope = self.new_expression_policy_context();
+                scope.numeric_policy.get_mut().discarded = false;
+                scope.numeric_policy.get_mut().staging_operands = false;
+                // This value executes independently of its enclosing callable or loop.
+                scope.enclosing_callable = None;
+                scope.loop_depth = 0;
+                scope.active_value_target = None;
+                scope.loop_blocks_value_target = false;
+                if interpreted {
+                    scope.close_const_initializer_body();
+                    scope.mark_local_const_initializer(self);
+                } else if ordinary {
+                    scope.retain_declaration_calls();
+                }
+                if static_const_body {
+                    scope.mark_local_const_initializer(self);
+                    if self.has_active_declaration_schedule() {
+                        scope.schedule_declaration_calls();
+                    } else {
+                        // Donor replay has a completed registry and no declaration driver.
+                        scope.retain_declaration_calls();
+                    }
+                }
+                scope
+            })
     }
 
     pub(crate) fn presence_only_scope(&self) -> Option<Self> {
@@ -795,8 +1071,6 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
         ScopeContext {
             kind: self.kind.clone(),
             scope: self.scope,
-            match_arm_boundary: self.match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: self.in_statement_match_arm,
             defer_typed_error_validation: self.defer_typed_error_validation,
             shared,
@@ -817,10 +1091,11 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
             numeric_construction,
             numeric_body_root: self.numeric_body_root,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
+            ordered_depth: self.ordered_depth,
         }
     }
 }
@@ -876,6 +1151,8 @@ enum RequiredCalls {
     Ordinary,
     Local,
     Scheduled,
+    LocalInitializerBody,
+    ScheduledInitializerBody,
 }
 
 /// High-level scope categories used by parser/lowering rules.
@@ -902,7 +1179,9 @@ pub enum ContextKind {
     Branch,
     CatchHandler,
 
-    /// Statement body of one `<pattern> =>` or `else =>` arm in a match block.
+    PlainScope,
+
+    /// One decision arm, including its fallback.
     MatchArm,
 
     Template,
@@ -917,10 +1196,6 @@ impl ContextKind {
             self,
             ContextKind::Constant | ContextKind::ConstantHeader | ContextKind::ConstTemplate
         )
-    }
-
-    pub fn allows_const_record_coercion(&self) -> bool {
-        self.is_constant_context()
     }
 }
 
@@ -1122,6 +1397,7 @@ impl ScopeContext {
     pub(crate) fn with_const_body(mut self, declaration_span: Option<SourceSpan>) -> Self {
         let shared = Rc::make_mut(&mut self.shared);
         shared.const_body = true;
+        shared.has_const_functions = true;
         shared.const_declaration_span = declaration_span;
         self
     }
@@ -1129,23 +1405,6 @@ impl ScopeContext {
     /// Whether expression parsing is currently validating a const function body.
     pub(crate) fn is_const_body(&self) -> bool {
         self.shared.const_body
-    }
-
-    pub(crate) fn inlines_authored_constants(&self) -> bool {
-        self.inline_authored_constants.get()
-    }
-
-    pub(crate) fn with_inlined_authored_constants<T>(
-        &self,
-        enable: bool,
-        parse: impl FnOnce() -> T,
-    ) -> T {
-        if !enable || self.inline_authored_constants.replace(true) {
-            return parse();
-        }
-        let result = parse();
-        self.inline_authored_constants.set(false);
-        result
     }
 
     /// The const declaration that owns the currently validated body, when one exists.
@@ -1187,6 +1446,34 @@ impl ScopeContext {
 
     pub(crate) fn is_local_const_initializer(&self) -> bool {
         self.const_initializer_scope.is_some()
+    }
+
+    /// An independent initializer can see an enclosing runtime name but must not
+    /// resolve its numeric binding ID against the initializer's own tables.
+    pub(crate) fn is_pending_initializer_local(&self, name: StringId) -> bool {
+        self.const_initializer_scope.is_some_and(|outer| {
+            matches!(
+                self.arena.borrow().lookup(outer, &name),
+                Some((LocalDeclarationSlot::Pending { .. }, _))
+            )
+        })
+    }
+
+    /// Whether an initializer statement roots at a ready or pending local of its enclosing body.
+    ///
+    /// `reference` is the target's resolved place, including `this`.
+    /// WHY: ordinary lookup hides a pending binding owned by another numeric domain, so the
+    /// pending check reads the initializer's own enclosing scope instead.
+    pub(crate) fn names_enclosing_initializer_local(
+        &self,
+        name: StringId,
+        reference: Option<&ScopeDeclarationRef<'_>>,
+    ) -> bool {
+        self.const_initializer_scope.is_some()
+            && (self.is_pending_initializer_local(name)
+                || reference
+                    .and_then(ScopeDeclarationRef::ready_declaration)
+                    .is_some_and(|declaration| self.rejects_const_initializer_operand(declaration)))
     }
 
     pub(crate) fn rejects_const_initializer_operand(&self, declaration: &Declaration) -> bool {
@@ -1245,6 +1532,7 @@ impl ScopeContext {
             constraint_function: None,
             source_constraint_boundaries: Rc::new(RefCell::new(Vec::new())),
             fast_operation_witnesses: Rc::new(RefCell::new(Vec::new())),
+            template_site_owners: Rc::clone(template_ir_store.borrow().site_owners()),
             generic_function_instantiation_requests: Rc::new(RefCell::new(Vec::new())),
             known_infallible_functions: None,
             source_file_scope: None,
@@ -1265,13 +1553,14 @@ impl ScopeContext {
         let arena = Rc::new(RefCell::new(ScopeArena::with_capacity(
             scope_frame_capacity,
         )));
+        if kind == ContextKind::ConstantHeader {
+            arena.borrow_mut().constant_owner = Some(scope);
+        }
         let root_frame_id = arena.borrow_mut().alloc_root_frame_with_capacity(0);
         record_scope_frame_depth(0);
 
         ScopeContext {
             kind,
-            match_arm_boundary: false,
-            enclosing_opener: None,
             in_statement_match_arm: false,
             defer_typed_error_validation: false,
             scope,
@@ -1297,10 +1586,11 @@ impl ScopeContext {
             // A newly constructed context is an independent body boundary; only its own
             // attachment may set constraints here.
             numeric_policy: Cell::default(),
-            inline_authored_constants: Cell::new(false),
             required_calls: RequiredCalls::default(),
             const_initializer_scope: None,
+            declaration_const_callees: None,
             loop_depth: 0,
+            ordered_depth: 0,
         }
     }
     pub fn new_child_control_flow(
@@ -1328,7 +1618,10 @@ impl ScopeContext {
         let scope = path_fork
             .try_intern_child(self.scope, scope_component)
             .ok_or_else(token_lexical::logical_path_capacity)?;
-        let active_value_target = if matches!(kind, ContextKind::Branch | ContextKind::MatchArm) {
+        let active_value_target = if matches!(
+            kind,
+            ContextKind::Branch | ContextKind::MatchArm | ContextKind::PlainScope
+        ) {
             self.active_value_target.clone()
         } else {
             None
@@ -1346,7 +1639,6 @@ impl ScopeContext {
         } else {
             self.expected_result_type_ids.clone()
         };
-        let match_arm_boundary = self.match_arm_boundary || matches!(&kind, ContextKind::MatchArm);
         // Control operands and bodies can be part of the enclosing expression. A catch
         // handler, unlike its protected expression, owns a separate statement boundary.
         let defer_typed_error_validation =
@@ -1354,8 +1646,6 @@ impl ScopeContext {
 
         Ok(ScopeContext {
             kind,
-            match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation,
             scope,
@@ -1382,10 +1672,11 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth,
+            ordered_depth: self.ordered_depth,
         })
     }
 
@@ -1400,8 +1691,6 @@ impl ScopeContext {
 
         ScopeContext {
             kind: ContextKind::Expression,
-            match_arm_boundary: self.match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
@@ -1423,10 +1712,11 @@ impl ScopeContext {
             numeric_construction: Rc::clone(&self.numeric_construction),
             numeric_body_root: false,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
+            ordered_depth: self.ordered_depth,
         }
     }
 
@@ -1465,6 +1755,10 @@ impl ScopeContext {
             .alloc_child_frame(self.current_frame_id);
         record_scope_frame_depth(self.arena.borrow().frame(child_frame_id).depth());
 
+        // An independent constant initializer cannot leave retained template operands for
+        // the enclosing runtime body. Nested template children still join this domain.
+        let independent = matches!(self.kind, ContextKind::ConstantHeader)
+            || self.kind == ContextKind::Constant && self.is_local_const_initializer();
         let template_kind = if self.kind.is_constant_context() {
             ContextKind::ConstTemplate
         } else {
@@ -1473,8 +1767,6 @@ impl ScopeContext {
 
         ScopeContext {
             kind: template_kind,
-            match_arm_boundary: self.match_arm_boundary,
-            enclosing_opener: self.enclosing_opener,
             in_statement_match_arm: false,
             defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
@@ -1493,63 +1785,18 @@ impl ScopeContext {
             generic_template_validation: self.generic_template_validation,
             generic_construction: self.generic_construction.clone(),
             generic_function_instantiation_stack: self.generic_function_instantiation_stack.clone(),
-            numeric_construction: Rc::clone(&self.numeric_construction),
-            numeric_body_root: false,
+            numeric_construction: if independent {
+                Rc::new(RefCell::new(NumericConstructionState::new()))
+            } else {
+                Rc::clone(&self.numeric_construction)
+            },
+            numeric_body_root: independent,
             numeric_policy: self.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(self.inline_authored_constants.get()),
             required_calls: self.required_calls,
             const_initializer_scope: self.const_initializer_scope,
+            declaration_const_callees: self.declaration_const_callees.clone(),
             loop_depth: self.loop_depth,
-        }
-    }
-
-    /// Builds a constant child context that preserves project-aware folding/path state.
-    ///
-    /// WHAT: shares the parent visibility/declaration environment and forces
-    ///       resolver + source file scope propagation into constant parsing paths.
-    /// WHY: resolver-less constant contexts are invalid for template folding and
-    ///      template-head path coercion.
-    ///
-    pub fn new_constant(scope: PathId, parent: &ScopeContext) -> ScopeContext {
-        increment_ast_counter(AstCounter::ScopeContextsCreated);
-
-        let child_frame_id = parent
-            .arena
-            .borrow_mut()
-            .alloc_child_frame(parent.current_frame_id);
-        record_scope_frame_depth(parent.arena.borrow().frame(child_frame_id).depth());
-
-        ScopeContext {
-            kind: ContextKind::Constant,
-            match_arm_boundary: parent.match_arm_boundary,
-            enclosing_opener: parent.enclosing_opener,
-            in_statement_match_arm: false,
-            defer_typed_error_validation: false,
-            scope,
-            shared: Rc::clone(&parent.shared),
-            arena: Rc::clone(&parent.arena),
-            template_ir_store: Rc::clone(&parent.template_ir_store),
-            current_frame_id: child_frame_id,
-            unavailable_assignment_targets: parent.unavailable_assignment_targets.clone(),
-            pending_catch_assignment_targets: parent.pending_catch_assignment_targets.clone(),
-            visible_declaration_ids: parent.visible_declaration_ids.clone(),
-            expected_result_type_ids: Vec::new(),
-            enclosing_callable: parent.enclosing_callable.clone(),
-            active_value_target: None,
-            loop_blocks_value_target: parent.loop_blocks_value_target,
-            active_generic_type_context: parent.active_generic_type_context.clone(),
-            generic_template_validation: parent.generic_template_validation,
-            generic_construction: parent.generic_construction.clone(),
-            generic_function_instantiation_stack: parent
-                .generic_function_instantiation_stack
-                .clone(),
-            numeric_construction: Rc::clone(&parent.numeric_construction),
-            numeric_body_root: false,
-            numeric_policy: parent.numeric_policy.clone(),
-            inline_authored_constants: Cell::new(parent.inline_authored_constants.get()),
-            required_calls: parent.required_calls,
-            const_initializer_scope: parent.const_initializer_scope,
-            loop_depth: parent.loop_depth,
+            ordered_depth: self.ordered_depth,
         }
     }
 }

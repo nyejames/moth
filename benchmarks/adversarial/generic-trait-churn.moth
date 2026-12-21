@@ -3,26 +3,26 @@
 -- receiver calls through many generic declarations and concrete uses.
 
 -- Traits with distinct method names so multiple types can conform in one file.
-DESCRIBED must:
-    describe |This| -> String
-;
+DESCRIBED = {
+    describe {This -> String}
+}
 
-MEASURED must:
-    measure |This| -> F64
-;
+MEASURED = {
+    measure {This -> F64}
+}
 
-NAMED must:
-    item_name |This| -> String
-;
+NAMED = {
+    item_name {This -> String}
+}
 
-RENDERED must:
-    render_text |This| -> String
-;
+RENDERED = {
+    render_text {This -> String}
+}
 
 -- Concrete types
-Point = | x F64, y F64 |
-Size = | width F64, height F64 |
-Label = | text String |
+Point = ( x F64, y F64 )
+Size = ( width F64, height F64 )
+Label = ( text String )
 
 -- Receiver methods with unique names
 describe {this Point  -> String:
@@ -49,14 +49,14 @@ render_text {this Label  -> String:
 Label must RENDERED
 
 -- Generic structs
-Cell type T = |
+Cell type T = (
     value T,
-|
+)
 
-Pair type A, B = |
+Pair type A, B = (
     first A,
     second B,
-|
+)
 
 -- Generic free functions
 identity type T {value T  -> T:
@@ -97,16 +97,16 @@ format_rendered type Item is RENDERED {item Item  -> String:
 }
 
 -- Generic choice (concrete payload variants, no type parameters)
-Status ::
+Status = (:
     Pending,
-    Active | label String |,
-;
+    Active = ( label String ),
+)
 
 status_label {status Status  -> String:
-    if status is:
-        Pending => return "pending"
-        Active(label) => return label
-    ;
+    if status {
+        case Pending: return "pending"
+        case Active |label|: return label
+    }
     return "unknown"
 }
 

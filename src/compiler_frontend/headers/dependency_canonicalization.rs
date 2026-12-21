@@ -26,7 +26,6 @@ use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::FxHashMap;
-
 use std::collections::HashSet;
 
 /// Result of resolving one parsed named type through a declaration file's visibility package.
@@ -277,9 +276,7 @@ pub(super) fn canonicalize_local_ordering_hints(
                     visibility,
                 ) {
                     VisibleNamedTypeResolution::Declaration(path) => {
-                        canonical.insert(LocalDeclarationOrderingHint::source_owned(
-                            *path.local_path(),
-                        ));
+                        canonical.insert(hint.with_path(*path.local_path()));
                     }
                     VisibleNamedTypeResolution::External
                     | VisibleNamedTypeResolution::Unresolved => {
@@ -329,9 +326,7 @@ pub(super) fn canonicalize_local_ordering_hints(
                     .get(&local_name)
                     .or_else(|| visibility.visible_type_alias_names.get(&local_name))
                 {
-                    canonical.insert(LocalDeclarationOrderingHint::source_owned(
-                        *resolved_path.local_path(),
-                    ));
+                    canonical.insert(hint.with_path(*resolved_path.local_path()));
                 }
                 // External symbols and virtual or provider dependencies have no header graph
                 // participant, so the dependency-spelled hint is dropped here.

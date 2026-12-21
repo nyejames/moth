@@ -1,4 +1,4 @@
-RENDERABLE must:
-    render |This| -> String
-    render |This| -> String
-;
+RENDERABLE = {
+    render {This -> String},
+    render {This -> String}
+}

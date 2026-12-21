@@ -393,6 +393,7 @@ fn normalize_config_default(
     let Some(value) = primitive_value_from_expression_id(
         expression_id,
         scope_context,
+        type_environment,
         expression_builder,
         const_values,
         string_table,
@@ -638,6 +639,7 @@ fn expression_for_build_value(
 fn primitive_value_from_expression_id(
     expression: ExprId,
     scope_context: &ScopeContext,
+    type_environment: &TypeEnvironment,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
@@ -667,6 +669,7 @@ fn primitive_value_from_expression_id(
         PrimitiveStep::Coerce(inner) => primitive_value_from_expression_id(
             inner,
             scope_context,
+            type_environment,
             expression_builder,
             const_values,
             string_table,
@@ -674,6 +677,7 @@ fn primitive_value_from_expression_id(
         PrimitiveStep::Template(template) => primitive_value_from_template(
             &template,
             scope_context,
+            type_environment,
             expression_builder,
             const_values,
             string_table,
@@ -714,6 +718,7 @@ fn primitive_value_from_payload(
 fn primitive_value_from_template(
     template: &crate::compiler_frontend::ast::templates::template::Template,
     scope_context: &ScopeContext,
+    type_environment: &TypeEnvironment,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
@@ -751,6 +756,7 @@ fn primitive_value_from_template(
     }
     let mut fold_context =
         scope_context.new_tir_fold_context(string_table, expression_builder, const_values);
+    fold_context.eager_ordered_types = Some(type_environment);
     let store = scope_context.template_ir_store.borrow();
     let view = TirView::with_minimum_phase(
         &store,

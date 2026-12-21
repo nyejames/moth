@@ -1,3 +1,6 @@
+//! Converts test drafts into compact diagnostic views, resolving deferred
+//! span covers against the fixture source before freezing the report.
+
 use super::boundary_accumulator::BoundaryAccumulator;
 use super::compaction::CompactOutcome;
 use super::draft::DiagnosticDraft;
@@ -137,6 +140,20 @@ pub(crate) fn capture_rebased_batch(
     );
     prepared.rebase_strings(&remap);
     prepared
+}
+
+/// Encode one draft's pending local span covers through a test-owned builder.
+///
+/// WHAT: performs the same cover join the freeze boundary performs.
+/// WHY: tests that inspect one parser diagnostic before it reaches a report need the
+///      joined range without owning a frozen source database.
+pub(crate) fn encode_draft_span_covers_for_test(
+    draft: &mut DiagnosticDraft,
+    builder: &mut ExtendedSpanBuilder,
+) {
+    draft
+        .encode_local_span_covers(|start, end| start.join(end, builder))
+        .expect("test diagnostic cover should encode");
 }
 
 pub(crate) fn finish_prepared_batch(

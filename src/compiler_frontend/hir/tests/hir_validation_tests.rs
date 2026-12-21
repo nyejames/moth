@@ -4,6 +4,7 @@
 //! WHY: validator coverage needs focused tests that isolate invariants from the rest of lowering.
 
 use super::{append_hir_expression, minimal_lowered_hir_module, node, start_entry_block_index};
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -27,21 +28,20 @@ use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, NumericSemantics};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
-use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
+use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField,
     OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::functions::{HirFunctionOrigin, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_builder::validate_module_for_tests;
-use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId, StructId,
 };
 use crate::compiler_frontend::hir::module::{
-    HirChoice, HirChoiceField, HirChoiceVariant, HirModule,
+    HirChoice, HirChoiceCommonField, HirChoiceField, HirChoiceVariant, HirModule,
 };
 use crate::compiler_frontend::hir::numeric::{
     HirFastStoreConversion, HirNumericOp, HirNumericOperands, LoopStepFailureCause,
@@ -374,6 +374,284 @@ fn validator_accepts_field_projection_owned_by_current_nominal_type() {
         &ExternalPackageRegistry::new(),
     )
     .expect("a field owned by the current nominal type should pass HIR validation");
+
+    module.structs.last_mut().unwrap().fields[0].ty = builtin_type_ids::BOOL;
+    let error = validate_module_for_tests(
+        &module,
+        &string_table,
+        &type_environment,
+        &ExternalPackageRegistry::new(),
+    )
+    .expect_err("HIR field layout must agree with the canonical member type");
+    assert!(error.message.contains("disagree with canonical members"));
+}
+
+#[test]
+fn validator_checks_choice_constructor_common_before_payload() {
+    for swapped in [false, true] {
+        let (mut strings, mut module, mut types) = minimal_lowered_hir_module();
+        let mut paths = PathInternerFork::empty();
+        let path = super::symbol("Request", &mut paths, &mut strings);
+        let common_path = super::symbol("common", &mut paths, &mut strings);
+        let payload_path = super::symbol("payload", &mut paths, &mut strings);
+        let common_name = strings.intern("common");
+        let payload_name = strings.intern("payload");
+        let variant_name = strings.intern("Ready");
+        let (_, type_id) = types.register_nominal_custom(CustomTypeDefinition {
+            id: NominalTypeId(0),
+            path,
+            fields: vec![FieldDefinition {
+                name: common_path,
+                type_id: builtin_type_ids::BOOL,
+                span: None,
+            }]
+            .into_boxed_slice(),
+            variants: vec![CustomVariantDefinition {
+                name: variant_name,
+                tag: 0,
+                payload: vec![FieldDefinition {
+                    name: payload_path,
+                    type_id: builtin_type_ids::BOOL,
+                    span: None,
+                }]
+                .into_boxed_slice(),
+                span: None,
+            }]
+            .into_boxed_slice(),
+            generic_parameters: None,
+        });
+        module.choices.push(HirChoice {
+            frontend_type_id: type_id,
+            common_fields: vec![HirChoiceCommonField {
+                id: FieldId(9000),
+                name: common_name,
+                ty: builtin_type_ids::BOOL,
+            }],
+            variants: vec![HirChoiceVariant {
+                name: variant_name,
+                fields: vec![HirChoiceField {
+                    name: payload_name,
+                    ty: builtin_type_ids::BOOL,
+                }],
+            }],
+        });
+        let entry = start_entry_block_index(&module);
+        let region = module.blocks[entry].region;
+        let value = append_hir_expression(
+            &mut module,
+            HirExpressionKind::Bool(true),
+            builtin_type_ids::BOOL,
+            region,
+            ValueKind::Const,
+        );
+        let names = if swapped {
+            [payload_name, common_name]
+        } else {
+            [common_name, payload_name]
+        };
+        let fields = module
+            .expressions
+            .append_variant_fields(
+                &[
+                    HirVariantField {
+                        name: Some(names[0]),
+                        value,
+                    },
+                    HirVariantField {
+                        name: Some(names[1]),
+                        value,
+                    },
+                ],
+                None,
+            )
+            .expect("test fields fit");
+        let constructor = append_hir_expression(
+            &mut module,
+            HirExpressionKind::VariantConstruct {
+                carrier: HirVariantCarrier::Choice {
+                    choice_id: ChoiceId(0),
+                },
+                variant_index: 0,
+                fields,
+            },
+            type_id,
+            region,
+            ValueKind::Const,
+        );
+        let block = module.blocks[entry].id;
+        append_entry_statement(&mut module, block, HirStatementKind::Expr(constructor));
+        let result =
+            validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+        if swapped {
+            assert!(
+                result
+                    .expect_err("swapped fields must fail")
+                    .message
+                    .contains("common field name")
+            );
+        } else {
+            result.expect("common followed by payload must validate");
+        }
+    }
+}
+
+#[test]
+fn validator_checks_choice_common_field_owner() {
+    for foreign in [false, true] {
+        let (mut strings, mut module, mut types) = minimal_lowered_hir_module();
+        let mut paths = PathInternerFork::empty();
+        let owner_path = super::symbol("Owner", &mut paths, &mut strings);
+        let other_path = super::symbol("Other", &mut paths, &mut strings);
+        let field_path = super::symbol("value", &mut paths, &mut strings);
+        let variant_name = strings.intern("Ready");
+        let field_name = strings.intern("value");
+        let field_type = builtin_type_ids::BOOL;
+        let definition = |path| CustomTypeDefinition {
+            id: NominalTypeId(0),
+            path,
+            fields: vec![FieldDefinition {
+                name: field_path,
+                type_id: field_type,
+                span: None,
+            }]
+            .into_boxed_slice(),
+            variants: vec![CustomVariantDefinition {
+                name: variant_name,
+                tag: 0,
+                payload: Box::new([]),
+                span: None,
+            }]
+            .into_boxed_slice(),
+            generic_parameters: None,
+        };
+        let (_, owner_type) = types.register_nominal_custom(definition(owner_path));
+        let (_, other_type) = types.register_nominal_custom(definition(other_path));
+        for (index, type_id) in [owner_type, other_type].into_iter().enumerate() {
+            module.choices.push(HirChoice {
+                frontend_type_id: type_id,
+                common_fields: vec![HirChoiceCommonField {
+                    id: FieldId(9000 + index as u32),
+                    name: field_name,
+                    ty: field_type,
+                }],
+                variants: vec![HirChoiceVariant {
+                    name: variant_name,
+                    fields: vec![],
+                }],
+            });
+        }
+        let local = LocalId(9000);
+        add_entry_parameter(&mut module, local, owner_type, false);
+        let field = FieldId(if foreign { 9001 } else { 9000 });
+        let place = HirPlace::local(local)
+            .with_field(field, &mut module.expressions, None)
+            .expect("field projection fits");
+        append_place_load_for_validation(&mut module, place, field_type, None);
+        let result =
+            validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+        if foreign {
+            assert!(
+                result
+                    .expect_err("foreign field must fail")
+                    .message
+                    .contains("owner type")
+            );
+        } else {
+            result.expect("own common field must validate");
+        }
+    }
+}
+
+#[test]
+fn validator_checks_payload_and_option_place_projections() {
+    for case in 0..7 {
+        let (mut strings, mut module, mut types) = minimal_lowered_hir_module();
+        let mut paths = PathInternerFork::empty();
+        let owner_path = super::symbol("PayloadOwner", &mut paths, &mut strings);
+        let other_path = super::symbol("PayloadOther", &mut paths, &mut strings);
+        let field_path = super::symbol("value", &mut paths, &mut strings);
+        let variant_name = strings.intern("Ready");
+        let field_name = strings.intern("value");
+        let definition = |path| CustomTypeDefinition {
+            id: NominalTypeId(0),
+            path,
+            fields: Box::new([]),
+            variants: vec![CustomVariantDefinition {
+                name: variant_name,
+                tag: 0,
+                payload: vec![FieldDefinition {
+                    name: field_path,
+                    type_id: builtin_type_ids::BOOL,
+                    span: None,
+                }]
+                .into_boxed_slice(),
+                span: None,
+            }]
+            .into_boxed_slice(),
+            generic_parameters: None,
+        };
+        let (_, owner) = types.register_nominal_custom(definition(owner_path));
+        let (_, other) = types.register_nominal_custom(definition(other_path));
+        for type_id in [owner, other] {
+            module.choices.push(HirChoice {
+                frontend_type_id: type_id,
+                common_fields: vec![],
+                variants: vec![HirChoiceVariant {
+                    name: variant_name,
+                    fields: vec![HirChoiceField {
+                        name: field_name,
+                        ty: builtin_type_ids::BOOL,
+                    }],
+                }],
+            });
+        }
+        let option = types.intern_option(builtin_type_ids::BOOL);
+        let root_type = if case == 5 { option } else { owner };
+        let local = LocalId(9000);
+        add_entry_parameter(&mut module, local, root_type, false);
+        let projection = match case {
+            0 => HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 0,
+                field: 0,
+            },
+            1 => HirProjection::Payload {
+                choice: ChoiceId(20),
+                variant: 0,
+                field: 0,
+            },
+            2 => HirProjection::Payload {
+                choice: ChoiceId(1),
+                variant: 0,
+                field: 0,
+            },
+            3 => HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 1,
+                field: 0,
+            },
+            4 => HirProjection::Payload {
+                choice: ChoiceId(0),
+                variant: 0,
+                field: 1,
+            },
+            _ => HirProjection::OptionInner,
+        };
+        let place = HirPlace::local(local)
+            .with_projection(projection, &mut module.expressions, None)
+            .expect("projection fits");
+        append_place_load_for_validation(&mut module, place, builtin_type_ids::BOOL, None);
+        let result =
+            validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+        if case == 0 || case == 5 {
+            result.expect("valid projection must resolve");
+        } else {
+            assert_eq!(
+                result.expect_err("invalid projection must fail").kind,
+                InfrastructureFailureKind::HirTransformation
+            );
+        }
+    }
 }
 
 #[test]
@@ -3385,7 +3663,6 @@ fn validator_rejects_non_literal_match_pattern() {
         scrutinee,
         arms: vec![HirMatchArm {
             pattern: HirPattern::Literal(pattern_value),
-            guard: None,
             body: entry_block_id,
         }],
     };
@@ -3451,7 +3728,6 @@ fn validator_rechecks_shared_expression_in_match_pattern_context() {
         scrutinee,
         arms: vec![HirMatchArm {
             pattern: HirPattern::Literal(shared_value),
-            guard: None,
             body: entry_block_id,
         }],
     };
@@ -3521,7 +3797,6 @@ fn inject_fixed_scalar_match_pattern(
         scrutinee,
         arms: vec![HirMatchArm {
             pattern: build_pattern(pattern_value),
-            guard: None,
             body: entry_block_id,
         }],
     };
@@ -3992,6 +4267,7 @@ fn validator_rejects_choice_payload_type_containing_generic_parameter() {
 
     module.choices.push(HirChoice {
         frontend_type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        common_fields: vec![],
         variants: vec![HirChoiceVariant {
             name: string_table.intern("Some"),
             fields: vec![HirChoiceField {
@@ -4047,101 +4323,6 @@ fn validator_rejects_expression_type_containing_generic_parameter() {
     .expect_err("validator should reject unresolved generic parameter in expression types");
     assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
     assert!(error.message.contains("Unresolved generic parameter"));
-}
-
-#[test]
-fn validator_rejects_anonymous_const_record_marker_on_local() {
-    let error = validation_error_for_injected_local_type(|_, type_environment| {
-        type_environment.anonymous_const_record_type()
-    });
-    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
-    assert!(
-        error
-            .message
-            .contains("compile-time-only anonymous const-record marker"),
-        "unexpected error: {}",
-        error.message
-    );
-}
-
-#[test]
-fn validator_rejects_anonymous_const_record_marker_on_expression() {
-    let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
-    let marker = type_environment.anonymous_const_record_type();
-    let entry_block_index = start_entry_block_index(&module);
-    let region = module.blocks[entry_block_index].region;
-    let statement_id = HirNodeId(9000);
-    let span = None;
-    let value_id = append_hir_expression(
-        &mut module,
-        HirExpressionKind::FixedScalar(i32_value(1)),
-        marker,
-        region,
-        ValueKind::Const,
-    );
-    let statement = HirStatement {
-        id: statement_id,
-        kind: HirStatementKind::Expr(value_id),
-        span,
-    };
-
-    module.side_table.map_statement(span, &statement);
-    module.side_table.map_value(span, value_id);
-    module.blocks[entry_block_index].statements.push(statement);
-
-    let error = validate_module_for_tests(
-        &module,
-        &string_table,
-        &type_environment,
-        &ExternalPackageRegistry::new(),
-    )
-    .expect_err("validator should reject the compile-time marker on an expression");
-    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
-    assert!(
-        error
-            .message
-            .contains("compile-time-only anonymous const-record marker")
-    );
-}
-
-#[test]
-fn validator_rejects_anonymous_const_record_marker_on_function_return() {
-    let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
-    let marker = type_environment.anonymous_const_record_type();
-    let start_function = module
-        .start_function
-        .expect("normal test module should have start");
-    module.functions[start_function.0 as usize].return_contract =
-        HirFunctionReturnContract::Returns(CallableReturnShape::from_slots([marker], None));
-
-    let error = validate_module_for_tests(
-        &module,
-        &string_table,
-        &type_environment,
-        &ExternalPackageRegistry::new(),
-    )
-    .expect_err("validator should reject the compile-time marker on a function return");
-    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
-    assert!(
-        error
-            .message
-            .contains("compile-time-only anonymous const-record marker")
-    );
-}
-
-#[test]
-fn classify_hir_type_rejects_anonymous_const_record_marker() {
-    let type_environment = TypeEnvironment::new();
-    let error = classify_hir_type(
-        type_environment.anonymous_const_record_type(),
-        &type_environment,
-    )
-    .expect_err("the marker must not classify as a runtime ABI type");
-    assert!(
-        error
-            .message
-            .contains("compile-time-only anonymous const-record marker")
-    );
 }
 
 #[test]
@@ -4687,8 +4868,8 @@ fn validator_reports_left_chain_error_before_right_chain_error() {
         ValueKind::Const,
     );
 
-    // The left chain bottoms out in a dangling operand. The right chain bottoms out in an
-    // out-of-range payload index, which only the post-check on Exit can reject.
+    // The left chain bottoms out in a dangling operand. The right chain extracts from a Bool,
+    // which only the post-check on Exit can reject.
     let mut left = append_hir_expression(
         &mut module,
         HirExpressionKind::UnaryOp {
@@ -4714,12 +4895,7 @@ fn validator_reports_left_chain_error_before_right_chain_error() {
 
     let mut right = append_hir_expression(
         &mut module,
-        HirExpressionKind::VariantPayloadGet {
-            carrier: HirVariantCarrier::Option,
-            source: leaf,
-            variant_index: 5,
-            field_index: 0,
-        },
+        HirExpressionKind::OptionPayloadGet { source: leaf },
         builtin_type_ids::BOOL,
         entry_region,
         ValueKind::RValue,
@@ -4759,9 +4935,13 @@ fn validator_reports_left_chain_error_before_right_chain_error() {
     .expect_err("validator should reject the malformed left chain");
 
     // Children are walked left to right, so the left chain's dangling operand is reported before
-    // the right chain's payload index is ever checked.
+    // the right chain's payload type is ever checked.
     assert!(error.message.contains("Invalid expression id"));
-    assert!(!error.message.contains("VariantPayloadGet variant index"));
+    assert!(
+        !error
+            .message
+            .contains("OptionPayloadGet source must be an option")
+    );
 }
 
 #[test]
@@ -4951,23 +5131,16 @@ fn append_variant_row(
     )
 }
 
-/// Appends `VariantPayloadGet` field 0. Each chain link reads the row built just before it.
+/// Appends an option payload extraction reading the preceding row.
 fn append_payload_get_row(
     module: &mut HirModule,
-    carrier: HirVariantCarrier,
     source: HirValueId,
-    variant_index: usize,
     type_id: TypeId,
     region: RegionId,
 ) -> HirValueId {
     append_hir_expression(
         module,
-        HirExpressionKind::VariantPayloadGet {
-            carrier,
-            source,
-            variant_index,
-            field_index: 0,
-        },
+        HirExpressionKind::OptionPayloadGet { source },
         type_id,
         region,
         ValueKind::RValue,
@@ -4976,7 +5149,7 @@ fn append_payload_get_row(
 
 #[test]
 fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
-    // Rows per cycle: numeric 2, Bool 7, Tree 9. The phases total about 25,000 rows, past the
+    // The phases total over 25,000 rows, past the
     // 20,000-row depth that overflowed a recursive walk on the 1 MiB child stack.
     const NUMERIC_CYCLES: usize = 1_000;
     const BOOL_CYCLES: usize = 2_000;
@@ -5029,6 +5202,9 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             let collection_type = type_environment.intern_collection(tree_type, None);
             let map_type = type_environment.intern_map(bool_type, tree_type);
             let option_bool_type = type_environment.intern_option(bool_type);
+            let option_tree_type = type_environment.intern_option(tree_type);
+            let option_holder_type = type_environment.intern_option(holder_type);
+            let option_map_type = type_environment.intern_option(map_type);
 
             let value_name = string_table.intern("value");
             let holder_name = string_table.intern("holder");
@@ -5099,6 +5275,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
             );
             module.choices.push(HirChoice {
                 frontend_type_id: tree_type,
+                common_fields: vec![],
                 variants: vec![
                     HirChoiceVariant {
                         name: string_table.intern("Leaf"),
@@ -5194,7 +5371,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 ValueKind::RValue,
             );
 
-            // Bool phase: Not, And, Eq, then Option wrap and unwrap, then Tree.Leaf wrap and unwrap.
+            // Bool phase: Not, And, Eq, option extraction and a wrapped Tree comparison.
             for _ in 0..BOOL_CYCLES {
                 let negated = append_hir_expression(
                     &mut module,
@@ -5237,14 +5414,7 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                     option_bool_type,
                     region,
                 );
-                let unwrapped = append_payload_get_row(
-                    &mut module,
-                    HirVariantCarrier::Option,
-                    some,
-                    OPTION_SOME_VARIANT_INDEX,
-                    bool_type,
-                    region,
-                );
+                let unwrapped = append_payload_get_row(&mut module, some, bool_type, region);
                 let leafed = append_variant_row(
                     &mut module,
                     tree_carrier(),
@@ -5254,13 +5424,27 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                     tree_type,
                     region,
                 );
-                flag = append_payload_get_row(
+                let wrapped_tree = append_variant_row(
                     &mut module,
-                    tree_carrier(),
+                    HirVariantCarrier::Option,
+                    OPTION_SOME_VARIANT_INDEX,
+                    value_name,
                     leafed,
-                    LEAF_VARIANT,
+                    option_tree_type,
+                    region,
+                );
+                let unwrapped_tree =
+                    append_payload_get_row(&mut module, wrapped_tree, tree_type, region);
+                flag = append_hir_expression(
+                    &mut module,
+                    HirExpressionKind::BinOp {
+                        op: HirBinOp::Eq,
+                        left: unwrapped_tree,
+                        right: leaf_tree,
+                    },
                     bool_type,
                     region,
+                    ValueKind::RValue,
                 );
             }
 
@@ -5293,8 +5477,8 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 region,
             );
 
-            // Tree phase: Collection, StructConstruct, Holder wrap and unwrap, a MapLiteral whose value
-            // child is the spine, then Dict wrap and unwrap.
+            // Tree phase: Collection and StructConstruct, option extraction, then a MapLiteral
+            // whose value is the spine and another option extraction.
             for _ in 0..TREE_CYCLES {
                 let items = module
                     .expressions
@@ -5323,21 +5507,14 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 );
                 let wrapped = append_variant_row(
                     &mut module,
-                    tree_carrier(),
-                    HOLDER_VARIANT,
-                    holder_name,
+                    HirVariantCarrier::Option,
+                    OPTION_SOME_VARIANT_INDEX,
+                    value_name,
                     holder,
-                    tree_type,
+                    option_holder_type,
                     region,
                 );
-                let held = append_payload_get_row(
-                    &mut module,
-                    tree_carrier(),
-                    wrapped,
-                    HOLDER_VARIANT,
-                    holder_type,
-                    region,
-                );
+                let held = append_payload_get_row(&mut module, wrapped, holder_type, region);
                 let rewrapped = append_variant_row(
                     &mut module,
                     tree_carrier(),
@@ -5366,21 +5543,14 @@ fn validator_accepts_deep_mixed_shape_chain_on_small_stack() {
                 );
                 let dict = append_variant_row(
                     &mut module,
-                    tree_carrier(),
-                    DICT_VARIANT,
-                    entries_name,
+                    HirVariantCarrier::Option,
+                    OPTION_SOME_VARIANT_INDEX,
+                    value_name,
                     map,
-                    tree_type,
+                    option_map_type,
                     region,
                 );
-                let mapped = append_payload_get_row(
-                    &mut module,
-                    tree_carrier(),
-                    dict,
-                    DICT_VARIANT,
-                    map_type,
-                    region,
-                );
+                let mapped = append_payload_get_row(&mut module, dict, map_type, region);
                 tree = append_variant_row(
                     &mut module,
                     tree_carrier(),
@@ -5748,14 +5918,14 @@ fn hir_variant_construct_choice_wrong_field_name_rejected() {
         .0 as usize;
     let region = module.blocks[entry_block_index].region;
 
-    let string_ty = builtin_type_ids::STRING;
+    let choice_ty = module.choices[0].frontend_type_id;
 
     let stmt_id = HirNodeId(9000);
     let span = None;
     let value_id = append_hir_expression(
         &mut module,
         HirExpressionKind::StringLiteral("hello".to_owned()),
-        string_ty,
+        builtin_type_ids::STRING,
         region,
         ValueKind::Const,
     );
@@ -5778,7 +5948,7 @@ fn hir_variant_construct_choice_wrong_field_name_rejected() {
             variant_index: 0,
             fields,
         },
-        string_ty,
+        choice_ty,
         region,
         ValueKind::Const,
     );
@@ -5886,7 +6056,7 @@ fn hir_variant_construct_choice_wrong_field_type_rejected() {
         .0 as usize;
     let region = module.blocks[entry_block_index].region;
 
-    let string_ty = builtin_type_ids::STRING;
+    let choice_ty = module.choices[0].frontend_type_id;
     let bool_ty = builtin_type_ids::BOOL;
 
     let stmt_id = HirNodeId(9000);
@@ -5917,7 +6087,7 @@ fn hir_variant_construct_choice_wrong_field_type_rejected() {
             variant_index: 0,
             fields,
         },
-        string_ty,
+        choice_ty,
         region,
         ValueKind::Const,
     );

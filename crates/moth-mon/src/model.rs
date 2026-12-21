@@ -70,7 +70,7 @@ impl Field {
     }
 }
 
-/// One nominal choice variant. Payload fields never have defaults.
+/// One alternative with its own ordered fields and omission defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
     pub(super) name: String,
@@ -125,9 +125,12 @@ pub enum SchemaType {
     Record {
         fields: Vec<Field>,
     },
-    Struct {
-        name: String,
+    /// Common declarations precede the selected payload. Without variants this receives
+    /// record data. An absent name disallows explicit qualification.
+    Custom {
+        name: Option<String>,
         fields: Vec<Field>,
+        variants: Vec<Variant>,
     },
     Collection {
         element: Box<SchemaType>,
@@ -135,10 +138,6 @@ pub enum SchemaType {
     Map {
         key: Box<SchemaType>,
         value: Box<SchemaType>,
-    },
-    Choice {
-        name: String,
-        variants: Vec<Variant>,
     },
     Unsupported {
         name: String,

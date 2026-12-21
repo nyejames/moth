@@ -17,55 +17,10 @@ records what runs.
 
 ## Field requirements
 
-The first extension adds fields to static trait contracts. It needs no new
-value type or dispatch mechanism.
-
-```moth
-POSITIONED = {
-    position Position,
-}
-
-Unit = (position Position, speed F32)
-Unit must POSITIONED
-
-Entity = POSITIONED
-
-move_to {
-    entity ~Entity,
-    destination Position,
-:
-    ~entity.position = destination
-}
-```
-
-A trait may require fields, methods or both. Keep the comma-separated
-declaration and one member namespace. A field requirement gives an exact
-name and type. The implementing Custom Type declares the storage. Its field
-can have a default. The requirement supplies no default, field, getter,
-forwarding path or layout. An accessor method cannot satisfy it.
-
-Check explicit same-file conformance against the whole nominal type. A
-required field must be common to every variant. Even identical fields
-repeated in separate payloads don't count. Resolve aliases normally and
-compare canonical types. Matching labels or coercible numbers don't suffice.
-An aligned generic constructor must satisfy its promise for every permitted
-instance. Keep private type exposure checks and existing method contracts.
-
-A generic body may use only members promised by its limit. Resolve a
-required field to the concrete projection on specialisation. A shared
-receiver gives shared access. Writable access follows ordinary place rules,
-including restrictions on referenced children. There's no mutability marker
-on a requirement. Reconsider one only if a real contract needs to expose a
-read without permitting otherwise legal writes.
-
-For example, reading one field may leave a disjoint sibling writable.
-Two fields can still refer to the same child. A returned view keeps its
-actual source alive and blocks overlapping replacement through its last
-use. Preserve these facts across imported generic calls. See
-[access and aliasing](developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf).
-The historical [Rust fields in traits proposal](https://github.com/nikomatsakis/fields-in-traits-rfc/blob/master/0000-fields-in-traits.md)
-explores field mapping and borrowing. Moth's exact common-field rule
-avoids a second mapping language.
+The [trait reference](docs/traits/trait-declarations.mtf) owns structural
+matching of exact common fields and methods. Ordinary access rules apply
+to the concrete projection. This proposal consumes that evidence. It adds
+neither conformance declarations nor a separate field mechanism.
 
 ## Composing implementations
 
@@ -86,14 +41,12 @@ components #[ACTOR_COMPONENT] = [:
 ]
 ```
 
-Each configuration type implements the method and declares conformance
-beside its definition. The annotation requires a constant. The brackets
-describe an ordered composition. The capitalised name makes the contract
-visible to readers. The compiler uses the resolved trait identity. It must
-distinguish ordinary traits from builtin limits such as `ANY` and `NUMERIC`.
+Each configuration type must satisfy the method structurally. The annotation
+requires an ordered constant composition. Resolve the trait by identity.
+A numeric limit or an unrestricted generic cannot supply this contract.
 
-A field or parameter can establish the same receiver. The following
-example assumes both types have declared explicit conformance.
+A field or parameter can establish the same receiver. Here both component
+types satisfy the same method requirement.
 
 ```moth
 Building = (
@@ -115,7 +68,7 @@ receiver parameter is needed. A mixed body without a receiver still fails ordina
 element inference.
 
 1. Establish the receiver before checking siblings. Check each concrete
-   contribution against the same explicit trait independently. Preserve
+   contribution against the same structural trait independently. Preserve
    nominal identity, type arguments, defaults, source spans and resources.
 2. Apply ordinary template routing and static control rules. Validate
    inactive source. Evaluate selected inputs once in source and iteration

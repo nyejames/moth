@@ -1,4 +1,5 @@
 @utils/@mod identity
 
 value = identity(42)
-~[: [value] ]
+$runtime
+[: [value] ]

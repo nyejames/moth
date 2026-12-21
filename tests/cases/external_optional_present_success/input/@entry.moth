@@ -5,6 +5,6 @@ present_text {  -> String?:
 }
 
 result = present_text()
-if result is |text|:
+if result is |text| {
     io.line([:external_optional_present_success [text]])
-;
+}

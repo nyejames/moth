@@ -1,7 +1,7 @@
 $export
-Square = |
+Square = (
     side I32,
-|
+)
 
 $export
 make_square {  -> Square:

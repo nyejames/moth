@@ -1,3 +1,3 @@
-DISPLAYABLE must:
-    render |This, format {value This -> String}| -> String
-;
+DISPLAYABLE = {
+    render {This, format {value This -> String} -> String}
+}

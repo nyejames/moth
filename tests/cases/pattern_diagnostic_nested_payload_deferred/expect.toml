@@ -2,3 +2,10 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-DEFERRED-0001"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-DEFERRED-0001"
+reason = "deferred_feature.nested_payload_pattern"
+path = "input/@entry.moth"
+line = 13
+column = 22

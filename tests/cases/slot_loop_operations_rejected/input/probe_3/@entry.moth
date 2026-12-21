@@ -1,0 +1,7 @@
+Product = (price I32)
+format_price #{price I32 -> String: return [:[price] GBP]}
+
+probe_3 #String = [loop from [String] |word|:
+    [if from hidden:[word.length()]]
+]
+[:[probe_3:]]

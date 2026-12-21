@@ -1,40 +1,40 @@
 first_error {hit Bool  -> I32, Error!:
-    if hit:
+    if hit {
         return! Error("first-msg")
-    ;
+    }
     return 11
 }
 second_error {hit Bool  -> I32, Error!:
-    if hit:
+    if hit {
         return! Error("second-msg", 7)
-    ;
+    }
     return 22
 }
 overflow_term {flag Bool, amount I32  -> I32:
-    if flag:
+    if flag {
         return amount + 2147483647
-    ;
+    }
     return amount
 }
 observe_first {hit Bool, seen ~String  -> I32:
-    value = first_error(hit) + second_error(false) + overflow_term(false, 1) catch |first_err|:
+    value = first_error(hit) + second_error(false) + overflow_term(false, 1) catch |first_err| {
         ~seen = [: [first_err.code] [first_err.message]]
         then 0 - 1
-    ;
+    }
     return value
 }
 observe_second {hit Bool, seen ~String  -> I32:
-    value = first_error(false) + second_error(hit) + overflow_term(false, 1) catch |second_err|:
+    value = first_error(false) + second_error(hit) + overflow_term(false, 1) catch |second_err| {
         ~seen = [: [second_err.code] [second_err.message]]
         then 0 - 2
-    ;
+    }
     return value
 }
 observe_overflow {flag Bool, amount I32, seen ~String  -> I32:
-    value = first_error(false) + second_error(false) + overflow_term(flag, amount) catch |overflow_err|:
+    value = first_error(false) + second_error(false) + overflow_term(flag, amount) catch |overflow_err| {
         ~seen = [: [overflow_err.code] [overflow_err.message]]
         then 0 - 3
-    ;
+    }
     return value
 }
 first_seen ~= ""
@@ -47,4 +47,5 @@ overflow_seen ~= ""
 overflow_value = observe_overflow(true, 2147483647, ~overflow_seen)
 overflow_report = copy overflow_seen
 ok = first_error(false) + second_error(false) + overflow_term(false, 1) catch then 0 - 4
-~[: preservation first=[first_value] freport=[first_report] second=[second_value] sreport=[second_report] overflow=[overflow_value] oreport=[overflow_report] ok=[ok]]
+$runtime
+[: preservation first=[first_value] freport=[first_report] second=[second_value] sreport=[second_report] overflow=[overflow_value] oreport=[overflow_report] ok=[ok]]

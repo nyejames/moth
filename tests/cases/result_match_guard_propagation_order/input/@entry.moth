@@ -11,18 +11,18 @@ guard_fail {  -> Bool, Error!:
 compute {subject I32  -> String, Error!:
     result ~= "unset"
 
-    if subject is:
-        1 if guard_skip()! => ~result = "one"
-        2 if guard_fail()! => ~result = "two"
-        else => ~result = "fallback"
-    ;
+    if subject {
+        case 1 if guard_skip()!: ~result = "one"
+        case 2 if guard_fail()!: ~result = "two"
+        else: ~result = "fallback"
+    }
 
     return result
 }
 
-value = compute(2) catch:
+value = compute(2) catch {
 
     then "caught"
 
-;
+}
 io.line([:match guard propagation result=[value]])

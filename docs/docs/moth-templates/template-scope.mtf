@@ -75,11 +75,24 @@ The qualified expression inserts the helper's string.
 
 ### Nested templates
 
-Nested templates inside a `.mtf` body are valid. A nested template with no explicit directive defaults to `$md`. Any explicit directive (such as `$raw`, `$fresh`, `$html`, `$code`, `$css` or `$escape_html`) overrides the moth template Markdown default for that nested template.
+In a `.mtf` file, ordinary nested bodies, `if from` guards and `loop from`
+slot loops default to `$md` even inside a `$html` template. An explicit
+formatter such as `$raw` overrides the default for its own body.
 
 [codeblock, $code "text":
     [$raw: <div>Raw HTML output</div>]
 ]
+
+An `in` insert doesn't inherit Markdown. For example, if a wrapper has a
+`summary` slot, these inserts supply different text:
+
+[codeblock, $code "text":
+    [in summary:**bold**]
+    [in summary, $md:**bold**]
+]
+
+The first supplies the literal `**bold**`. The second requests Markdown
+and supplies `<p><strong>bold</strong></p>`.
 
 ### Constants versus runtime values
 
@@ -88,7 +101,7 @@ provider occurrence to a value that folds at compile time. Constants fold
 directly. A const function call with compile-time arguments also folds,
 including through a routed provider path such as
 [$html:<code>&#91;@child/forms button("Go")&#93;</code>]. Runtime bindings, runtime functions, types,
-traits, methods, external runtime APIs and the generated self `content` constant
+traits, methods and external runtime APIs
 are not valid template values.
 
 The implicit prelude is narrower. It binds only facade-root constants from
@@ -103,9 +116,9 @@ Moth template bodies are const-required. There is no runtime capture. The entire
 
 ### Allowed template directives
 
-Formatting and child-selection directives available in the compile-time template environment are valid inside `.mtf`. This includes `$md`, `$raw`, `$fresh`, `$html`, `$code`, `$css` and `$escape_html`.
+Formatting directives available in the compile-time template environment are valid inside `.mtf`. This includes `$md`, `$raw`, `$html`, `$code`, `$css` and `$escape_html`.
 
-A `.mtf` file produces one fixed `content` constant. It cannot expose its own slot receiver or contribute a builder root slot.
+Selecting `::Content` produces one completed string. It cannot expose its own slot receiver or contribute a builder root slot.
 
 ### Child-template formatting boundary
 
@@ -129,5 +142,5 @@ Content helpers such as `codeblock` come from the fixed `@core/html` prelude abo
 
 - For the full template directive list see @../template-directives/ (Template directives).
 - For `$md` formatting see @../templates/#markdown-formatting (Markdown formatting).
-- For the `.mtf` content constant see @#content-dependencies (Content dependencies).
+- For rendering a `.mtf` file see @#content-dependencies (Content dependencies).
 - For limitations see @#moth-template-files-limits (Moth template limits).

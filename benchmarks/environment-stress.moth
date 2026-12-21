@@ -17,29 +17,29 @@ MaybePx as Px?
 MaybeColor as HexColor?
 
 -- Small structs (group 1: layout primitives)
-Point = | x Px, y Px |
-Size = | width Px, height Px |
-Offset = | dx Px, dy Px |
-Inset = | top Px, bottom Px |
-Radius = | tl Px, tr Px |
-Border = | width Px, style String |
-Shadow = | x Px, y Px, blur Px, color HexColor |
+Point = ( x Px, y Px )
+Size = ( width Px, height Px )
+Offset = ( dx Px, dy Px )
+Inset = ( top Px, bottom Px )
+Radius = ( tl Px, tr Px )
+Border = ( width Px, style String )
+Shadow = ( x Px, y Px, blur Px, color HexColor )
 
 -- Small structs (group 2: style primitives)
-Font = | family String, size Px, weight I32 |
-ColorStop = | position F64, color HexColor |
-Gradient = | start HexColor, end HexColor |
-Layer = | index I32, name String |
-Frame = | origin Point, size Size |
+Font = ( family String, size Px, weight I32 )
+ColorStop = ( position F64, color HexColor )
+Gradient = ( start HexColor, end HexColor )
+Layer = ( index I32, name String )
+Frame = ( origin Point, size Size )
 
 -- Cross-referencing structs
-BoxModel = | content Size, padding Inset, margin Inset |
-Positioned = | frame Frame, offset Offset, layer Layer |
-Styled = | classes ClassList, font Font, shadow Shadow |
-Decorated = | border Border, radius Radius, gradient Gradient |
+BoxModel = ( content Size, padding Inset, margin Inset )
+Positioned = ( frame Frame, offset Offset, layer Layer )
+Styled = ( classes ClassList, font Font, shadow Shadow )
+Decorated = ( border Border, radius Radius, gradient Gradient )
 
 -- Large field-count structs
-NodeConfig = |
+NodeConfig = (
     id I32,
     tag String,
     classes ClassList,
@@ -48,9 +48,9 @@ NodeConfig = |
     padding Inset,
     margin Inset,
     visible Bool,
-|
+)
 
-Theme = |
+Theme = (
     name String,
     primary HexColor,
     secondary HexColor,
@@ -59,79 +59,79 @@ Theme = |
     font_family String,
     font_size Px,
     line_height Rem,
-|
+)
 
 -- Unit choices
-LayoutMode :: FlowBlock, FlowInline, Flex, Grid;
-Visibility :: Visible, Hidden, Collapsed;
-Overflow :: Clip, Scroll, Auto;
-Cursor :: Default, Pointer, Text, Move;
+LayoutMode = (: FlowBlock, FlowInline, Flex, Grid)
+Visibility = (: Visible, Hidden, Collapsed)
+Overflow = (: Clip, Scroll, Auto)
+Cursor = (: Default, Pointer, Text, Move)
 
 -- Simple payload choices
-OptionalPx ::
+OptionalPx = (:
     Unset,
-    Value | v Px |,
-;
+    Value = ( v Px ),
+)
 
-OptionalColor ::
+OptionalColor = (:
     Missing,
-    Present | c HexColor |,
-;
+    Present = ( c HexColor ),
+)
 
-Toggle ::
+Toggle = (:
     Off,
-    On | since EpochMs |,
-;
+    On = ( since EpochMs ),
+)
 
 -- Multi-field payload choices
-Spacing ::
-    Uniform | all Px |,
-    Axis | horizontal Px, vertical Px |,
-    Edges | top Px, right Px, bottom Px, left Px |,
-;
+Spacing = (:
+    Uniform = ( all Px ),
+    Axis = ( horizontal Px, vertical Px ),
+    Edges = ( top Px, right Px, bottom Px, left Px ),
+)
 
-Paint ::
-    Solid | color HexColor |,
-    Gradient | stops [ColorStop] |,
-    Image | url String, repeat Bool |,
-;
+Paint = (:
+    Solid = ( color HexColor ),
+    Gradient = ( stops [ColorStop] ),
+    Image = ( url String, repeat Bool ),
+)
 
 -- Many-variant payload choice
-StyleProp ::
+StyleProp = (:
     Default,
-    Width | v Px |,
-    Height | v Px |,
-    Color | c HexColor |,
-    Margin | v Px |,
-    Padding | v Px |,
-    FontSize | v Px |,
-;
+    Width = ( v Px ),
+    Height = ( v Px ),
+    Color = ( c HexColor ),
+    Margin = ( v Px ),
+    Padding = ( v Px ),
+    FontSize = ( v Px ),
+)
 
 -- Generic structs
-Cell type T = |
+Cell type T = (
     value T,
-|
+)
 
-Pair type L, R = |
+Pair type L, R = (
     left L,
     right R,
-|
+)
 
-Wrap type Inner = |
+Wrap type Inner = (
     inner Inner,
     count I32,
-|
+)
 
 -- Generic choices
-Result type T, E ::
-    Ok | value T |,
-    Err | error E |,
-;
+Result type T, E = (:
+    Ok = ( value T ),
+    Err = ( error E ),
+)
 
-Opt type U ::
+Opt type U = (:
     Empty,
-    Some | item U |,
-;
+    Some = ( item U ),
+)
 
 -- Immutable receiver methods on layout primitives
 get_x {this Point  -> Px:
@@ -277,30 +277,30 @@ bump_int_wrapper {wrapper ~Wrap of I32 :
 
 -- Choice helper functions
 is_flex {mode LayoutMode  -> Bool:
-    if mode is LayoutMode::Flex:
+    if mode is LayoutMode::Flex {
         return true
-    ;
+    }
     return false
 }
 
 is_visible {state Visibility  -> Bool:
-    if state is Visibility::Visible:
+    if state is Visibility::Visible {
         return true
-    ;
+    }
     return false
 }
 
 is_scroll {overflow Overflow  -> Bool:
-    if overflow is Overflow::Scroll:
+    if overflow is Overflow::Scroll {
         return true
-    ;
+    }
     return false
 }
 
 is_pointer {cursor Cursor  -> Bool:
-    if cursor is Cursor::Pointer:
+    if cursor is Cursor::Pointer {
         return true
-    ;
+    }
     return false
 }
 

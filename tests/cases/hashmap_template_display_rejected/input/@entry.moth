@@ -1,2 +1,3 @@
 scores ~[String = I32] = ["Priya" = 10]
-~[:[scores]]
+$runtime
+[:[scores]]

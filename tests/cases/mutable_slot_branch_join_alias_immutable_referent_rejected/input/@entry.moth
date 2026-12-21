@@ -10,11 +10,11 @@ add_one {items ~[I32] :
 }
 mutate_param {items [I32], flag Bool :
     slot ~[I32] = [0]
-    if flag:
+    if flag {
         ~slot = identity(items)
-    else
+    else:
         ~slot = [9]
-    ;
+    }
     add_one(~slot)
 }
 data [I32] = [1, 2, 3]

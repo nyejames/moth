@@ -1,0 +1,5 @@
+@facade alias
+host #String = [:[from named]]
+result #String = [:[from tone][host, alias:]]
+$runtime
+[:[result:]]

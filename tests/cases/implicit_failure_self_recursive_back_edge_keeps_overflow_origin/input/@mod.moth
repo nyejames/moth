@@ -1,7 +1,7 @@
 helper {value I32, ready Bool  -> I32:
-    if ready:
+    if ready {
         return helper(value, ready)
-    ;
+    }
     return value * 2
 }
 $export

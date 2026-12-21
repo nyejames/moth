@@ -60,13 +60,13 @@ use crate::compiler_frontend::instrumentation::{
 };
 
 const SOURCE: &str = r#"
-Holder = |tag I32|
-Other = |tag I32|
-Pair = |left Holder, right Holder|
+Holder = (tag I32)
+Other = (tag I32)
+Pair = (left Holder, right Holder)
 choose {a Holder, b Holder, c Holder, d Holder  -> Holder:
-    if a.tag is 0:
+    if a.tag is 0 {
         return d
-    ;
+    }
     return a
 }
 writer {a Holder, b Holder, c Holder, d Holder  -> Holder:
@@ -832,13 +832,13 @@ fn snapshot_witness_generated_diagnostics() {
 }
 
 const QUOTIENT_SOURCE: &str = r#"
-Holder = |items [I32]|
+Holder = (items [I32])
 put {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool, tag I32 :
-    if choose_a:
+    if choose_a {
         ~h.items = a
-    else
+    else:
         ~h.items = b
-    ;
+    }
 }
 relay {h ~Holder, a [I32], b [I32], c [I32], d [I32], choose_a Bool :
     put(~h, a, b, c, d, choose_a, 0)
@@ -856,13 +856,13 @@ probe {  -> I32:
 "#;
 
 const SHORT_QUOTIENT_SOURCE: &str = r#"
-Holder = |items [I32]|
+Holder = (items [I32])
 put {h ~Holder, a [I32], b [I32], choose_a Bool, tag I32 :
-    if choose_a:
+    if choose_a {
         ~h.items = a
-    else
+    else:
         ~h.items = b
-    ;
+    }
 }
 relay {h ~Holder, a [I32], b [I32], choose_a Bool :
     put(~h, a, b, choose_a, 0)
@@ -877,15 +877,15 @@ probe {  -> I32:
 "#;
 
 const NESTED_QUOTIENT_SOURCE: &str = r#"
-Holder = |items [I32]|
+Holder = (items [I32])
 put {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
-    if first:
+    if first {
         ~h.items = a
         ~k.items = c
-    else
+    else:
         ~h.items = b
         ~k.items = a
-    ;
+    }
 }
 relay {h ~Holder, k ~Holder, a [I32], b [I32], c [I32], d [I32], first Bool :
     put(~h, ~k, a, b, c, d, first)
@@ -904,8 +904,8 @@ probe {  -> I32:
 "#;
 
 const RETURNED_LOAN_SOURCE: &str = r#"
-Leaf = |items [I32]|
-Pair = |left Leaf, right Leaf|
+Leaf = (items [I32])
+Pair = (left Leaf, right Leaf)
 put {p ~Pair, v [I32], tag I32  -> [I32]:
     ~p.left.items = v
     return p.right.items
@@ -1603,8 +1603,8 @@ fn snapshot_quotient_generated_sparse_error_and_returned_loan() {
 }
 
 const ORDERED_SOURCE: &str = r#"
-Leaf = |n I32|
-Pair = |left Leaf, right Leaf|
+Leaf = (n I32)
+Pair = (left Leaf, right Leaf)
 writer {pair ~Pair  -> I32:
     ~pair.right.n = 17
     ~pair.left.n = 23
@@ -1651,9 +1651,9 @@ fn fixture_function_abi(fixture: &mut PreparedHirFixture, id: FunctionId) -> Typ
 }
 
 const ORDERED_FORWARDING_SOURCE: &str = r#"
-Leaf = |n I32|
-Pair = |left Leaf, right Leaf|
-Tag = |n I32|
+Leaf = (n I32)
+Pair = (left Leaf, right Leaf)
+Tag = (n I32)
 gate {tag Tag :
     return
 }
@@ -1680,7 +1680,8 @@ same ~= Pair(one, one)
 apart ~= Pair(Leaf(0), Leaf(0))
 first = observe(Tag(0), ~same)
 second = observe(Tag(0), ~apart)
-~[:[first + second]]
+$runtime
+[:[first + second]]
 "#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2624,9 +2625,9 @@ fn imported_ordered_custody_is_independent_of_the_summary_row() {
     let donor = ImportedCallFixture::new(
         r#"
 $export
-Leaf = |n I32|
+Leaf = (n I32)
 $export
-Pair = |left Leaf, right Leaf|
+Pair = (left Leaf, right Leaf)
 $export
 writer {pair ~Pair  -> I32:
     ~pair.right.n = 17
@@ -2856,9 +2857,9 @@ fn helper_only_scope_allocates_no_proof_but_later_writer_resolves_committed_hir(
 fn check_generated_helper_delivery(commit_before_demand: bool) {
     let fixture = PreparedHirFixture::new(
         r#"
-Tag = |n I32|
-Leaf = |n I32|
-Pair = |left Leaf, right Leaf|
+Tag = (n I32)
+Leaf = (n I32)
+Pair = (left Leaf, right Leaf)
 gate {a Tag, b Tag :
     return
 }

@@ -5,9 +5,6 @@ use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::{
-    BuiltinTypeKey, GenericInstantiationKey, TypeIdentityKey,
-};
 use crate::compiler_frontend::datatypes::generic_parameters::{
     GenericParameter, GenericParameterList, GenericParameterScope, TypeParameterId,
 };
@@ -194,86 +191,6 @@ fn generic_parameters_protect_predefined_names_and_reclaim_number_names() {
         });
         assert!(scope.contains_name(parameter_name));
     }
-
-    for name in ["number", "dec2extra"] {
-        let mut string_table = StringTable::new();
-        let (list, _) = single_generic_parameter_list(name, &mut string_table);
-        let Err(failure) = GenericParameterScope::from_parameter_list(
-            &list,
-            None,
-            &FxHashSet::default(),
-            &string_table,
-        ) else {
-            panic!("{name} should fail the generic-name shape rule");
-        };
-        let compacted = compact_bag_for_test(
-            DiagnosticBag::from(names_declarations::invalid_declaration(
-                failure.reason,
-                None,
-                failure.parameter_span,
-            )),
-            None,
-        );
-        let diagnostic = compacted
-            .first()
-            .expect("invalid generic parameter names should emit a diagnostic");
-        let view = diagnostic
-            .family_view::<InvalidDeclarationView>()
-            .expect("the diagnostic should be an invalid declaration");
-        assert_eq!(
-            view.code,
-            InvalidDeclarationCode::InvalidGenericParameterName,
-            "{name} must fail the generic-name shape rule, not reservation"
-        );
-    }
-}
-
-#[test]
-fn type_identity_keys_distinguish_nominal_generic_arguments() {
-    let mut string_table = StringTable::new();
-    let mut path_builder = PathInternerBuilder::new();
-    let box_path = path_builder
-        .try_intern_portable_path("Box", &mut string_table)
-        .expect("test path fits");
-    let pair_path = path_builder
-        .try_intern_portable_path("Pair", &mut string_table)
-        .expect("test path fits");
-    let int_key = TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32));
-    let string_key = TypeIdentityKey::Collection {
-        element: Box::new(TypeIdentityKey::Builtin(BuiltinTypeKey::Char)),
-        fixed_capacity: None,
-    };
-
-    let int_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-        base_path: box_path.to_owned(),
-        arguments: vec![int_key.to_owned()],
-    });
-    let another_int_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-        base_path: box_path.to_owned(),
-        arguments: vec![int_key],
-    });
-    let string_instance = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-        base_path: box_path,
-        arguments: vec![string_key.clone()],
-    });
-    let pair_int_string = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-        base_path: pair_path.to_owned(),
-        arguments: vec![
-            TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
-            string_key.clone(),
-        ],
-    });
-    let pair_string_int = TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-        base_path: pair_path,
-        arguments: vec![
-            string_key,
-            TypeIdentityKey::Builtin(BuiltinTypeKey::FixedScalar(FixedScalar::I32)),
-        ],
-    });
-
-    assert_eq!(int_instance, another_int_instance);
-    assert_ne!(int_instance, string_instance);
-    assert_ne!(pair_int_string, pair_string_int);
 }
 
 #[test]
@@ -868,60 +785,6 @@ fn trait_bounds_lookup_returns_none_for_unknown_parameter_id() {
 // -----------------------------------------------------------
 //  Fixed-capacity collection generic tests
 // -----------------------------------------------------------
-
-#[test]
-fn type_id_to_type_identity_key_preserves_fixed_capacity() {
-    use crate::compiler_frontend::datatypes::generic_identity_bridge::{
-        TypeIdentityKey, type_identity_key_to_type_id,
-    };
-
-    let mut type_environment = TypeEnvironment::new();
-    let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let fixed_64 = type_environment.intern_collection(int, Some(64));
-    let key = type_environment
-        .type_id_to_type_identity_key(fixed_64)
-        .expect("should produce key");
-
-    match &key {
-        TypeIdentityKey::Collection {
-            element: _,
-            fixed_capacity,
-        } => assert_eq!(*fixed_capacity, Some(64)),
-        _ => panic!("expected Collection key, got {key:?}"),
-    }
-
-    let round_tripped =
-        type_identity_key_to_type_id(&key, &mut type_environment).expect("should round-trip");
-    assert_eq!(round_tripped, fixed_64);
-}
-
-#[test]
-fn type_id_to_type_identity_key_preserves_growable_collection() {
-    use crate::compiler_frontend::datatypes::generic_identity_bridge::{
-        TypeIdentityKey, type_identity_key_to_type_id,
-    };
-
-    let mut type_environment = TypeEnvironment::new();
-    let int = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let growable = type_environment.intern_collection(int, None);
-    let key = type_environment
-        .type_id_to_type_identity_key(growable)
-        .expect("should produce key");
-
-    match &key {
-        TypeIdentityKey::Collection {
-            element: _,
-            fixed_capacity,
-        } => assert_eq!(*fixed_capacity, None),
-        _ => panic!("expected Collection key"),
-    }
-
-    let round_tripped =
-        type_identity_key_to_type_id(&key, &mut type_environment).expect("should round-trip");
-    assert_eq!(round_tripped, growable);
-}
 
 #[test]
 fn substitute_preserves_fixed_capacity() {

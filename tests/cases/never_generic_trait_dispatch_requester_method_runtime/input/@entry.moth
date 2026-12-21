@@ -1,14 +1,14 @@
-STOPPABLE must:
-    stop |This| -> !
-;
+STOPPABLE = {
+    stop {This -> !}
+}
 
 abort type T is STOPPABLE {value T  -> !:
     value.stop()
 }
 
-Thing = |
+Thing = (
     code I32,
-|
+)
 
 -- abort of Thing reaches this method, which diverges through its own proof.
 stop {this Thing  -> !:

@@ -1,2 +1,3 @@
 @missing.js missing_symbol
-~[:unreachable]
+$runtime
+[:unreachable]

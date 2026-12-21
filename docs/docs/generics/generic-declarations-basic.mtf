@@ -1,8 +1,8 @@
-Use `Item = ANY` to declare a generic that accepts any eligible type.
+Use `Item = {}` to declare a generic that accepts any eligible type.
 Each call chooses a concrete type for `Item`.
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
 
     identity {
         value Item -> Item
@@ -33,9 +33,9 @@ List the generic after `of` and give the constructor a receiving type.
 ### Choosing a limit
 
 Write one limit after `=`. For example, `Number = NUMERIC` allows arithmetic
-that works for every member of the numeric family. `Item = ANY` promises
+that works for every member of the numeric family. `Item = {}` promises
 no such operations. Use `#=` for a constant value such as `width #= 80`.
-Writing `Item #= ANY` is invalid because a trait isn't a value.
+Writing `Item #= {}` cannot declare a generic.
 
 The generic declaration stays private to the file. You can export
 `identity` from a facade. A caller imports the function without importing

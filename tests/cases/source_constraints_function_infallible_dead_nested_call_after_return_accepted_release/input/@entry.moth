@@ -10,4 +10,5 @@ probe {value I32  -> I32:
     return 0
 }
 
-~[: probe=[probe(1)] ]
+$runtime
+[: probe=[probe(1)] ]

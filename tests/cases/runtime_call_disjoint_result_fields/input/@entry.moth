@@ -1,4 +1,4 @@
-Pair = |left [I32], right [I32]|
+Pair = (left [I32], right [I32])
 
 pair {  -> Pair, [I32]:
     shared = [1]
@@ -11,4 +11,5 @@ probe {  -> String:
     return [:left=[first.left.length()] right=[first.right.length()] second=[second.length()]]
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

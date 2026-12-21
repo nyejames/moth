@@ -1,4 +1,4 @@
-Bucket = |scores [String = [I32]]|
+Bucket = (scores [String = [I32]])
 
 key {  -> String:
     return "k"
@@ -9,4 +9,5 @@ score = bucket.scores.get("k")!
 scores ~= bucket.scores
 entry_key = key()
 ~scores.set(entry_key, [2, 3])!
-~[:[score.length()]]
+$runtime
+[:[score.length()]]

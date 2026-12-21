@@ -1,4 +1,4 @@
-card #= [:[$slot 1]|[$slot]|[$slot 1]]
+card #= [:[from 1]|[from]|[from 1]]
 
 mutate {text ~String -> String:
     ~text = "after"
@@ -12,4 +12,5 @@ render {n I32 -> String:
     return [:[output][alias]]
 }
 
-~[:[render(2)]]
+$runtime
+[:[render(2)]]

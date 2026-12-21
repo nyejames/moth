@@ -1,3 +1,4 @@
 @helper product
 
-~[: product=[product()] ]
+$runtime
+[: product=[product()] ]

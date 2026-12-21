@@ -96,7 +96,7 @@ late_i64_count = keep_i64(const_late_i64_values)
 row_seed #[[I64]] = [[7]]
 spread_seed #[U64] = [8]
 wide_i64 #I64 = 7
-demo_card #= [:<p>[$slot]</p>]
+demo_card #= [:<p>[from]</p>]
 empty_head #= [[]:[row_seed]]
 loop_rows #= [loop 0 to 2 |i|:[[[:[i]]]]]
 spread_control #= [:[..spread_seed, if true:[1]]]
@@ -141,18 +141,18 @@ runtime_late { -> [I64]:
     witness = take_i64(n)
     return [..nested:[spread]]
 }
-Failure = | detail I32 |
+Failure = ( detail I32 )
 load {n I32 -> I32, Failure!:
-    if n is 1:
+    if n is 1 {
         return! Failure(42)
-    ;
+    }
     return n
 }
 recover_template { -> I32:
     seed = 1
-    values = [:[load(seed)]] catch |err|:
+    values = [:[load(seed)]] catch |err| {
         then [err.detail]
-    ;
+    }
     return values.get(0) catch then 0
 }
 loop_runtime {end I32 -> [[I32]]:
@@ -170,27 +170,27 @@ wide_total = keep_i64(widths) + keep_i64(runtime_widths())
 late_total = keep_i64(late) + keep_i64(runtime_late())
 control_size = keep_u64(spread_control)
 ready_load {selected Bool -> I32, Failure!:
-    if selected:
+    if selected {
         return! Failure(43)
-    ;
+    }
     return 7
 }
 load_fixed {v I32 -> I32, Failure!:
-    if v is 7:
+    if v is 7 {
         return! Failure(42)
-    ;
+    }
     return v
 }
 ready_flag {selected Bool -> Bool, Failure!:
-    if selected:
+    if selected {
         return! Failure(44)
-    ;
+    }
     return true
 }
 retained_flag {n I32 -> Bool, Failure!:
-    if n is 3:
+    if n is 3 {
         return! Failure(45)
-    ;
+    }
     return true
 }
 range_extent {n I32 -> I32, Failure!:
@@ -219,9 +219,9 @@ pre_char #= ['x', .."prefix", demo_card:[5]]
 post_char #= [.."prefix", 'x', demo_card:[5]]
 wrapped_control {selected Bool -> String:
     result = [:[.."prefix", demo_card, if selected:[5]]]
-    if result is "":
+    if result is "" {
         return "empty"
-    ;
+    }
     return result
 }
 open_siblings #{ -> [I64]:
@@ -270,4 +270,5 @@ spread_prefix #= spread_prefix_const()
 spread_prefix_count = keep_i64(spread_prefix) + keep_i64(spread_prefix_runtime())
 control_folded = wrapper_control
 joined_count = keep_i64(joined_widths) + joined_runtime
-~[:folded=[folded_head]/[folded_element] divided=[quotient] empty=[row.length()] prefix=[wide_length] const-length=[call_count]/[late_count]/[late_i64_count] [observe("text")] recover=[recover(0)]/[recover(2147483647)] nested=[last_value]/[live_value] empty-head=[empty_first.length()] widths=[wide_total]/[late_total] spread=[control_size] custom=[recover_template()] wrap=[wrapped_text]/[page] ready=[ready_catches(true)] structural-wrap=[control_folded]/[wrapped_control(true)]/[wrapped_control(false)] mixed=[pre_char]/[post_char] joined=[joined_count] spread-prefix=[spread_prefix_count]]
+$runtime
+[:folded=[folded_head]/[folded_element] divided=[quotient] empty=[row.length()] prefix=[wide_length] const-length=[call_count]/[late_count]/[late_i64_count] [observe("text")] recover=[recover(0)]/[recover(2147483647)] nested=[last_value]/[live_value] empty-head=[empty_first.length()] widths=[wide_total]/[late_total] spread=[control_size] custom=[recover_template()] wrap=[wrapped_text]/[page] ready=[ready_catches(true)] structural-wrap=[control_folded]/[wrapped_control(true)]/[wrapped_control(false)] mixed=[pre_char]/[post_char] joined=[joined_count] spread-prefix=[spread_prefix_count]]

@@ -67,8 +67,8 @@ That binding stays data: declaring it emits no page.
 ### HTML belongs to the builder
 
 The HTML builder owns directory routes, metadata destinations, resource output
-and URL rendering. Only a direct entry-root `["[$in title:...]"]` or another
-registered builder contribution reaches it. An ordinary nested `$in` targets
+and URL rendering. Only a direct entry-root `["[in title:...]"]` or another
+registered builder contribution reaches it. An ordinary nested `in` targets
 its immediate template receiver.
 
 Resources stay structural strings until the consuming output has a URL context.

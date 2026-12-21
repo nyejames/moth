@@ -76,6 +76,7 @@ fn check_typed_lookup(copied: bool) {
         choices: &module.choices,
         expressions: &module.expressions,
         call_operands: None,
+        guard_selections: &module.side_table,
         retention_ports: None,
         scoped_operand_holders: None,
         type_environment: &types,
@@ -139,13 +140,9 @@ fn check_typed_lookup(copied: bool) {
     assert_eq!(state.derived_roots_from_source(1).contains(0), !copied);
     let result = state.resolve_captured_allocs(&state.resolve_cells(1), None);
     let mut dependencies = result.alternatives.iter().flat_map(|alt| &alt.deps);
-    assert!(
-        dependencies
-            .clone()
-            .any(|dep| !dep.entries.as_slice().is_empty())
-    );
+    assert!(dependencies.clone().any(|dep| !dep.entries().is_empty()));
     assert_eq!(
-        dependencies.any(|dep| dep.entries.as_slice().contains(&holder)),
+        dependencies.any(|dep| dep.entries().contains(&holder)),
         !copied,
     );
 }

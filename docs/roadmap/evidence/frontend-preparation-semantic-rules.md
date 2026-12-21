@@ -26,8 +26,9 @@ The recorded diagnostic winners below describe their inspected trees.
 
 Rows 12 and 13 describe the earlier generic surface. For the later reusable
 generics migration use [generic inference][generics] for concrete nested
-receivers and generic construction, and [conformance][conformance] for the
-builtin `ANY` exception.
+receivers and generic construction, and [conformance][conformance] for structural
+matching. The later design uses `Item = {}` for an unrestricted generic.
+The explicit claims in row 13 record the earlier implementation only.
 
 The [roadmap](../roadmap.md) bounds pre-syntax preparation to retained-work
 verification and handoff. Required readiness, selected-signature, default and

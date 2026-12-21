@@ -1,6 +1,6 @@
 @core/time Duration
 
-DURATION_MARKER must:
-;
+DURATION_MARKER = {
+}
 
 Duration must DURATION_MARKER

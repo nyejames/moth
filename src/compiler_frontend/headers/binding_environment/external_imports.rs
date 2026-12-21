@@ -10,7 +10,9 @@ use super::{BindingEnvironmentBuilder, FileVisibility, VisibleNameBinding, Visib
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::dependency_clause_syntax::DependencyAlias;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 /// Result for external import registration.
 ///
@@ -25,7 +27,6 @@ type ExternalImportResult<T> = Result<T, BindingEnvironmentError>;
 /// WHY: external registration owns this data shape, keeping callers from growing repetitive
 ///      parameter lists as diagnostics and alias metadata travel together.
 pub(super) struct ExternalImportInput<'a> {
-    pub(super) symbol_name: StringId,
     pub(super) local_name: StringId,
     pub(super) source_span: Option<SourceSpan>,
     pub(super) local_alias: Option<&'a DependencyAlias>,
@@ -40,7 +41,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         input: ExternalImportInput<'_>,
     ) -> ExternalImportResult<()> {
         let ExternalImportInput {
-            symbol_name,
             local_name,
             source_span,
             local_alias,
@@ -50,7 +50,13 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         let local_name_span = local_alias.map_or(source_span, |alias| Some(alias.span));
         ensure_not_keyword_shadow_identifier(local_name, local_name_span, self.string_table)?;
 
-        self.emit_alias_case_warning_if_needed(local_alias, symbol_name);
+        let naming_kind = match symbol_id {
+            ExternalSymbolId::Type(_) => IdentifierNamingKind::TypeLike,
+            ExternalSymbolId::Function(_) | ExternalSymbolId::Constant(_) => {
+                IdentifierNamingKind::ValueLike
+            }
+        };
+        validate_identifier_naming(local_name, local_name_span, naming_kind, self.string_table)?;
 
         registry.register(
             local_name,

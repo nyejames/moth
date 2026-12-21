@@ -72,12 +72,16 @@ pub(in super::super) struct BindingRow {
     pub(super) wrapper: WrapperId,
     pub(super) alts: SmallSet<BindingAlt>,
     pub(super) coverage: Coverage,
+    /// Partial alternatives are restricted to projected cells.
+    pub(super) projected_only: bool,
     /// Named routes for attribution and effect provenance, not storage identity.
     pub(super) route_roots: RootSet,
     /// Slot provenance when the local's may-set cannot describe the owned cell on its own.
     pub(in super::super) slot_roots: Option<RootSet>,
     pub(super) routes: CapturedRoutes,
     pub(super) holder_views: HolderViews,
+    pub(super) selection_prefix: SmallSet<CellId>,
+    pub(super) selection_prefix_coverage: Coverage,
 }
 
 impl BindingRow {
@@ -106,7 +110,14 @@ impl BindingRow {
             self.routes.dedup();
         }
         self.holder_views.merge(&incoming.holder_views);
+        for &cell in incoming.selection_prefix.as_slice() {
+            self.selection_prefix.insert(cell);
+        }
+        if incoming.selection_prefix_coverage == Coverage::Partial {
+            self.selection_prefix_coverage = Coverage::Partial;
+        }
         self.union_alts(incoming.alts.as_slice());
+        self.projected_only &= incoming.projected_only;
         self.route_roots.union_with(&incoming.route_roots);
         if incoming.coverage == Coverage::Partial {
             self.coverage = Coverage::Partial;
@@ -114,6 +125,9 @@ impl BindingRow {
     }
 
     pub(super) fn union_alts(&mut self, incoming: &[BindingAlt]) {
+        self.projected_only &= incoming
+            .iter()
+            .all(|alt| matches!(alt.target, BindingTarget::Projected(..)));
         if incoming
             .iter()
             .all(|alt| self.alts.as_slice().contains(alt))
@@ -271,9 +285,19 @@ impl AllocationLayer {
                 }
             }
         }
-        for (cell, _) in &row.routes {
+        for cell in row.selection_prefix.as_slice() {
             if let CellId::Slot(wrapper) = cell {
                 record(*wrapper);
+            }
+        }
+        for (cell, deps) in &row.routes {
+            if let CellId::Slot(wrapper) = cell {
+                record(*wrapper);
+            }
+            for dep in deps {
+                if let super::super::ReceiverDependency::Selection(CellId::Slot(wrapper)) = dep {
+                    record(*wrapper);
+                }
             }
         }
     }
@@ -454,12 +478,25 @@ impl AllocationLayer {
                 CellId::Projected(holder, _) => Some(*holder),
                 _ => None,
             };
-            target.into_iter().chain(
-                deps.iter()
-                    .flat_map(|dep| dep.entries.as_slice().iter().copied()),
-            )
+            target
+                .into_iter()
+                .chain(deps.iter().flat_map(|dep| dep.allocations()))
         });
-        index_base_rows(table, index, row.wrapper, targets.chain(routes), insert);
+        let prefixes = row
+            .selection_prefix
+            .as_slice()
+            .iter()
+            .filter_map(|cell| match cell {
+                CellId::Projected(holder, _) => Some(*holder),
+                CellId::Slot(_) => None,
+            });
+        index_base_rows(
+            table,
+            index,
+            row.wrapper,
+            targets.chain(routes).chain(prefixes),
+            insert,
+        );
     }
 
     pub(super) fn projected_holders(&self) -> impl Iterator<Item = AllocId> + '_ {
@@ -612,7 +649,16 @@ impl BorrowState {
 
     fn row_from_spec(&self, local: usize, spec: BindingSpec) -> Option<BindingRow> {
         let wrapper = WrapperId::current(local);
-        let (alts, coverage, route_roots, routes, holder_views) = match spec {
+        let projected_only = matches!(&spec, BindingSpec::Projected { .. });
+        let (
+            alts,
+            coverage,
+            route_roots,
+            routes,
+            holder_views,
+            selection_prefix,
+            selection_prefix_coverage,
+        ) = match spec {
             BindingSpec::Slot => return None,
             BindingSpec::Link { source, writable } => (
                 SmallSet::One(BindingAlt {
@@ -624,6 +670,8 @@ impl BorrowState {
                 RootSet::empty(self.locals.len()),
                 Vec::new(),
                 HolderViews::default(),
+                SmallSet::Empty,
+                Coverage::Complete,
             ),
             #[cfg(test)]
             BindingSpec::Alias {
@@ -642,6 +690,8 @@ impl BorrowState {
                 route_roots,
                 addresses.routes,
                 addresses.holder_views,
+                addresses.selection_prefix,
+                addresses.selection_prefix_coverage,
             ),
             BindingSpec::Projected {
                 addresses,
@@ -667,16 +717,21 @@ impl BorrowState {
                 route_roots,
                 addresses.routes,
                 addresses.holder_views,
+                addresses.selection_prefix,
+                addresses.selection_prefix_coverage,
             ),
         };
         Some(BindingRow {
             wrapper,
             alts,
             coverage,
+            projected_only,
             route_roots,
             slot_roots: None,
             routes,
             holder_views,
+            selection_prefix,
+            selection_prefix_coverage,
         })
     }
 
@@ -720,10 +775,13 @@ impl BorrowState {
             wrapper,
             alts,
             coverage,
+            projected_only: false,
             route_roots: route_roots.unwrap_or_else(|| RootSet::empty(self.locals.len())),
             slot_roots: None,
             routes,
             holder_views,
+            selection_prefix: SmallSet::Empty,
+            selection_prefix_coverage: Coverage::Complete,
         };
         if !exact {
             if let Some(old) = self.binding_row(wrapper) {

@@ -88,7 +88,7 @@ fn direct_and_folded_fast_arithmetic_mark_the_summary_without_trapping() {
          }\n\
          left = direct(1)\n\
          right = folded()\n\
-         ~[: [left][right]]\n",
+         $runtime\n[: [left][right]]\n",
     );
     let module = base_module(&frontend);
 
@@ -109,13 +109,13 @@ fn a_fast_range_guard_without_authored_arithmetic_is_fast_and_traps() {
     let frontend = compile_success(
         "$fast_math\n\
          sweep {step I64  -> I32:\n\
-             loop 0 to 3 by step |item|:\n\
+             loop 0 to 3 by step |item| {\n\
                  marker = item\n\
-             ;\n\
+             }\n\
              return 0\n\
          }\n\
          result = sweep(1)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "sweep");
@@ -136,7 +136,7 @@ fn a_total_fast_store_conversion_is_fast_use_and_not_a_trap() {
          }\n\
          total ~I8 = 7\n\
          wrap(~total, 100)\n\
-         ~[: [total]]\n",
+         $runtime\n[: [total]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "wrap");
@@ -160,7 +160,7 @@ fn dec_only_arithmetic_and_a_vacuous_annotation_are_not_fast() {
          }\n\
          value = decimal(1.0, 2.0)\n\
          number = quiet()\n\
-         ~[: [number]]\n",
+         $runtime\n[: [number]]\n",
     );
     let module = base_module(&frontend);
     assert!(
@@ -187,20 +187,20 @@ fn calls_propagate_fast_use_transitively_and_through_recursion() {
              return middle()\n\
          }\n\
          ping {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return pong(value - 1)\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          pong {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return ping(value - 1)\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          result = top()\n\
          other = ping(1)\n\
-         ~[: [result][other]]\n",
+         $runtime\n[: [result][other]]\n",
     );
     let module = base_module(&frontend);
     for name in ["leaf", "middle", "top"] {
@@ -222,19 +222,19 @@ fn mutual_recursion_with_fast_evidence_reaches_both_cycles() {
     let frontend = compile_success(
         "$fast_math\n\
          alpha {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return beta(value - 1)\n\
-             ;\n\
+             }\n\
              return 1 + 2\n\
          }\n\
          beta {value I32  -> I32:\n\
-             if value > 0:\n\
+             if value > 0 {\n\
                  return alpha(value - 1)\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          result = alpha(2)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     assert!(summary_named(module, "alpha").uses_fast_semantics);
@@ -251,7 +251,7 @@ fn a_literal_division_proof_clears_trap_and_fail_while_escaping_stays_true() {
              return value // 2\n\
          }\n\
          result = halve(10)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "halve");
@@ -276,7 +276,7 @@ fn an_unproved_divisor_keeps_a_recoverable_failure() {
              return value // divisor\n\
          }\n\
          result = halve(10, 2)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "halve");
@@ -313,7 +313,7 @@ fn a_caught_ordinary_error_with_a_total_handler_does_not_fail() {
              return value\n\
          }\n\
          result = safe(10, 2)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "safe");
@@ -328,13 +328,13 @@ fn a_caught_ordinary_error_with_a_total_handler_does_not_fail() {
 fn a_catch_handler_that_returns_the_error_marks_the_summary_as_failing() {
     let frontend = compile_success(
         "recover {left I32, right I32  -> I32, Error!:\n\
-             value = left // right catch |error|:\n\
+             value = left // right catch |error| {\n\
                  return! error\n\
-             ;\n\
+             }\n\
              return value\n\
          }\n\
          result = recover(10, 2) catch then 0\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "recover");
@@ -371,7 +371,7 @@ fn a_trusted_core_io_read_marks_the_summary_as_failing() {
              return 1\n\
          }\n\
          result = open() catch then 0\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "open");
@@ -392,18 +392,18 @@ fn a_trusted_core_io_read_marks_the_summary_as_failing() {
 #[test]
 fn an_exhaustive_choice_match_stays_trap_free() {
     let frontend = compile_success(
-        "Status ::\n\
+        "Status = (:\n\
              Ready,\n\
              Waiting,\n\
-         ;\n\
+         )\n\
          pick {status Status  -> I32:\n\
-             if status is:\n\
-                 Ready => return 1\n\
-                 Waiting => return 2\n\
-             ;\n\
+             if status {\n\
+                 case Ready: return 1\n\
+                 case Waiting: return 2\n\
+             }\n\
          }\n\
          result = pick(Status::Ready)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "pick");
@@ -425,7 +425,7 @@ fn declaration_order_does_not_change_the_summary_bits() {
              return first()\n\
          }\n\
          result = second()\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let reversed = compile_success(
         "$fast_math\n\
@@ -437,7 +437,7 @@ fn declaration_order_does_not_change_the_summary_bits() {
              return 1 + 2\n\
          }\n\
          result = second()\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let forward_module = base_module(&forward);
     let reversed_module = base_module(&reversed);
@@ -469,7 +469,7 @@ fn a_materialised_generic_sidecar_gets_its_own_final_bits() {
              return 100 // divisor\n\
          }\n\
          result = probe(0)\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let sidecar = frontend
         .project
@@ -508,7 +508,7 @@ fn final_bits_survive_publication_without_a_later_borrow_rebuild() {
              return 1 + 2\n\
          }\n\
          result = evidence()\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     assert!(
@@ -533,7 +533,7 @@ fn a_mutable_call_argument_invalidates_a_literal_divisor_proof() {
              return 10 // divisor\n\
          }\n\
          result = prove()\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "prove");
@@ -560,7 +560,7 @@ fn a_mutable_call_argument_invalidates_a_fast_literal_divisor_proof() {
              return 10 // divisor\n\
          }\n\
          result = prove()\n\
-         ~[: result=[result]]\n",
+         $runtime\n[: result=[result]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "prove");
@@ -582,13 +582,13 @@ fn a_fast_callee_called_only_from_a_pruned_handler_still_counts_as_fast_use() {
              return 1 + 2\n\
          }\n\
          probe {value I32  -> I32:\n\
-             result = value // 2 catch |error|:\n\
+             result = value // 2 catch |error| {\n\
                  return witness()\n\
-             ;\n\
+             }\n\
              return result\n\
          }\n\
          answer = probe(10)\n\
-         ~[: answer=[answer]]\n",
+         $runtime\n[: answer=[answer]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "probe");
@@ -607,9 +607,9 @@ fn a_fast_callee_in_an_unrouted_handler_root_block_still_counts_as_fast_use() {
     // root block; the comparison itself is ordinary code.
     let frontend = compile_success(
         "probe {value I32  -> Bool:\n\
-             result = calm(value) < calm(1) catch |error|:\n\
+             result = calm(value) < calm(1) catch |error| {\n\
                  return witness(value, 1)\n\
-             ;\n\
+             }\n\
              return result\n\
          }\n\
          calm {value I32  -> I32:\n\
@@ -621,7 +621,7 @@ fn a_fast_callee_in_an_unrouted_handler_root_block_still_counts_as_fast_use() {
              return marker > 0\n\
          }\n\
          answer = probe(5)\n\
-         ~[: answer=[answer]]\n",
+         $runtime\n[: answer=[answer]]\n",
     );
     let module = base_module(&frontend);
     let summary = summary_named(module, "probe");

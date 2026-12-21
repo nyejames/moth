@@ -3,8 +3,8 @@ fail {  -> Error!:
 }
 
 outer { :
-    fail() catch:
-    ;
+    fail() catch {
+    }
 }
 
 outer()

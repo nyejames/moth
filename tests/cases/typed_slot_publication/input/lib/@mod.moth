@@ -1,0 +1,36 @@
+deco #[8 Char] = [:<[from tone = "q"]>]
+frame #[8 Char] = [:<[from]>]
+internal #String = [:[loop from [String] |item|:[deco:[in tone:[from tone = "q"]]][item]]]
+
+$export
+decorated #String = [:[loop from [String] |item|:[deco:[in tone:[from tone = "q"]]][item]]]
+$export
+nested #String = [:[if true:[loop from [String] |item|:[deco:[in tone:[from tone = "q"]]][item]]]]
+$export
+relay #String = [:[internal:[from]]]
+$export
+contribution #String = [in named:[frame:[from tone = "q"]]]
+$export
+numbers #[I32] = [:[0][from 1 = [7]]]
+$export
+fill #[I32] = [in key:[7]]
+$export
+twice #[I32] = [:[from 1][from 1]]
+$export
+guarded #[I32] = [:[0][if from flag:[1]]]
+$export
+rows #[I32] = [:[from]]
+$export
+img #= [:<img src="[from 1]" alt="[from]">]
+$export
+sentinel #[I32] = [:[from 1][from 2 = [9]]]
+$export
+img_fallback #= [:<img src="[from 1 = "fallback.png"]" alt="[from alt]">]
+$export
+hidden #[I32] = [:[0][if from show:[from 1]]]
+$export
+w #String = [:[if from flag:Y][if false:[from flag]]]
+$export
+ancestry #[I32] = [:[if from flag:[9]][if from show:[if false:[from flag]]]]
+$export
+ancestry_rev #[I32] = [:[if from show:[if false:[from flag]]][if from flag:[9]]]

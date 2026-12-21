@@ -1,0 +1,27 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''<td style="">0=x</td><td style="">1=yz</td><td style="">2=spliced</td><td style="">3=value</td><td style="">4=t</td>|<td style="">0=x</td><td style="">1=yz</td><td style="">2=spliced</td><td style="">3=value</td><td style="">4=t</td>
+<td style="text-align: center;font-size: smaller;">0=Priya</td><td style="text-align: center;font-size: smaller;">1=24</td>|<td style="text-align: center;font-size: smaller;">0=Priya</td><td style="text-align: center;font-size: smaller;">1=24</td>
+<section style="base;"><td style="">0=a</td><td style="">1=b</td></section>|<section style="base;"><td style="">0=a</td><td style="">1=b</td></section>
+<section style="font-size: smaller;"><td style="font-size: smaller;">0=a</td><td style="font-size: smaller;">1=b</td></section>|<section style="font-size: smaller;"><td style="font-size: smaller;">0=a</td><td style="font-size: smaller;">1=b</td></section>
+<td style="">0=alias</td><td style="">1=one</td>|<td style="">0=alias</td><td style="">1=one</td>
+<td style="">0=name</td><td style="">1=space</td>|<td style="">0=name</td><td style="">1=space</td>
+<td style="">0=facade</td><td style="">1=route</td>|<td style="">0=facade</td><td style="">1=route</td>
+<td style="">0=package</td><td style="">1=route</td>|<td style="">0=package</td><td style="">1=route</td>
+<td style="">0=stored</td><td style="">1=value</td>|<td style="">0=stored</td><td style="">1=value</td>
+<td style="">0=cap</td><td style="">1=tured</td>|<td style="">0=cap</td><td style="">1=tured</td>
+<td style="text-align: center;sfont-size: smaller;">0=a</td><td style="text-align: center;sfont-size: smaller;">1=b</td>|<td style="text-align: center;sfont-size: smaller;">0=a</td><td style="text-align: center;sfont-size: smaller;">1=b</td>|<td style="Stext-align: center;font-size: smaller;">0=A</td><td style="Stext-align: center;font-size: smaller;">1=B</td>|<td style="Stext-align: center;font-size: smaller;">0=A</td><td style="Stext-align: center;font-size: smaller;">1=B</td>|asbSAB/asbSAB
+||||sEES/sEES
+||||gt/gt
+<i>c</i>|<i>c</i>|c/c
+cell|style|cell|style
+<li>./lib/logo.svg=a</li><li>./lib/logo.svg=b</li>|<li>./logo.svg=a</li><li>./logo.svg=b</li>'''
+[[backends.html.artifact_assertions]]
+path = "lib/logo.svg"
+kind = "binary"
+[[backends.html.artifact_assertions]]
+path = "logo.svg"
+kind = "binary"

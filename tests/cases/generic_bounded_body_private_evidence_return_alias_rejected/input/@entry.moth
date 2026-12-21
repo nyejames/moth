@@ -1,4 +1,5 @@
 @provider outer
 
 result = outer(0)
-~[:[result]]
+$runtime
+[:[result]]

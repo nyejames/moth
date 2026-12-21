@@ -1,0 +1,11 @@
+-- A named constant key is the folded value it names, so it collides with any
+-- equal quote, character list, template, const call or imported key in
+-- ordinary and required maps. An unknown runtime key stays distinct.
+@local_keys quoted, listed, templated, called
+@routed routed, required_local, required_called
+
+label #= "Priya"
+runtime_key String = "Priya"
+unknown = [runtime_key = 1, label = 2]
+$runtime
+[:[quoted()] [listed()] [templated()] [called()] [routed()] [required_local()] [required_called()] [unknown.length]]

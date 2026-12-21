@@ -6,13 +6,14 @@ add_guarded {a U32, b U32  -> U32, Error!:
     return a + b
 }
 
-top U32 = add_guarded(4294967295, 0) catch:
+top U32 = add_guarded(4294967295, 0) catch {
     then 0
-;
-just_above U32 = add_guarded(2147483648, 1) catch:
+}
+just_above U32 = add_guarded(2147483648, 1) catch {
     then 0
-;
+}
 top_text String = cast top
 above_text String = cast just_above
 
-~[:uint recoverable top=[top]/[top_text] above=[just_above]/[above_text]]
+$runtime
+[:uint recoverable top=[top]/[top_text] above=[just_above]/[above_text]]

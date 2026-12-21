@@ -3,10 +3,10 @@ fail {  -> Error!:
 }
 
 recover { :
-    fail() catch |err|:
+    fail() catch |err| {
         io.line([: [err.message]])
         then "fallback"
-    ;
+    }
 }
 
 recover()

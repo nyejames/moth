@@ -13,7 +13,7 @@ outer [[I32]] = [original]
 slot ~[I32] = [0]
 ~slot = identity(original)
 add_one(~slot)
-first = outer.get(0) catch:
+first = outer.get(0) catch {
     then [0]
-;
+}
 io.line([: mutable_slot_aggregate out=[first.length()]])

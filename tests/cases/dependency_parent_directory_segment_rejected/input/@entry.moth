@@ -1,3 +1,4 @@
 @../outside value
 
-~[:unreachable]
+$runtime
+[:unreachable]

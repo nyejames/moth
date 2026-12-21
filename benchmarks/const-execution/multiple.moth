@@ -4,10 +4,10 @@ cycles #{index I32  -> I32, I32:
 
 checksum #{  -> I32:
     total ~= 0
-    loop 3 to 20003 |index|:
+    loop 3 to 20003 |index| {
         left, right = cycles(index)
         ~total = total + left + right
-    ;
+    }
     return total
 }
 

@@ -1,6 +1,6 @@
-PRIVATE_VIEW must:
-    view |This| -> Point
-;
+PRIVATE_VIEW = {
+    view {This -> Point}
+}
 
 $export
 outer type T {value T  -> I32:
@@ -10,13 +10,13 @@ outer type T {value T  -> I32:
     return seen.x
 }
 
-Point = |
+Point = (
     x I32,
-|
+)
 
-Holder = |
+Holder = (
     point Point,
-|
+)
 
 view {this Holder  -> Point:
     return this.point

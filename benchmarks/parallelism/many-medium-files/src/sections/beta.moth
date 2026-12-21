@@ -1,4 +1,4 @@
-BetaCard = | title String, body String |
+BetaCard = ( title String, body String )
 
 render_beta {  -> String:
     card = BetaCard("Beta", "Repeated shape keeps the fixture realistic without adding new syntax.")

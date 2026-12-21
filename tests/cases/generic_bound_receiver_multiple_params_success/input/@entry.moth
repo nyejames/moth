@@ -1,18 +1,18 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-HAS_NAME must:
-    name |This| -> String
-;
+HAS_NAME = {
+    name {This -> String}
+}
 
-Label = |
+Label = (
     text String,
-|
+)
 
-Badge = |
+Badge = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -29,4 +29,5 @@ join_rendered type Left is DISPLAY_TEXT, Right is HAS_NAME {left Left, right Rig
     return [:[left.display()]:[right.name()]]
 }
 
-~[:generic_bound_receiver_multiple_params_success [join_rendered(Label("left"), Badge("right"))]]
+$runtime
+[:generic_bound_receiver_multiple_params_success [join_rendered(Label("left"), Badge("right"))]]

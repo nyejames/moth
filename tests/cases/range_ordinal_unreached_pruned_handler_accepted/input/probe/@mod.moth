@@ -7,12 +7,12 @@ calm {value I32  -> I32:
 -- first, so the ordinal update is not emitted and the exported no-slot function stays accepted.
 $export
 probe {limit I32  -> I32:
-    loop 0 to limit |value, index|:
-        result Bool = calm(1) < calm(2) catch |error|:
+    loop 0 to limit |value, index| {
+        result Bool = calm(1) < calm(2) catch |error| {
             continue
-        ;
+        }
         return 0
-    ;
+    }
     return 0
 }
 
@@ -21,10 +21,10 @@ probe {limit I32  -> I32:
 $fast_math $safe_math
 skipped_probe {limit I32  -> I32:
     return 0
-    loop 0 to limit |value, index|:
-        result Bool = calm(1) < calm(2) catch |error|:
+    loop 0 to limit |value, index| {
+        result Bool = calm(1) < calm(2) catch |error| {
             continue
-        ;
+        }
         return 0
-    ;
+    }
 }

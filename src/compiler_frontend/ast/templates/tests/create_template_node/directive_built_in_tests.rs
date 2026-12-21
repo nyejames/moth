@@ -55,7 +55,6 @@ fn html_directive_sets_formatter_via_handler_behavior() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -100,7 +99,6 @@ fn css_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -141,7 +139,6 @@ fn markdown_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -183,7 +180,6 @@ fn code_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -228,7 +224,6 @@ fn escape_html_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -457,7 +452,6 @@ fn runtime_templates_format_static_body_strings_only() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

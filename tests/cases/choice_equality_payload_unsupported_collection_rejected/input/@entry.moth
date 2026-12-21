@@ -1,8 +1,8 @@
-Response :: Success, Err | items [I32] |;
+Response = (: Success, Err = ( items [I32] ))
 
-a = Response::Err([1, 2])
-b = Response::Err([1, 2])
+a = Response::Success
+b = Response::Success
 
-if a is b:
+if a is b {
     io.line("unreachable")
-;
+}

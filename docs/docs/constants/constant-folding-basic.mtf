@@ -23,4 +23,4 @@ A compile-time-known `Bool`, including one provided through `$config`, can selec
 ]
 
 `$config` before a typed `#` binding feeds the same ordinary `if` and cannot remove
-declarations or dependencies. Future structural selection belongs to `$feature`.
+declarations or dependencies.

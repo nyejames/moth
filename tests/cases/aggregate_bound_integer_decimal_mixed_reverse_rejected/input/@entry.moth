@@ -5,4 +5,5 @@ mixed_reverse { :
     mixed = [2.5, count]
 }
 
-~[:bound_integer_decimal_mixed_reverse_rejected]
+$runtime
+[:bound_integer_decimal_mixed_reverse_rejected]

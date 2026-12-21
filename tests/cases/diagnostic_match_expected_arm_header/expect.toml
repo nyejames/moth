@@ -2,4 +2,10 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0028"]
-message_contains = ["Expected a match arm like `<pattern> => <body>`"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0028"
+reason = "invalid_match_arm.expected_arm_header"
+path = "input/@entry.moth"
+line = 3
+column = 5

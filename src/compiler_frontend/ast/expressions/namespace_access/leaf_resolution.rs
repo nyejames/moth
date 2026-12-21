@@ -158,10 +158,12 @@ fn resolve_source_value_member(
         }
         let reference_expression = reference_expression_from_declaration(
             declaration,
+            None,
             context,
             expression_builder,
             const_values,
             string_table,
+            path_fork,
             member_span,
             StoredTemplateUse::at_reference(token_stream, *stored_template_use),
         )?;

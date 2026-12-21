@@ -1,2 +1,2 @@
 $export
-Label = |value I32|
+Label = (value I32)

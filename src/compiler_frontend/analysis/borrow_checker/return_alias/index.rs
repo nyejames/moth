@@ -1472,6 +1472,11 @@ impl SparseFunction {
                 fields.insert(field.id, CallField::Field(position as u32));
             }
         }
+        for layout in &checker.module.choices {
+            for (position, field) in layout.common_fields.iter().enumerate() {
+                fields.insert(field.id, CallField::Field(position as u32));
+            }
+        }
         let snapshots = positions
             .into_iter()
             .map(|position| Snapshot::collect(checker, &checker.module.functions[position]))

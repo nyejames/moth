@@ -1,4 +1,4 @@
-Wrap type T = |value T|
+Wrap type T = (value T)
 wrap type T {value T  -> Wrap of T:
     return Wrap(value)
 }
@@ -11,4 +11,5 @@ probe {  -> I32, Error!:
     return peek(~scores, wrap(scores.get("k")!))
 }
 result = probe() catch then 0
-~[:[result]]
+$runtime
+[:[result]]

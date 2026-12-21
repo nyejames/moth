@@ -1,2 +1,2 @@
-insert #= [$in style: [: red]]
-pattern #= (slot_value = [$in style: red])
+insert #= [in style: [: red]]
+pattern #= (slot_value = [in style: red])

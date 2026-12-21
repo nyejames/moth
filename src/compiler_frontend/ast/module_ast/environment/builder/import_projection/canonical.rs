@@ -120,12 +120,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         parameter
                     ))
                 })?,
-
-            // The anonymous const-record marker interns back to this environment's one
-            // compile-time-only marker TypeId; it has no origin to resolve.
-            CanonicalTypeIdentity::AnonymousConstRecord => {
-                self.type_environment.anonymous_const_record_type()
-            }
         };
 
         self.type_environment

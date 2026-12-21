@@ -14,10 +14,10 @@ use super::super::model::{
     PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
 };
 use super::super::{
-    LocalPublicInterface, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicFunctionCategory, PublicGenericTemplateDescriptor, PublicInterfaceDraft,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicStructSemantics, PublicTraitSemantics, SourceProviderDependency,
+    LocalPublicInterface, PublicCustomSemantics, PublicDeclarationRecord,
+    PublicDeclarationSemantics, PublicFunctionCategory, PublicGenericTemplateDescriptor,
+    PublicInterfaceDraft, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitSemantics, SourceProviderDependency,
     SourceProviderDependencySet,
 };
 use super::test_support::{module_origin, struct_origin};
@@ -160,9 +160,10 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             PublicDeclarationRecord {
                 origin: OriginDeclarationId::Type(target_origin.clone()),
                 synthetic_interface_provenance: Default::default(),
-                semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                     generic_parameters: Vec::new(),
                     fields: Vec::new(),
+                    variants: Vec::new(),
                     receiver_methods: methods,
                 }),
             },
@@ -455,13 +456,14 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
         declarations: vec![PublicDeclarationRecord {
             origin: OriginDeclarationId::Type(struct_origin("Wrapper")),
             synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                 generic_parameters: Vec::new(),
                 fields: vec![PublicFieldTypeSlot {
                     name: "handle".to_owned(),
                     type_identity: CanonicalTypeIdentity::Option(Box::new(external_identity)),
                     folded_default: None,
                 }],
+                variants: Vec::new(),
                 receiver_methods: Vec::new(),
             }),
         }],
@@ -589,7 +591,7 @@ fn rejects_direct_private_nominal_before_interface_closure() {
                         ModulePrivateNominalIdentity::new(
                             module_origin(),
                             "Hidden".to_owned(),
-                            OriginTypeCategory::Struct,
+                            OriginTypeCategory::Custom,
                         ),
                     ),
                 }],
@@ -614,7 +616,7 @@ fn rejects_nested_private_generic_instance_before_publication() {
         base: ModulePrivateNominalIdentity::new(
             module_origin(),
             "HiddenBox".to_owned(),
-            OriginTypeCategory::Struct,
+            OriginTypeCategory::Custom,
         ),
         arguments: vec![CanonicalTypeIdentity::Builtin(
             CanonicalBuiltinType::FixedScalar(FixedScalar::I32),
@@ -708,9 +710,10 @@ fn rejects_missing_concrete_receiver_summary() {
     let declaration = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(receiver_origin),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
+            variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
@@ -739,7 +742,7 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
     let mut interface = evidence_interface(&["value"]);
     interface.reusable_evidence.clear();
     interface.concrete_call_summaries.clear();
-    let PublicDeclarationSemantics::Struct(target) = &mut interface.declarations[0].semantics
+    let PublicDeclarationSemantics::Custom(target) = &mut interface.declarations[0].semantics
     else {
         panic!("expected the receiver fixture");
     };
@@ -757,7 +760,7 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
 
     let reject = |mutate: fn(&mut Vec<PublicReceiverMethodSemantics>), reason: &str| {
         let mut invalid = interface.clone();
-        let PublicDeclarationSemantics::Struct(target) = &mut invalid.declarations[0].semantics
+        let PublicDeclarationSemantics::Custom(target) = &mut invalid.declarations[0].semantics
         else {
             unreachable!("receiver fixture");
         };
@@ -850,7 +853,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
     let layout = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(envelope.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: vec![super::super::model::PublicGenericParameterSurface {
                 identity: parameter.clone(),
                 bounds: Vec::new(),
@@ -862,6 +865,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
                 )),
                 folded_default: None,
             }],
+            variants: Vec::new(),
             receiver_methods: Vec::new(),
         }),
     };
@@ -993,19 +997,20 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
     let hidden = OriginTypeId::new(
         provider_module.clone(),
         "Hidden".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let string = CanonicalTypeIdentity::string();
     let layout = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(hidden.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
                 name: "field".to_owned(),
                 type_identity: string.clone(),
                 folded_default: None,
             }],
+            variants: Vec::new(),
             receiver_methods: Vec::new(),
         }),
     };
@@ -1144,7 +1149,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         OriginTypeId::new(
             provider_module.clone(),
             name.to_owned(),
-            OriginTypeCategory::Struct,
+            OriginTypeCategory::Custom,
         )
     };
     let holder = provider_struct("Holder");
@@ -1163,13 +1168,14 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
     let structure = |origin, type_identity| PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(origin),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
                 name: "field".to_owned(),
                 type_identity,
                 folded_default: None,
             }],
+            variants: Vec::new(),
             receiver_methods: Vec::new(),
         }),
     };
@@ -1177,7 +1183,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         boxed.clone(),
         CanonicalTypeIdentity::GenericParameter(generic.clone()),
     );
-    let PublicDeclarationSemantics::Struct(layout) = &mut leaf.semantics else {
+    let PublicDeclarationSemantics::Custom(layout) = &mut leaf.semantics else {
         unreachable!()
     };
     layout
@@ -1360,7 +1366,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
     );
 
     let mut bad_route = direct.clone();
-    let PublicDeclarationSemantics::Struct(layout) = &mut bad_route.declarations[1].semantics
+    let PublicDeclarationSemantics::Custom(layout) = &mut bad_route.declarations[1].semantics
     else {
         unreachable!()
     };
@@ -1400,7 +1406,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
     ] {
         let mut provider = provider.clone();
-        let PublicDeclarationSemantics::Struct(layout) = &mut provider.declarations[0].semantics
+        let PublicDeclarationSemantics::Custom(layout) = &mut provider.declarations[0].semantics
         else {
             unreachable!()
         };
@@ -1538,38 +1544,40 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
     let hidden_origin = OriginTypeId::new(
         provider_module.clone(),
         "HiddenLabel".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let card_origin = OriginTypeId::new(
         provider_module.clone(),
         "PublicCard".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let make_origin = OriginFunctionId::new_free(provider_module.clone(), "make_card".to_owned());
 
     let hidden_record = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(hidden_origin.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
                 name: "text".to_owned(),
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_default: None,
             }],
+            variants: Vec::new(),
             receiver_methods: Vec::new(),
         }),
     };
     let card_record = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(card_origin.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
                 name: "label".to_owned(),
                 type_identity: CanonicalTypeIdentity::SourceNominal(hidden_origin.clone()),
                 folded_default: None,
             }],
+            variants: Vec::new(),
             receiver_methods: Vec::new(),
         }),
     };
@@ -1719,7 +1727,7 @@ fn accepts_source_owned_evidence_for_canonical_core_trait() {
             declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
         })
         .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Struct(target) = &mut target_declaration.semantics else {
+    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
         unreachable!("target fixture is a struct");
     };
     target.receiver_methods[0].return_contract = PublicCallableReturnContract::Returns {
@@ -1879,7 +1887,7 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
             declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
         })
         .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Struct(target) = &mut target_declaration.semantics else {
+    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
         unreachable!("target fixture is a struct");
     };
     target.receiver_methods.clear();
@@ -1890,9 +1898,10 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
     interface.declarations.push(PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(other_origin.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
+            variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: other_method_origin.clone(),
@@ -1937,7 +1946,7 @@ fn rejects_reusable_evidence_mapped_to_differently_named_method() {
             declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
         })
         .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Struct(target) = &mut target_declaration.semantics else {
+    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
         unreachable!("target fixture is a struct");
     };
     target.receiver_methods[0].method_origin = wrong_method_origin.clone();
@@ -1962,7 +1971,7 @@ fn rejects_reusable_evidence_with_incompatible_method_shape() {
             declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
         })
         .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Struct(target) = &mut target_declaration.semantics else {
+    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
         unreachable!("target fixture is a struct");
     };
     target.receiver_methods[0].parameters[0].type_identity =

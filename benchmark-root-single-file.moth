@@ -9,4 +9,5 @@ render {  -> String:
     ]
 }
 
-~[render()]
+$runtime
+[:[render()]]

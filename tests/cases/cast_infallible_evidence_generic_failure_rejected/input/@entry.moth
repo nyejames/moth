@@ -1,4 +1,4 @@
-Count type T = |value U8, tag T|
+Count type T = (value U8, tag T)
 
 double {value U8  -> U8:
     return value + value

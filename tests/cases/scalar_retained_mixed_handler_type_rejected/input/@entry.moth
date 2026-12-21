@@ -20,7 +20,7 @@ noop {value I32 :
 }
 
 pending = 1
-value = failing(pending) + 10 catch:
+value = failing(pending) + 10 catch {
     noop(pending)
     then "wrong"
-;
+}

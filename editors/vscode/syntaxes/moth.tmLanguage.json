@@ -85,7 +85,7 @@
         },
         {
           "name": "invalid.illegal.directive.template-in-source.moth",
-          "match": "\\$(?:before|after|fresh|slot|supplied|in|note|raw|md|html|css|escape_html|code)\\b"
+          "match": "\\$(?:note|raw|md|html|css|escape_html|code)\\b"
         },
         {
           "name": "invalid.illegal.directive.unknown.moth",
@@ -326,48 +326,61 @@
     "template-head-directive-targets": {
       "patterns": [
         {
-          "match": "(\\$supplied)([ \\t]+)([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "comment": "A slot loop reads a key and a bracketed collection type.",
+          "match": "(?<![\\p{L}\\p{N}_])(loop)([ \\t]+)(from)(?![\\p{L}\\p{N}_])(?:([ \\t]+)(?:([1-9][0-9]*)|([\\p{L}_][\\p{L}\\p{N}_]*)))?(?:([ \\t]*)(\\[+)([\\p{L}_][\\p{L}\\p{N}_.]*)(\\]+))?",
           "captures": {
             "1": {
-              "name": "keyword.control.directive.template.moth"
+              "name": "keyword.control.flow.template.moth"
             },
             "3": {
+              "name": "keyword.other.template.slot.moth"
+            },
+            "5": {
+              "name": "constant.numeric.positional-slot.moth"
+            },
+            "6": {
+              "name": "variable.parameter.template.slot.moth"
+            },
+            "8": {
+              "name": "punctuation.brackets.square.moth"
+            },
+            "9": {
+              "patterns": [
+                {
+                  "include": "#types"
+                },
+                {
+                  "include": "#type-identifiers"
+                }
+              ]
+            },
+            "10": {
+              "name": "punctuation.brackets.square.moth"
+            }
+          }
+        },
+        {
+          "match": "(?<![\\p{L}\\p{N}_])(if)([ \\t]+)(from)(?![\\p{L}\\p{N}_])(?:([ \\t]+)(?:([1-9][0-9]*)|([\\p{L}_][\\p{L}\\p{N}_]*)))?",
+          "captures": {
+            "1": {
+              "name": "keyword.control.flow.template.moth"
+            },
+            "3": {
+              "name": "keyword.other.template.slot.moth"
+            },
+            "5": {
+              "name": "constant.numeric.positional-slot.moth"
+            },
+            "6": {
               "name": "variable.parameter.template.slot.target.moth"
             }
           }
         },
         {
-          "match": "(\\$supplied)([ \\t]+)([1-9][0-9]*)",
+          "match": "(?<![\\p{L}\\p{N}_])(from)([ \\t]+)(0)(?![\\p{Nd}])",
           "captures": {
             "1": {
-              "name": "keyword.control.directive.template.moth"
-            },
-            "3": {
-              "name": "constant.numeric.positional-slot.moth"
-            }
-          }
-        },
-        {
-          "match": "(\\$slot)([ \\t]*)(\\()",
-          "captures": {
-            "0": {
-              "name": "invalid.illegal.directive.call-syntax.moth"
-            }
-          }
-        },
-        {
-          "match": "(\\$in)([ \\t]*)(\\()",
-          "captures": {
-            "0": {
-              "name": "invalid.illegal.directive.call-syntax.moth"
-            }
-          }
-        },
-        {
-          "match": "(\\$slot)([ \\t]+)(0)(?![\\p{Nd}])",
-          "captures": {
-            "1": {
-              "name": "keyword.other.template.slot.directive.moth keyword.control.directive.template.moth"
+              "name": "keyword.other.template.slot.moth"
             },
             "3": {
               "name": "invalid.illegal.template.slot.position.moth"
@@ -375,10 +388,10 @@
           }
         },
         {
-          "match": "(\\$slot)([ \\t]+)(\"(?:[^\"\\\\]|\\\\.)*\")",
+          "match": "(?<![\\p{L}\\p{N}_])(from)([ \\t]+)(\"(?:[^\"\\\\]|\\\\.)*\")",
           "captures": {
             "1": {
-              "name": "keyword.other.template.slot.directive.moth keyword.control.directive.template.moth"
+              "name": "keyword.other.template.slot.moth"
             },
             "3": {
               "name": "invalid.illegal.template.slot.target.moth"
@@ -386,32 +399,24 @@
           }
         },
         {
-          "match": "(\\$slot)([ \\t]+)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<![\\p{L}\\p{N}_])(from)(?![\\p{L}\\p{N}_])(?:([ \\t]+)(?:([1-9][0-9]*)|([\\p{L}_][\\p{L}\\p{N}_]*)))?",
           "captures": {
             "1": {
-              "name": "keyword.other.template.slot.directive.moth keyword.control.directive.template.moth"
+              "name": "keyword.other.template.slot.moth"
             },
             "3": {
+              "name": "constant.numeric.positional-slot.moth"
+            },
+            "4": {
               "name": "variable.parameter.template.slot.moth"
             }
           }
         },
         {
-          "match": "(\\$slot)([ \\t]+)([1-9][0-9]*)",
+          "match": "(?<![\\p{L}\\p{N}_])(in)([ \\t]+)(\"(?:[^\"\\\\]|\\\\.)*\"|\\d+)",
           "captures": {
             "1": {
-              "name": "keyword.other.template.slot.directive.moth keyword.control.directive.template.moth"
-            },
-            "3": {
-              "name": "constant.numeric.positional-slot.moth"
-            }
-          }
-        },
-        {
-          "match": "(\\$in)([ \\t]+)(\"(?:[^\"\\\\]|\\\\.)*\")",
-          "captures": {
-            "1": {
-              "name": "keyword.other.template.slot.fill.moth keyword.control.directive.template.moth"
+              "name": "keyword.other.template.slot.fill.moth"
             },
             "3": {
               "name": "invalid.illegal.template.slot.target.moth"
@@ -419,21 +424,10 @@
           }
         },
         {
-          "match": "(\\$in)([ \\t]+)(\\d+)",
+          "match": "(?<![\\p{L}\\p{N}_])(in)(?![\\p{L}\\p{N}_])(?:([ \\t]+)([\\p{L}_][\\p{L}\\p{N}_]*))?",
           "captures": {
             "1": {
-              "name": "keyword.other.template.slot.fill.moth keyword.control.directive.template.moth"
-            },
-            "3": {
-              "name": "invalid.illegal.template.slot.target.moth"
-            }
-          }
-        },
-        {
-          "match": "(\\$in)([ \\t]+)([A-Za-z_][A-Za-z0-9_]*)",
-          "captures": {
-            "1": {
-              "name": "keyword.other.template.slot.fill.moth keyword.control.directive.template.moth"
+              "name": "keyword.other.template.slot.fill.moth"
             },
             "3": {
               "name": "variable.parameter.template.slot.target.moth"
@@ -460,23 +454,12 @@
           "match": "\\$[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\("
         },
         {
-          "match": "(\\$(?:before|after))([ \\t]*)(=)",
-          "captures": {
-            "1": {
-              "name": "keyword.control.directive.template.moth"
-            },
-            "3": {
-              "name": "invalid.illegal.directive.operand.moth"
-            }
-          }
-        },
-        {
           "name": "invalid.illegal.directive.source-in-template.moth",
           "match": "\\$(?:export|config|doc|todo|fast_math|safe_math|infallible|test)\\b"
         },
         {
           "name": "keyword.control.directive.template.moth",
-          "match": "\\$(?:before|after|fresh|slot|supplied|in|note|raw|md|html|css|escape_html|code)\\b"
+          "match": "\\$(?:note|raw|md|html|css|escape_html|code)\\b"
         },
         {
           "name": "invalid.illegal.directive.unknown.moth",
@@ -539,7 +522,7 @@
         {
           "name": "meta.template.slot.marker.moth",
           "contentName": "meta.embedded.inline.moth",
-          "begin": "\\[(?=[ \\t\\r\\n]*\\$slot\\b)",
+          "begin": "\\[(?=[ \\t\\r\\n]*from(?![\\p{L}\\p{N}_]))",
           "beginCaptures": {
             "0": {
               "name": "punctuation.section.template.begin.moth punctuation.definition.slot.begin.moth"

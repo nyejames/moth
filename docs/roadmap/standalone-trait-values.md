@@ -48,7 +48,7 @@ A freely transferable value with a hidden concrete type has existential
 semantics even if the backend emits a switch. Review this change to
 Moth's design scope explicitly.
 
-- Can a selected value satisfy its own trait, `ANY` or a generic requiring
+- Can a selected value satisfy its own trait, an unrestricted generic or a generic requiring
   two arguments of one concrete type? Test `same {This, other This -> Bool}`
   on unrelated selections and `clone_value {This -> This}` before deciding.
 - Trace a borrowed result through a field, replacement, return and retained

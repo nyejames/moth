@@ -1,4 +1,4 @@
-card #= [:<i>[$slot]</i>]
+card #= [:<i>[from]</i>]
 need_i32 {n I32:}
 
 ready_selected {n I32:

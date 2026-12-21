@@ -1,2 +1,0 @@
-wrap #[I32] = [:[$slot]]
-make #{-> [I32]: return [wrap, 1:]}

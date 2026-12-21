@@ -3,9 +3,9 @@
 
 build #{count I32  -> [I32]:
     items ~[I32] = []
-    loop 0 to count |index|:
+    loop 0 to count |index| {
         ~items.push(index)
-    ;
+    }
     return items
 }
 

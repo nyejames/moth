@@ -37,10 +37,11 @@ without copying source or running the package as a page.
     -- docs/functions/@entry.moth
 
     @components navbar, sidebar
-    @introduction content as introduction
 
-    [$in title:Functions]
-    [$in description:Functions, parameters and returns.]
+    introduction #= @introduction.mtf::Content
+
+    [in title:Functions]
+    [in description:Functions, parameters and returns.]
 
     [..navbar]
     [..sidebar]
@@ -55,8 +56,8 @@ without copying source or running the package as a page.
 ]
 
 Each `..` adds the characters of a completed string to the page. The Markdown
-body contributes its own text between the imported fragments. A `.mtf` asset
-supplies a compile-time `content` string, so a longer chapter can stay in
+body contributes its own text between the imported fragments. `::Content` renders
+the template at compile time, so a longer chapter can stay in
 `introduction.mtf` instead of making the entry file unwieldy.
 
 Direct entry templates fold at compile time. Put `$runtime` on the preceding

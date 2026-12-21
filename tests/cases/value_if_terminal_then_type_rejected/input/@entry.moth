@@ -1,10 +1,11 @@
 probe {  -> I32:
-    first, second = if true:
+    first, second = if true {
         then 1, 2
         then "bad", 2
-    else
+    else:
         then 3, 4
-    ;
+    }
     return first
 }
-~[:[probe()]]
+$runtime
+[:[probe()]]

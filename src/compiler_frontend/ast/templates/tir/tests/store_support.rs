@@ -6,19 +6,13 @@
 
 use super::{SlotPlanSlot, TemplateIrStore};
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateWrapperSetId,
+    TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
 };
-use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::{
     TemplateSlotPlan, TemplateSlotSitePlan,
 };
 
 impl TemplateIrStore {
-    pub(crate) fn wrapper_set_count(&self) -> usize {
-        self.wrapper_sets.len()
-    }
-
     pub(crate) fn slot_plan_index_count(&self) -> usize {
         self.slot_plans.len()
     }
@@ -53,17 +47,6 @@ impl<'a> MalformedTirStore<'a> {
         template.runtime_slot_plan = plan;
     }
 
-    pub(crate) fn set_conditional_child_wrapper_set(
-        &mut self,
-        id: TemplateIrId,
-        wrapper_set: Option<TemplateWrapperSetId>,
-    ) {
-        let Some(template) = self.store.templates.get_mut(id.index()) else {
-            panic!("MalformedTirStore: missing template {id}");
-        };
-        template.conditional_child_wrapper_set = wrapper_set;
-    }
-
     pub(crate) fn replace_contribution_sources(
         &mut self,
         id: TemplateSlotPlanId,
@@ -92,40 +75,6 @@ impl<'a> MalformedTirStore<'a> {
             }
             None => panic!("MalformedTirStore: missing slot plan {id}"),
         }
-    }
-
-    pub(crate) fn set_wrapper_reference_context(
-        &mut self,
-        wrapper_set_id: TemplateWrapperSetId,
-        wrapper_index: usize,
-        context: TemplateViewContext,
-    ) {
-        let Some(wrapper_set) = self.store.wrapper_sets.get_mut(wrapper_set_id.index()) else {
-            panic!("MalformedTirStore: missing wrapper set {wrapper_set_id}");
-        };
-        let Some(wrapper) = wrapper_set.wrappers.get_mut(wrapper_index) else {
-            panic!(
-                "MalformedTirStore: wrapper set {wrapper_set_id} has no wrapper {wrapper_index}"
-            );
-        };
-        wrapper.context = context;
-    }
-
-    pub(crate) fn mutate_wrapper(
-        &mut self,
-        wrapper_set_id: TemplateWrapperSetId,
-        wrapper_index: usize,
-        mutate: impl FnOnce(&mut TemplateWrapperReference),
-    ) {
-        let Some(wrapper_set) = self.store.wrapper_sets.get_mut(wrapper_set_id.index()) else {
-            panic!("MalformedTirStore: missing wrapper set {wrapper_set_id}");
-        };
-        let Some(wrapper) = wrapper_set.wrappers.get_mut(wrapper_index) else {
-            panic!(
-                "MalformedTirStore: wrapper set {wrapper_set_id} has no wrapper {wrapper_index}"
-            );
-        };
-        mutate(wrapper);
     }
 
     pub(crate) fn set_template_root(&mut self, id: TemplateIrId, root: TemplateIrNodeId) {

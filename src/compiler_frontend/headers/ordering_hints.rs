@@ -23,11 +23,13 @@ use crate::compiler_frontend::headers::binding_environment::{
 };
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{HeaderKind, RetainedDependencyClause};
-use crate::compiler_frontend::headers::qualified_references::push_const_required_expression_ranges;
+use crate::compiler_frontend::headers::qualified_references::{
+    HeaderExpressionDemand, push_const_required_expression_ranges, split_ranges_by_demand,
+};
 use crate::compiler_frontend::headers::synthetic_content_header::content_constant_path;
 use crate::compiler_frontend::headers::types::{
     DependencySelection, Header, HeaderBuildContext, HeaderParseFailure,
-    LocalDeclarationOrderingHint,
+    LocalDeclarationOrderingHint, OrderingFact,
 };
 use crate::compiler_frontend::paths::file_references::{
     PreparedFileReferenceClass, PreparedFileReferenceTable,
@@ -39,6 +41,7 @@ use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenCursor, Tok
 use crate::compiler_frontend::utilities::token_scan::InitializerReference;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 
 /// Collect local declaration-ordering hints from a constant's declared type annotation.
 ///
@@ -239,11 +242,13 @@ pub(super) fn collect_qualified_reference_ordering_hints(
         })
         .collect::<FxHashSet<_>>();
 
+    let mut field_inventories = FxHashMap::default();
+
     // Occurrence lists are file-owned and map order is not observable here: insertion targets a
     // per-header hint set and this pass produces no diagnostic that could select a witness.
     for occurrences in module_symbols.qualified_references_by_source.values() {
         for occurrence in occurrences {
-            if !occurrence.const_required {
+            if occurrence.demand == HeaderExpressionDemand::Runtime {
                 continue;
             }
 
@@ -278,15 +283,84 @@ pub(super) fn collect_qualified_reference_ordering_hints(
                 | ResolvedQualifiedTarget::External { .. } => None,
             };
             if let Some(target_path) = target_path {
-                header.local_ordering_hints.insert(
-                    LocalDeclarationOrderingHint::qualified_reference(target_path)
-                        .with_occurrence_span(resolved.selected_span),
-                );
+                let hint = LocalDeclarationOrderingHint::qualified_reference(target_path)
+                    .with_occurrence_span(resolved.selected_span);
+                let fields = if matches!(occurrence.demand, HeaderExpressionDemand::FieldDefault(_))
+                {
+                    let inventory = match field_inventories.entry(occurrence.owning_header_index) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => entry.insert(field_identity_inventory(header)?),
+                    };
+                    Some(inventory.as_slice())
+                } else {
+                    None
+                };
+                let hint = hint_with_demand(hint, occurrence.demand, header, fields)?;
+                header.local_ordering_hints.insert(hint);
             }
         }
     }
 
     Ok(())
+}
+
+/// Inventory fields in the same child-first order used to number expression ranges.
+fn field_identity_inventory(header: &Header) -> Result<Vec<PathId>, InfrastructureFailure> {
+    let HeaderKind::Custom { members, .. } = &header.kind else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "field default ordering demand belongs to a non-custom header",
+        ));
+    };
+    let mut fields = Vec::new();
+    members.visit_definitions(header.declaration_path, None, &mut |_, syntax, _| {
+        fields.extend(syntax.all_fields().map(|member| member.id));
+        Ok::<_, InfrastructureFailure>(())
+    })?;
+    Ok(fields)
+}
+
+/// Resolve source-local indices against their rebased owning header.
+fn hint_with_demand(
+    hint: LocalDeclarationOrderingHint,
+    demand: HeaderExpressionDemand,
+    header: &Header,
+    field_ids: Option<&[PathId]>,
+) -> Result<LocalDeclarationOrderingHint, InfrastructureFailure> {
+    let fact = match demand {
+        HeaderExpressionDemand::Runtime | HeaderExpressionDemand::Required => {
+            OrderingFact::TypeValue
+        }
+        HeaderExpressionDemand::ConstBody => OrderingFact::ConstBody,
+        HeaderExpressionDemand::ConstParameter(index) => {
+            let HeaderKind::Function { signature, .. } = &header.kind else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "const parameter ordering demand belongs to a non-function header",
+                ));
+            };
+            let parameter = signature.parameters.get(index).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    "const parameter ordering demand exceeds its owning signature",
+                )
+            })?;
+            OrderingFact::ParameterDefault(parameter.id)
+        }
+        HeaderExpressionDemand::FieldDefault(index) => {
+            let member = field_ids
+                .and_then(|fields| fields.get(index))
+                .copied()
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::HeaderParsing,
+                        "field default ordering demand exceeds its owning declaration",
+                    )
+                })?;
+            OrderingFact::FieldDefault(member)
+        }
+    };
+    Ok(hint.with_fact(fact))
 }
 
 // ------------------------
@@ -315,6 +389,9 @@ pub(super) fn collect_content_source_ordering_hints(
     let content_targets =
         content_source_targets(file_references, path_syntax, string_table, path_fork)?;
 
+    if content_targets.is_empty() {
+        return Ok(());
+    }
     let mut const_required_ranges = Vec::new();
     for (header_index, header) in headers.iter_mut().enumerate() {
         const_required_ranges.clear();
@@ -324,12 +401,23 @@ pub(super) fn collect_content_source_ordering_hints(
             source_tokens,
             &mut const_required_ranges,
         )?;
+        const_required_ranges = split_ranges_by_demand(const_required_ranges);
+        let field_ids = if const_required_ranges
+            .iter()
+            .any(|range| matches!(range.demand, HeaderExpressionDemand::FieldDefault(_)))
+        {
+            Some(field_identity_inventory(header)?)
+        } else {
+            None
+        };
         for expression_range in &const_required_ranges {
             scan_token_range_for_content_sources(
                 expression_range.range,
+                expression_range.demand,
                 source_tokens,
                 &content_targets,
-                &mut header.local_ordering_hints,
+                header,
+                field_ids.as_deref(),
             )?;
         }
     }
@@ -369,9 +457,11 @@ fn content_source_targets(
 
 fn scan_token_range_for_content_sources(
     range: TokenRange,
+    demand: HeaderExpressionDemand,
     source_tokens: &SourceTokens,
     content_targets: &FxHashMap<PathSyntaxId, LocalDeclarationOrderingHint>,
-    hints: &mut HashSet<LocalDeclarationOrderingHint>,
+    header: &mut Header,
+    field_ids: Option<&[PathId]>,
 ) -> Result<(), InfrastructureFailure> {
     if range.source() != source_tokens.source() {
         return Err(InfrastructureFailure::internal(
@@ -385,8 +475,7 @@ fn scan_token_range_for_content_sources(
             "content ordering range exceeds its source token owner",
         )
     })?;
-    scan_source_range_for_content_sources(cursor, content_targets, hints);
-    Ok(())
+    scan_source_range_for_content_sources(cursor, demand, content_targets, header, field_ids)
 }
 
 /// Insert one content hint for every path token in the range view whose row is a content source.
@@ -395,19 +484,23 @@ fn scan_token_range_for_content_sources(
 /// from the shape and rows keep resolving through the existing prepared table lookup.
 fn scan_source_range_for_content_sources(
     mut cursor: TokenCursor<'_>,
+    demand: HeaderExpressionDemand,
     content_targets: &FxHashMap<PathSyntaxId, LocalDeclarationOrderingHint>,
-    hints: &mut HashSet<LocalDeclarationOrderingHint>,
-) {
+    header: &mut Header,
+    field_ids: Option<&[PathId]>,
+) -> Result<(), InfrastructureFailure> {
     while let Some(token) = cursor.advance() {
         if let Some(path_id) = token.path_syntax_id()
             && let Some(target) = content_targets.get(&path_id)
         {
-            hints.insert(target.clone());
+            let hint = hint_with_demand(target.clone(), demand, header, field_ids)?;
+            header.local_ordering_hints.insert(hint);
         }
         if token.is_eof() {
             break;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

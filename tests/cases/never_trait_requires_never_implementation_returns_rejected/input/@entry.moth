@@ -1,10 +1,10 @@
-STOPPABLE must:
-    stop |This| -> !
-;
+STOPPABLE = {
+    stop {This -> !}
+}
 
-Thing = |
+Thing = (
     value I32,
-|
+)
 
 stop {this Thing  -> I32:
     return this.value

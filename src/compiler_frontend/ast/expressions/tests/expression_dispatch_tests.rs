@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
     ExpressionDispatchState, ExpressionTokenStep, dispatch_expression_token,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources,
+    ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -174,7 +174,7 @@ fn hash_in_expression_position_rejected() {
         allow_expected_result_evidence: true,
         expression: &mut expression,
         next_number_negative: &mut next_number_negative,
-        retain_pending_numeric_fragment: false,
+        numeric_retention: NumericFragmentRetention::UnresolvedOnly,
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
@@ -252,7 +252,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
         allow_expected_result_evidence: true,
         expression: &mut expression,
         next_number_negative: &mut next_number_negative,
-        retain_pending_numeric_fragment: false,
+        numeric_retention: NumericFragmentRetention::UnresolvedOnly,
         expression_builder: &mut expression_builder,
         const_values: &mut const_values,
         group_frames: &mut group_frames,
@@ -637,20 +637,20 @@ fn note_second_return_value_is_rejected() {
 
 #[test]
 fn note_if_condition_is_rejected() {
-    assert_note_rejected_at_directive("if [$note: hi]:\n    value = 1\n;\n");
+    assert_note_rejected_at_directive("if [$note: hi] {\n    value = 1\n}\n");
 }
 
 #[test]
 fn note_match_subject_is_rejected() {
     assert_note_rejected_at_directive(
-        "value = 1\nif [$note: hi] is:\n    1 => io.line(\"one\")\n    else => io.line(\"other\")\n;\n",
+        "value = 1\nif [$note: hi] {\n    case 1: io.line(\"one\")\n    else: io.line(\"other\")\n}\n",
     );
 }
 
 #[test]
 fn note_loop_condition_is_rejected() {
     assert_note_rejected_at_directive(
-        "run { :\n    flag = true\n    loop [$note: hi]:\n        io.line(\"x\")\n    ;\n}\n",
+        "run { :\n    flag = true\n    loop [$note: hi] {\n        io.line(\"x\")\n    }\n}\n",
     );
 }
 
@@ -680,7 +680,7 @@ fn note_collection_items_are_rejected() {
 
 #[test]
 fn note_struct_field_default_is_rejected() {
-    assert_note_rejected_at_directive("Person = | name String = [$note: hi] |\n");
+    assert_note_rejected_at_directive("Person = ( name String = [$note: hi] )\n");
 }
 
 #[test]
@@ -714,13 +714,8 @@ fn crlf_multiline_note_expression_is_rejected_at_the_directive() {
 }
 
 #[test]
-fn wrapper_head_operand_note_is_rejected_in_source() {
-    assert_note_rejected_at_directive("[$before [$note: hi]: body]\n");
-}
-
-#[test]
 fn note_as_a_slot_default_operand_is_rejected() {
-    assert_note_rejected_at_directive("content String = [:[$slot title = [$note: hi]]]\n");
+    assert_note_rejected_at_directive("content String = [:[from title = [$note: hi]]]\n");
 }
 
 // ----------------------------------
@@ -785,5 +780,126 @@ assert(recovered is 0)
     assert!(
         matches!(facts.handling, CastHandling::Implicit),
         "a later statement's `catch` must not become this cast's suffix"
+    );
+}
+
+#[test]
+fn copy_place_resume_reuses_saved_root_without_materialising_it_again() {
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+    use moth_lexical::numeric::fixed_scalar::FixedScalar;
+
+    let mut string_table = StringTable::default();
+    let mut path_fork = PathInternerFork::empty();
+    let scope = path_fork
+        .try_intern_portable_path("copy_resume.moth", &mut string_table)
+        .expect("test path fits");
+    let root_name = string_table.intern("base");
+    let root_path = path_fork
+        .try_intern_child(scope, root_name)
+        .expect("root declaration path fits");
+    let mut context = ScopeContext::new_for_tests(
+        ContextKind::Expression,
+        scope,
+        Rc::new(TopLevelDeclarationTable::new(vec![], &path_fork)),
+        Arc::new(ExternalPackageRegistry::new()),
+        0,
+    );
+    let root_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    context
+        .set_local_declarations(
+            vec![Declaration {
+                id: root_path,
+                type_id: root_type,
+                type_syntax: None,
+                value_mode: ValueMode::ImmutableOwned,
+                value: DeclarationValue::Absent,
+                binding_span: None,
+                config_contract: None,
+            }],
+            &path_fork,
+            &string_table,
+        )
+        .expect("the saved root declaration must remain visible");
+
+    let mut expression_builder = AstExpressionBuilder::new().expect("builder should build");
+    let saved_root = expression_builder
+        .reference_with_type_id(root_path, root_type, None, ValueMode::ImmutableOwned)
+        .expect("saved root reference should build");
+    let saved_root_id = saved_root.id();
+    let rows_before = expression_builder.store().storage_statistics().rows;
+    Rc::make_mut(&mut context.shared).directive_resume =
+        Some(Rc::new(RefCell::new(vec![DirectiveFrame::CopyPlace {
+            receiver: saved_root_id,
+            receiver_span: None,
+        }])));
+
+    let mut token_builder = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT);
+    static_token(&mut token_builder, TokenTag::COPY);
+    token_builder
+        .push_symbol(TokenTag::SYMBOL, root_name, LocalSpan::source_start())
+        .expect("root symbol token should build");
+    static_token(&mut token_builder, TokenTag::EOF);
+    let owner = token_builder
+        .finish()
+        .expect("canonical fixture tokens should build");
+    let range = owner
+        .full_range()
+        .expect("test token stream must expose a checked full range");
+    let mut stream = AstCursor::from_source_tokens(&owner, range)
+        .expect("test token stream must expose an AST cursor");
+    let mut expression = Vec::new();
+    let mut expected_type = ExpectedType::Infer;
+    let mut cast_target_context = CastTargetContext::None;
+    let value_mode = ValueMode::ImmutableOwned;
+    let mut next_number_negative = false;
+    let mut const_values = ConstValueStore::default();
+    let mut group_frames = Vec::new();
+    let mut type_environment = TypeEnvironment::new();
+    let mut compatibility_cache = TypeCompatibilityCache::new();
+    let mut type_interner = AstTypeInterner::new(&mut type_environment, &mut compatibility_cache);
+
+    let result = {
+        let mut state = ExpressionDispatchState {
+            construction_receiver: None,
+            head_construction: None,
+            ordered_literal_receiver: None,
+            structural_insert: None,
+            expected_type: &mut expected_type,
+            cast_target_context: &mut cast_target_context,
+            value_mode: &value_mode,
+            consume_closing_parenthesis: false,
+            allow_boundary_catch: false,
+            allow_expected_result_evidence: false,
+            expression: &mut expression,
+            next_number_negative: &mut next_number_negative,
+            numeric_retention: NumericFragmentRetention::UnresolvedOnly,
+            group_frames: &mut group_frames,
+            expression_builder: &mut expression_builder,
+            const_values: &mut const_values,
+            stored_template_use: StoredTemplateUse::ORDINARY,
+            mismatch_context:
+                crate::compiler_frontend::compiler_messages::TypeMismatchContext::General,
+            stop_at_adjacent_operand: false,
+        };
+        dispatch_expression_token(
+            TokenTag::COPY,
+            &mut stream,
+            &context,
+            &mut type_interner,
+            &mut state,
+            &mut string_table,
+            &mut path_fork,
+        )
+    };
+    assert!(
+        matches!(result, Ok(ExpressionTokenStep::Continue)),
+        "the saved copy continuation should resume"
+    );
+    let rows_after = expression_builder.store().storage_statistics().rows;
+    assert_eq!(
+        rows_after - rows_before,
+        1,
+        "copy resume must emit only the copy expression, not materialise its saved root again"
     );
 }

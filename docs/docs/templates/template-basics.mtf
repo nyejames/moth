@@ -38,8 +38,8 @@ one string.
 
 Outside a body, square brackets around a value construct a collection.
 Inside a body, they insert one expression. The HTML package's `td` helper
-wraps each direct child in a cell. Grouping changes the number of cells
-even when the text is identical.
+loops over the strings it receives and makes one cell for each. Grouping
+changes the number of cells even when the text is identical.
 
 A bare comma list cannot stand in for one expression in a body. Write two
 children to contribute separately. To supply a collection expression as one
@@ -109,9 +109,9 @@ A wrapper gives an empty body a specific job. Suppose a card has a default
 title and default content.
 
 [codeblock, $code "moth":
-    card #= [:<h1>[$slot title = "Draft"]</h1>[$slot = "Body"]]
+    card #= [:<h1>[from title = "Draft"]</h1>[from = "Body"]]
     defaults = [card:]
-    no_title = [card:[$in title:]]
+    no_title = [card:[in title:]]
     no_body = [card:[""]]
 ]
 
@@ -242,7 +242,7 @@ A direct top-level template contributes output only in `@entry.moth`.
 - direct bare [$html:<code>&#91;...&#93;</code>] must be compile-time foldable and becomes a static fragment
 - a direct fragment with the source directive `$runtime` reserves a runtime fragment slot, even if its content can fold
 - a bare direct fragment with runtime-dependent content is an error rather than an implicit runtime fallback
-- a direct bare [$html:<code>&#91;$in name: ...&#93;</code>] insert routes to a builder-registered destination, and `$runtime` on a named insert is invalid
+- a direct bare [$html:<code>&#91;in name: ...&#93;</code>] insert routes to a builder-registered destination, and `$runtime` on a named insert is invalid
 - ordinary direct const fragments and runtime body fragments render into the page body
 - an assigned or returned construction retains its resolved type
 - a direct HTML fragment receives `String`. Emit a completed text value with `["[..page]"]`. The ordinary `["[page]"]` would build a collection of texts
@@ -251,12 +251,11 @@ Only a direct root insert reaches builder routing. A nested or stored insert sta
 ordinary template composition. Runtime top-level named builder inserts are not
 part of the contract.
 
-A [$html:<code>&#91;$note: ...&#93;</code>] child in a template body discards its balanced body without creating a fragment. Ordinary
+A nested head containing only a comment contributes nothing. Ordinary
 assigned, returned and nested templates keep their own const/runtime rules.
 `$runtime` takes no operand and follows ordinary source-directive attachment
 to exactly one following direct entry fragment. It belongs above the fragment,
-not inside its template head. The former `~` and `#` fragment prefixes are
-invalid.
+not inside its template head.
 
 Page assembly is owned by Project Structure. Const-template rules, including
 builder slot contributions, are owned by @../constants/#const-templates (Const

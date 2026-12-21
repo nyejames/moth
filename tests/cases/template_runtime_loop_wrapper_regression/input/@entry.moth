@@ -1,0 +1,11 @@
+list #String = [:<ul><li>[from]</li></ul>]
+
+render {
+    items [String] -> String
+:
+    return [list, loop items |item|:[item]]
+}
+
+empty [String] = []
+$runtime
+[:[render(["one", "two"])]|[render(empty)]]

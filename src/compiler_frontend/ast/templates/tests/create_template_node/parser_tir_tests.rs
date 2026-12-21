@@ -1,3 +1,6 @@
+//! Inspects parser-emitted TIR to check that text, child boundaries and
+//! structural forms survive construction before later passes consume them.
+
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
@@ -49,7 +52,6 @@ fn parse_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -86,7 +88,6 @@ fn parse_const_required_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -467,11 +468,6 @@ fn parser_tir_records_loop_node() {
     );
     let store = store.borrow();
 
-    let parent_template = store
-        .get_template(template.tir_reference.root)
-        .expect("parent parser TIR template should exist");
-    assert!(parent_template.summary.has_control_flow);
-
     let (header, body, aggregate_wrapper) =
         match parser_tir_control_flow_root_kind(&template, &store) {
             TemplateIrNodeKind::Loop {
@@ -564,7 +560,7 @@ fn parser_tir_records_default_slot_placeholder() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[: before [$slot] after]",
+        "[: before [from] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -609,7 +605,7 @@ fn parser_tir_records_named_slot_placeholder() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[: before [$slot name] after]",
+        "[: before [from name] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -642,7 +638,7 @@ fn parser_tir_records_positional_slot_placeholder() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[: before [$slot 1] after]",
+        "[: before [from 1] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -727,7 +723,6 @@ fn parser_tir_bounds_head_spread_and_body_for_fixed_char_receiver() {
         &mut interner,
         &mut expressions,
         &mut constants,
-        vec![],
         TemplatePosition::Value,
         TemplateReceivingEvidence::known(collection),
         &mut strings,
@@ -919,7 +914,6 @@ fn formatter_inline_code_preserves_span_for_authored_body_head_insert_anchor() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1035,37 +1029,6 @@ fn head_spread_records_formatted_tir_phase() {
 }
 
 #[test]
-fn style_before_wrapper_no_children_records_formatted_tir_phase() {
-    // A `$before` wrapper with no body child templates is a no-op
-    // wrapper; the formatted TIR root remains available.
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let (template, _store) = parse_template(
-        "[$md, $before [:<b>]: body text]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-        &mut expression_builder,
-        &mut const_values,
-    );
-
-    let reference = &template.tir_reference;
-    assert_eq!(
-        reference.phase,
-        TemplateTirPhase::Formatted,
-        "setup: style-wrapper markdown template must have a Formatted TIR reference"
-    );
-    let rendered = folded_template_output("[$md, $before [:<b>]: body text]");
-    assert_eq!(
-        rendered, "<p> body text</p>",
-        "style child-template wrappers with no body children must not change formatted output"
-    );
-}
-
-#[test]
 fn head_literal_spread_keeps_its_prefix_before_formatted_body() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1111,22 +1074,20 @@ fn ordinary_children_preserve_completed_templates_and_expression_boundaries() {
 
 #[test]
 fn empty_structural_children_keep_presence_and_defaults() {
-    let wrapper = r#"[:<p>[$slot t = "default"][$supplied t:!][$supplied k:]</p>]"#;
+    let wrapper = r#"[:<p>[from t = "default"][if from t:!][if from k:]</p>]"#;
     assert_eq!(
-        folded_wrapper_application(wrapper, "[wrapper:[$in t:][$in k:]]"),
+        folded_wrapper_application(wrapper, "[wrapper:[in t:][in k:]]"),
         "<p>!</p>"
     );
     assert_eq!(
-        folded_wrapper_application(r#"[:<p>[$slot = "default"]</p>]"#, "[wrapper:]"),
+        folded_wrapper_application(r#"[:<p>[from = "default"]</p>]"#, "[wrapper:]"),
         "<p>default</p>"
     );
     assert_eq!(
         folded_template_output("[:before[if false:]after]"),
         "beforeafter"
     );
-    assert_eq!(folded_template_output("[:[$slot][$slot name][$note:]]"), "");
-    assert_eq!(folded_template_output(r#"[$before "x":]"#), "");
-    assert_eq!(folded_template_output(r#"[$after "x":]"#), "");
+    assert_eq!(folded_template_output("[:[from][from name][$note:]]"), "");
 }
 
 /// Builds a `Template` handle whose TIR root is constructed directly in the
@@ -1218,21 +1179,9 @@ fn pure_direct_dynamic_formatter_template_records_formatted_tir_phase() {
         &mut string_table,
     );
 
-    let has_control_flow = {
-        let store = context.template_ir_store.borrow();
-        let template_root = store
-            .get_template(template.tir_reference.root)
-            .expect("template should exist in the store")
-            .root;
-        store
-            .control_flow_node_id_in_subtree(template_root)
-            .expect("control-flow lookup")
-            .is_some()
-    };
-    let tir_reference = &mut template.tir_reference;
     install_formatted_tir_reference_for_linear_template(
-        tir_reference,
-        has_control_flow,
+        &mut template.tir_reference,
+        false,
         &style,
         &context,
         &mut expression_builder,
@@ -1340,7 +1289,7 @@ fn first_child_template_id(
         .iter()
         .find_map(
             |child_id| match &store.get_node(*child_id).expect("child should exist").kind {
-                TemplateIrNodeKind::ChildTemplate { reference, .. } => Some(reference.root),
+                TemplateIrNodeKind::ChildTemplate { reference } => Some(reference.root),
                 _ => None,
             },
         )
@@ -1532,7 +1481,7 @@ fn formatted_tir_reference_installs_with_opaque_body_child_template() {
         .expect("middle child node should exist")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
+        TemplateIrNodeKind::ChildTemplate { reference } => reference.root,
         other => {
             panic!("expected formatter output to preserve ChildTemplate node, found {other:?}")
         }
@@ -1561,7 +1510,7 @@ fn formatter_head_receiver_application_keeps_formatted_reference() {
         .expect("test path fits");
 
     let wrapper_file_tokens = template_tokens_from_source(
-        "[:<article>[$slot]</article>]",
+        "[:<article>[from]</article>]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1584,7 +1533,6 @@ fn formatter_head_receiver_application_keeps_formatted_reference() {
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1620,7 +1568,6 @@ fn formatter_head_receiver_application_keeps_formatted_reference() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1649,7 +1596,7 @@ fn formatter_head_receiver_application_keeps_formatted_reference() {
 }
 
 #[test]
-fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
+fn positional_default_slot_loop_pins_authored_item_separator() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -1666,7 +1613,7 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         .expect("test path fits");
 
     let wrapper_file_tokens = template_tokens_from_source(
-        "[:\n    [$before [:H: ]:[$slot 1]]\n    [$before [:R: ]:[$slot]]\n]",
+        "[:\n    H: [from 1]\n\n[loop from [String] |item|:R: [item] |]\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1693,7 +1640,6 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         &mut type_interner,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         TemplatePosition::Value,
         crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence::text(),
         &mut string_table,
@@ -1732,7 +1678,6 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1748,47 +1693,72 @@ fn positional_default_slot_before_wrappers_preserve_separator_whitespace() {
 
     assert_eq!(
         string_table.resolve(folded),
-        "H:  First\n\nR:  Second\nR:  Third",
-        "positional slot output and the first default-slot contribution both preserve their separators"
+        "H:  First\n\nR:  Second |R:  Third |",
+        "positional slot output and the authored loop item separator preserve their authored order"
     );
 }
 
 #[test]
-fn formatter_before_after_wrapper_composition_keeps_formatted_reference() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let (template, _store) = parse_template(
-        "[$md, $before [:<b>], $after [:</b>]: hello [:child] ]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-        &mut expression_builder,
-        &mut const_values,
-    );
+fn formatter_nested_wrapper_composition_keeps_formatted_reference() {
+    let ComposedWrapperApplicationFixture {
+        template,
+        context,
+        mut string_table,
+        mut expression_builder,
+        mut const_values,
+    } = composed_wrapper_application_fixture("[:<b>[from]</b>]", "[$md: hello [wrapper:child] ]");
 
     let reference = &template.tir_reference;
 
     assert!(
         reference.phase.is_at_least(TemplateTirPhase::Composed),
-        "direct-child wrapper composition should still advance the derived TIR reference to at least Composed"
+        "nested wrapper composition should still advance the derived TIR reference to at least Composed"
     );
     assert_eq!(
         reference.phase,
         TemplateTirPhase::Formatted,
-        "child-wrapper composition should preserve Formatted phase when it consumes formatted output"
+        "nested wrapper composition should preserve Formatted phase when it consumes formatted output"
+    );
+    let folded = fold_template_in_context(
+        &template,
+        &context,
+        &mut string_table,
+        &mut expression_builder,
+        &mut const_values,
     );
     assert_eq!(
-        folded_template_output("[$md, $before [:<b>], $after [:</b>]: hello [:child] ]"),
+        string_table.resolve(folded),
         "<p> hello <b>child</b> </p>",
-        "direct-child wrappers should continue to apply only to the child-template anchor"
+        "formatted wrapper composition should preserve the child-template anchor"
     );
 }
 
 #[test]
 fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
+    assert_formatted_named_insert(
+        "[$md:title[from title]body[from]]",
+        "[$md, in title:Heading]",
+        "[wrapper, heading:Body]",
+        "<p>title</p><p>Heading</p><p>body</p>Body",
+    );
+}
+
+#[test]
+fn markdown_inline_code_preserves_stored_empty_named_insert() {
+    assert_formatted_named_insert(
+        "[$md:Use `a[from label = \"fallback\"]b` here.]",
+        "[in label:]",
+        "[wrapper:[heading]]",
+        "<p>Use <code>ab</code> here.</p>",
+    );
+}
+
+fn assert_formatted_named_insert(
+    wrapper_source: &str,
+    insert_source: &str,
+    application_source: &str,
+    expected: &str,
+) {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -1800,7 +1770,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         .expect("test path fits");
 
     let wrapper_file_tokens = template_tokens_from_source(
-        "[$md:title[$slot title]body[$slot]]",
+        wrapper_source,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1823,7 +1793,6 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1837,7 +1806,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
     );
 
     let insert_file_tokens = template_tokens_from_source(
-        "[$md, $in title:Heading]",
+        insert_source,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1860,7 +1829,6 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         &insert_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1899,7 +1867,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
     ];
 
     let parent_file_tokens = template_tokens_from_source(
-        "[wrapper, heading:Body]",
+        application_source,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1922,7 +1890,6 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -1937,7 +1904,7 @@ fn formatter_named_insert_installs_formatted_reference_and_preserves_routing() {
     );
     assert_eq!(
         string_table.resolve(folded),
-        "<p>title</p><p>Heading</p><p>body</p>Body",
+        expected,
         "named insert routing should preserve the formatter output"
     );
 }
@@ -1950,7 +1917,7 @@ fn no_formatter_slot_receiver_does_not_claim_formatted_phase() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, _store) = parse_template(
-        "[:before[$slot]after]",
+        "[:before[from]after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -1966,38 +1933,39 @@ fn no_formatter_slot_receiver_does_not_claim_formatted_phase() {
         "no-formatter linear templates now reach Formatted through the TIR default-whitespace formatter"
     );
     assert_eq!(
-        folded_template_output("[:before[$slot]after]"),
+        folded_template_output("[:before[from]after]"),
         "beforeafter",
         "missing default slot should continue to render as empty output"
     );
 }
 
 #[test]
-fn no_formatter_before_after_wrapper_reaches_formatted_phase_through_tir() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let (template, _store) = parse_template(
-        "[$before [:<b>], $after [:</b>]: hello [:child] ]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-        &mut expression_builder,
-        &mut const_values,
-    );
+fn no_formatter_nested_wrapper_reaches_formatted_phase_through_tir() {
+    let ComposedWrapperApplicationFixture {
+        template,
+        context,
+        mut string_table,
+        mut expression_builder,
+        mut const_values,
+    } = composed_wrapper_application_fixture("[:<b>[from]</b>]", "[: hello [wrapper:child] ]");
 
     let reference = &template.tir_reference;
 
     assert!(
         reference.phase.is_at_least(TemplateTirPhase::Formatted),
-        "no-formatter child-template roots with TIR-normalized wrappers should reach Formatted through the TIR formatter view"
+        "no-formatter nested template roots should reach Formatted through the TIR formatter view"
+    );
+    let folded = fold_template_in_context(
+        &template,
+        &context,
+        &mut string_table,
+        &mut expression_builder,
+        &mut const_values,
     );
     assert_eq!(
-        folded_template_output("[$before [:<b>], $after [:</b>]: hello [:child] ]"),
+        string_table.resolve(folded),
         " hello <b>child</b> ",
-        "no-formatter direct-child wrappers should preserve existing folded output shape"
+        "no-formatter nested wrappers should preserve existing folded output shape"
     );
 }
 
@@ -2017,15 +1985,6 @@ fn formatted_tir_reference_installs_formatted_conditional_body() {
         &mut const_values,
     );
     let store = store.borrow();
-
-    let parent_template = store
-        .get_template(template.tir_reference.root)
-        .expect("parent parser TIR template should exist");
-
-    assert!(
-        parent_template.summary.has_control_flow,
-        "owner parser TIR must record control-flow presence"
-    );
 
     let conditional_body = match parser_tir_control_flow_root_kind(&template, &store) {
         TemplateIrNodeKind::Conditional { body, .. } => *body,
@@ -2055,11 +2014,6 @@ fn formatted_tir_reference_installs_formatted_loop_body() {
         &mut const_values,
     );
     let store = store.borrow();
-
-    let parent_template = store
-        .get_template(template.tir_reference.root)
-        .expect("parent parser TIR template should exist");
-    assert!(parent_template.summary.has_control_flow);
 
     let (header, body, aggregate_wrapper) =
         match parser_tir_control_flow_root_kind(&template, &store) {
@@ -2251,7 +2205,7 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
         .expect("middle child node should exist")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
+        TemplateIrNodeKind::ChildTemplate { reference } => reference.root,
         other => panic!("expected ChildTemplate node for finalized child, found {other:?}"),
     };
 
@@ -2259,7 +2213,6 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
         .get_template(child_template_id)
         .expect("referenced child parser TIR template should exist");
     assert_eq!(child_template.summary.text_node_count, 1);
-    assert!(!child_template.summary.has_control_flow);
 
     let parent_template = store
         .get_template(template.tir_reference.root)
@@ -2267,7 +2220,6 @@ fn parser_tir_records_finalized_child_template_as_child_template_node() {
     assert_eq!(parent_template.summary.child_template_count, 1);
     assert_eq!(parent_template.summary.dynamic_expression_count, 0);
     assert_eq!(parent_template.summary.slot_count, 0);
-    assert!(!parent_template.summary.has_control_flow);
     assert_eq!(parent_template.summary.max_depth, 1);
 }
 
@@ -2312,7 +2264,6 @@ fn parser_tir_records_completed_template_valued_body_child() {
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2354,7 +2305,6 @@ fn parser_tir_records_completed_template_valued_body_child() {
         &parent_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -2368,7 +2318,7 @@ fn parser_tir_records_completed_template_valued_body_child() {
         .expect("body child node should exist")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
+        TemplateIrNodeKind::ChildTemplate { reference } => reference.root,
         other => panic!("expected ChildTemplate head node, found {other:?}"),
     };
 
@@ -2386,49 +2336,6 @@ fn parser_tir_records_completed_template_valued_body_child() {
         &mut const_values,
     );
     assert_eq!(string_table.resolve(rendered), "head body");
-}
-
-#[test]
-fn parser_tir_skips_conditional_child_wrappers_for_fresh_control_flow_child() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let (parent, store) = parse_template(
-        "[$before [:wrap]: [$fresh, if true: body]]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-        &mut expression_builder,
-        &mut const_values,
-    );
-    let store = store.borrow();
-
-    let parent_child_ids = tir_root_child_ids(&parent, &store);
-    // The body starts with a leading space before the control-flow child template.
-    assert_eq!(parent_child_ids.len(), 2);
-
-    let child_template_id = match &store
-        .get_node(parent_child_ids[1])
-        .expect("parent child node should exist")
-        .kind
-    {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
-        other => panic!("expected ChildTemplate node, found {other:?}"),
-    };
-
-    let child_template = store
-        .get_template(child_template_id)
-        .expect("control-flow child parser TIR template should exist");
-    assert!(
-        child_template.conditional_child_wrapper_set.is_none(),
-        "$fresh control-flow child should have no conditional wrapper set"
-    );
-    assert_eq!(
-        child_template.summary.wrapper_count, 0,
-        "$fresh control-flow child should have zero wrapper count"
-    );
 }
 
 #[test]
@@ -2546,7 +2453,7 @@ fn parser_tir_guard_body_reference(
         .expect("guard body edge should exist")
         .kind
     {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
+        TemplateIrNodeKind::ChildTemplate { reference } => reference.root,
         other => panic!("expected a ChildTemplate guard body edge, found {other:?}"),
     }
 }
@@ -2584,7 +2491,7 @@ fn parser_tir_records_named_supplied_guard() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[$raw:[$supplied title: disabled]]",
+        "[$raw:[if from title: disabled]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2611,7 +2518,7 @@ fn parser_tir_records_positional_supplied_guard() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[$raw:[$supplied 1: one]]",
+        "[$raw:[if from 1: one]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2637,7 +2544,7 @@ fn parser_tir_records_default_supplied_guard() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[$raw:[$supplied: any]]",
+        "[$raw:[if from: any]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2663,7 +2570,7 @@ fn parser_tir_supplied_guard_keeps_authored_formatter() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let (template, store) = parse_template(
-        "[$raw:[$html, $supplied title:[\"<i>x</i>\"]]]",
+        "[$raw:[$html, if from title:[\"<i>x</i>\"]]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -2687,166 +2594,59 @@ fn parser_tir_supplied_guard_keeps_authored_formatter() {
 #[test]
 fn unresolved_supplied_guard_folds_to_no_output() {
     assert_eq!(
-        folded_template_output("[:<button[$supplied disabled:[\" disabled\"]]>[$slot]</button>]"),
+        folded_template_output("[:<button[if from disabled:[\" disabled\"]]>[from]</button>]"),
         "<button></button>",
         "an unresolved guard must not emit its wrappers or content"
     );
 }
 
-/// One composed source-level wrapper application plus the owners that inspect or fold it.
-///
-/// WHAT: pairs the parsed application template and its exact scope context with the string,
-///       expression and constant owners that produced it.
-/// WHY: folding only needs the text, but guard-placement tests must read the composed TIR that
-///      lives behind the same context, so one setup serves both without a second parser path.
-struct ComposedWrapperApplicationFixture {
-    template: Template,
-    context: ScopeContext,
-    string_table: StringTable,
-    expression_builder: AstExpressionBuilder,
-    const_values: ConstValueStore,
-}
-
-/// Declares `wrapper_source` as `wrapper` and parses `application_source` around it.
-///
-/// WHAT: mirrors an authored `wrapper #= [...]` declaration followed by an
-///       application `[wrapper: ...]` in one module.
-/// WHY: source-level guard resolution needs the real wrapper-composition path,
-///      not a hand-built TIR fixture.
-fn composed_wrapper_application_fixture(
-    wrapper_source: &str,
-    application_source: &str,
-) -> ComposedWrapperApplicationFixture {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let shared_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-
-    let scope = path_fork
-        .try_intern_portable_path("main.moth/#const_template0", &mut string_table)
-        .expect("test path fits");
-    let wrapper_name = string_table.intern("wrapper");
-    let wrapper_path = path_fork
-        .try_intern_child(scope, wrapper_name)
-        .expect("test path fits");
-
-    let wrapper_file_tokens = template_tokens_from_source(
-        wrapper_source,
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
+#[test]
+fn balanced_formatter_before_presence_guard_renders_and_after_it_is_rejected() {
+    assert_eq!(
+        folded_wrapper_application(
+            "[$raw:[$code \"text\", if from title:[$not_a_directive]]]",
+            "[wrapper:[in title:]]"
+        ),
+        "<code class='codeblock'>[$not_a_directive]</code>"
     );
-    let wrapper_source_path = wrapper_file_tokens.source_path;
-    let wrapper_context = new_constant_context(wrapper_source_path, &path_fork)
-        .with_template_ir_store(Rc::clone(&shared_store));
-    let canonical_owner = wrapper_file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut wrapper_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    wrapper_tokens
-        .set_position(wrapper_file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-    let wrapper = Template::new(
-        &mut wrapper_tokens,
-        wrapper_source_path,
-        &wrapper_context,
-        &mut expression_builder,
-        &mut const_values,
-        vec![],
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("supplied wrapper declaration should parse");
-    let wrapper_value = expression_builder
-        .template(wrapper, ValueMode::ImmutableOwned)
-        .expect("wrapper template should convert to an expression")
-        .id();
-    let declaration = make_test_variable(wrapper_path, wrapper_value, &expression_builder);
-
-    let application_file_tokens = template_tokens_from_source(
-        application_source,
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
+    assert_eq!(
+        folded_wrapper_application(
+            "[$raw:[$css, if from title:.button[data-kind=\"cta\"] { color: red; }]]",
+            "[wrapper:[in title:]]"
+        ),
+        ".button[data-kind=\"cta\"] { color: red; }"
     );
-    let application_source_path = application_file_tokens.source_path;
-    let application_context =
-        constant_template_context(&application_source_path, &[declaration], &path_fork)
-            .with_template_ir_store(Rc::clone(&shared_store));
-    let canonical_owner = application_file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut application_tokens = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    application_tokens
-        .set_position(application_file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-    let template = Template::new(
-        &mut application_tokens,
-        application_source_path,
-        &application_context,
-        &mut expression_builder,
-        &mut const_values,
-        vec![],
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("supplied wrapper application should parse");
-
-    ComposedWrapperApplicationFixture {
-        template,
-        context: application_context,
-        string_table,
-        expression_builder,
-        const_values,
+    // A guard may share its head only with a preceding formatter.
+    for (wrapper, formatter) in [
+        (
+            "[$raw:[if from title, $code \"text\":[$not_a_directive]]]",
+            "$code",
+        ),
+        (
+            "[$raw:[if from title, $css:.button[data-kind=\"cta\"] { color: red; }]]",
+            "$css",
+        ),
+    ] {
+        let error = template_parse_error(wrapper);
+        assert!(
+            error.contains(&format!(
+                "`if from` cannot be combined with `{formatter}`. An `[if from ...]` guard may share a template head only with a preceding formatter directive."
+            )),
+            "{wrapper}: {error}"
+        );
     }
-}
-
-/// Folds one composed wrapper application to its rendered text.
-fn folded_wrapper_application(wrapper_source: &str, application_source: &str) -> String {
-    let ComposedWrapperApplicationFixture {
-        template,
-        context,
-        mut string_table,
-        mut expression_builder,
-        mut const_values,
-    } = composed_wrapper_application_fixture(wrapper_source, application_source);
-
-    let folded = fold_template_in_context(
-        &template,
-        &context,
-        &mut string_table,
-        &mut expression_builder,
-        &mut const_values,
-    );
-    string_table.resolve(folded).to_owned()
 }
 
 #[test]
-fn balanced_formatter_with_supplied_guard_renders_in_either_order() {
-    for wrapper in [
-        "[$raw:[$code \"text\", $supplied title:[$not_a_directive]]]",
-        "[$raw:[$supplied title, $code \"text\":[$not_a_directive]]]",
+fn presence_guard_after_formatter_comma_accepts_newline_and_line_comment() {
+    for source in [
+        "[:[$html,\nif from title:yes]]",
+        "[:[$html, -- guard follows the formatter\nif from title:yes]]",
     ] {
         assert_eq!(
-            folded_wrapper_application(wrapper, "[wrapper:[$in title:]]"),
-            "<code class='codeblock'>[$not_a_directive]</code>",
-            "{wrapper}"
-        );
-    }
-    for wrapper in [
-        "[$raw:[$css, $supplied title:.button[data-kind=\"cta\"] { color: red; }]]",
-        "[$raw:[$supplied title, $css:.button[data-kind=\"cta\"] { color: red; }]]",
-    ] {
-        assert_eq!(
-            folded_wrapper_application(wrapper, "[wrapper:[$in title:]]"),
-            ".button[data-kind=\"cta\"] { color: red; }",
-            "{wrapper}"
+            folded_wrapper_application(source, "[wrapper:[in title:]]"),
+            "yes",
+            "{source}"
         );
     }
 }
@@ -2854,8 +2654,8 @@ fn balanced_formatter_with_supplied_guard_renders_in_either_order() {
 #[test]
 fn supplied_guard_resolves_when_head_referenced_wrapper_is_applied() {
     let rendered = folded_wrapper_application(
-        "[:<button[$supplied disabled:[\" disabled\"]]>[$slot]</button>]",
-        "[wrapper:[$in disabled:] Go]",
+        "[:<button[if from disabled:[\" disabled\"]]>[from]</button>]",
+        "[wrapper:[in disabled:] Go]",
     );
 
     assert_eq!(
@@ -2872,7 +2672,7 @@ fn supplied_guard_resolves_when_head_referenced_wrapper_is_applied() {
 #[test]
 fn supplied_guard_stays_absent_without_contribution() {
     let rendered = folded_wrapper_application(
-        "[:<button[$supplied disabled:[\" disabled\"]]>[$slot]</button>]",
+        "[:<button[if from disabled:[\" disabled\"]]>[from]</button>]",
         "[wrapper:Go]",
     );
 
@@ -2885,8 +2685,8 @@ fn supplied_guard_stays_absent_without_contribution() {
 #[test]
 fn supplied_guard_emits_body_once_for_repeated_contributions() {
     let rendered = folded_wrapper_application(
-        "[:<button[$supplied disabled:[\" disabled\"]]>[$slot]</button>]",
-        "[wrapper:[$in disabled:][$in disabled:] Go]",
+        "[:<button[if from disabled:[\" disabled\"]]>[from]</button>]",
+        "[wrapper:[in disabled:][in disabled:] Go]",
     );
 
     assert_eq!(
@@ -2898,8 +2698,8 @@ fn supplied_guard_emits_body_once_for_repeated_contributions() {
 #[test]
 fn supplied_guard_keeps_named_slot_concatenation() {
     let rendered = folded_wrapper_application(
-        "[:<b[$supplied disabled:[\" disabled\"]]>[$slot disabled]</b>]",
-        "[wrapper:[$in disabled:X][$in disabled:Y]]",
+        "[:<b[if from disabled:[\" disabled\"]]>[from disabled]</b>]",
+        "[wrapper:[in disabled:X][in disabled:Y]]",
     );
 
     assert_eq!(
@@ -2911,7 +2711,7 @@ fn supplied_guard_keeps_named_slot_concatenation() {
 #[test]
 fn supplied_guard_positional_key_tracks_loose_content() {
     let rendered =
-        folded_wrapper_application("[:<p[$supplied 1:[\" one\"]]></p>]", "[wrapper: body]");
+        folded_wrapper_application("[:<p[if from 1:[\" one\"]]></p>]", "[wrapper: body]");
 
     assert_eq!(
         rendered, "<p one></p>",
@@ -2921,8 +2721,7 @@ fn supplied_guard_positional_key_tracks_loose_content() {
 
 #[test]
 fn supplied_guard_default_key_tracks_loose_content() {
-    let rendered =
-        folded_wrapper_application("[:<p[$supplied:[\" any\"]]></p>]", "[wrapper: body]");
+    let rendered = folded_wrapper_application("[:<p[if from:[\" any\"]]></p>]", "[wrapper: body]");
 
     assert_eq!(
         rendered, "<p any></p>",
@@ -2973,7 +2772,7 @@ fn unresolved_composition_counts(
                     walk(store, *child_id, key, guards, slots, visited_templates);
                 }
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 if visited_templates.contains(&reference.root) {
                     return;
                 }
@@ -3033,11 +2832,11 @@ fn supplied_guard_in_contribution_body_mirrors_slot_reachability() {
     // The receiver declares `disabled` and the application routes it, but the guard and the
     // slot are authored inside the contribution body. Contribution content belongs to the
     // enclosing composition, so neither may be resolved by the receiver that it fills.
-    let wrapper = "[:<div data-x=\"[$slot disabled]\">[$slot]</div>]";
-    let guard_insert = "[wrapper:[$in disabled: [$supplied disabled:GUARD]]]";
-    let slot_insert = "[wrapper:[$in disabled: [$slot disabled]]]";
-    let guard_loose = "[wrapper:[$in disabled:][$supplied disabled:GUARD]]";
-    let slot_loose = "[wrapper:[$in disabled:][$slot disabled]]";
+    let wrapper = "[:<div data-x=\"[from disabled]\">[from]</div>]";
+    let guard_insert = "[wrapper:[in disabled: [if from disabled:GUARD]]]";
+    let slot_insert = "[wrapper:[in disabled: [from disabled]]]";
+    let guard_loose = "[wrapper:[in disabled:][if from disabled:GUARD]]";
+    let slot_loose = "[wrapper:[in disabled:][from disabled]]";
 
     for (guard_source, slot_source, placement) in [
         (guard_insert, slot_insert, "insert body"),

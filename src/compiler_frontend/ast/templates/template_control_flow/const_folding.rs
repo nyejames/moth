@@ -42,6 +42,14 @@ pub(crate) struct TemplateFoldBinding {
 pub(crate) enum TemplateBindingValue {
     Folded(ExprId),
     Live(TirLiveItem),
+    /// A lexical item read retained by the projected slot loop open at `level`.
+    LoopItem {
+        level: u32,
+    },
+    /// A lexical source-index read retained by the projected slot loop open at `level`.
+    LoopIndex {
+        level: u32,
+    },
 }
 
 impl From<ExprId> for TemplateBindingValue {
@@ -54,7 +62,7 @@ impl TemplateBindingValue {
     pub(crate) fn folded(&self) -> Option<ExprId> {
         match self {
             Self::Folded(value) => Some(*value),
-            Self::Live(_) => None,
+            Self::Live(_) | Self::LoopItem { .. } | Self::LoopIndex { .. } => None,
         }
     }
 }
@@ -686,16 +694,32 @@ pub(crate) fn const_collection_step(
 ) -> Result<i128, TemplateError> {
     let value = const_numeric_expression_value(expressions.view(step)?, constants)
         .ok_or_else(|| invalid_collection_step(span))?;
-    let signed = match value.scalar().class() {
+    signed_collection_step(value).ok_or_else(|| invalid_collection_step(span))
+}
+
+/// The evaluated step of a const-executed collection loop, read from its stored value.
+///
+/// WHY: the const executor holds the step as a value rather than an expression, and both
+///      consumers must agree on the exact signed `i128` the shared cursor steps by.
+pub(crate) fn const_collection_step_value(
+    id: ConstValueId,
+    constants: &ConstValueStore,
+    span: Option<SourceSpan>,
+) -> Result<i128, TemplateError> {
+    const_numeric_payload(id, constants)
+        .and_then(signed_collection_step)
+        .ok_or_else(|| invalid_collection_step(span))
+}
+
+fn signed_collection_step(value: FixedScalarValue) -> Option<i128> {
+    match value.scalar().class() {
         // The AST admits only signed fixed-width integer steps; anything else is a broken
         // invariant that still reports as a non-const step instead of a panic.
-        FixedScalarClass::SignedInteger => value.as_i64(),
+        FixedScalarClass::SignedInteger => value.as_i64().map(i128::from),
         FixedScalarClass::UnsignedInteger
         | FixedScalarClass::BinaryFloat
         | FixedScalarClass::Octet => None,
     }
-    .ok_or_else(|| invalid_collection_step(span))?;
-    Ok(i128::from(signed))
 }
 
 /// Streaming driver for const collection loops.
@@ -912,7 +936,9 @@ pub(crate) fn build_collection_iteration_bindings(
                 });
                 expressions.commit_replacement(input)?.id().into()
             }
-            live @ TemplateBindingValue::Live(_) => live,
+            live @ (TemplateBindingValue::Live(_)
+            | TemplateBindingValue::LoopItem { .. }
+            | TemplateBindingValue::LoopIndex { .. }) => live,
         };
         fold_bindings.push(TemplateFoldBinding {
             path: item.id,

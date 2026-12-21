@@ -4,9 +4,9 @@
 -- primary owner covers the whole fresh-value contract under
 -- `language.functions.mutable_parameter_accepts_fresh_values`.
 
-Item = |
+Item = (
     label String,
-|
+)
 
 mutate_computed_int {value ~I32  -> I32:
     ~value = value + 1
@@ -37,4 +37,5 @@ render_fresh_values {  -> String:
     return [:function_call_mutable_param_fresh_values computed=[computed_out] template=[template_out] collection=[collection_out] struct=[struct_out]]
 }
 
-~[:[render_fresh_values()]]
+$runtime
+[:[render_fresh_values()]]

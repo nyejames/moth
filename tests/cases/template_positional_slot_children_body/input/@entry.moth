@@ -1,9 +1,10 @@
 wrapper #String = [:
-    [$before [:H: ]:[$slot 1]]
-    [$before [:R: ]:[$slot]]
+    [:H: [from 1]]
+    [loop from [String] |item|:["\n"]R: [item]]
 ]
 
-~[wrapper:
+$runtime
+[wrapper:
     [: First]
     [: Second]
     [: Third]

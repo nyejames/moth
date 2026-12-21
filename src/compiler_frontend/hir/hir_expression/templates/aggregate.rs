@@ -2,10 +2,8 @@
 //!
 //! WHAT: appends aggregate wrapper output only when the source accumulator structurally emitted
 //! output.
-//! WHY: loop heads and conditional child wrappers both apply around aggregate output once, while
-//! skipped branches and zero-output loops preserve structural no-output semantics. Conditional
-//! child wrappers consume a TIR-derived owned wrapper node; the shared emitted-guard
-//! infrastructure below is reused by both paths.
+//! WHY: loop heads and output-gated slot contributions apply around aggregate output once,
+//! while skipped branches and zero-output loops preserve structural no-output semantics.
 
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
@@ -17,34 +15,10 @@ use crate::compiler_frontend::hir::statements::HirWriteTarget;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::source::SourceSpan;
 
-use super::append_context::RuntimeTemplateAppendContext;
-
-pub(super) struct RuntimeTemplateAggregateAppend<'context> {
-    pub(super) aggregate: LocalId,
-    pub(super) emitted_output: LocalId,
-    pub(super) append_context: RuntimeTemplateAppendContext<'context>,
-}
-
 impl<'a> HirBuilder<'a> {
-    pub(super) fn append_runtime_template_aggregate_when_emitted(
-        &mut self,
-        append: RuntimeTemplateAggregateAppend,
-        span_ref: &Option<SourceSpan>,
-        append_aggregate: impl FnOnce(
-            &mut Self,
-            RuntimeTemplateAggregateAppend,
-            &Option<SourceSpan>,
-        ) -> Result<(), HirConstructionFailure>,
-    ) -> Result<(), HirConstructionFailure> {
-        self.with_runtime_template_output_state(append.emitted_output, true, span_ref, |builder| {
-            append_aggregate(builder, append, span_ref)
-        })
-    }
-
-    pub(super) fn with_runtime_template_output_state(
+    pub(super) fn when_runtime_template_emitted(
         &mut self,
         flag: LocalId,
-        emitted: bool,
         span_ref: &Option<SourceSpan>,
         append: impl FnOnce(&mut Self) -> Result<(), HirConstructionFailure>,
     ) -> Result<(), HirConstructionFailure> {
@@ -56,18 +30,12 @@ impl<'a> HirBuilder<'a> {
         let skipped_block = self.create_block(skipped_region, span_ref, "template-gate-skipped");
         let condition =
             self.make_local_load_expression(flag, builtin_type_ids::BOOL, span_ref, parent_region)?;
-        let (then_block, else_block) = if emitted {
-            (selected_block, skipped_block)
-        } else {
-            (skipped_block, selected_block)
-        };
-
         self.emit_terminator(
             condition_block,
             HirTerminator::If {
                 condition,
-                then_block,
-                else_block,
+                then_block: selected_block,
+                else_block: skipped_block,
             },
             span_ref,
         )?;

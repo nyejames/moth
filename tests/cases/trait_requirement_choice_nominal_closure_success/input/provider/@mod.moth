@@ -1,23 +1,23 @@
 $export
-KIND_SOURCE must:
-    kind |This| -> Kind
-;
+KIND_SOURCE = {
+    kind {This -> Kind}
+}
 
 $export
-KIND_LABEL must:
-    label |This| -> String
-;
+KIND_LABEL = {
+    label {This -> String}
+}
 
 $export
-Kind ::
+Kind = (:
     Small,
     Large,
-;
+)
 
 $export
-Maker = |
+Maker = (
     label String,
-|
+)
 
 $export
 make_maker {  -> Maker:

@@ -1,0 +1,16 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''242|2<./lib/logo.svg><./lib/logo.svg>|10|<>|1
+4|2|<0><7>
+I<0><5>/<0><5><9>/<0><5>|L<0><5>/<0><5><9>/<0><5>
+I<0><7>/<0><7><9>/<0><7>|L<0><7>/<0><7><9>/<0><7>
+I2/<1><5>/1|L2/<1><5>/1
+I-1/<4>/1|L-1/<4>/1
+I<0><3><2>/<3><4>|L<0><3><2>/<3><4>'''
+
+[[backends.html.artifact_assertions]]
+path = "lib/logo.svg"
+kind = "binary"

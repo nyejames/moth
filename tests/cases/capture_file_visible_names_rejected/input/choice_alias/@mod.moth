@@ -1,11 +1,11 @@
-Response ::
-    Ready |amount I32|,
-;
+Response = (:
+    Ready = (amount I32),
+)
 
 capture_binding {subject Response  -> I32:
-    return if subject is:
-        Ready(amount as AccountId) => then AccountId
-    ;
+    return if subject {
+        case Ready |amount as 帳|: then 帳
+    }
 }
 
-AccountId as I32
+帳 as I32

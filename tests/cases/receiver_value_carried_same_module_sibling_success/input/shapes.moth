@@ -1,6 +1,6 @@
-Square = |
+Square = (
     side I32,
-|
+)
 
 make_square {  -> Square:
     return Square(3)
@@ -10,9 +10,9 @@ area {this Square  -> I32:
     return this.side * this.side
 }
 
-MEASURED must:
-    measure |This| -> I32
-;
+MEASURED = {
+    measure {This -> I32}
+}
 
 measure {this Square  -> I32:
     return this.side

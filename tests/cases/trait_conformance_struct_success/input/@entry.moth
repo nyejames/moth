@@ -1,10 +1,10 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -13,4 +13,5 @@ display {this Label  -> String:
 Label must DISPLAY_TEXT
 
 label = Label("ok")
-~[:trait_conformance_struct_success [label.display()]]
+$runtime
+[:trait_conformance_struct_success [label.display()]]

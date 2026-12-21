@@ -1,4 +1,4 @@
-Point = |x I32|
+Point = (x I32)
 
 hold #{value Point  -> Point:
     return value

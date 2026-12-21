@@ -1,37 +1,38 @@
 check_range_aliases {ascending_start I32, ascending_end I32, ascending_step I32, descending_start I32, descending_end I32, descending_step I32, negative_descending_step I32  -> String:
     ascending_values ~= 0
     ascending_indices ~= 0
-    loop ascending_start to ascending_end by ascending_step |ascending_value, ascending_index|:
+    loop ascending_start to ascending_end by ascending_step |ascending_value, ascending_index| {
         assert(ascending_value is ascending_start + ascending_index * ascending_step, "ascending value/index")
         ~ascending_values = ascending_values + ascending_value
         ~ascending_indices = ascending_indices + ascending_index
-    ;
+    }
     assert(ascending_values is 12, "ascending value sum")
     assert(ascending_indices is 3, "ascending index sum")
 
     descending_values ~= 0
     descending_indices ~= 0
     descending_count ~= 0
-    loop descending_start to descending_end by descending_step |descending_value, descending_index|:
+    loop descending_start to descending_end by descending_step |descending_value, descending_index| {
         ~descending_values = descending_values + descending_value
         ~descending_indices = descending_indices + descending_index
         ~descending_count = descending_count + 1
-    ;
+    }
     assert(descending_count is 0, "positive-step descending bounds are empty")
     assert(descending_values is 0, "empty descending value sum")
     assert(descending_indices is 0, "empty descending index sum")
 
     negative_step_values ~= 0
     negative_step_indices ~= 0
-    loop descending_start to descending_end by negative_descending_step |negative_step_value, negative_step_index|:
+    loop descending_start to descending_end by negative_descending_step |negative_step_value, negative_step_index| {
         assert(negative_step_value is descending_start + negative_step_index * negative_descending_step, "negative-step value/index")
         ~negative_step_values = negative_step_values + negative_step_value
         ~negative_step_indices = negative_step_indices + negative_step_index
-    ;
+    }
     assert(negative_step_values is 24, "negative-step value sum")
     assert(negative_step_indices is 6, "negative-step index sum")
     return "range-aliases-ok"
 }
 
 checks = check_range_aliases(2, 8, 2, 9, 2, 2, -2)
-~[:integer range aliases=[checks]]
+$runtime
+[:integer range aliases=[checks]]

@@ -26,10 +26,12 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore, StagedRoots,
     StagedValueBudget,
 };
+use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CoercionOperation, ExprId, ExpressionOperationView, ExpressionRow,
     ExpressionView, OccurrenceFacts, SuccessShape,
 };
+use crate::compiler_frontend::ast::statements::collections::check_map_key_payloads;
 use crate::compiler_frontend::ast::statements::value_production::expression_build::{
     commit_constant_result_block, validate_result_slots,
 };
@@ -139,6 +141,7 @@ fn check_depth(depth: usize, span: Option<SourceSpan>) -> Result<(), ConstantFol
 fn child_count(payload: &ConstValuePayload) -> usize {
     match payload {
         ConstValuePayload::Collection(items) => items.len(),
+        ConstValuePayload::Map(entries) => entries.len() * 2,
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             fields.len()
         }
@@ -150,6 +153,14 @@ fn child_count(payload: &ConstValuePayload) -> usize {
 fn child_at(payload: &ConstValuePayload, index: usize) -> Option<ConstValueId> {
     match payload {
         ConstValuePayload::Collection(items) => items.get(index).copied(),
+        // Entries flatten to key, value, key, value, matching store ingestion.
+        ConstValuePayload::Map(entries) => entries.get(index / 2).map(|entry| {
+            if index.is_multiple_of(2) {
+                entry.key
+            } else {
+                entry.value
+            }
+        }),
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             fields.get(index).map(|field| field.value)
         }
@@ -170,6 +181,18 @@ fn replace_children(
                 return Err(value_invariant());
             }
             items.copy_from_slice(children);
+        }
+        ConstValuePayload::Map(entries) => {
+            let (pairs, []) = children.as_chunks::<2>() else {
+                return Err(value_invariant());
+            };
+            if entries.len() != pairs.len() {
+                return Err(value_invariant());
+            }
+            for (entry, &[key, value]) in entries.iter_mut().zip(pairs) {
+                entry.key = key;
+                entry.value = value;
+            }
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
             if fields.len() != children.len() {
@@ -391,6 +414,7 @@ fn freeze_staged(
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => fields
             .len()
             .saturating_mul(std::mem::size_of::<ConstValueField>()),
+        ConstValuePayload::Map(entries) => std::mem::size_of_val(entries.as_slice()),
         _ => 0,
     };
     budget.retain_values(1, budget.span)?;
@@ -992,10 +1016,42 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<Option<LiveValue>, ConstantFoldError> {
         self.budget.step()?;
-        let span = self.builder.view(expression)?.span();
-        for (operand, &child) in operands.iter_mut().zip(children) {
-            self.validate_live_value(child, span)?;
-            *operand = Some(self.state.storage.current_shape(child));
+        let view = self.builder.view(expression)?;
+        let span = view.span();
+        let aggregate_comparison = matches!(
+            view.operation(),
+            ExpressionOperationView::Compare { facts, .. }
+                if matches!(
+                    facts.operator,
+                    Operator::Equality | Operator::NotEqual
+                )
+        ) && children.iter().any(|child| {
+            let mut shape = child.shape;
+            loop {
+                match self.constants.payload(shape) {
+                    Some(ConstValuePayload::Coerced(inner)) => shape = *inner,
+                    Some(
+                        ConstValuePayload::Record(_)
+                        | ConstValuePayload::Choice { .. }
+                        | ConstValuePayload::OptionSome(_)
+                        | ConstValuePayload::OptionNone,
+                    ) => break true,
+                    _ => break false,
+                }
+            }
+        });
+        if aggregate_comparison {
+            // Aggregate shape rows are immutable prototypes. Freeze current live edges so
+            // equality observes writes and still validates each generation witness.
+            let snapshots = self.freeze_live_values(children, None)?;
+            for (operand, &snapshot) in operands.iter_mut().zip(snapshots.iter()) {
+                *operand = Some(snapshot);
+            }
+        } else {
+            for (operand, &child) in operands.iter_mut().zip(children) {
+                self.validate_live_value(child, span)?;
+                *operand = Some(self.state.storage.current_shape(child));
+            }
         }
         // These completed constructors allocate one staged row and a known-size payload.
         // Charge before the folder builds them, then exclude the promoted row from the scan.
@@ -1004,6 +1060,23 @@ impl ConstInterpreter<'_> {
             matches!(view.success_shape(), SuccessShape::One(ty) if ty == builtin_type_ids::STRING);
         let constructor_slots = match view.operation() {
             ExpressionOperationView::Collection(_) => {
+                Some((children.len(), std::mem::size_of::<ConstValueId>()))
+            }
+            ExpressionOperationView::Map(entries) => {
+                if entries.len() > 1 {
+                    check_map_key_payloads(
+                        entries
+                            .iter()
+                            .zip(operands.iter().step_by(2))
+                            .map(|(entry, key)| {
+                                (
+                                    key.and_then(|id| self.constants.payload(id)),
+                                    entry.key().span(),
+                                )
+                            }),
+                        self.string_table,
+                    )?;
+                }
                 Some((children.len(), std::mem::size_of::<ConstValueId>()))
             }
             ExpressionOperationView::Struct { .. } | ExpressionOperationView::Choice { .. } => {
@@ -1026,6 +1099,7 @@ impl ConstInterpreter<'_> {
             self.precharge_live_constructor(count, slot_bytes, span)?;
         }
         let value_count = self.constants.value_count();
+        let comparison_work = self.budget.template_work(span);
         let result = fold_completed_content(
             expression,
             self.builder,
@@ -1035,7 +1109,8 @@ impl ConstInterpreter<'_> {
                 Some(self.scope),
                 Some(self.scope.external_package_registry.as_ref()),
             )
-            .recover_cast_failure(self.state.active_handler.body.is_some()),
+            .recover_cast_failure(self.state.active_handler.body.is_some())
+            .comparison_work(&comparison_work),
             self.types,
             operands,
             dec_depth,
@@ -1068,6 +1143,7 @@ impl ConstInterpreter<'_> {
             ExpressionOperationView::Struct { .. }
             | ExpressionOperationView::Choice { .. }
             | ExpressionOperationView::Collection(_)
+            | ExpressionOperationView::Map(_)
             | ExpressionOperationView::Coerce { .. } => {
                 self.state
                     .storage
@@ -1159,7 +1235,7 @@ impl ConstInterpreter<'_> {
         expression: ExprId,
     ) -> Result<Option<ProjectedConstant>, ConstantFoldError> {
         let view = self.builder.view(expression)?;
-        let ExpressionOperationView::FieldAccess { base, field } = view.operation() else {
+        let ExpressionOperationView::FieldAccess { base, field, .. } = view.operation() else {
             return Ok(None);
         };
         let ExpressionOperationView::Constant(base_value) = base.operation() else {
@@ -1190,6 +1266,7 @@ impl ConstInterpreter<'_> {
     ) -> Result<Option<ConstValueId>, ConstantFoldError> {
         self.budget.step()?;
         let value_count = self.constants.value_count();
+        let comparison_work = self.budget.template_work(self.budget.span);
         let value = match fold_value_with_constants(
             expression,
             self.builder,
@@ -1199,7 +1276,8 @@ impl ConstInterpreter<'_> {
                 Some(self.scope),
                 Some(self.scope.external_package_registry.as_ref()),
             )
-            .recover_cast_failure(self.state.active_handler.body.is_some()),
+            .recover_cast_failure(self.state.active_handler.body.is_some())
+            .comparison_work(&comparison_work),
             self.types,
             FoldRequirement::Required,
             |_| None,

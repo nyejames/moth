@@ -1,10 +1,10 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-Maybe type T ::
-    Some | value T |,
-;
+Maybe type T = (:
+    Some = ( value T ),
+)
 
 boxed #Box of I32 = Box(1)
 selected #Maybe of I32 = Maybe::Some(2)

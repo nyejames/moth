@@ -16,9 +16,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     AmbiguousImportTargetView, BareFileImportView, CrossModuleImportNotExportedView,
-    DependencyAliasCaseMismatchView, DirectSpecialFileImportView, ImportNameCollisionView,
-    MissingModuleRootPublicSurfaceView, MissingPackageSymbolView, NotExportedByPublicSurfaceView,
-    NotExportedBySourceFileView, RootLocalDeclarationNotVisibleView,
+    DirectSpecialFileImportView, ImportNameCollisionView, MissingModuleRootPublicSurfaceView,
+    MissingPackageSymbolView, NotExportedByPublicSurfaceView, NotExportedBySourceFileView,
+    RootLocalDeclarationNotVisibleView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::CircularDependencyView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::ProjectContextEscapeView;
@@ -31,7 +31,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     NonUtf8SourceView, SourceSpanCapacityView, UnexpectedEndOfFileView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    EmptyCollectionTypeAmbiguityView, TypeMismatchView,
+    EmptyCollectionTypeAmbiguityView, EmptyLiteralProblem, TypeMismatchView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -144,6 +144,13 @@ pub(crate) fn render_type_mismatch(
         context.string_table,
         context.path_table(),
     );
+    let with_origin = |display: String, type_id| match diagnostic.types().anonymous_origin(type_id)
+    {
+        Some(origin) => format!("{display} from {origin}"),
+        None => display,
+    };
+    let expected = with_origin(expected, facts.expected);
+    let found = with_origin(found, facts.found);
     RenderedPayload {
         message: type_mismatch_message(facts.context, &expected, &found),
         guidance: type_mismatch_guidance(facts.context, &expected, &found),
@@ -387,6 +394,7 @@ fn capacity_message(resource: CapacityResource) -> String {
     match resource {
         CapacityResource::Hir(resource) => hir_capacity_message(resource),
         CapacityResource::Ast(resource) => ast_capacity_message(resource),
+        CapacityResource::CustomTypeNesting => "This inline field exceeds the compiler's nesting capacity for Custom Types. Extract a named type.".into(),
         CapacityResource::PathNodes => {
             "This source exceeds the compiler's capacity for path nodes.".into()
         }
@@ -436,6 +444,9 @@ fn ast_capacity_message(resource: AstCapacityResource) -> String {
         }
         AstCapacityResource::ChoiceTags => {
             "This source exceeds the compiler's capacity for choice variant tags.".into()
+        }
+        AstCapacityResource::OrderedDecisionDepth => {
+            "This case exceeds the compiler's nesting capacity for ordered decisions. Split the decision into smaller functions.".into()
         }
         AstCapacityResource::GroupDistances => {
             "This source exceeds the compiler's capacity for expression group distances.".into()
@@ -708,8 +719,7 @@ fn generic_bound_private_surface_leak_message(
     let (owner_label, kept_private) = match owner_kind {
         PublicGenericOwnerKind::Function => ("function", "the function"),
         PublicGenericOwnerKind::ReceiverMethod => ("receiver method", "the receiver type"),
-        PublicGenericOwnerKind::Struct => ("struct", "the struct"),
-        PublicGenericOwnerKind::Choice => ("choice", "the choice"),
+        PublicGenericOwnerKind::Custom => ("Custom Type", "the Custom Type"),
     };
     format!(
         "Public generic {} '{}' exposes private trait bound '{}'. Make the trait public in the module that declares it, or keep {} private.",
@@ -1015,29 +1025,6 @@ pub(crate) fn render_missing_module_root_public_surface(
     }
 }
 
-fn dependency_alias_case_mismatch_message(
-    alias: StringId,
-    symbol: StringId,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    format!(
-        "Dependency alias '{}' case mismatch with symbol '{}'",
-        context.string_table.resolve(alias),
-        context.string_table.resolve(symbol)
-    )
-}
-
-pub(crate) fn render_dependency_alias_case_mismatch(
-    _diagnostic: &DiagnosticView<'_>,
-    view: &DependencyAliasCaseMismatchView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: dependency_alias_case_mismatch_message(view.alias, view.symbol, context),
-        guidance: Vec::new(),
-    }
-}
-
 fn import_name_collision_message(name: StringId, context: DiagnosticRenderContext<'_>) -> String {
     format!(
         "Dependency binding name collision: '{}' is already visible in this file.",
@@ -1118,20 +1105,24 @@ pub(crate) fn render_title_only<V>(
     }
 }
 
-fn empty_collection_type_ambiguity_message() -> String {
-    "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned()
-}
-
-/// Renders the fixed empty-collection message and its explicit-type guidance.
 pub(crate) fn render_empty_collection_type_ambiguity(
     _diagnostic: &DiagnosticView<'_>,
-    _view: &EmptyCollectionTypeAmbiguityView,
+    view: &EmptyCollectionTypeAmbiguityView,
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    RenderedPayload {
-        message: empty_collection_type_ambiguity_message(),
+    let message = match view.problem {
+        EmptyLiteralProblem::ExpectedMap => "Expected a map, found an empty sequence `[]`. Use `[=]` for an empty map.",
+        EmptyLiteralProblem::ExpectedSequence => "Expected a sequence, found an empty map `[=]`. Use `[]` for an empty sequence.",
+        EmptyLiteralProblem::ExpectedFixedSequence => "Expected a fixed sequence, found an empty map `[=]`. Immutable fixed bindings need a nonempty initializer. Use `[]` for an empty mutable binding or field default.",
+        EmptyLiteralProblem::MissingType => return RenderedPayload {
+            message: "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned(),
         guidance: vec![
             "Supply an element type for `[]` (for example `items [I32] = []`) or both key and value types for `[=]` (for example `scores [String = I32] = [=]`).".to_owned(),
         ],
+    },
+    };
+    RenderedPayload {
+        message: message.to_owned(),
+        guidance: Vec::new(),
     }
 }

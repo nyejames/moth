@@ -15,13 +15,13 @@ is_tenth_f32 {value F32  -> Bool:
 
 zero U32 = identity_u32(0)
 maximum U32 = identity_u32(4294967295)
-loaded U32 = load_u32() catch:
+loaded U32 = load_u32() catch {
     then 0
-;
+}
 fraction F32 = identity_f32(0.1)
-rounded F32 = load_f32() catch:
+rounded F32 = load_f32() catch {
     then 0.0
-;
+}
 -- The glue forwards the raw host payload, so the shared float guard needs a declared builtin
 -- `Error!` receiving boundary: this helper owns the guard's recoverable 304 delivery, while the
 -- synthetic entry's own float integrity guard stays trap-only.
@@ -30,10 +30,10 @@ overflow_boundary {  -> F32, Error!:
 }
 
 boundary_code ~U32 = 0
-recovered F32 = overflow_boundary() catch |boundary_error|:
+recovered F32 = overflow_boundary() catch |boundary_error| {
     ~boundary_code = copy boundary_error.code
     then 0.0
-;
+}
 maximum_matches = is_max_u32(maximum)
 loaded_matches = is_max_u32(loaded)
 fraction_matches = is_tenth_f32(fraction)
@@ -46,21 +46,21 @@ f32_classify {value F32  -> U32:
     expected_half F32 = 1.5
     expected_tenth F32 = 0.1
     expected_zero F32 = 0.0
-    if value is expected_half:
+    if value is expected_half {
         return 1
-    ;
-    if value is expected_tenth:
+    }
+    if value is expected_tenth {
         return 2
-    ;
-    if value is expected_zero:
+    }
+    if value is expected_zero {
         return 3
-    ;
-    if value > expected_zero:
+    }
+    if value > expected_zero {
         return 4
-    ;
-    if value < expected_zero:
+    }
+    if value < expected_zero {
         return 5
-    ;
+    }
     return 6
 }
 
@@ -71,18 +71,18 @@ raw_f32_boundary {selector U32  -> F32, Error!:
 }
 
 f32_class {selector U32  -> U32:
-    value F32 = raw_f32_boundary(selector) catch:
+    value F32 = raw_f32_boundary(selector) catch {
         then 0.0
-    ;
+    }
     return f32_classify(value)
 }
 
 f32_failure {selector U32  -> U32:
     failure ~U32 = 0
-    value F32 = raw_f32_boundary(selector) catch |err|:
+    value F32 = raw_f32_boundary(selector) catch |err| {
         ~failure = copy err.code
         then 0.0
-    ;
+    }
     return failure
 }
 
@@ -95,4 +95,5 @@ f32_overflow_code = f32_failure(4)
 f32_nan_code = f32_failure(6)
 f32_positive_inf_code = f32_failure(7)
 f32_negative_inf_code = f32_failure(8)
-~[:fixed scalar zero=[zero] maximum=[maximum_matches] loaded=[loaded_matches] f32=[fraction_matches]/[rounded_matches] overflow=[boundary_code] native=[native_int]/[native_uint]/[native_float] raw=[f32_half]/[f32_tenth]/[f32_large]/[f32_subnormal]/[f32_zero] codes=[f32_overflow_code]/[f32_nan_code]/[f32_positive_inf_code]/[f32_negative_inf_code]]
+$runtime
+[:fixed scalar zero=[zero] maximum=[maximum_matches] loaded=[loaded_matches] f32=[fraction_matches]/[rounded_matches] overflow=[boundary_code] native=[native_int]/[native_uint]/[native_float] raw=[f32_half]/[f32_tenth]/[f32_large]/[f32_subnormal]/[f32_zero] codes=[f32_overflow_code]/[f32_nan_code]/[f32_positive_inf_code]/[f32_negative_inf_code]]

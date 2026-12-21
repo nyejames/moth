@@ -1,3 +1,4 @@
 @docs/intro content as intro_content
 
-~[:[intro_content]]
+$runtime
+[:[intro_content]]

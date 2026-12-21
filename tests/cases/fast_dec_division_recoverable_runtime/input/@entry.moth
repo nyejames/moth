@@ -15,15 +15,15 @@ power_dec {base Dec1, exponent I32  -> Dec1, Error!:
 
 one Dec2 = 1
 zero Dec2 = 0
-recovered Dec2 = adjust_dec(one, zero) catch:
+recovered Dec2 = adjust_dec(one, zero) catch {
     then 7
-;
-observed Dec2 = adjust_dec(3, 2) catch:
+}
+observed Dec2 = adjust_dec(3, 2) catch {
     then 0
-;
+}
 power_code ~U32 = 0
-recovered_power = power_dec(1, -1) catch |power_error|:
+recovered_power = power_dec(1, -1) catch |power_error| {
     ~power_code = copy power_error.code
     then 9
-;
+}
 io.line([:recovered=[recovered] observed=[observed] power=[recovered_power]/[power_code]])

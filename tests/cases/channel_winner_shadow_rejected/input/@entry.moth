@@ -1,0 +1,3 @@
+if {
+    when result = << reader: result = 1
+}

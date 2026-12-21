@@ -1,4 +1,4 @@
-ZetaCard = | title String, body String |
+ZetaCard = ( title String, body String )
 
 render_zeta {  -> String:
     card = ZetaCard("Zeta", "Runtime template returns keep the frontend path representative.")

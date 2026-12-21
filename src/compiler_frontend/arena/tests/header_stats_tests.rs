@@ -27,24 +27,24 @@ fn single_function_header_counts_function() {
 #[test]
 fn struct_and_choice_count_members() {
     let source = r#"
-Point = | x I32, on_move {position I32 -> I32} |
-Color :: Red, Green |on_select {configure {value I32}}|, Blue, ;
+Point = (x I32, on_move {position I32 -> I32}, state = (: Ready, On = (number I32 = 1)))
+Color = (: Red, Green = (on_select {configure {value I32}}), Blue)
 "#;
     let headers = parse_single_file_headers(source);
 
     assert_eq!(headers.header_stats.structs, 1);
-    assert_eq!(headers.header_stats.signature_members, 7);
+    assert_eq!(headers.header_stats.signature_members, 9);
     assert_eq!(headers.header_stats.choices, 1);
-    assert_eq!(headers.header_stats.choice_variants, 3);
+    assert_eq!(headers.header_stats.choice_variants, 5);
 }
 
 #[test]
 fn trait_requirements_count_signature_members() {
     let source = r#"
-DISPLAYABLE must:
-    display |This, format {prefix String -> This}| -> String
-    reset |~This|
-;
+DISPLAYABLE = {
+    display {This, format {prefix String -> This} -> String},
+    reset {~This}
+}
 "#;
     let headers = parse_single_file_headers(source);
 

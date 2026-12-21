@@ -67,10 +67,10 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
 use crate::compiler_frontend::public_interface::{
-    PublicCallableReturnContract, PublicConstantSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicReturnTypeSlot,
-    PublicSemanticInterface, PublicStructSemantics,
+    PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
+    PublicFunctionSemantics, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicReturnTypeSlot, PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
@@ -396,6 +396,7 @@ fn const_declaration(
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Resource(resource_origin),
             ])),
+            template_sites: Vec::new(),
         }),
     }
 }
@@ -1111,7 +1112,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
     let card_origin = OriginTypeId::new(
         child_origin.clone(),
         "Card".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let make_origin = OriginFunctionId::new_free(child_origin.clone(), "make".to_owned());
     let render_origin = OriginFunctionId::new_receiver(
@@ -1124,9 +1125,10 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
     let card_declaration = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(card_origin.clone()),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
+            variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
@@ -1322,8 +1324,11 @@ fn a_compile_time_facade_export_assembles_without_an_executable_root() {
         "project #= (\n    name = \"const_export\",\n)\nhtml #= ()\n",
     )
     .expect("should write config");
-    fs::write(root.join("@entry.moth"), "value #= \"page\"\n~[:[value]]\n")
-        .expect("should write the page");
+    fs::write(
+        root.join("@entry.moth"),
+        "value #= \"page\"\n$runtime\n[:[value]]\n",
+    )
+    .expect("should write the page");
     fs::write(
         root.join("@package.moth"),
         "$export\ntally #{  -> I32:\n    return 7\n}\n",

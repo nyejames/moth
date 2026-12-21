@@ -1,18 +1,18 @@
 @contracts PUBLIC_LABEL
 
-LOCAL_DISPLAY must:
-    display |This| -> String
-;
+LOCAL_DISPLAY = {
+    display {This -> String}
+}
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 $export
 make_box {  -> Box of Label:

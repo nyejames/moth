@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0016"]
+
+# The applied source bounds an imported slot loop at a fixed destination.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+path = "input/@entry.moth"
+line = 2
+column = 17

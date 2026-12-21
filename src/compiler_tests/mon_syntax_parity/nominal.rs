@@ -21,14 +21,15 @@ fn box_fields() -> Vec<Field> {
 }
 
 fn box_declaration() -> &'static str {
-    "Box = |\n    first I32,\n    second I32,\n|\n"
+    "Box = (\n    first I32,\n    second I32,\n)\n"
 }
 
 fn box_schema() -> Schema {
     Schema::record(vec![Field::required(
         "box",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: box_fields(),
         },
     )])
@@ -115,8 +116,8 @@ fn nominal_fixtures() -> Vec<ParityFixture> {
             "wrong_nominal_qualifier_with_identical_fields",
             wrong_qualifier.clone(),
             concat!(
-                "Box = |\n    first I32,\n    second I32,\n|\n",
-                "Other = |\n    first I32,\n    second I32,\n|\n",
+                "Box = (\n    first I32,\n    second I32,\n)\n",
+                "Other = (\n    first I32,\n    second I32,\n)\n",
             ),
             box_schema(),
             SourceExpectation::AcceptObserved(expected_box.clone()),
@@ -130,9 +131,9 @@ fn nominal_fixtures() -> Vec<ParityFixture> {
         .with_outcome_difference("schema-versus-source-identity"),
     );
     let typed_declarations = concat!(
-        "Box = |\n    first I32,\n    second I32,\n|\n",
-        "Other = |\n    first I32,\n    second I32,\n|\n",
-        "Holder = | box Box |\n",
+        "Box = (\n    first I32,\n    second I32,\n)\n",
+        "Other = (\n    first I32,\n    second I32,\n)\n",
+        "Holder = ( box Box )\n",
     );
     let typed_source = format!("{typed_declarations}data = Holder({wrong_qualifier})\n");
     fixtures.push(
@@ -160,15 +161,17 @@ fn nominal_fixtures() -> Vec<ParityFixture> {
         fixture(
             "nested_qualified_nominal_children",
             nested_literal,
-            concat!("Child = | code I32 |\n", "Parent = | child Child |\n",),
+            concat!("Child = ( code I32 )\n", "Parent = ( child Child )\n",),
             Schema::record(vec![Field::required(
                 "parent",
-                SchemaType::Struct {
-                    name: "Parent".into(),
+                SchemaType::Custom {
+                    name: Some("Parent".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required(
                         "child",
-                        SchemaType::Struct {
-                            name: "Child".into(),
+                        SchemaType::Custom {
+                            name: Some("Child".into()),
+                            variants: Vec::new(),
                             fields: vec![Field::required("code", SchemaType::I32)],
                         },
                     )],

@@ -44,8 +44,7 @@ use crate::compiler_frontend::ast::generic_functions::{
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeFrameId;
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeBinding, KnownShapeBindingRange, KnownShapeId,
-    numeric_classes_join_refused, register_ordered_shape_witness, register_shape_witness,
-    union_shape_classes,
+    numeric_classes_join_refused, register_ordered_shape_witness, union_shape_classes,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, RelationalPatternOp,
@@ -557,6 +556,33 @@ pub(crate) enum TypedErrorFact {
     },
 }
 
+/// The earliest postfix occurrence in catch-classification order.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RetainedPostfix {
+    /// A call's authored propagation was validated when its suffix was parsed.
+    Validated(Option<SourceSpan>),
+    /// A completed expression owns its exact exit kind and source site.
+    Ready(ExprId),
+    /// A deferred suffix must validate its operand before it can become an exit.
+    Pending,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RetainedFailures {
+    pub(crate) first: Option<TypedErrorFact>,
+    pub(crate) conflicting: Option<TypedErrorFact>,
+    pub(crate) postfix: Option<RetainedPostfix>,
+}
+
+impl RetainedFailures {
+    pub(crate) fn record_suffix(&mut self, suffix: DeferredExpressionSuffix) {
+        // Even an earlier validated exit must wait for mandatory operand checks.
+        if !matches!(suffix, DeferredExpressionSuffix::None) {
+            self.postfix = Some(RetainedPostfix::Pending);
+        }
+    }
+}
+
 /// One call argument: completed, or retained until numeric resolution.
 #[derive(Debug, Clone)]
 // `Ready` moves a completed argument into its retained argument list once. Boxing it would add
@@ -574,7 +600,7 @@ pub(crate) enum DeferredCallArgument<E = ExprId> {
         producer: ForwardProducerId,
         /// The fragment's first and conflicting typed-error producers, captured at registration
         /// because its items do not travel with the argument.
-        typed_errors: (Option<TypedErrorFact>, Option<TypedErrorFact>),
+        typed_errors: RetainedFailures,
     },
 }
 
@@ -729,30 +755,23 @@ pub(crate) enum DeferredCall {
     ///      identity and argument routing, and completion resumes the ordinary host constructor
     ///      exactly once.
     External(Box<crate::compiler_frontend::ast::expressions::function_calls::DeferredExternalCall>),
-    /// A struct constructor whose numeric-dependent field arguments need resolution.
-    ///
-    /// WHY: the constructed nominal type is the call's single success value while an argument that
-    ///      references a pending numeric origin has no value yet; the producer owns the constructor
-    ///      and resumes it exactly once at the body root.
-    Struct(Box<crate::compiler_frontend::ast::expressions::struct_instance::DeferredStructCall>),
-    /// A choice-variant constructor whose numeric-dependent arguments need resolution.
-    ///
-    /// WHY: the choice type is the call's single success value while an argument that references a
-    ///      pending numeric origin has no value yet; the producer re-derives the variant fields at
-    ///      completion and resumes the ordinary constructor exactly once.
-    Choice(Box<crate::compiler_frontend::ast::expressions::choice_constructor::DeferredChoiceCall>),
+    /// A concrete Custom Type constructor with retained arguments in authored order.
+    Custom(
+        Box<
+            crate::compiler_frontend::ast::expressions::custom_type_constructor::DeferredCustomCall,
+        >,
+    ),
     /// A generic free-function call retained until its numeric-dependent arguments resolve.
     ///
     /// WHY: the concrete signature is selected only after the linked origins resolve; the producer
     ///      keeps the template, argument routing and reserved ticket, and completion runs the
     ///      shared generic resolver exactly once.
     Generic(Box<DeferredGenericCall>),
-    /// A generic struct or choice constructor whose numeric-dependent arguments need resolution.
+    /// A generic Custom Type constructor retained for numeric or inherited receiver resolution.
     ///
-    /// WHY: the instance is selected only after its linked origins resolve, so the producer keeps
-    ///      the declared self shape, the seeded bindings and the authored fields or variant;
-    ///      completion infers and finishes the instance exactly once. It carries no call count,
-    ///      error slot or bang semantics, so it is not a `Struct` or `Choice` call.
+    /// WHY: the producer keeps the declared self shape, seeded bindings and selected fields.
+    ///      Completion binds inherited receiver and instance edges before resolving arguments,
+    ///      then infers and finishes the instance exactly once.
     GenericNominal(Box<DeferredGenericNominalCall>),
 }
 
@@ -776,9 +795,7 @@ impl DeferredCall {
                     CallCompletion::Value
                 }
             }
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                CallCompletion::Value
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => CallCompletion::Value,
         }
     }
 
@@ -807,9 +824,7 @@ impl DeferredCall {
             DeferredCall::Receiver(deferred) => Some(deferred.method_name),
             DeferredCall::External(deferred) => Some(deferred.callee_name),
             DeferredCall::Generic(deferred) => path_fork.component(deferred.template.function_path),
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                None
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
         }
         .unwrap_or_else(|| {
             crate::compiler_bug!(
@@ -846,8 +861,7 @@ impl DeferredCall {
                 .ordinary()
                 .map(CallableReturnShape::success)?,
             DeferredCall::External(deferred) => &deferred.result_type_ids,
-            DeferredCall::Struct(deferred) => std::slice::from_ref(&deferred.type_id),
-            DeferredCall::Choice(deferred) => std::slice::from_ref(&deferred.choice_type_id),
+            DeferredCall::Custom(deferred) => std::slice::from_ref(&deferred.type_id),
             DeferredCall::Generic(_) | DeferredCall::GenericNominal(_) => return None,
         })
     }
@@ -867,9 +881,7 @@ impl DeferredCall {
                 .ordinary()
                 .map_or(0, |shape| shape.success().len()),
             DeferredCall::External(deferred) => deferred.result_type_ids.len(),
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                1
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => 1,
             DeferredCall::Generic(deferred) => deferred
                 .template
                 .signature
@@ -919,8 +931,7 @@ impl DeferredCall {
                 [type_id] => Some(*type_id),
                 _ => None,
             },
-            DeferredCall::Struct(deferred) => Some(deferred.type_id),
-            DeferredCall::Choice(deferred) => Some(deferred.choice_type_id),
+            DeferredCall::Custom(deferred) => Some(deferred.type_id),
             DeferredCall::Generic(_) | DeferredCall::GenericNominal(_) => None,
         }
     }
@@ -973,9 +984,7 @@ impl DeferredCall {
                 .map(GenericErrorReturn::Concrete),
             // A constructor's own construction is infallible; a retained argument's typed error
             // still reaches the fragment's handler contract through its own failure facts.
-            DeferredCall::Struct(_) | DeferredCall::Choice(_) | DeferredCall::GenericNominal(_) => {
-                None
-            }
+            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
             DeferredCall::Generic(deferred) => deferred.error_return,
         }
     }
@@ -986,8 +995,7 @@ impl DeferredCall {
             DeferredCall::Source(deferred) => deferred.call_span,
             DeferredCall::Receiver(deferred) => deferred.call_span,
             DeferredCall::External(deferred) => deferred.call_span,
-            DeferredCall::Struct(deferred) => deferred.call_span,
-            DeferredCall::Choice(deferred) => deferred.call_span,
+            DeferredCall::Custom(deferred) => deferred.span,
             DeferredCall::Generic(deferred) => deferred.call_span,
             DeferredCall::GenericNominal(deferred) => deferred.call_span,
         }
@@ -1048,7 +1056,10 @@ pub(crate) enum DeferredLiteralValue {
         forward: bool,
     },
     /// A forward numeric fragment joined to its side; the forward-producer registry holds it.
-    Forward(ForwardProducerId),
+    Forward {
+        producer: ForwardProducerId,
+        typed_errors: RetainedFailures,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1062,11 +1073,23 @@ pub(crate) struct IncompleteBracketLiteral {
 
 #[derive(Debug, Clone)]
 pub(crate) enum IncompleteBracketEntries {
-    Collection(Vec<DeferredLiteralValue>),
+    Collection {
+        elements: Vec<DeferredLiteralValue>,
+        /// Only an outermost empty operand may consume this fallback.
+        pending_splice: Option<KnownShapeId>,
+    },
     Map {
         key_shape: KnownShapeId,
         entries: Vec<DeferredMapEntry>,
     },
+}
+
+/// A fresh literal has at most one source of ordered entry context.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DeferredCollectionReceiver {
+    Exact(ExpectedCollectionContext),
+    StoreOrSplice([ExpectedCollectionContext; 2]),
+    PendingMember(KnownShapeId),
 }
 
 /// A retained collection literal in source order.
@@ -1075,11 +1098,12 @@ pub(crate) enum IncompleteBracketEntries {
 /// WHY: completion materialises the element type once every leaf constraint across the literal is known.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredCollectionLiteral {
-    pub(crate) shape: KnownShapeId,
+    /// Shape contributed to peers. Empty rows borrow an element at completion
+    /// but supply no shape of their own to inference.
+    pub(crate) shape: Option<KnownShapeId>,
     pub(crate) element_shape: KnownShapeId,
     pub(crate) elements: Vec<DeferredLiteralValue>,
-    pub(crate) collection_context: Option<ExpectedCollectionContext>,
-    pub(crate) collection_candidates: Option<[ExpectedCollectionContext; 2]>,
+    pub(crate) receiver: Option<DeferredCollectionReceiver>,
     /// The receiving boundary that owned this literal when it was parsed.
     pub(crate) mismatch_context: TypeMismatchContext,
     pub(crate) span: Option<SourceSpan>,
@@ -1135,6 +1159,7 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
     ) -> Result<Option<TypeId>, ExpressionParseError>;
 
     /// Splice one retained nested body in authored order, resuming any continuation on demand.
+    fn resume_deferred_body(&mut self) -> Result<Vec<AstNode>, ExpressionParseError>;
     fn resolve_deferred_body(
         &mut self,
         body: DeferredBody,
@@ -1178,6 +1203,9 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         policy: NumericPolicy,
     ) -> Result<OwnedExpr, ExpressionParseError>;
 
+    /// Continue the already claimed operand under its captured policy.
+    fn resume_template_operand(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+
     /// Install the remaining numeric intake positions before a deferred template becomes a value.
     fn resolve_template_intake_positions(
         &mut self,
@@ -1202,6 +1230,26 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
         &mut self,
         expression: StatementExpression,
     ) -> Result<OwnedExpr, ExpressionParseError>;
+
+    /// Resume the interrupted child of a retained constructor. No original
+    /// operands are accepted here: their owners already consumed them.
+    fn resume_continuation_nodes(
+        &mut self,
+        id: NumericContinuationId,
+        expectations: &[TypeId],
+    ) -> Result<Vec<AstNode>, ExpressionParseError>;
+    fn resume_deferred_body_with_expectations(
+        &mut self,
+        expectations: Option<&[TypeId]>,
+    ) -> Result<Vec<AstNode>, ExpressionParseError>;
+    fn resume_fragment(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_forward_producer(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_protected_statement_expression(&mut self) -> Result<OwnedExpr, ExpressionParseError>;
+    fn resume_call_argument(&mut self) -> Result<CallArgument<OwnedExpr>, ExpressionParseError>;
+    fn resume_settle_forward_producers(
+        &mut self,
+        shape: KnownShapeId,
+    ) -> Result<(), ExpressionParseError>;
 
     /// Complete one retained ordered fragment against its authored expectation.
     fn resolve_fragment(
@@ -1241,6 +1289,9 @@ pub(crate) trait DeferredExpressionCompletion<'env> {
     fn settle_forward_producers(&mut self, shape: KnownShapeId)
     -> Result<(), ExpressionParseError>;
 
+    /// Read a final receiver only after all connected forward results reach it.
+    fn materialise_shape(&mut self, shape: KnownShapeId) -> Result<TypeId, ExpressionParseError>;
+
     /// Take one forward producer's natural result, completing it first while still pending.
     ///
     /// WHAT: returns the completed expression exactly once. A pending producer completes against
@@ -1276,6 +1327,10 @@ pub(crate) struct DeferredBody {
 /// A nested construct retained until its retained bodies complete.
 #[derive(Debug)]
 pub(crate) enum DeferredConstruct {
+    Scope {
+        body: DeferredBody,
+        span: SourceSpan,
+    },
     If(Box<DeferredIf>),
     Match(Box<DeferredMatch>),
     Loop(Box<DeferredLoop>),
@@ -1327,27 +1382,20 @@ pub(crate) enum DeferredArmPattern {
     PendingOption(PendingOptionPattern),
 }
 
-/// A pending choice arm pattern: variant identity is known at parse time.
-///
-/// WHAT: names the declared choice variant by tag and records its captures; each capture's field
-///       type is read from the subject's resolved owner when the arm is finished.
-/// WHY: a generic subject's variants come from its declaration, but a payload field's type is only
-///      meaningful through the instance's bindings, which are final only at body completion.
-/// MUST NOT: carry a field type here; `finish_pending_choice_pattern` reads it from the owner.
+/// The declaration fixes selectors and any tag. Only body completion knows the instance
+/// whose substitutions determine the common and payload field types.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoicePattern {
-    pub(crate) nominal_path: PathId,
-    pub(crate) tag: usize,
+    pub(crate) tag: Option<usize>,
     pub(crate) captures: Vec<PendingChoiceCapture>,
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// One payload capture of a pending choice arm, before its field type is resolved.
-///
-/// WHAT: a record field index and the arm-local binding name that receives it.
+/// A common or payload selector and its arm-local binding, before field type resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingChoiceCapture {
-    pub(crate) field_index: usize,
+    pub(crate) selector: crate::compiler_frontend::ast::statements::match_patterns::CaptureSelector,
+    pub(crate) mutable: bool,
     pub(crate) binding_path: PathId,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
@@ -1378,8 +1426,8 @@ pub(crate) enum PendingOptionPattern {
 ///       shape, materialised at body completion.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingOptionCapture {
-    pub(crate) name: StringId,
     pub(crate) binding_path: PathId,
+    pub(crate) mutable: bool,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) binding_span: Option<SourceSpan>,
 }
@@ -1409,9 +1457,6 @@ pub(crate) struct DeferredMatch {
     pub(crate) scrutinee: StatementExpression,
     pub(crate) arms: Vec<DeferredMatchArm>,
     pub(crate) default: Option<DeferredBody>,
-    /// The authored arm index where the `else` arm appeared, retained so completion can reproduce
-    /// the unreachable-arm policy exactly once. Invariant: `is_some() == default.is_some()`.
-    pub(crate) else_arm_index: Option<usize>,
     pub(crate) exhaustiveness: MatchExhaustiveness,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) scope: PathId,
@@ -1626,6 +1671,8 @@ pub(crate) struct ReturnContinuation {
 ///      source signature captured at retention.
 #[derive(Debug)]
 pub(crate) enum DeferredMultiBindValue {
+    /// A completed producer whose targets still require numeric resolution.
+    Ready(ExprId),
     /// A bare call or terminal const method chain; its signature supplies the ordered result slots.
     Call(Box<DeferredNumericExpression>),
     /// A retained catch-protected source call, rebuilt by the ordinary handler completion.
@@ -1833,6 +1880,13 @@ impl DetachedContinuations {
 enum TemplateLiteralConstraint {
     Hint(KnownShapeId, TypeId, Option<SourceSpan>),
     Peers(KnownShapeId, KnownShapeId),
+    // A selected member constrains its direct entry, never the reverse.
+    EntryReference {
+        member: NumericClassId,
+        entry: NumericBindingId,
+        span: Option<SourceSpan>,
+        authored_order: u64,
+    },
 }
 
 /// One independent body-owned numeric construction domain.
@@ -1938,6 +1992,29 @@ impl NumericConstructionState {
             .push(TemplateLiteralConstraint::Peers(left, right));
     }
 
+    /// Capture eligibility on the binding, before its class can join a forward origin.
+    /// A stored collection is a sequence, not a direct use of its element binding.
+    pub(crate) fn defer_template_entry_reference(
+        &mut self,
+        member: KnownShapeId,
+        reference: DirectPendingReference,
+    ) {
+        let KnownShape::Numeric(member) = self.shape(member) else {
+            return;
+        };
+        if !direct_reference_eligible(self, reference.binding) {
+            return;
+        }
+        let authored_order = self.take_authored_order();
+        self.template_literal_constraints
+            .push(TemplateLiteralConstraint::EntryReference {
+                member,
+                entry: reference.binding,
+                span: reference.span,
+                authored_order,
+            });
+    }
+
     pub(crate) fn apply_template_literal_constraints(
         &mut self,
         environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
@@ -1945,14 +2022,66 @@ impl NumericConstructionState {
         use crate::compiler_frontend::ast::numeric_known_shape::{
             join_open_template_literal_peers, register_open_literal_shape_hint,
         };
-        for constraint in std::mem::take(&mut self.template_literal_constraints) {
-            match constraint {
+        // Finish ordinary joins before using a class root as a worklist key.
+        let mut constraints = std::mem::take(&mut self.template_literal_constraints);
+        constraints.retain(|constraint| {
+            match *constraint {
                 TemplateLiteralConstraint::Hint(shape, type_id, span) => {
                     register_open_literal_shape_hint(self, environment, shape, type_id, span)
                 }
                 TemplateLiteralConstraint::Peers(left, right) => {
                     join_open_template_literal_peers(self, environment, left, right)
                 }
+                TemplateLiteralConstraint::EntryReference { .. } => return true,
+            }
+            false
+        });
+
+        // Reuse the capture buffer. Each link waits at most once, even in a
+        // cycle. A cycle with no independent witness cannot choose a width.
+        let mut waiting: FxHashMap<_, Vec<_>> = FxHashMap::default();
+        while let Some(
+            link @ TemplateLiteralConstraint::EntryReference {
+                member,
+                entry,
+                span,
+                authored_order,
+            },
+        ) = constraints.pop()
+        {
+            let source = self.find_root(member);
+            let entry_class = match binding_known_shape(self, entry) {
+                Some(shape) => match self.shape(shape) {
+                    KnownShape::Numeric(class) => class,
+                    _ => continue,
+                },
+                None => binding_class(self, entry),
+            };
+            let target = self.find_root(entry_class);
+            if source == target {
+                continue;
+            }
+            let Some((type_id, _)) = self.template_literal_peer_type(source) else {
+                if self.classes[source.as_usize()].first_receiver.is_none() {
+                    waiting.entry(source).or_default().push(link);
+                }
+                continue;
+            };
+            // A pinned generic result may refuse a different numeric family.
+            // Only a witness admitted by the binding can wake its own entries.
+            register_ordered_binding_witness(
+                self,
+                environment,
+                entry,
+                type_id,
+                span,
+                authored_order,
+            );
+            if !waiting.is_empty()
+                && self.template_literal_peer_type(target).is_some()
+                && let Some(mut ready) = waiting.remove(&target)
+            {
+                constraints.append(&mut ready);
             }
         }
     }
@@ -2276,18 +2405,6 @@ impl NumericConstructionState {
             self.classes[winner.as_usize()].rank += 1;
         }
         winner
-    }
-
-    /// Register one exact receiving witness on a class.
-    pub(crate) fn add_receiver_witness(
-        &mut self,
-        class: NumericClassId,
-        type_id: TypeId,
-        span: Option<SourceSpan>,
-        environment: &TypeEnvironment,
-    ) {
-        let authored_order = self.take_authored_order();
-        self.add_ordered_receiver_witness(class, type_id, span, authored_order, environment);
     }
 
     pub(crate) fn take_authored_order(&mut self) -> u64 {
@@ -3262,8 +3379,7 @@ pub(crate) fn register_direct_reference_witness(
     reference: &DirectPendingReference,
     type_id: TypeId,
 ) {
-    let origin = state.binding_origin_queries(reference.binding);
-    if origin.annotation.is_some() || origin.is_forward {
+    if !direct_reference_eligible(state, reference.binding) {
         return;
     }
     register_binding_witness(
@@ -3273,6 +3389,12 @@ pub(crate) fn register_direct_reference_witness(
         type_id,
         reference.span,
     );
+}
+
+/// An annotation fixes the binding; a forward result is determined by its recipe.
+fn direct_reference_eligible(state: &NumericConstructionState, binding: NumericBindingId) -> bool {
+    let origin = state.binding_origin_queries(binding);
+    origin.annotation.is_none() && !origin.is_forward
 }
 
 /// Register one exact receiving witness for a pending binding.
@@ -3289,14 +3411,24 @@ pub(crate) fn register_binding_witness(
     type_id: TypeId,
     span: Option<SourceSpan>,
 ) {
-    match binding_known_shape(state, binding) {
-        Some(shape) => register_shape_witness(state, environment, shape, type_id, span),
-        None => {
-            if let Some(scalar) = numeric_witness_type(type_id, environment) {
-                let class = binding_class(state, binding);
-                state.add_receiver_witness(class, scalar, span, environment);
-            }
-        }
+    let order = state.take_authored_order();
+    register_ordered_binding_witness(state, environment, binding, type_id, span, order);
+}
+
+/// Preserve the original use site when a receiver reaches the binding after parsing.
+fn register_ordered_binding_witness(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    binding: NumericBindingId,
+    type_id: TypeId,
+    span: Option<SourceSpan>,
+    order: u64,
+) {
+    if let Some(shape) = binding_known_shape(state, binding) {
+        register_ordered_shape_witness(state, environment, shape, type_id, span, order);
+    } else if let Some(scalar) = numeric_witness_type(type_id, environment) {
+        let class = binding_class(state, binding);
+        state.add_ordered_receiver_witness(class, scalar, span, order, environment);
     }
 }
 
@@ -3330,12 +3462,7 @@ pub(crate) fn union_pending_binding_with_generic_slot(
         }
         KnownShape::Concrete { type_id, span } => {
             let order = state.shape_authored_order(slot_shape);
-            if let Some(shape) = binding_known_shape(state, binding) {
-                register_ordered_shape_witness(state, environment, shape, type_id, span, order);
-            } else if let Some(scalar) = numeric_witness_type(type_id, environment) {
-                let class = binding_class(state, binding);
-                state.add_ordered_receiver_witness(class, scalar, span, order, environment);
-            }
+            register_ordered_binding_witness(state, environment, binding, type_id, span, order);
         }
         _ => {}
     }
@@ -3537,7 +3664,7 @@ pub(crate) fn retained_known_shape(items: &[ExpressionRpnItem]) -> Option<KnownS
     match single_operand(items)? {
         ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
             match expression.as_ref() {
-                DeferredExpression::Collection(literal) => Some(literal.shape),
+                DeferredExpression::Collection(literal) => literal.shape,
                 DeferredExpression::Map(literal) => Some(literal.shape),
                 DeferredExpression::Template(template) => Some(template.shape),
                 DeferredExpression::CatchHandler(payload) => payload.protected_shape,

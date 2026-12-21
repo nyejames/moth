@@ -4,21 +4,22 @@
     set_metric_value,
     MetricHandle
 @formatters.js as fmt
-@core/math PI
+@core/math pi
 
 metric ~MetricHandle = create_metric("alpha", 7)
 set_metric_value(~metric, 21)
 
 direct_label = metric_label(metric)
-fallback_label = load_metric_label("") catch:
+fallback_label = load_metric_label("") catch {
     then "metric:missing"
-;
+}
 
 summary = fmt.join_label("external-js", direct_label)
 emphasized = fmt.emphasize(fallback_label)
-angle = PI / 2.0
+angle = pi / 2.0
 
-~[:
+$runtime
+[:
     <section>
         <h1>[summary]</h1>
         <p>[emphasized]</p>

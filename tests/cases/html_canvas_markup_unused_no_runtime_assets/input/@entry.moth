@@ -1,8 +1,8 @@
 @core/html canvas
 
 [canvas:
-  [$in id:unused_canvas]
-  [$in style:
+  [in id:unused_canvas]
+  [in style:
     width: 320px;
     height: 180px;
   ]

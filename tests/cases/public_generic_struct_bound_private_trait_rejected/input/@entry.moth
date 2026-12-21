@@ -1,3 +1,4 @@
 @sub Box
 
-~[:public_generic_struct_bound_private_trait_rejected]
+$runtime
+[:public_generic_struct_bound_private_trait_rejected]

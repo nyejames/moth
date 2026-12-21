@@ -11,15 +11,42 @@ non-arithmetic `Byte` type.
 Each integer name fixes its complete value range:
 
 [table:
-    [th: [: Type] [: Range]]
-    [td: [: I8] [: -128 through 127]]
-    [td: [: I16] [: -32768 through 32767]]
-    [td: [: I32] [: -2147483648 through 2147483647]]
-    [td: [: I64] [: -9223372036854775808 through 9223372036854775807]]
-    [td: [: U8] [: 0 through 255]]
-    [td: [: U16] [: 0 through 65535]]
-    [td: [: U32] [: 0 through 4294967295]]
-    [td: [: U64] [: 0 through 18446744073709551615]]
+    [th:
+        [: Type]
+        [: Range]
+    ]
+    [td:
+        [: I8]
+        [: -128 through 127]
+    ]
+    [td:
+        [: I16]
+        [: -32768 through 32767]
+    ]
+    [td:
+        [: I32]
+        [: -2147483648 through 2147483647]
+    ]
+    [td:
+        [: I64]
+        [: -9223372036854775808 through 9223372036854775807]
+    ]
+    [td:
+        [: U8]
+        [: 0 through 255]
+    ]
+    [td:
+        [: U16]
+        [: 0 through 65535]
+    ]
+    [td:
+        [: U32]
+        [: 0 through 4294967295]
+    ]
+    [td:
+        [: U64]
+        [: 0 through 18446744073709551615]
+    ]
 ]
 
 `F16`, `F32` and `F64` use IEEE-754 binary16, binary32 and binary64

@@ -14,10 +14,10 @@ use crate::compiler_frontend::style_directives::compatibility::{
 };
 use crate::compiler_frontend::style_directives::specs::{
     CONFIG_DIRECTIVE_NAME, CoreStyleDirectiveKind, DOC_DIRECTIVE_NAME, EXPORT_DIRECTIVE_NAME,
-    FAST_MATH_DIRECTIVE_NAME, INFALLIBLE_DIRECTIVE_NAME, INSERT_DIRECTIVE_NAME,
-    SAFE_MATH_DIRECTIVE_NAME, SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, SourceDirectiveKind,
-    SourceModifierOperand, StyleDirectiveArgumentType, StyleDirectiveHandlerSpec,
-    StyleDirectiveSpec, TODO_DIRECTIVE_NAME, TemplateOutputRequirement,
+    FAST_MATH_DIRECTIVE_NAME, INFALLIBLE_DIRECTIVE_NAME, REGION_DIRECTIVE_NAME,
+    RUNTIME_DIRECTIVE_NAME, SAFE_MATH_DIRECTIVE_NAME, SourceDirectiveKind, SourceModifierOperand,
+    StyleDirectiveArgumentType, StyleDirectiveHandlerSpec, StyleDirectiveSpec, TODO_DIRECTIVE_NAME,
+    TemplateOutputRequirement,
 };
 use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 
@@ -28,88 +28,6 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
     );
 
     vec![
-        StyleDirectiveSpec::core(
-            "before",
-            None,
-            TemplateHeadCompatibility::blocks_same(
-                TemplateHeadTag::BEFORE_DIRECTIVE,
-                TemplateHeadConflictReason::DuplicateExclusiveDirective,
-            ),
-            CoreStyleDirectiveKind::Before,
-            TemplateOutputRequirement::Any,
-        ),
-        StyleDirectiveSpec::core(
-            "after",
-            None,
-            TemplateHeadCompatibility::blocks_same(
-                TemplateHeadTag::AFTER_DIRECTIVE,
-                TemplateHeadConflictReason::DuplicateExclusiveDirective,
-            ),
-            CoreStyleDirectiveKind::After,
-            TemplateOutputRequirement::Any,
-        ),
-        StyleDirectiveSpec::core(
-            "fresh",
-            None,
-            TemplateHeadCompatibility::blocks_same(
-                TemplateHeadTag::FRESH_DIRECTIVE,
-                TemplateHeadConflictReason::DuplicateExclusiveDirective,
-            ),
-            CoreStyleDirectiveKind::Fresh,
-            TemplateOutputRequirement::Any,
-        ),
-        StyleDirectiveSpec::core(
-            SLOT_DIRECTIVE_NAME,
-            None,
-            TemplateHeadCompatibility {
-                presence_tags: TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::SLOT_DIRECTIVE,
-                required_absent_tags: TemplateHeadTag::MEANINGFUL_ITEM,
-                blocks_future_tags: TemplateHeadTag::MEANINGFUL_ITEM,
-                conflict_reason: Some(TemplateHeadConflictReason::SlotDirectiveMustBeExclusive),
-            },
-            CoreStyleDirectiveKind::Slot,
-            TemplateOutputRequirement::Any,
-        ),
-        StyleDirectiveSpec::core(
-            SUPPLIED_DIRECTIVE_NAME,
-            None,
-            TemplateHeadCompatibility {
-                presence_tags: TemplateHeadTag::MEANINGFUL_ITEM
-                    | TemplateHeadTag::SUPPLIED_DIRECTIVE,
-                // A guard selects its own body, so only formatter directives may share the head.
-                required_absent_tags: TemplateHeadTag::EXPRESSION
-                    | TemplateHeadTag::SLOT_DIRECTIVE
-                    | TemplateHeadTag::IN_DIRECTIVE
-                    | TemplateHeadTag::COMMENT_DIRECTIVE
-                    | TemplateHeadTag::FRESH_DIRECTIVE
-                    | TemplateHeadTag::BEFORE_DIRECTIVE
-                    | TemplateHeadTag::AFTER_DIRECTIVE
-                    | TemplateHeadTag::SUPPLIED_DIRECTIVE
-                    | TemplateHeadTag::CONTROL_FLOW,
-                blocks_future_tags: TemplateHeadTag::EXPRESSION
-                    | TemplateHeadTag::SLOT_DIRECTIVE
-                    | TemplateHeadTag::IN_DIRECTIVE
-                    | TemplateHeadTag::COMMENT_DIRECTIVE
-                    | TemplateHeadTag::FRESH_DIRECTIVE
-                    | TemplateHeadTag::BEFORE_DIRECTIVE
-                    | TemplateHeadTag::AFTER_DIRECTIVE
-                    | TemplateHeadTag::SUPPLIED_DIRECTIVE
-                    | TemplateHeadTag::CONTROL_FLOW,
-                conflict_reason: Some(TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive),
-            },
-            CoreStyleDirectiveKind::Supplied,
-            TemplateOutputRequirement::Any,
-        ),
-        StyleDirectiveSpec::core(
-            INSERT_DIRECTIVE_NAME,
-            None,
-            TemplateHeadCompatibility::blocks_same(
-                TemplateHeadTag::IN_DIRECTIVE,
-                TemplateHeadConflictReason::DuplicateExclusiveDirective,
-            ),
-            CoreStyleDirectiveKind::In,
-            TemplateOutputRequirement::Any,
-        ),
         StyleDirectiveSpec::core(
             "note",
             Some(TemplateBodyMode::DiscardBalanced),
@@ -206,6 +124,16 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
             TODO_DIRECTIVE_NAME,
             SourceDirectiveKind::Todo,
             SourceModifierOperand::RequiredSingleString,
+        ),
+        StyleDirectiveSpec::source_modifier(
+            REGION_DIRECTIVE_NAME,
+            SourceDirectiveKind::Region,
+            SourceModifierOperand::RequiredLabel,
+        ),
+        StyleDirectiveSpec::source_modifier(
+            RUNTIME_DIRECTIVE_NAME,
+            SourceDirectiveKind::Runtime,
+            SourceModifierOperand::None,
         ),
         StyleDirectiveSpec::source_modifier(
             FAST_MATH_DIRECTIVE_NAME,

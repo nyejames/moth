@@ -3,13 +3,14 @@ Names as [capacity String]
 
 render_alias {  -> String:
     names ~Names = ["a"]
-    ~names.push("b") catch:
-    ;
-    first = names.get(1) catch:
+    ~names.push("b") catch {
+    }
+    first = names.get(1) catch {
         then ""
-    ;
+    }
     len = names.length()
     return [:fixed_collection_alias_success first=[first] length=[len]]
 }
 
-~[:[render_alias()]]
+$runtime
+[:[render_alias()]]

@@ -38,4 +38,5 @@ long = build('A', '🙂', 'Z')
 first = long.get(0) catch then '?'
 second = long.get(1) catch then '?'
 last = long.get(1535) catch then '?'
-~[:[long.length()]|[first][second][last]]
+$runtime
+[:[long.length()]|[first][second][last]]

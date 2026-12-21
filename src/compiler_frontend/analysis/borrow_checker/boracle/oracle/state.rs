@@ -146,6 +146,8 @@ pub(crate) struct RuntimeCapability {
     pub(crate) target: DynamicOriginId,
     pub(crate) path: Box<[ProjectionElem]>,
     pub(crate) holders: BTreeSet<PlaceId>,
+    pub(crate) capture_subjects: BTreeSet<PlaceId>,
+    pub(crate) capture_targets: Vec<RuntimeAccessTarget>,
     pub(crate) issue_index: usize,
     pub(crate) issue_event: EventId,
     pub(crate) last_exercised: usize,
@@ -582,6 +584,23 @@ impl OracleState {
         Ok(None)
     }
 
+    /// Snapshot reverse aggregate reachability at the access event. Later writes can
+    /// replace edges, so the completed trace cannot reconstruct this from final state.
+    pub(crate) fn ancestor_nodes(&self, node: DynamicOriginId) -> BTreeSet<DynamicOriginId> {
+        let mut ancestors = BTreeSet::new();
+        let mut pending = vec![node];
+        while let Some(child) = pending.pop() {
+            for (&parent, aggregate) in &self.aggregates {
+                if aggregate.children.values().any(|value| *value == child)
+                    && ancestors.insert(parent)
+                {
+                    pending.push(parent);
+                }
+            }
+        }
+        ancestors
+    }
+
     pub(crate) fn resolve_target(
         &mut self,
         mut target: RuntimeAccessTarget,
@@ -611,7 +630,9 @@ impl OracleState {
             }
             if !matches!(
                 element,
-                ProjectionElem::Field(_) | ProjectionElem::FixedIndex(_)
+                ProjectionElem::Field(_)
+                    | ProjectionElem::Payload { .. }
+                    | ProjectionElem::FixedIndex(_)
             ) {
                 break;
             }
@@ -651,6 +672,8 @@ impl OracleState {
             target: target.node,
             path: target.path,
             holders,
+            capture_subjects: BTreeSet::new(),
+            capture_targets: Vec::new(),
             issue_index: event_index,
             issue_event: event_id,
             last_exercised: event_index,
@@ -853,9 +876,9 @@ impl OracleState {
                     retired_holders,
                 )?;
                 ended.push(capability_id);
-            } else if capability.end_reason == Some(CapabilityEndReason::HolderRetired) {
-                // A multi-holder capability can cross several holder retirements; retain every
-                // static holder that retires while preserving the original interval endpoint.
+            } else {
+                // Retire holders even after an explicit kill. Re-entry can define the same
+                // static holder for a new loan instance with a different dynamic target.
                 let capability = self.capabilities.get_mut(&capability_id).ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::BorrowChecking,

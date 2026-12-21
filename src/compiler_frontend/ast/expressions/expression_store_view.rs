@@ -38,6 +38,12 @@ impl<'a> ConstructorFieldView<'a> {
     pub(crate) fn authored_ordinal(self) -> Option<std::num::NonZeroU32> {
         self.record.authored_ordinal
     }
+    pub(crate) fn deferred_default(self) -> bool {
+        matches!(
+            self.value().operation(),
+            ExpressionOperationView::PendingDefault(_)
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +124,20 @@ impl<'a> MapListView<'a> {
             .iter()
             .map(move |record| MapEntryView { owner, record })
     }
+    /// Every key and value in authored order: key, value, key, value.
+    pub(crate) fn keys_and_values(self) -> impl ExactSizeIterator<Item = ExpressionView<'a>> + 'a {
+        let owner = self.owner;
+        let values = self.values;
+        (0..values.len() * 2).map(move |index| {
+            let entry = &values[index / 2];
+            let id = if index % 2 == 0 {
+                entry.key
+            } else {
+                entry.value
+            };
+            owner.view(id).expect("validated map entry")
+        })
+    }
 }
 #[derive(Clone, Copy)]
 pub(crate) struct CallView<'a> {
@@ -146,6 +166,7 @@ pub(crate) struct PlaceView<'a> {
 pub(crate) enum PlaceProjectionView<'a> {
     Field {
         field: StringId,
+        common_index: u32,
         result_type: TypeId,
     },
     Index {
@@ -169,9 +190,15 @@ impl<'a> PlaceView<'a> {
             .expect("validated place range")]
         .iter()
         .map(move |p| match *p {
-            PlaceProjection::Field { field, result_type } => {
-                PlaceProjectionView::Field { field, result_type }
-            }
+            PlaceProjection::Field {
+                field,
+                common_index,
+                result_type,
+            } => PlaceProjectionView::Field {
+                field,
+                common_index,
+                result_type,
+            },
             PlaceProjection::Index { index, result_type } => PlaceProjectionView::Index {
                 index: owner.view(index).expect("validated place index"),
                 result_type,
@@ -182,10 +209,12 @@ impl<'a> PlaceView<'a> {
 pub(crate) enum ExpressionOperationView<'a> {
     Constant(ConstValueId),
     Reference(PathId),
+    PendingDefault(PathId),
     Copy(PlaceView<'a>),
     FieldAccess {
         base: ExpressionView<'a>,
         field: StringId,
+        common_index: u32,
     },
     NumericUnary {
         operand: ExpressionView<'a>,
@@ -364,14 +393,20 @@ impl ExpressionStore {
         match operation {
             ExpressionOp::Constant(id) => V::Constant(id),
             ExpressionOp::Reference(id) => V::Reference(id),
+            ExpressionOp::PendingDefault(id) => V::PendingDefault(id),
             ExpressionOp::Copy(id) => V::Copy(PlaceView {
                 owner: o,
                 id,
                 record: &o.places[id.index()],
             }),
-            ExpressionOp::FieldAccess { base, field } => V::FieldAccess {
+            ExpressionOp::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => V::FieldAccess {
                 base: child(base),
                 field,
+                common_index,
             },
             ExpressionOp::NumericUnary { operand, facts } => V::NumericUnary {
                 operand: child(operand),

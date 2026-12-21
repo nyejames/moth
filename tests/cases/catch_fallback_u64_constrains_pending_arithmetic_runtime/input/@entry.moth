@@ -11,12 +11,13 @@ probe {  -> String:
 
 probe_block {  -> String:
     fallback U64 = 0
-    value ~= 1 + 2 catch:
+    value ~= 1 + 2 catch {
         scratch = 1
         then fallback
-    ;
+    }
     ~value = 4294967297
     return [:[value]]
 }
 
-~[:inline=[probe()] block=[probe_block()]]
+$runtime
+[:inline=[probe()] block=[probe_block()]]

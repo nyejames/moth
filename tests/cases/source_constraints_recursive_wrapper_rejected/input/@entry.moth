@@ -1,9 +1,9 @@
 @untrusted.js step
 
 left {value I32  -> I32:
-    if value > 0:
+    if value > 0 {
         return right(value - 1)
-    ;
+    }
     return step(value)
 }
 
@@ -16,4 +16,5 @@ caller {value I32  -> I32:
     return left(value)
 }
 
-~[:done]
+$runtime
+[:done]

@@ -19,14 +19,14 @@ use tempfile::tempdir;
 
 const WARNING_SOURCE: &str = "value ~= \"hello\"\n\
 result ~= \"unset\"\n\
-if value is:\n\
-    \"one\" => ~result = \"one\"\n\
-    \"one\" => ~result = \"one\"\n\
-    \"one\" => ~result = \"one\"\n\
-    \"one\" => ~result = \"one\"\n\
-    \"two\" => ~result = \"two\"\n\
-    else => ~result = \"other\"\n\
-;\n";
+if value {\n\
+    case \"one\": ~result = \"one\"\n\
+    case \"one\": ~result = \"one\"\n\
+    case \"one\": ~result = \"one\"\n\
+    case \"one\": ~result = \"one\"\n\
+    case \"two\": ~result = \"two\"\n\
+    else: ~result = \"other\"\n\
+}\n";
 
 const INVALID_SOURCE: &str = "value = (\n";
 
@@ -93,7 +93,7 @@ fn write_directory_html_config_input_project(root: &Path) {
     .expect("config should be written");
     fs::write(
         root.join("@entry.moth"),
-        "$config\nenabled #Bool\nresult ~= 0\nif enabled:\n    ~result = 1\n;\n",
+        "$config\nenabled #Bool\nresult ~= 0\nif enabled {\n    ~result = 1\n}\n",
     )
     .expect("page source should be written");
 }

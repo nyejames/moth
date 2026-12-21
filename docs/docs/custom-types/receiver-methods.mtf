@@ -65,8 +65,8 @@ retain their own builtin operations.
 ### Visibility and names
 
 A file that receives a value can call the methods its type provides, even
-when that file does not bind the type name. Naming the type in an annotation,
-constructor or conformance declaration requires its name in scope.
+when that file does not bind the type name. Naming the type in an annotation
+or constructor requires its name in scope.
 A trait used as a generic limit must be visible at the generic declaration.
 
 A module that exposes a type also exposes its same-file methods. Methods
@@ -78,8 +78,8 @@ of the type, including fields in inactive variants. Different variants can
 reuse a payload field name. A callback field remains a field and does not
 become a receiver method by spelling.
 
-Explicit trait conformance keeps its ordinary exact signature, access and
-visibility requirements. Matching methods alone do not create conformance.
+Moth checks the available methods against a trait at the point of use.
+The type and the trait can come from different packages.
 See @../traits/#conformance (Conformance).
 
 Private methods can propagate implicit failure within their module.

@@ -9,4 +9,5 @@ render_numeric_literals {  -> String:
     return [:mixed_numeric_literals int=[int_var] float=[float_var]]
 }
 
-~[:[render_numeric_literals()]]
+$runtime
+[:[render_numeric_literals()]]

@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, ParameterSlot,
 };
@@ -54,14 +55,17 @@ use crate::compiler_frontend::ast::generic_functions::{
     choose_retained_argument_destination, instantiate_generic_receiver_method,
     verify_completed_error_return, verify_retained_propagation_error,
 };
+use crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact;
 use crate::compiler_frontend::ast::numeric_construction::{
     CallCompletion, CompletedExpression, DeferredCall, DeferredCallArgument, DeferredCallHandling,
     DeferredExpressionCompletion, DeferredExpressionServices,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
-use crate::compiler_frontend::ast::receiver_methods::ReceiverMethodEntry;
+use crate::compiler_frontend::ast::receiver_methods::{
+    ReceiverMethodAttachment, ReceiverMethodEntry, validate_source_receiver_method_attachment,
+};
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    FUNCTION_CALL_STAGE, FallibleSuccessContract, HandledFallibleCall, ParsedFallibleSuffix,
+    FallibleSuccessContract, HandledFallibleCall, ParsedFallibleSuffix,
     parse_fragment_handling_suffix,
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
@@ -83,24 +87,75 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
+/// One receiver selection outcome: a ready contract or the exact pending contract fact.
+pub(in crate::compiler_frontend::ast::field_access) enum SelectedReceiverMethod<'a> {
+    Ready(&'a ReceiverMethodEntry),
+    Pending {
+        contract: RequiredFact,
+        site: Option<SourceSpan>,
+    },
+}
+
 pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a>(
     context: &'a ScopeContext,
     receiver_type_id: TypeId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
-) -> Result<Option<&'a ReceiverMethodEntry>, ExpressionParseError> {
+    path_fork: &PathInternerFork,
+) -> Result<Option<SelectedReceiverMethod<'a>>, ExpressionParseError> {
     let Some(receiver_key) = type_environment.receiver_key_for_type_id(receiver_type_id) else {
         return Ok(None);
     };
-    let method = context.lookup_receiver_method(&receiver_key, member_name);
-    if method.is_none()
-        && let Some(diagnostic) =
-            context.pending_const_receiver_diagnostic(&receiver_key, member_name, member_span)
-    {
-        return Err(diagnostic.into());
+    let validate_early = |method_source_file: &PathId, declaration_span: Option<SourceSpan>| {
+        // Once the final catalogue exists (`context.lookups.is_some()`), every source receiver
+        // method has already passed `build_receiver_method_catalog(validate_declarations = true)`
+        // and materialised donor methods may refer to nominals outside this module.
+        if context.lookups.is_some() {
+            return Ok(());
+        }
+        let Some(early) = context.early_const_function_signatures.as_ref() else {
+            return Ok(());
+        };
+        let preparation = early.borrow();
+        let Some(nominal_source_by_path) = preparation.nominal_source_by_path.as_deref() else {
+            return Ok(());
+        };
+        validate_source_receiver_method_attachment(ReceiverMethodAttachment {
+            receiver: &receiver_key,
+            receiver_type_id: Some(receiver_type_id),
+            method_name: member_name,
+            method_source_file,
+            declaration_span,
+            nominal_source_by_path,
+            type_environment,
+            resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
+            choice_variant_shells_by_path: context.choice_variant_shells_by_path.as_deref(),
+            path_fork,
+        })
+    };
+    if let Some(method) = context.lookup_receiver_method(&receiver_key, member_name) {
+        if method.imported_origin.is_none() {
+            validate_early(&method.source_file, method.declaration_span)?;
+        }
+        return Ok(Some(SelectedReceiverMethod::Ready(method)));
     }
-    Ok(method)
+    let Some(pending) = context.pending_receiver_method(&receiver_key, member_name) else {
+        return Ok(None);
+    };
+    validate_early(&pending.source_file, pending.declaration_span)?;
+    Ok(Some(SelectedReceiverMethod::Pending {
+        contract: RequiredFact::Contract(pending.path),
+        site: member_span,
+    }))
+}
+
+/// Converts one pending receiver selection into the exact schedulable wait.
+pub(in crate::compiler_frontend::ast::field_access) fn pending_selected_receiver(
+    contract: RequiredFact,
+    site: Option<SourceSpan>,
+) -> ExpressionParseError {
+    DirectiveWait::for_fact(contract, site)
 }
 
 pub(super) enum SourceReceiverMethodTarget<'a> {
@@ -245,20 +300,6 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
             Some(member_name),
             member_span,
             scope_context.const_declaration_span(),
-        )
-        .into());
-    }
-
-    if evaluation == CallableEvaluation::Runtime
-        && receiver_node.expression_is_const_record_value(expression_builder)?
-    {
-        return Err(calls_data::invalid_receiver_call(
-            InvalidReceiverCallReason::ConstRecordNoRuntimeCalls,
-            None,
-            Some(member_name),
-            None,
-            None,
-            member_span,
         )
         .into());
     }
@@ -885,7 +926,6 @@ fn retain_numeric_receiver_call(
                     private_failure_lane,
                     value_required,
                     member_span,
-                    FUNCTION_CALL_STAGE,
                     allow_boundary_catch,
                     None,
                     string_table,
@@ -992,16 +1032,82 @@ pub(crate) fn complete_deferred_receiver_call<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
 >(
-    deferred: DeferredReceiverCall,
+    mut deferred: DeferredReceiverCall,
     session: &mut S,
     completion: CallCompletion,
 ) -> Result<CompletedExpression, ExpressionParseError> {
-    // A generic method's ticket was reserved at the authored site, whether declared-owner or
-    // concrete. Any failure before publication must release that slot so the ordered ledger never
-    // keeps a pending request.
-    let ticket = deferred.reserved_ledger_ticket();
-    match complete_reserved_receiver_call(deferred, session, completion) {
-        Ok(completed) => Ok(completed),
+    let arguments = std::mem::take(&mut deferred.arguments).into_iter();
+    let completed_arguments = Vec::with_capacity(arguments.len());
+    let frame = NumericReceiverFrame {
+        deferred,
+        completion,
+        arguments,
+        completed_arguments,
+    };
+    complete_receiver_arguments(frame, session, false)
+}
+
+/// A receiver call awaiting one argument. The reserved generic request remains owned by the call.
+pub(crate) struct NumericReceiverFrame {
+    deferred: DeferredReceiverCall,
+    completion: CallCompletion,
+    arguments: std::vec::IntoIter<DeferredCallArgument>,
+    completed_arguments: Vec<CallArgument<OwnedExpr>>,
+}
+
+pub(crate) fn resume_deferred_receiver_call<
+    'env,
+    S: DeferredExpressionCompletion<'env> + ?Sized,
+>(
+    frame: NumericReceiverFrame,
+    session: &mut S,
+) -> Result<CompletedExpression, ExpressionParseError> {
+    complete_receiver_arguments(frame, session, true)
+}
+
+fn complete_receiver_arguments<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+    mut frame: NumericReceiverFrame,
+    session: &mut S,
+    resume: bool,
+) -> Result<CompletedExpression, ExpressionParseError> {
+    let ticket = frame.deferred.reserved_ledger_ticket();
+    let result = (|| {
+        if resume {
+            match session.resume_call_argument() {
+                Ok(argument) => frame.completed_arguments.push(argument),
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames
+                        .push(DirectiveFrame::NumericReceiver(Box::new(frame)));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        while let Some(argument) = frame.arguments.next() {
+            let argument = if matches!(frame.deferred.callee, DeferredReceiverCallee::Generic(_)) {
+                choose_retained_argument_destination(argument, session)?
+            } else {
+                argument
+            };
+            match session.complete_call_argument(argument) {
+                Ok(argument) => frame.completed_arguments.push(argument),
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames
+                        .push(DirectiveFrame::NumericReceiver(Box::new(frame)));
+                    return Err(ExpressionParseError::DirectiveOperand(wait));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        complete_reserved_receiver_call(
+            frame.deferred,
+            frame.completed_arguments,
+            session,
+            frame.completion,
+        )
+    })();
+    match result {
+        Err(error @ ExpressionParseError::DirectiveOperand(_)) => Err(error),
         Err(error) => {
             if let Some(ticket) = ticket {
                 session
@@ -1011,6 +1117,7 @@ pub(crate) fn complete_deferred_receiver_call<
             }
             Err(error)
         }
+        result => result,
     }
 }
 
@@ -1023,6 +1130,7 @@ pub(crate) fn complete_deferred_receiver_call<
 ///      named at the authored site.
 fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
     deferred: DeferredReceiverCall,
+    completed_arguments: Vec<CallArgument<OwnedExpr>>,
     session: &mut S,
     completion: CallCompletion,
 ) -> Result<CompletedExpression, ExpressionParseError> {
@@ -1034,7 +1142,7 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
         receiver,
         receiver_mutable,
         authored_marker_span,
-        arguments,
+        arguments: _,
         unchanged_expectations,
         call_span,
         generic_request,
@@ -1051,20 +1159,6 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
         )
         .into());
     };
-
-    // Arguments complete before the session services are borrowed: both take the session mutably.
-    // A generic method's retained arguments choose their template-owned destinations first, as a
-    // generic free call does.
-    let is_generic = matches!(callee, DeferredReceiverCallee::Generic(_));
-    let mut completed_arguments = Vec::with_capacity(arguments.len());
-    for argument in arguments {
-        let argument = if is_generic {
-            choose_retained_argument_destination(argument, session)?
-        } else {
-            argument
-        };
-        completed_arguments.push(session.complete_call_argument(argument)?);
-    }
 
     let DeferredExpressionServices {
         context,

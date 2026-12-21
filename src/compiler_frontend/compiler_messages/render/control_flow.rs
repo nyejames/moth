@@ -5,8 +5,7 @@
 //! declaration/type/call validation.
 
 use crate::compiler_frontend::compiler_messages::{
-    InvalidControlFlowStatementReason, InvalidMatchGuardReason, InvalidMatchPatternReason,
-    NonExhaustiveMatchReason,
+    InvalidControlFlowStatementReason, InvalidMatchPatternReason, NonExhaustiveMatchReason,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 
@@ -16,8 +15,7 @@ use super::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     InvalidControlFlowStatementView, InvalidFallibleHandlingCode, InvalidFallibleHandlingView,
-    InvalidMatchGuardView, InvalidMatchPatternView, NonExhaustiveMatchView,
-    UnreachableMatchArmView, invalid_match_pattern_capture_counts,
+    InvalidMatchPatternView, NonExhaustiveMatchView, UnreachableMatchArmView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 
@@ -46,20 +44,23 @@ pub(crate) fn invalid_control_flow_statement_message(
         InvalidControlFlowStatementReason::ReturnBangOutsideErrorFunction => {
             "return! can only be used inside functions that declare an error return slot.".to_string()
         }
-        InvalidControlFlowStatementReason::ExpectedColonAfterCondition => {
-            "Expected ':' after the condition to open a new scope.".to_string()
-        }
+        InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition => "Expected `{` after the condition on the same logical line.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedCaseOrWhenAfterIf => "Start the next line with `case` or `when` inside `if { ... }`.".to_string(),
+        InvalidControlFlowStatementReason::OrderedDecisionMissingElse => "An ordered `if` needs a final `else:` arm.".to_string(),
+        InvalidControlFlowStatementReason::ReadinessSelectionAsValue => "A `when` selection is a statement. It cannot produce a value.".to_string(),
+        InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf => "A `when` arm requires `if { ... }` without a subject.".to_string(),
+        InvalidControlFlowStatementReason::SiblingNeedsNewLine => "Start the next statement on a new logical line.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedChannelDispatchCall => "Expected a call after `>>`, such as `>> worker(writer)`.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedChannelEndpoint => "Expected a channel endpoint, as in `<< reader` or `item >> writer`.".to_string(),
+        InvalidControlFlowStatementReason::ExpectedChannelOffer => "Use a receive such as `when item = << reader:` or a send such as `when item >> writer:`.".to_string(),
         InvalidControlFlowStatementReason::ExpectedConditionAfterIf => {
             "Expected a condition after 'if'.".to_string()
         }
         InvalidControlFlowStatementReason::CaseRequiredBeforeElse => {
-            "Match statements require at least one pattern arm before 'else =>'.".to_string()
+            "Match statements require at least one pattern arm before `else:`.".to_string()
         }
         InvalidControlFlowStatementReason::DuplicateElseArm => {
-            "Match statement can only have one 'else =>' arm.".to_string()
-        }
-        InvalidControlFlowStatementReason::ExpectedFatArrow => {
-            "Expected '=>' in match arm.".to_string()
+            "Match statement can only have one `else:` arm.".to_string()
         }
         InvalidControlFlowStatementReason::InlineValueIfMultiline => {
             "Inline value-producing 'if' must fit on a single logical line.".to_string()
@@ -83,7 +84,7 @@ pub(crate) fn invalid_control_flow_statement_message(
             "Optional `none` checks are statement-only here. Use `if option is |value| ... else ...` for value recovery.".to_string()
         }
         InvalidControlFlowStatementReason::ValueIfOptionLiteralPredicate => {
-            "Inline value-producing optional checks must use `|value|`; literal option matching belongs in full `if option is:` matches.".to_string()
+            "Inline value-producing optional checks must use `|value|`; literal option matching belongs in full `if option { ... }` matches.".to_string()
         }
         InvalidControlFlowStatementReason::ExpectedValueAfterThen => {
             "Expected a value after 'then'.".to_string()
@@ -225,7 +226,6 @@ pub(crate) fn invalid_match_pattern_message(
     reason: InvalidMatchPatternReason,
     variant_name: Option<StringId>,
     scrutinee_name: Option<StringId>,
-    capture_counts: Option<(usize, usize)>,
     names: &[StringId],
     string_table: &dyn StringTableResolver,
 ) -> String {
@@ -233,7 +233,7 @@ pub(crate) fn invalid_match_pattern_message(
 
     match reason {
         InvalidMatchPatternReason::WildcardNotSupported => {
-            "Wildcard pattern '_' is not supported in Moth. Use 'else =>' for a catch-all arm.".to_string()
+            "Wildcard pattern '_' is not supported in Moth. Use `else:` for a catch-all arm.".to_string()
         }
         InvalidMatchPatternReason::AsNotValid => {
             "`as` is not valid in match patterns. It is only supported in choice payload captures.".to_string()
@@ -247,12 +247,6 @@ pub(crate) fn invalid_match_pattern_message(
         InvalidMatchPatternReason::ScrutineeTypeUnsupportedForRelational => {
             "Relational match patterns are only supported for ordered scalar types: integer, binary-float and Dec types, Byte and Char.".to_string()
         }
-        InvalidMatchPatternReason::UnitVariantHasPayload => {
-            format!("Unit variant {variant_text} cannot have payload captures. Use '<variant> =>' without parentheses.")
-        }
-        InvalidMatchPatternReason::PayloadVariantNeedsBindings => {
-            format!("Payload variant {variant_text} requires capture bindings. Expected '{variant_text}(...) =>'.")
-        }
         InvalidMatchPatternReason::CaptureBindingMustBeFieldName => {
             "Capture binding must be a field name.".to_string()
         }
@@ -263,21 +257,26 @@ pub(crate) fn invalid_match_pattern_message(
             "Choice payload alias must be a local binding name.".to_string()
         }
         InvalidMatchPatternReason::DuplicateCaptureBinding => {
-            format!("Duplicate capture binding in pattern for variant {variant_text}.")
+            format!("Duplicate capture binding {variant_text} in pattern.")
         }
-        InvalidMatchPatternReason::TooManyCaptureBindings
-        | InvalidMatchPatternReason::TooFewCaptureBindings => capture_count_message(
-            &variant_text,
-            capture_counts.unwrap_or_default(),
-            names,
-            string_table,
-        ),
-        InvalidMatchPatternReason::CaptureBindingNameMismatch => capture_name_mismatch_message(
-            &variant_text,
-            capture_counts.unwrap_or_default(),
-            names,
-            string_table,
-        ),
+        InvalidMatchPatternReason::DuplicateSelectedField => {
+            format!("Field {variant_text} is selected more than once in this pattern.")
+        }
+        InvalidMatchPatternReason::CaptureAssignment => {
+            "Use `as` to rename a selected field, for example `|field as name|`.".to_string()
+        }
+        InvalidMatchPatternReason::CustomCaptureContinuation => {
+            "Expected `,` between selected fields or `|` to close the capture.".to_string()
+        }
+        InvalidMatchPatternReason::UnknownSelectedField => {
+            format!("Field {variant_text} is not available in this pattern.")
+        }
+        InvalidMatchPatternReason::MutableCaptureRequiresPlace => {
+            "A mutable capture requires an authored mutable subject place.".to_string()
+        }
+        InvalidMatchPatternReason::ParenthesisedCapture => {
+            "Variant patterns do not take parentheses. Omit them or select named fields with `|field|`.".to_string()
+        }
         InvalidMatchPatternReason::QualifierDoesNotMatchScrutinee => {
             qualifier_mismatch_message(variant_name, scrutinee_name, string_table)
         }
@@ -294,13 +293,13 @@ pub(crate) fn invalid_match_pattern_message(
             unknown_variant_message(variant_name, scrutinee_name, names, string_table)
         }
         InvalidMatchPatternReason::NonePatternRequiresOptionalScrutinee => {
-            "`none =>` is only valid when matching an optional value.".to_string()
+            "`case none:` is only valid when matching an optional value.".to_string()
         }
         InvalidMatchPatternReason::BareCaptureOnOptionalScrutinee => {
-            "A bare capture name is not allowed on an optional scrutinee. Use `|name|` to capture the present value.".to_string()
+            "A bare name cannot match an optional value. Use a fresh binding such as `|item|` to capture the present value.".to_string()
         }
         InvalidMatchPatternReason::OptionalPresentCaptureOnNonOptional => {
-            "`|name|` capture is only valid when matching an optional value.".to_string()
+            "A pipe capture requires an optional value or a Custom Type.".to_string()
         }
         InvalidMatchPatternReason::EmptyOptionalPresentCapture => {
             "An optional-present capture cannot be empty. Use `|name|` to capture the present value."
@@ -316,54 +315,6 @@ pub(crate) fn invalid_match_pattern_message(
             "Expected a binding name inside `|...|`.".to_string()
         }
     }
-}
-
-/// WHAT: describes a payload capture count that does not match the choice variant.
-/// WHY: listing the declared field names shows which captures the variant takes.
-fn capture_count_message(
-    variant_text: &str,
-    counts: (usize, usize),
-    names: &[StringId],
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let (expected, provided) = counts;
-    let field_word = if expected == 1 { "field" } else { "fields" };
-    let expected_names = names.get(..expected).unwrap_or_default();
-    if expected_names.is_empty() {
-        return format!(
-            "Variant {variant_text} has {expected} payload {field_word}, but this pattern captures {provided}."
-        );
-    }
-    let list = quoted_name_list(expected_names, string_table);
-    format!(
-        "Variant {variant_text} has {expected} payload {field_word}, {list}, but this pattern captures {provided}."
-    )
-}
-
-/// WHAT: describes a payload capture whose name differs from the field at its position.
-/// WHY: naming the expected field and the alias form shows both ways to fix the arm. The
-/// names list holds the declared fields, then the authored capture, then its `as` binding
-/// when one was written, so the alias suggestion keeps the binding the arm body uses.
-fn capture_name_mismatch_message(
-    variant_text: &str,
-    counts: (usize, usize),
-    names: &[StringId],
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let (expected_count, provided) = counts;
-    let (Some(expected), Some(authored)) = (
-        names.get(provided.saturating_sub(1)).copied(),
-        names.get(expected_count).copied(),
-    ) else {
-        return format!("Capture does not match a payload field in variant {variant_text}.");
-    };
-    let binding = names.get(expected_count + 1).copied().unwrap_or(authored);
-    let expected = string_table.resolve(expected);
-    let authored = string_table.resolve(authored);
-    let binding = string_table.resolve(binding);
-    format!(
-        "Capture '{authored}' does not match payload field '{expected}' in variant {variant_text}. Use '{expected}' in this position, or write '{expected} as {binding}' to bind it under a different name."
-    )
 }
 
 /// WHAT: explains a match arm qualifier that names a different choice than the scrutinee.
@@ -421,22 +372,6 @@ fn quoted_variant_text(
     }
 }
 
-/// WHAT: joins quoted names into an English list such as `'a', 'b' and 'c'`.
-/// WHY: capture diagnostics name every expected field in declaration order.
-fn quoted_name_list(names: &[StringId], string_table: &dyn StringTableResolver) -> String {
-    let quoted = names
-        .iter()
-        .map(|name| format!("'{}'", string_table.resolve(*name)))
-        .collect::<Vec<_>>();
-    match quoted.split_last() {
-        Some((last, [])) => last.to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
-}
-
-/// WHAT: renders an invalid match pattern from its reason and the facts its message reads.
-/// WHY: capture-count and unknown-variant messages need the packed counts and the declared name list.
 pub(crate) fn render_invalid_match_pattern(
     diagnostic: &DiagnosticView<'_>,
     facts: &InvalidMatchPatternView,
@@ -447,26 +382,9 @@ pub(crate) fn render_invalid_match_pattern(
             facts.reason,
             facts.variant_name,
             facts.scrutinee_name,
-            invalid_match_pattern_capture_counts(facts),
             diagnostic.string_ids(),
             context.string_table,
         ),
-        guidance: Vec::new(),
-    }
-}
-
-pub(crate) fn render_invalid_match_guard(
-    _diagnostic: &DiagnosticView<'_>,
-    facts: &InvalidMatchGuardView,
-    _context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    let message = match facts.reason {
-        InvalidMatchGuardReason::SideEffectingPrelude => {
-            "Match guards must be pure Bool expressions and cannot lower to side-effect statements."
-        }
-    };
-    RenderedPayload {
-        message: message.to_owned(),
         guidance: Vec::new(),
     }
 }
@@ -477,10 +395,10 @@ pub(crate) fn non_exhaustive_match_message(
     string_table: &dyn StringTableResolver,
 ) -> String {
     match reason {
-        NonExhaustiveMatchReason::MissingElseArm => {
-            "Choice matches with guarded arms must include an explicit 'else =>' arm.".to_string()
+        NonExhaustiveMatchReason::ElseArm => {
+            "This match does not cover every possible value. Add an `else:` arm.".to_string()
         }
-        NonExhaustiveMatchReason::MissingVariants => {
+        NonExhaustiveMatchReason::Variants => {
             let variants = missing_variants
                 .iter()
                 .map(|variant| string_table.resolve(*variant).to_string())
@@ -489,12 +407,8 @@ pub(crate) fn non_exhaustive_match_message(
 
             format!("Non-exhaustive choice match. Missing variants: [{variants}].")
         }
-        NonExhaustiveMatchReason::GuardedArmsRequireElse => {
-            "Choice matches with guarded arms must include an explicit 'else =>' arm in Alpha."
-                .to_string()
-        }
-        NonExhaustiveMatchReason::MissingOptionalPatterns => {
-            "Non-exhaustive optional-value match. Add `none =>` or `|name| =>` to cover all cases."
+        NonExhaustiveMatchReason::OptionalPatterns => {
+            "Non-exhaustive optional-value match. Add `case none:` or `case |name|:` to cover all cases."
                 .to_string()
         }
     }

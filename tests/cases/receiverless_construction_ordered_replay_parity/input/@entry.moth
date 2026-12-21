@@ -1,4 +1,4 @@
-card #= [:<p>[$slot]</p>]
+card #= [:<p>[from]</p>]
 wide #I64 = 7
 choose {n I64 -> Char: return 'a' }
 stringify {n I64 -> String: return "a" }
@@ -53,7 +53,7 @@ rows_late { -> [[I64]]:
     return rows
 }
 
-Failure = | detail I32 |
+Failure = ( detail I32 )
 load {n I32 -> I32, Failure!: return! Failure(n) }
 mark {n I32 -> Char: return 'x' }
 catch_ready {n I32 -> String:
@@ -67,7 +67,7 @@ catch_late { -> String:
     return [:[grouped]/[direct]]
 }
 
-slots #= [:<i>[$slot 1]</i>|[$slot]]
+slots #= [:<i>[from 1]</i>|[from]]
 fixed {n I64 -> [4 Char]: return ['a'] }
 on {n I64 -> Bool: return n is 3 }
 head_ready {n I64 -> String:
@@ -140,15 +140,16 @@ grouped_prefix_late {flag Bool -> String:
     return out
 }
 fresh_prefix_ready {flag Bool, n I32 -> String:
-    out = [:[:[n]][$fresh, if flag:word]]
+    out = [:[:[n]][if flag:word]]
     return out
 }
 fresh_prefix_late {flag Bool -> String:
     n = 3
-    out = [:[:[n]][$fresh, if flag:word]]
+    out = [:[:[n]][if flag:word]]
     need_i32(n)
     return out
 }
 rows_a = rows_ready(3)
 rows_b = rows_late()
-~[:wrap=[wrapped_ready(3)]/[wrapped_late()]/[folded] order=[ordered_ready(3, 4)]/[ordered_late()] generic=[rows_a.length()]/[rows_b.length()] catch=[catch_ready(3)]/[catch_late()] head=[head_ready(3)]/[head_late()] controls=[control_ready(true, 3)]/[control_late(true)]/[control_ready(false, 3)]/[control_late(false)] named=[named_prefix_ready('a', true, 3)]/[named_prefix_late(true)]/[named_prefix_ready('a', false, 3)]/[named_prefix_late(false)] spread-prefix=[spread_prefix_ready("a", true, 3)]/[spread_prefix_late("a", true)]/[spread_prefix_ready("a", false, 3)]/[spread_prefix_late("a", false)] grouped=[grouped_prefix_ready(true, 3)]/[grouped_prefix_late(true)]/[grouped_prefix_ready(false, 3)]/[grouped_prefix_late(false)] fresh=[fresh_prefix_ready(true, 3)]/[fresh_prefix_late(true)]/[fresh_prefix_ready(false, 3)]/[fresh_prefix_late(false)]]
+$runtime
+[:wrap=[wrapped_ready(3)]/[wrapped_late()]/[folded] order=[ordered_ready(3, 4)]/[ordered_late()] generic=[rows_a.length()]/[rows_b.length()] catch=[catch_ready(3)]/[catch_late()] head=[head_ready(3)]/[head_late()] controls=[control_ready(true, 3)]/[control_late(true)]/[control_ready(false, 3)]/[control_late(false)] named=[named_prefix_ready('a', true, 3)]/[named_prefix_late(true)]/[named_prefix_ready('a', false, 3)]/[named_prefix_late(false)] spread-prefix=[spread_prefix_ready("a", true, 3)]/[spread_prefix_late("a", true)]/[spread_prefix_ready("a", false, 3)]/[spread_prefix_late("a", false)] grouped=[grouped_prefix_ready(true, 3)]/[grouped_prefix_late(true)]/[grouped_prefix_ready(false, 3)]/[grouped_prefix_late(false)] fresh=[fresh_prefix_ready(true, 3)]/[fresh_prefix_late(true)]/[fresh_prefix_ready(false, 3)]/[fresh_prefix_late(false)]]

@@ -6,9 +6,9 @@ first {rows [[I32]]  -> [I32], Error!:
 }
 push_into_alias {rows [[I32]] :
     slot ~[I32] = [0]
-    ~slot = first(rows) catch:
+    ~slot = first(rows) catch {
         then [7]
-    ;
+    }
     ~slot.push(4)
 }
 data [[I32]] = [[9]]

@@ -5,7 +5,7 @@ diagnostic_codes = ["MOTH-SYNTAX-0030"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0030"
-reason = "invalid_statement_position.unexpected_scope_close_at_top_level"
+reason = "invalid_statement_position.unexpected_scope_close_in_body"
 path = "input/@entry.moth"
 line = 3
 column = 5

@@ -36,7 +36,8 @@ use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::ReadOnlyAccess;
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
+    HirExpressionKind, HirVariantCarrier, OPTION_SOME_FIELD_INDEX, OPTION_SOME_VARIANT_INDEX,
+    ValueKind,
 };
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
@@ -49,6 +50,10 @@ use std::borrow::Cow;
 pub(super) fn projection_key(projection: &HirProjection) -> FieldKey {
     match projection {
         HirProjection::Field(field) => FieldKey::Field(field.0),
+        HirProjection::Payload { variant, field, .. } => payload_key(*variant, *field),
+        HirProjection::OptionInner => {
+            payload_key(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX)
+        }
         HirProjection::Index(_) => FieldKey::Elem,
     }
 }
@@ -213,10 +218,11 @@ pub(super) fn is_heap_value(
 
 /// Visit authored children in storage order, stopping on the first result.
 fn visit_construction_children<T>(
-    expressions: &HirExpressionStore,
+    context: &BorrowTransferContext<'_>,
     kind: &HirExpressionKind,
     mut visit: impl FnMut(FieldKey, HirValueId) -> Option<T>,
 ) -> Option<T> {
+    let expressions = context.expressions;
     match kind {
         HirExpressionKind::StructConstruct { fields, .. } => expressions
             .struct_fields(*fields)
@@ -227,14 +233,29 @@ fn visit_construction_children<T>(
             .iter()
             .find_map(|&value| visit(FieldKey::Elem, value)),
         HirExpressionKind::VariantConstruct {
+            carrier,
             variant_index,
             fields,
-            ..
-        } => expressions
-            .variant_fields(*fields)
-            .iter()
-            .enumerate()
-            .find_map(|(index, field)| visit(payload_key(*variant_index, index), field.value)),
+        } => {
+            let common = match carrier {
+                HirVariantCarrier::Choice { choice_id } => {
+                    &context.choices[choice_id.0 as usize].common_fields[..]
+                }
+                HirVariantCarrier::Option => &[],
+            };
+            expressions
+                .variant_fields(*fields)
+                .iter()
+                .enumerate()
+                .find_map(|(index, field)| {
+                    let key = if let Some(common_field) = common.get(index) {
+                        FieldKey::Field(common_field.id.0)
+                    } else {
+                        payload_key(*variant_index, index - common.len())
+                    };
+                    visit(key, field.value)
+                })
+        }
         HirExpressionKind::MapLiteral(entries) => {
             expressions.map_entries(*entries).iter().find_map(|entry| {
                 visit(FieldKey::MapKey, entry.key).or_else(|| visit(FieldKey::Elem, entry.value))
@@ -292,7 +313,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn option_edge_is_pos
     let Some(content) = resolve_place_allocs(view, state, expressions, place) else {
         return true;
     };
-    let key = payload_key(OPTION_SOME_VARIANT_INDEX, 0);
+    let key = payload_key(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX);
     // An omitted projection is lazy, not absent. Cut the edge only when
     // every possible occurrence explicitly lacks the payload.
     content.holder_coverage() != Coverage::Complete
@@ -316,7 +337,7 @@ fn needs_allocation_facts(
     match &expression.kind {
         HirExpressionKind::Load(_) => Ok(expression.value_kind != ValueKind::Const
             && (state.has_value_alternatives() || is_heap_value(context, expression_id)?)),
-        HirExpressionKind::VariantPayloadGet { source, .. } => Ok((state.has_value_alternatives()
+        HirExpressionKind::OptionPayloadGet { source, .. } => Ok((state.has_value_alternatives()
             || is_heap_value(context, expression_id)?)
             && needs_allocation_facts(context, state, *source)?),
         HirExpressionKind::Cast {
@@ -325,7 +346,7 @@ fn needs_allocation_facts(
         } => needs_allocation_facts(context, state, *source),
         kind if is_option_none(kind) => Ok(true),
         kind if kind.is_aggregate_construction() => {
-            visit_construction_children(context.expressions, kind, |_, child| {
+            visit_construction_children(context, kind, |_, child| {
                 match needs_allocation_facts(context, state, child) {
                     Ok(false) => None,
                     result => Some(result),
@@ -373,14 +394,9 @@ pub(super) fn stored_values(
             source,
             policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
         } => stored_values(values, state, *source, explicit_fresh),
-        HirExpressionKind::VariantPayloadGet {
-            source,
-            variant_index,
-            field_index,
-            ..
-        } => {
+        HirExpressionKind::OptionPayloadGet { source } => {
             let sources = stored_values(values, state, *source, false)?;
-            let key = payload_key(*variant_index, *field_index);
+            let key = payload_key(OPTION_SOME_VARIANT_INDEX, OPTION_SOME_FIELD_INDEX);
             let mut resolved = ResolvedPlace::from_capture(&sources);
             if !heap {
                 return Ok(state.capture_scalar_projection(&resolved, key));
@@ -617,9 +633,9 @@ fn capture_construction(
         }
         Ok(())
     };
-    if let Some(error) = visit_construction_children(context.expressions, kind, |key, child| {
-        capture_child(key, child).err()
-    }) {
+    if let Some(error) =
+        visit_construction_children(context, kind, |key, child| capture_child(key, child).err())
+    {
         return Err(error);
     }
     if track_scalars && !values.materialise_contents {
@@ -786,7 +802,7 @@ pub(super) fn capture_slot_value(
             source,
             policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
         } => return capture_slot_value(values, state, *source, replacing),
-        HirExpressionKind::VariantPayloadGet { .. }
+        HirExpressionKind::OptionPayloadGet { .. }
             if !state.layer_is_empty()
                 || values.materialise_contents && is_heap_value(values.context, value)? =>
         {

@@ -7,12 +7,13 @@ identity {value String  -> String:
 }
 
 -- Defaults refer to named constants, with both const and runtime applications.
-card #= [:local=[$slot local = local_fallback]|imported=[$slot imported = imported_fallback]|body=[$slot = "Body fallback"]]
-const_card #= [:local=[$slot local = local_fallback]]
+card #= [:local=[from local = local_fallback]|imported=[from imported = imported_fallback]|body=[from = "Body fallback"]]
+const_card #= [:local=[from local = local_fallback]]
 const_plain #= [const_card:]
 
 plain = [card:]
-filled = [card:[$in local:[identity("Chosen")]]]
-emptied = [card:[$in imported:[identity("")]]]
+filled = [card:[in local:[identity("Chosen")]]]
+emptied = [card:[in imported:[identity("")]]]
 
-~[:const=[const_plain]|plain=[plain]|filled=[filled]|emptied=[emptied]]
+$runtime
+[:const=[const_plain]|plain=[plain]|filled=[filled]|emptied=[emptied]]

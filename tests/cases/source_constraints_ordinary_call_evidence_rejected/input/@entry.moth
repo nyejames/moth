@@ -12,9 +12,9 @@ identity {value I32  -> I32:
 $infallible
 probe_local {value I32  -> I32:
     d I32 = divisor()
-    result I32 = value // d catch:
+    result I32 = value // d catch {
         assert(false)
-    ;
+    }
     return result
 }
 
@@ -29,9 +29,9 @@ $infallible
 probe_invalidated {value I32  -> I32:
     d I32 = 2
     n I32 = divisor()
-    result I32 = n // d catch:
+    result I32 = n // d catch {
         assert(false)
-    ;
+    }
     return result
 }
 
@@ -60,9 +60,9 @@ $infallible
 probe_cast {value I32  -> I32:
     d I32 = 2
     n I64 = cast divisor()
-    result I32 = value // d catch:
+    result I32 = value // d catch {
         assert(false)
-    ;
+    }
     return result
 }
 
@@ -70,8 +70,8 @@ probe_cast {value I32  -> I32:
 probe_statement {value I32  -> I32:
     d I32 = 2
     $infallible
-    result I32 = numerator() // d catch:
+    result I32 = numerator() // d catch {
         assert(false)
-    ;
+    }
     return result
 }

@@ -1,9 +1,9 @@
-Person = |
+Person = (
     name String,
     age I32,
-|
+)
 
-Person = |
+Person = (
     first_name String,
     last_name String,
-|
+)

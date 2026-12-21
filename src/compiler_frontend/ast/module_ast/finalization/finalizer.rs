@@ -56,7 +56,6 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicConstTemplate};
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
@@ -97,8 +96,6 @@ pub(in crate::compiler_frontend::ast) enum MaterialisationContextRetention {
     Always,
     ForDeferredRequests,
 }
-
-type DefaultConstTemplates = FxHashMap<PathId, (PublicConstTemplate, Option<OwnedFoldedString>)>;
 
 /// Transient owners needed to detach the generated leaves of a typed equation.
 pub(crate) struct AuthoredFailureRequesterCapture {
@@ -188,7 +185,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             self.context.timing_metric_family.module_constant(),
             self.context.timing_context
         );
-        let default_const_templates = self.prepare_emitted_constants(&mut emitted, string_table)?;
+        self.prepare_emitted_constants(&mut emitted, string_table)?;
 
         let mut static_candidate =
             self.prepare_authored_static_if_candidate(&mut emitted, string_table)?;
@@ -263,6 +260,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             &mut self.context.expression_builder,
             &mut self.context.const_values,
             self.path_fork,
+            string_table,
         )
         .map_err(|error| {
             self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
@@ -460,7 +458,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &type_environment,
                 resolved_public_trait_roots.clone(),
                 support_public_trait_roots.as_deref(),
-                default_const_templates,
                 string_table,
             ))
         } else {
@@ -595,7 +592,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         ),
         PreparedFailure,
     > {
-        let defaults = self.prepare_emitted_constants(&mut emitted, string_table)?;
+        self.prepare_emitted_constants(&mut emitted, string_table)?;
         let candidate = self.prepare_authored_static_if_candidate(&mut emitted, string_table)?;
         let mut validation =
             self.project_authored_failure(&mut emitted, &candidate, string_table)?;
@@ -627,7 +624,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     &self.environment.type_environment,
                     self.environment.resolved_public_trait_roots,
                     self.environment.support_public_trait_roots.as_deref(),
-                    defaults,
                     string_table,
                 ),
                 constants: self.context.const_values,
@@ -650,16 +646,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         &mut self,
         emitted: &mut AstEmission,
         string_table: &mut StringTable,
-    ) -> Result<DefaultConstTemplates, PreparedFailure> {
-        let default_const_templates =
-            self.project_default_const_templates(string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
+    ) -> Result<(), PreparedFailure> {
         // Content has been owned by the phase since declaration/default construction. Module
         // rows bind header-resolved values into that same owner, never a second graph.
         let mut const_values = std::mem::take(&mut self.context.const_values);
@@ -672,7 +659,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 self.const_value_store_error_messages(error, &mut emitted.warnings, string_table)
             })?;
         self.context.const_values = const_values;
-        Ok(default_const_templates)
+        Ok(())
     }
 
     fn project_authored_failure(
@@ -700,7 +687,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         type_environment: &TypeEnvironment,
         mut public_trait_roots: Vec<ResolvedPublicTraitRoot>,
         support_trait_roots: Option<&[ResolvedPublicTraitRoot]>,
-        default_const_templates: DefaultConstTemplates,
         string_table: &StringTable,
     ) -> ModuleMaterialisationPreparationBuilder {
         if let Some(support_trait_roots) = support_trait_roots {
@@ -711,7 +697,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 lookups,
                 type_environment,
                 public_trait_roots: &public_trait_roots,
-                default_const_templates_by_path: default_const_templates,
                 module_origin: services
                     .file_value_resolution
                     .as_ref()

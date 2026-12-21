@@ -1,6 +1,6 @@
-Response ::
-    Err |
+Response = (:
+    Err = (
         message ~String,
-    |,
+    ),
     Success,
-;
+)

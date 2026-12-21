@@ -508,7 +508,7 @@ fn local_normalisation_rolls_back_all_prefix_facts() {
 #[test]
 fn local_normalisation_visits_less_of_width_shaped_transfers() {
     for width in [2, 4] {
-        let mut source = String::from("Holder = |n I32|\nrelay {");
+        let mut source = String::from("Holder = (n I32)\nrelay {");
         for i in 0..width {
             if i != 0 {
                 source.push_str(", ");

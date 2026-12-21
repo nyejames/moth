@@ -1,8 +1,7 @@
 //! Lowers the finalised AST slot application into text or ordered accumulators.
 //! The handoff owns routing and source order, so HIR can stage each source once
-//! without retaining TIR IDs or interpreting `$slot` and `$in` again.
+//! without retaining TIR IDs or interpreting `from` and `in` again.
 
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
@@ -16,7 +15,6 @@ use crate::compiler_frontend::ast::templates::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
@@ -24,13 +22,12 @@ use crate::compiler_frontend::hir::hir_expression::LoweredExpression;
 use crate::compiler_frontend::hir::ids::LocalId;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 use super::append_context::{
     RuntimeLoopSlotCapture, RuntimeSlotSourceAccumulatorContext, RuntimeSlotSourceCapture,
     RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
 };
-use super::ordered::{is_ordered_render, sole_ordered_contribution};
+use super::ordered::sole_ordered_contribution;
 use super::render_append::RuntimeTemplateEmission;
 
 impl<'a> HirBuilder<'a> {
@@ -328,8 +325,6 @@ impl<'a> HirBuilder<'a> {
                 let emitted_output = if owned_runtime_template_node_guarantees_output(
                     body,
                     anchor,
-                    &self.module_const_values,
-                    self.string_table,
                     Some(&handoff.slot_sites),
                 ) {
                     None
@@ -345,13 +340,8 @@ impl<'a> HirBuilder<'a> {
                 );
                 continue;
             }
-            let guarantees_output = owned_runtime_template_node_guarantees_output(
-                &source.render_root,
-                anchor,
-                &self.module_const_values,
-                self.string_table,
-                None,
-            );
+            let guarantees_output =
+                owned_runtime_template_node_guarantees_output(&source.render_root, anchor, None);
             let accumulator = self.initialize_runtime_template_accumulator(span_ref)?;
             let emitted_output = if guarantees_output {
                 None
@@ -501,10 +491,6 @@ fn ordered_source_has_no_effects(
                 .is_ok_and(ordered_operand_has_no_effects)
                 && ordered_source_has_no_effects(body, anchor)
         }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            ordered_source_has_no_effects(child, anchor)
-                && ordered_source_has_no_effects(wrapper, anchor)
-        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
             matches!(&template.body, OwnedRuntimeTemplateBody::Render(node) if ordered_source_has_no_effects(node, anchor))
         }
@@ -558,10 +544,6 @@ fn unconditional_source_occurrences(
                 .is_ok_and(ordered_operand_has_no_effects)
             && count(body)? == 0)
             .then_some(0),
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            (count(wrapper)? == 0).then_some(())?;
-            count(child)
-        }
         OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => {
             count(&sites.get(site.0)?.render_root)
         }
@@ -579,51 +561,27 @@ fn unconditional_source_occurrences(
 pub(super) fn owned_runtime_template_node_guarantees_output(
     node: &OwnedRuntimeTemplateNode,
     anchor: ExpressionView<'_>,
-    const_values: &ConstValueStore,
-    string_table: &StringTable,
     slot_sites: Option<&[OwnedRuntimeSlotSite]>,
 ) -> bool {
     match node {
-        OwnedRuntimeTemplateNode::Sequence { children, .. } => children.iter().any(|child| {
-            owned_runtime_template_node_guarantees_output(
-                child,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            )
-        }),
+        OwnedRuntimeTemplateNode::Sequence { children, .. } => children
+            .iter()
+            .any(|child| owned_runtime_template_node_guarantees_output(child, anchor, slot_sites)),
 
-        OwnedRuntimeTemplateNode::Text { text, .. } => match text {
-            OwnedFoldedString::Text(text) => !text.trim().is_empty(),
-            OwnedFoldedString::Pieces(pieces) => pieces.iter().any(|piece| match piece {
-                OwnedFoldedStringPiece::Text(text) => !text.trim().is_empty(),
-                OwnedFoldedStringPiece::Resource(_) | OwnedFoldedStringPiece::SiteRoot => true,
-            }),
-        },
-
-        OwnedRuntimeTemplateNode::ConstantText { .. } => true,
-
-        OwnedRuntimeTemplateNode::LoopAggregate(_) | OwnedRuntimeTemplateNode::AggregateOutput => {
-            true
-        }
+        OwnedRuntimeTemplateNode::Text { .. }
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
+        | OwnedRuntimeTemplateNode::AggregateOutput => true,
 
         OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
             // Store construction validates every handoff leaf before this read-only query.
             let expression = anchor
                 .bind(*expression)
                 .expect("validated runtime handoff leaf");
-            dynamic_expression_guarantees_output(expression, const_values, string_table, slot_sites)
+            dynamic_expression_guarantees_output(expression, slot_sites)
         }
 
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
-            runtime_template_handoff_guarantees_output(
-                template,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            )
+            runtime_template_handoff_guarantees_output(template, anchor, slot_sites)
         }
 
         OwnedRuntimeTemplateNode::OrderedExpression { .. }
@@ -636,31 +594,7 @@ pub(super) fn owned_runtime_template_node_guarantees_output(
 
         OwnedRuntimeTemplateNode::Ordered { body, .. }
         | OwnedRuntimeTemplateNode::OrderedChild { child: body, .. } => {
-            owned_runtime_template_node_guarantees_output(
-                body,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            )
-        }
-
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. }
-            if is_ordered_render(child) =>
-        {
-            owned_runtime_template_node_guarantees_output(
-                child,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            ) && owned_runtime_template_node_guarantees_output(
-                wrapper,
-                anchor,
-                const_values,
-                string_table,
-                slot_sites,
-            )
+            owned_runtime_template_node_guarantees_output(body, anchor, slot_sites)
         }
 
         // Runtime template control flow can structurally produce no output
@@ -672,14 +606,10 @@ pub(super) fn owned_runtime_template_node_guarantees_output(
         | OwnedRuntimeTemplateNode::Loop { .. }
         | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
-        | OwnedRuntimeTemplateNode::FixedText { .. }
-        | OwnedRuntimeTemplateNode::ConditionalWrapper { .. } => false,
+        | OwnedRuntimeTemplateNode::FixedText { .. } => false,
 
-        // A slot site answers for its resolved render root, not for the slot
-        // mechanism. An occurrence that still carries its own constant default
-        // guarantees that fallback output even when every routed contribution is
-        // conditional and currently empty. A site whose root is a contribution
-        // marker or conditional wrapper keeps the no-output guarantee false.
+        // Only an unrouted occurrence can select its fallback. A routed source
+        // may still produce no output, so its marker needs a runtime flag.
         OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => slot_sites
             .and_then(|sites| sites.get(site.0))
             .filter(|stored| stored.site == *site)
@@ -687,8 +617,6 @@ pub(super) fn owned_runtime_template_node_guarantees_output(
                 owned_runtime_template_node_guarantees_output(
                     &stored.render_root,
                     anchor,
-                    const_values,
-                    string_table,
                     slot_sites,
                 )
             }),
@@ -700,32 +628,22 @@ pub(super) fn owned_runtime_template_node_guarantees_output(
 
 fn dynamic_expression_guarantees_output(
     expression: ExpressionView<'_>,
-    const_values: &ConstValueStore,
-    string_table: &StringTable,
     slot_sites: Option<&[OwnedRuntimeSlotSite]>,
 ) -> bool {
     match expression.operation() {
         ExpressionOperationView::Template(_) => false,
         ExpressionOperationView::RuntimeTemplate(handoff) => {
-            runtime_template_handoff_guarantees_output(
-                handoff,
-                expression,
-                const_values,
-                string_table,
-                slot_sites,
-            )
+            runtime_template_handoff_guarantees_output(handoff, expression, slot_sites)
         }
         ExpressionOperationView::RuntimeSlotApplication(handoff) => {
             owned_runtime_template_node_guarantees_output(
                 &handoff.wrapper,
                 expression,
-                const_values,
-                string_table,
                 Some(handoff.slot_sites.as_slice()),
             )
         }
         ExpressionOperationView::Coerce { value, .. } => {
-            dynamic_expression_guarantees_output(value, const_values, string_table, slot_sites)
+            dynamic_expression_guarantees_output(value, slot_sites)
         }
         _ => true,
     }
@@ -734,18 +652,12 @@ fn dynamic_expression_guarantees_output(
 fn runtime_template_handoff_guarantees_output(
     handoff: &OwnedRuntimeTemplateHandoff,
     anchor: ExpressionView<'_>,
-    const_values: &ConstValueStore,
-    string_table: &StringTable,
     slot_sites: Option<&[OwnedRuntimeSlotSite]>,
 ) -> bool {
     match &handoff.body {
-        OwnedRuntimeTemplateBody::Render(node) => owned_runtime_template_node_guarantees_output(
-            node,
-            anchor,
-            const_values,
-            string_table,
-            slot_sites,
-        ),
+        OwnedRuntimeTemplateBody::Render(node) => {
+            owned_runtime_template_node_guarantees_output(node, anchor, slot_sites)
+        }
         OwnedRuntimeTemplateBody::RuntimeSlotApplication(handoff) => {
             // A transparent ordered relay emits exactly when its sole source
             // does. Do not add a first-output branch at every forwarded edge.
@@ -762,8 +674,6 @@ fn runtime_template_handoff_guarantees_output(
             owned_runtime_template_node_guarantees_output(
                 root,
                 anchor,
-                const_values,
-                string_table,
                 Some(handoff.slot_sites.as_slice()),
             )
         }

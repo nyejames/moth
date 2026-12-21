@@ -1,4 +1,4 @@
-Pair = |left I32, right I32, tag [I32]|
+Pair = (left I32, right I32, tag [I32])
 
 peek {value I32  -> I32:
     return value
@@ -14,4 +14,5 @@ pair ~= Pair(1, 2, tag)
 pinned ~= pair.left
 number = peek(pair.right)
 put(~pinned, number)
-~[:[pair.left],[pair.right]]
+$runtime
+[:[pair.left],[pair.right]]

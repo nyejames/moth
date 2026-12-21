@@ -1,18 +1,18 @@
 @helpers as helpers
 @project name
-card #= [:<h1>[$slot title]</h1><p>[$slot]</p>[$slot extra]<footer>[$supplied presence:present]</footer>]
+card #= [:<h1>[from title]</h1><p>[from]</p>[from extra]<footer>[if from presence:present]</footer>]
 $export
 render {body String  -> String:
     return [card:[helpers.project_text][helpers.presence_only][body]]
 }
 
-blank #= [:<aside>[$supplied hidden:[name]]</aside>]
+blank #= [:<aside>[if from hidden:[name]]</aside>]
 $export
 render_without_guard {  -> String:
     return [blank:]
 }
 
-selected_card #String = [:[$slot presence]]
+selected_card #String = [:[from presence]]
 record #= (sensitive = [selected_card:[helpers.presence_only]], portable = "sibling")
 $export
 render_portable_sibling {  -> String:
@@ -20,9 +20,9 @@ render_portable_sibling {  -> String:
 }
 
 $export
-empty_heading #= [$in title:[if false:[name]]]
+empty_heading #= [in title:[if false:[name]]]
 
-plain_card #= [:<header>[$slot title = "fallback"]</header>]
+plain_card #= [:<header>[from title = "fallback"]</header>]
 $export
 render_discarded_conditional {  -> String:
     return [plain_card:[empty_heading]]

@@ -121,6 +121,7 @@ impl LoanSolver {
         let mut call_argument_loans = derive_call_argument_loans(problem, origins, &graph, &loans)?;
         loans.append(&mut call_argument_loans);
 
+        let capture_subjects = capture_subject_dependencies(problem, &graph, &loans);
         let mut decisions = Vec::new();
         let mut conflicts = Vec::new();
         for event in problem.events() {
@@ -133,8 +134,29 @@ impl LoanSolver {
                     graph.access_origins(problem, origins, event, &access)
                 };
                 let mut access_conflicts = Vec::new();
-                for loan in &loans {
-                    if !access.phase.conflicts_with(&access, loan) {
+                for (loan_index, loan) in loans.iter().enumerate() {
+                    let selection = loan.uses.iter().any(|use_id| {
+                        problem.uses()[use_id.index()].kind == UseKind::SelectionObservation
+                    });
+                    let replaces_capture_subject =
+                        capture_subjects[loan_index].iter().any(|subject| {
+                            let access_place = &problem.places()[access.place.index()];
+                            let subject_place = &problem.places()[subject.index()];
+                            (access_place.root == subject_place.root
+                                && subject_place
+                                    .projections
+                                    .starts_with(&access_place.projections))
+                                || (!access.definition
+                                    && access_place.projections.is_empty()
+                                    && origins_for_access(problem, origins, event.id, *subject)
+                                        .iter()
+                                        .any(|origin| access_origins.contains(origin)))
+                        });
+                    if !access.phase.conflicts_with(
+                        &access,
+                        loan,
+                        selection || replaces_capture_subject,
+                    ) {
                         continue;
                     }
                     if access.phase != AccessPhase::Activate
@@ -147,8 +169,15 @@ impl LoanSolver {
                     if !graph.loan_live_at_event(problem, loan, event.id) {
                         continue;
                     }
-                    let Some((overlap, origin_overlap)) =
-                        access_conflict_overlap(problem, origins, &access, &access_origins, loan)?
+                    let Some((overlap, origin_overlap)) = access_conflict_overlap(
+                        problem,
+                        origins,
+                        &access,
+                        &access_origins,
+                        loan,
+                        selection,
+                        replaces_capture_subject,
+                    )?
                     else {
                         continue;
                     };
@@ -204,6 +233,63 @@ impl LoanSolver {
     }
 }
 
+/// Carry subject validity along actual loan derivations. A derived holder can outlive
+/// the capture that created it, including across joins and loop backedges.
+fn capture_subject_dependencies(
+    problem: &BorrowProblem,
+    graph: &EventGraph,
+    loans: &[LoanFact],
+) -> Vec<BTreeSet<PlaceId>> {
+    let mut subjects: Vec<BTreeSet<PlaceId>> = loans
+        .iter()
+        .map(|loan| {
+            loan.holders
+                .iter()
+                .filter_map(|holder| {
+                    let binding = problem.places()[holder.index()].root;
+                    problem.bindings()[binding.index()].pattern_capture_subject
+                })
+                .collect()
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for (child_index, child) in loans.iter().enumerate() {
+            let Some(child_event) = child.issue_event else {
+                continue;
+            };
+            for (parent_index, parent) in loans.iter().enumerate() {
+                let Some(parent_event) = parent.issue_event else {
+                    continue;
+                };
+                if child_index == parent_index
+                    || child_event == parent_event
+                    || subjects[parent_index].is_empty()
+                    || !parent
+                        .holders
+                        .iter()
+                        .any(|holder| places_cover(problem, *holder, child.place))
+                    || !graph.reaches_without_kill(
+                        problem,
+                        parent_event,
+                        child_event,
+                        &parent.kills,
+                    )
+                {
+                    continue;
+                }
+                let inherited = subjects[parent_index].clone();
+                let before = subjects[child_index].len();
+                subjects[child_index].extend(inherited);
+                changed |= subjects[child_index].len() != before;
+            }
+        }
+        if !changed {
+            return subjects;
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct AccessFact {
     use_id: Option<UseId>,
@@ -222,11 +308,13 @@ enum AccessPhase {
 }
 
 impl AccessPhase {
-    fn conflicts_with(self, access: &AccessFact, loan: &LoanFact) -> bool {
+    fn conflicts_with(self, access: &AccessFact, loan: &LoanFact, selection: bool) -> bool {
         if self == Self::Activate {
             return loan.kind == AccessKind::Shared;
         }
-        if (access.definition || self == Self::LoanIssue) && !loan.reserve_then_activate {
+        if ((access.definition && !selection) || self == Self::LoanIssue)
+            && !loan.reserve_then_activate
+        {
             return false;
         }
         if self == Self::Reserve || loan.reserve_then_activate {
@@ -323,6 +411,8 @@ fn access_conflict_overlap(
     access: &AccessFact,
     access_origins: &[ValueOriginId],
     loan: &LoanFact,
+    selection: bool,
+    replaces_capture_subject: bool,
 ) -> Result<Option<(PlaceOverlap, OriginOverlapDecision)>, InfrastructureFailure> {
     let Some(access_place) = problem.places().get(access.place.index()) else {
         return Ok(None);
@@ -331,19 +421,83 @@ fn access_conflict_overlap(
         return Ok(None);
     };
     let structural_overlap = access_place.overlap(loan_place);
+    let projected_origins = (selection && !access_place.projections.is_empty()).then(|| {
+        origins
+            .relations()
+            .include_projected_children(access_origins, &access_place.projections)
+    });
+    let access_origins = projected_origins.as_deref().unwrap_or(access_origins);
+    if replaces_capture_subject {
+        return Ok(Some((
+            PlaceOverlap::Overlap,
+            origins
+                .relations()
+                .query_overlap(access_origins, &loan.origins)?,
+        )));
+    }
+    if structural_overlap == PlaceOverlap::Disjoint
+        && access_place.root == loan_place.root
+        && ((loan_place.projections.len() == 1
+            && matches!(
+                loan_place.projections.last(),
+                Some(
+                    super::super::problem::ProjectionElem::Discriminant
+                        | super::super::problem::ProjectionElem::Selection
+                )
+            ))
+            || (access_place.projections.len() == 1
+                && matches!(
+                    access_place.projections.last(),
+                    Some(
+                        super::super::problem::ProjectionElem::Discriminant
+                            | super::super::problem::ProjectionElem::Selection
+                    )
+                )))
+    {
+        return Ok(None);
+    }
     // A definition writes the binding's own slot, not the referent carried by
     // the value it installs. An unrelated temporary cannot invalidate a hold.
     if access.definition && structural_overlap == PlaceOverlap::Disjoint {
+        return Ok(None);
+    }
+    // A selection marker protects the identity of its parent slot, not all values
+    // reachable through it. Independently fresh generations remain distinct even
+    // when an aggregate-child relation records that one contains the other.
+    let selection_marker = selection
+        && matches!(
+            loan_place.projections.last(),
+            Some(
+                super::super::problem::ProjectionElem::Selection
+                    | super::super::problem::ProjectionElem::Discriminant
+            )
+        );
+    let nested_parent_known = loan_place.projections.len() <= 1
+        || loan.issue_event.is_some_and(|event| {
+            let parent_path = &loan_place.projections[..loan_place.projections.len() - 1];
+            problem.places().iter().any(|place| {
+                place.root == loan_place.root
+                    && place.projections.as_ref() == parent_path
+                    && origins.has_exact_origins_after_event(event, place.id)
+            })
+        });
+    if selection_marker
+        && nested_parent_known
+        && origins
+            .relations()
+            .selection_parent_is_distinct_from_child(&loan.origins, access_origins)
+    {
         return Ok(None);
     }
     let origin_overlap = origins
         .relations()
         .query_overlap(access_origins, &loan.origins)?;
 
-    let whole_prefix = (loan.reserve_then_activate
-        || matches!(access.phase, AccessPhase::Reserve | AccessPhase::Activate))
-        && structural_overlap == PlaceOverlap::Overlap
-        && access_place.projections.is_empty() != loan_place.projections.is_empty();
+    let whole_prefix = structural_overlap == PlaceOverlap::Overlap
+        && ((selection && access_place.projections.len() < loan_place.projections.len())
+            || ((loan.reserve_then_activate
+                || matches!(access.phase, AccessPhase::Reserve | AccessPhase::Activate))
+                && access_place.projections.is_empty() != loan_place.projections.is_empty()));
     if matches!(origin_overlap, OriginOverlapDecision::Disjoint(_)) && !whole_prefix {
         // A proven-disjoint origin is a different value generation. This exclusion applies to
         // projected places as well: structural place overlap alone cannot reconnect an old

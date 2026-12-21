@@ -1,0 +1,4 @@
+@numbers as data
+Point = (value I32)
+ShapeBox = (first I32 = later.value, second I32 = @shapes later.value, third I32 = data.shared)
+later #= Point(7)

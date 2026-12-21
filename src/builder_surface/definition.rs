@@ -53,7 +53,7 @@ pub struct BuilderSurface {
     /// Statically known named destinations for direct top-level const contributions.
     ///
     /// WHAT: read-only builder input to frontend root-fragment routing.
-    /// WHY: the compiler validates `[$in name: ...]` targets and assigns the destination without
+    /// WHY: the compiler validates `[in name: ...]` targets and assigns the destination without
     ///      knowing any builder's slot names.
     builder_root_slots: BuilderRootSlotSchema,
 }
@@ -156,7 +156,7 @@ impl BuilderSurface {
     /// overlapping source-backed and binding-backed package paths.
     /// WHY: definition errors must fail before authored config or project source is compiled.
     pub(crate) fn validate(&self) -> Result<(), BuilderSurfaceValidationError> {
-        // `_` is a wildcard token. `$in` accepts symbols even when declaration naming policy
+        // `_` is a wildcard token. `in` accepts symbols even when declaration naming policy
         // reserves their spelling, so use exact source-word classification rather than that policy.
         for name in self.builder_root_slots.names() {
             if name == "_" || !is_identifier(name) || classify_source_word(name).is_some() {

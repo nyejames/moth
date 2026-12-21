@@ -1,3 +1,4 @@
 @sub Pick
 
-~[:public_generic_choice_bound_private_trait_rejected]
+$runtime
+[:public_generic_choice_bound_private_trait_rejected]

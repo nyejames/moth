@@ -1,4 +1,5 @@
 @utils Box
 
 boxed = Box("private")
-~[:[boxed.value]]
+$runtime
+[:[boxed.value]]

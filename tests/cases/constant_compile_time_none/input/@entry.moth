@@ -5,10 +5,11 @@
 maybe_name #String? = none
 
 describe {  -> String:
-    if maybe_name is |value|:
+    if maybe_name is |value| {
         return value
-    ;
+    }
     return "absent"
 }
 
-~[:[describe()]]
+$runtime
+[:[describe()]]

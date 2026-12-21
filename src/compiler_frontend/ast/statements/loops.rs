@@ -1,41 +1,51 @@
-//! Loop statement AST construction.
+//! Statement loop construction and normalization.
 //!
-//! WHAT: finds a statement loop header, delegates body-independent header parsing
-//! to `loop_headers`, then parses the statement body into the correct AST loop node.
-//! WHY: template loop suffixes need to reuse loop-header syntax without inheriting
-//! statement-body parsing.
+//! This owner binds the external header and braced body. Ordinary headers share
+//! their parsing with templates; repeated pattern predicates use ordinary match
+//! lowering inside an unconditional loop.
 
 use crate::ast_log;
-use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::numeric_construction::{
-    BodyDraft, DeferredBody, DeferredConstruct, DeferredLoop, DeferredLoopHeader,
-    DeferredRangeHeader, NumericContinuation, StatementExpression,
+    BodyDraft, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredLoop,
+    DeferredLoopHeader, DeferredRangeHeader, NumericContinuation, StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::{
     ParsedBody, parse_function_body_statements,
 };
+use crate::compiler_frontend::ast::statements::branching::{
+    ParsedMatchBlock, build_predicate_match,
+};
 use crate::compiler_frontend::ast::statements::diagnostics::{
-    nested_scope_opener_error, scope_opening_at,
+    scope_opening_at, unexpected_statement_token,
+};
+use crate::compiler_frontend::ast::statements::if_headers::{
+    ParsedPatternPredicate, ParsedPredicateHeader, PredicateReceiver, parse_predicate,
 };
 use crate::compiler_frontend::ast::statements::loop_headers::{
     ParsedLoopHeader, ParsedRangeHeader, parse_loop_header_cursor,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
+use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, token_lexical,
+};
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, InvalidLoopHeaderReason, SourceScopeConstruct,
 };
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::utilities::token_scan::scan_control_header_boundary;
+use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Stage-local result for loop statement AST construction.
 ///
@@ -43,66 +53,12 @@ use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 /// internal compiler error, while ordinary loop syntax remains a typed source diagnostic.
 type LoopResult<T> = Result<T, ExpressionParseError>;
 
-/// One parsed loop body: finished nodes, or a retained draft awaiting numeric completion.
-///
-/// WHAT: a nested loop body shares the enclosing function's construction domain, so it returns
-///       its authored draft until the body root completes every retained origin.
-/// WHY: the loop statement must retain the exact parsed body instead of re-parsing tokens or
-///      defaulting the origins it references.
-enum LoopBody {
-    Complete(Vec<AstNode>),
-    Retained(DeferredBody),
-}
-
-impl LoopBody {
-    /// Bridge one nested body parse into the loop's own body representation.
-    fn from_parsed(parsed: ParsedBody, scope: PathId) -> LoopResult<Self> {
-        match parsed {
-            ParsedBody::Complete(nodes) => Ok(LoopBody::Complete(nodes)),
-            ParsedBody::Draft(draft) => {
-                if draft.has_pending() {
-                    Ok(LoopBody::Retained(DeferredBody { draft, scope }))
-                } else {
-                    Ok(LoopBody::Complete(
-                        draft.into_nodes_for_host("a loop body")?,
-                    ))
-                }
-            }
-        }
-    }
-
-    fn is_retained(&self) -> bool {
-        matches!(self, LoopBody::Retained(_))
-    }
-
-    /// Move one parsed body into the loop's retained representation.
-    ///
-    /// WHAT: a retained body is handed over as-is; a body whose statements all completed in place
-    ///       becomes an authored draft of those nodes.
-    /// WHY: a loop whose header still needs numeric completion must reach the body root as one
-    ///      retained loop even when its body needed no completion, so the header's operands can
-    ///      select their types there instead of failing as an unsupported source position.
-    fn into_deferred(self, scope: PathId) -> DeferredBody {
-        match self {
-            LoopBody::Complete(nodes) => {
-                let mut draft = BodyDraft::new();
-                draft.extend_nodes(nodes);
-                DeferredBody { draft, scope }
-            }
-            LoopBody::Retained(body) => body,
-        }
-    }
-
-    fn into_nodes(self) -> LoopResult<Vec<AstNode>> {
-        match self {
-            LoopBody::Complete(nodes) => Ok(nodes),
-            LoopBody::Retained(_) => Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "a loop body was retained after the loop decided it needs no numeric completion",
-            )
-            .into()),
-        }
-    }
+/// The test at the start of each attempted iteration, with bindings already
+/// visible in the parsed success body. A failed test has only the loop exit.
+struct LoopPredicate {
+    scrutinee: StatementExpression,
+    pattern: DeferredArmPattern,
+    guard: Option<StatementExpression>,
 }
 
 /// Parse a complete `loop` statement after the `loop` keyword has been consumed.
@@ -131,54 +87,62 @@ pub fn create_loop(
     ast_log!("Creating a Loop");
 
     let span = token_stream.previous_span();
-    let scope = context.scope;
+    let context =
+        match context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LoopScope(_))) {
+            Some(DirectiveFrame::LoopScope(saved)) => saved.resume(&context),
+            _ => context,
+        };
     // The loop's retained construct registers in the enclosing body's construction domain, while
     // the header and body parses consume this context; keeping the shared handle registers the
     // continuation without cloning the scope payload or re-deriving the domain.
     let numeric_construction = context.numeric_construction_handle();
-    let start_index = token_stream.position();
-    let colon_index = find_loop_header_colon_index(&mut *token_stream)?;
-
-    let mut window = token_stream.subcursor_window(start_index, colon_index)?;
-    if is_empty_header_window(&mut window)? {
-        return Err(choices_control_flow::invalid_loop_header(
-            InvalidLoopHeaderReason::EmptyHeader,
-            span,
+    let (scope, parsed) = if let Some(DirectiveFrame::StatementLoop(saved)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::StatementLoop(_)))
+    {
+        let StatementLoopFrame {
+            scope,
+            header,
+            predicate,
+            body_open,
+        } = *saved;
+        (
+            scope,
+            StatementLoop {
+                header,
+                predicate,
+                body_context: context
+                    .suspended_statement_scope()
+                    .ok_or_else(DirectiveFrame::wrong_owner)?,
+                body_open,
+            },
         )
-        .into());
-    }
-    let eof_span = window
-        .span_at(colon_index.saturating_sub(1))
-        .or(span)
-        .unwrap_or_else(|| token_stream.current_span());
-    let mut window = window.with_synthetic_eof_span(eof_span);
-    let mut header_warnings = Vec::new();
-    let header_result = parse_loop_header_cursor(
-        &mut window,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        &mut header_warnings,
-        string_table,
-        path_fork,
-    );
-    warnings.append(DiagnosticBag::from_diagnostics(header_warnings));
-    let (parsed_loop_header, mut body_context) = header_result?;
+    } else {
+        let scope = context.scope;
+        let parsed = parse_statement_loop_header(
+            token_stream,
+            context,
+            span,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        )?;
+        (scope, parsed)
+    };
+    let StatementLoop {
+        header,
+        predicate,
+        body_context,
+        body_open,
+    } = parsed;
 
-    // The header parsed through this scope's own context, so the body still carries the enclosing
-    // opener. A loop opened on that opener's line is a second scope on one line.
-    let opening = scope_opening_at(token_stream, colon_index, SourceScopeConstruct::LoopBlock)?;
-    if let Some(diagnostic) = nested_scope_opener_error(token_stream, &body_context, opening) {
-        return Err(diagnostic.into());
-    }
-    body_context.enclosing_opener = Some(opening);
-
-    token_stream.set_position(colon_index.saturating_add(1))?;
+    let opening = scope_opening_at(token_stream, body_open, SourceScopeConstruct::LoopBlock)?;
+    token_stream.set_position(body_open + 1)?;
 
     let body_scope = body_context.scope;
     let body_policy = body_context.numeric_policy.get();
-    let parsed_body = parse_function_body_statements(
+    let parsed_body = match parse_function_body_statements(
         token_stream,
         body_context,
         Some(opening),
@@ -188,29 +152,115 @@ pub fn create_loop(
         warnings,
         string_table,
         path_fork,
-    )?;
-    let body = LoopBody::from_parsed(parsed_body, body_scope)?;
+    ) {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames.push(DirectiveFrame::StatementLoop(Box::new(
+                StatementLoopFrame {
+                    scope,
+                    header,
+                    predicate,
+                    body_open,
+                },
+            )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        result => result?,
+    };
+    match token_stream.current_tag() {
+        TokenTag::CLOSE_CURLY => token_stream.advance(),
+        TokenTag::EOF => {
+            return Err(token_lexical::unclosed_source_scope(
+                opening.construct,
+                Some(token_stream.current_span()),
+                opening.label_span,
+                None,
+            )
+            .into());
+        }
+        _ => return Err(unexpected_statement_token(token_stream, string_table)?.into()),
+    }
 
-    if header_needs_completion(&parsed_loop_header) || body.is_retained() {
-        let body = body.into_deferred(body_scope);
+    let mut body = match parsed_body {
+        ParsedBody::Draft(draft) => DeferredBody {
+            draft,
+            scope: body_scope,
+        },
+        ParsedBody::Complete(nodes) => {
+            let mut draft = BodyDraft::new();
+            draft.extend_nodes(nodes);
+            DeferredBody {
+                draft,
+                scope: body_scope,
+            }
+        }
+    };
+
+    let register = |draft: &mut BodyDraft, construct| -> LoopResult<()> {
+        let continuation = NumericContinuation::Construct(Box::new(construct));
+        let continuation = numeric_construction
+            .borrow_mut()
+            .register_continuation(continuation, body_policy)?;
+        draft.push_pending(continuation);
+        Ok(())
+    };
+
+    if let Some(predicate) = predicate {
+        // The match lives inside the loop, so its subject and guard run once
+        // on each attempt. The mismatch break and every authored loop exit
+        // are handled by the existing nearest-loop machinery.
+        let mut fallback = BodyDraft::new();
+        fallback.push_node(AstNode {
+            kind: NodeKind::Break,
+            span,
+            scope,
+        });
+        let selection = build_predicate_match(
+            predicate.scrutinee,
+            predicate.pattern,
+            predicate.guard,
+            body,
+            DeferredBody {
+                draft: fallback,
+                scope,
+            },
+            scope,
+        )?;
+
+        let mut iteration = BodyDraft::new();
+        match selection {
+            ParsedMatchBlock::Ready(ready) => iteration.push_node(AstNode {
+                kind: NodeKind::Match {
+                    scrutinee: ready.scrutinee,
+                    arms: ready.arms,
+                    default: ready.default,
+                    exhaustiveness: ready.exhaustiveness,
+                },
+                span,
+                scope,
+            }),
+            ParsedMatchBlock::Retained(mut deferred) => {
+                deferred.span = span;
+                register(&mut iteration, DeferredConstruct::Match(deferred))?;
+            }
+        }
+        body = DeferredBody {
+            draft: iteration,
+            scope,
+        };
+    }
+
+    if header_needs_completion(&header) || body.draft.has_pending() {
         let deferred = DeferredLoop {
-            header: deferred_loop_header(parsed_loop_header),
+            header: deferred_loop_header(header),
             body,
             span,
             scope,
         };
-        let deferred_construct = DeferredConstruct::Loop(Box::new(deferred));
-        let continuation = NumericContinuation::Construct(Box::new(deferred_construct));
-        let continuation = numeric_construction
-            .borrow_mut()
-            .register_continuation(continuation, body_policy)
-            .map_err(ExpressionParseError::from)?;
-        draft.push_pending(continuation);
-        return Ok(());
+        return register(draft, DeferredConstruct::Loop(Box::new(deferred)));
     }
 
-    let body = body.into_nodes()?;
-    let kind = match parsed_loop_header {
+    let body = body.draft.into_nodes_for_host("a loop body")?;
+    let kind = match header {
         ParsedLoopHeader::Conditional { condition } => {
             let StatementExpression::Built(condition) = condition else {
                 return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
@@ -315,71 +365,167 @@ fn deferred_loop_header(header: ParsedLoopHeader) -> DeferredLoopHeader {
     }
 }
 
-fn find_loop_header_colon_index(token_stream: &mut AstCursor) -> LoopResult<usize> {
-    let resume = token_stream.position();
-    let end = token_stream.length();
-    let mut nesting_depth = NestingDepth::default();
-    let mut outcome: Option<LoopResult<usize>> = None;
-    while token_stream.position() < end && !token_stream.is_at_end() {
-        token_stream.validate_current_payload()?;
-        let tag = token_stream.current_tag();
-        let token_span = token_stream.current_span();
-        let is_top_level = nesting_depth.is_top_level();
-
-        if is_top_level && tag == TokenTag::COLON {
-            outcome = Some(Ok(token_stream.position()));
-            break;
-        }
-
-        if is_top_level && matches!(tag, TokenTag::END | TokenTag::EOF) {
-            outcome = Some(Err(choices_control_flow::invalid_loop_header(
-                InvalidLoopHeaderReason::MissingColon,
-                Some(token_span),
-            )
-            .into()));
-            break;
-        }
-
-        nesting_depth.step_tag(tag);
-        let before = token_stream.position();
-        token_stream.advance();
-        // Eof never advances, so a stalled step ends the search.
-        if token_stream.position() == before {
-            break;
-        }
-    }
-
-    token_stream
-        .set_position(resume)
-        .map_err(ExpressionParseError::from)?;
-    outcome.unwrap_or_else(|| {
-        Err(choices_control_flow::invalid_loop_header(
-            InvalidLoopHeaderReason::MissingColon,
-            Some(token_stream.current_span()),
-        )
-        .into())
-    })
+/// A typed loop header is not parsed again when a directive in the loop body waits.
+pub(crate) struct StatementLoopFrame {
+    scope: PathId,
+    header: ParsedLoopHeader,
+    predicate: Option<LoopPredicate>,
+    body_open: usize,
 }
 
-/// Canonical empty-header check over the header window.
-///
-/// WHAT: reports whether the window holds only newlines (or nothing) without cloning tokens.
-fn is_empty_header_window(window: &mut AstCursor) -> LoopResult<bool> {
-    let resume = window.position();
-    let end = window.length();
-    let mut empty = true;
-    while window.position() < end && !window.is_at_end() {
-        window.validate_current_payload()?;
-        if window.current_tag() != TokenTag::NEWLINE {
-            empty = false;
-            break;
-        }
-        window.advance();
+/// Statement-only header facts after bounds and capture placement are known.
+struct StatementLoop {
+    header: ParsedLoopHeader,
+    predicate: Option<LoopPredicate>,
+    body_context: ScopeContext,
+    body_open: usize,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "statement header shares the ordinary loop and predicate parser services"
+)]
+fn parse_statement_loop_header(
+    token_stream: &AstCursor<'_>,
+    context: ScopeContext,
+    span: Option<SourceSpan>,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> LoopResult<StatementLoop> {
+    let boundary = scan_control_header_boundary(
+        token_stream,
+        &[TokenTag::OPEN_CURLY, TokenTag::NEWLINE, TokenTag::COLON],
+    )?;
+    let Some((body_open, TokenTag::OPEN_CURLY)) = boundary else {
+        let authored_boundary = boundary
+            .and_then(|(index, _)| token_stream.span_at(index))
+            .unwrap_or_else(|| token_stream.current_span());
+        return Err(choices_control_flow::invalid_loop_header(
+            InvalidLoopHeaderReason::MissingOpeningBrace,
+            Some(authored_boundary),
+        )
+        .into());
+    };
+
+    let start = token_stream.position();
+    let true_header = |expression_builder: &mut AstExpressionBuilder,
+                       const_values: &mut ConstValueStore|
+     -> LoopResult<ParsedLoopHeader> {
+        let condition = expression_builder
+            .bool(const_values, true, span, ValueMode::ImmutableOwned)?
+            .id();
+        Ok(ParsedLoopHeader::Conditional {
+            condition: StatementExpression::Built(condition),
+        })
+    };
+
+    if start == body_open {
+        return Ok(StatementLoop {
+            header: true_header(expression_builder, const_values)?,
+            predicate: None,
+            body_context: context,
+            body_open,
+        });
     }
-    window
-        .set_position(resume)
-        .expect("empty header resume stays inside the active parser view");
-    Ok(empty)
+
+    let eof_span = token_stream
+        .span_at(body_open)
+        .unwrap_or_else(|| token_stream.current_span());
+    let mut window = token_stream
+        .subcursor_window(start, body_open)?
+        .with_synthetic_eof_span(eof_span);
+
+    // Commit to a predicate before its pipes can look like collection bindings.
+    // A preceding range or step marker instead keeps the ordinary header grammar.
+    let markers = [
+        TokenTag::IS,
+        TokenTag::EXCLUSIVE_RANGE,
+        TokenTag::THROUGH,
+        TokenTag::BY,
+    ];
+    if matches!(
+        scan_control_header_boundary(&window, &markers)?,
+        Some((_, TokenTag::IS))
+    ) {
+        // Predicate parsing stops at a real delimiter, including after a guard.
+        // The ordinary loop header remains bounded before the opening brace.
+        let mut window = token_stream
+            .subcursor_window(start, body_open + 1)?
+            .with_synthetic_eof_span(eof_span);
+        let parsed = DirectiveFrame::retain(
+            parse_predicate(
+                &mut window,
+                &context,
+                type_interner,
+                expression_builder,
+                const_values,
+                &[TokenTag::OPEN_CURLY, TokenTag::BY],
+                PredicateReceiver::Ordinary,
+                string_table,
+                path_fork,
+            ),
+            || DirectiveFrame::LoopScope(Box::new(context.suspend())),
+        )?;
+        window.skip_newlines();
+        if window.current_tag() == TokenTag::BY {
+            return Err(choices_control_flow::invalid_loop_header(
+                InvalidLoopHeaderReason::StepOnConditionalLoop,
+                Some(window.current_span()),
+            )
+            .into());
+        }
+        if window.position() != body_open || window.current_tag() != TokenTag::OPEN_CURLY {
+            return Err(unexpected_statement_token(&window, string_table)?.into());
+        }
+        return match parsed {
+            ParsedPredicateHeader::Bool(condition) => Ok(StatementLoop {
+                header: ParsedLoopHeader::Conditional { condition },
+                predicate: None,
+                body_context: context,
+                body_open,
+            }),
+            ParsedPredicateHeader::Pattern(predicate) => {
+                let ParsedPatternPredicate {
+                    scrutinee,
+                    pattern,
+                    guard,
+                    mut arm_scope,
+                } = *predicate;
+                // Captures add a child frame, but the authored body is still a loop.
+                arm_scope.kind = ContextKind::Loop;
+                Ok(StatementLoop {
+                    header: true_header(expression_builder, const_values)?,
+                    predicate: Some(LoopPredicate {
+                        scrutinee,
+                        pattern,
+                        guard,
+                    }),
+                    body_context: arm_scope,
+                    body_open,
+                })
+            }
+        };
+    }
+
+    let (header, body_context) = parse_loop_header_cursor(
+        &mut window,
+        None,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )?;
+    Ok(StatementLoop {
+        header,
+        predicate: None,
+        body_context,
+        body_open,
+    })
 }
 
 #[cfg(test)]

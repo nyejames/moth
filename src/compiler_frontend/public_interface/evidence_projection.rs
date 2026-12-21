@@ -90,8 +90,7 @@ fn collect_receiver_method_records(
             _ => continue,
         };
         let methods = match &declaration.semantics {
-            PublicDeclarationSemantics::Struct(semantics) => &semantics.receiver_methods,
-            PublicDeclarationSemantics::Choice(semantics) => &semantics.receiver_methods,
+            PublicDeclarationSemantics::Custom(semantics) => &semantics.receiver_methods,
             _ => continue,
         };
         for method in methods {

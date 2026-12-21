@@ -287,7 +287,7 @@ fn resource_file_value_in_struct_field_default_resolves_to_one_resource_piece() 
     let (ast, string_table, path_fork) = compile_fixture(
         &[(
             "@entry.moth",
-            "Drawing = |\n    drawing_url String = @vendor/drawing.js,\n|\nvalue #= Drawing()\n",
+            "Drawing = (\n    drawing_url String = @vendor/drawing.js,\n)\nvalue #= Drawing()\n",
         )],
         &[],
     );
@@ -659,6 +659,7 @@ fn compile_fixture(
                 capacity_estimate: Default::default(),
                 resolved_file_references: resolved_references,
                 module_origin: Some(test_module_origin()),
+                source_module_origins: None,
                 public_source_trait_origins: Arc::default(),
                 build_config_values: Arc::new(Default::default()),
                 builder_root_slots: None,
@@ -815,6 +816,7 @@ fn resolve_file_value_fixture(
         module_resources: Rc::clone(&module_resources),
         qualified_reference_targets: Arc::default(),
         module_origin: Some(module_origin.clone()),
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     }))
@@ -835,6 +837,7 @@ fn resolve_file_value_fixture(
         path_syntax_id,
         &cursor,
         &context,
+        &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment::new(),
         &mut expression_builder,
         &mut const_values,
         &ValueMode::ImmutableOwned,

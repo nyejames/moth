@@ -7,9 +7,9 @@ outer {  -> I32, Error!:
 }
 
 recover {  -> I32:
-    return outer() catch:
+    return outer() catch {
         then inner()
-    ;
+    }
 }
 
 io.line([: [recover()]])

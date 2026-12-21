@@ -7,6 +7,7 @@ use crate::backends::js::JsEmitter;
 use crate::backends::js::numeric_carrier::{
     JsNumericCarrier, JsNumericConversion, binary_float_precision_bits,
 };
+use crate::backends::js::symbols::build_field_symbol_raw;
 use crate::backends::js::value_use::JsValueUse;
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
@@ -18,7 +19,7 @@ use crate::compiler_frontend::hir::expression_store::{
     HirMapEntryRange, HirProjection, HirVariantFieldRange,
 };
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirVariantCarrier};
-use crate::compiler_frontend::hir::ids::HirValueId;
+use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId};
 use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::places::HirPlace;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -138,19 +139,8 @@ impl<'hir> JsEmitter<'hir> {
                 js_cast_expression_for_policy(*policy, &lowered_source)
             }
 
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                source,
-                variant_index,
-                field_index,
-            } => {
-                let field = self.lower_variant_payload_get(
-                    carrier,
-                    *source,
-                    *variant_index,
-                    *field_index,
-                    false,
-                )?;
+            HirExpressionKind::OptionPayloadGet { source, .. } => {
+                let field = self.lower_option_payload_get(*source, false)?;
                 if expression.ty == self.type_environment.builtins().string {
                     Ok(format!("__moth_unwrap_text({field})"))
                 } else {
@@ -225,6 +215,17 @@ impl<'hir> JsEmitter<'hir> {
                     let field = escape_js_string(self.field_name(field_id)?);
                     lowered = format!("__moth_field({lowered}, {field})");
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let field_name = self.choice_payload_field_name(choice, variant, field)?;
+                    lowered = format!("__moth_field({lowered}, {field_name})");
+                }
+                HirProjection::OptionInner => {
+                    lowered = format!("__moth_field({lowered}, \"value\")");
+                }
                 HirProjection::Index(index_id) => {
                     let index = self.lower_expr(index_id)?;
                     lowered = format!("__moth_index({lowered}, {index})");
@@ -237,6 +238,33 @@ impl<'hir> JsEmitter<'hir> {
     // ------------------------
     //  Variant construction
     // ------------------------
+
+    fn choice_payload_field_name(
+        &self,
+        choice_id: ChoiceId,
+        variant_index: usize,
+        field_index: usize,
+    ) -> Result<String, InfrastructureFailure> {
+        let field = self
+            .hir
+            .choices
+            .get(choice_id.0 as usize)
+            .and_then(|choice| choice.variants.get(variant_index))
+            .and_then(|variant| variant.fields.get(field_index))
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::BackendLowering,
+                    format!(
+                        "Invalid payload projection {choice_id:?}, {variant_index}, {field_index}"
+                    ),
+                )
+            })?;
+        let name = self.string_table.resolve(field.name);
+        Ok(escape_js_string(&build_field_symbol_raw(
+            name,
+            !self.config.pretty,
+        )))
+    }
 
     // WHAT: lowers a variant construction into a JS object literal.
     // WHY: centralises tag policy and field-key escaping in one place.
@@ -251,7 +279,14 @@ impl<'hir> JsEmitter<'hir> {
         for field in hir.expressions.variant_fields(fields) {
             let js_value = self.lower_retained_edge(field.value)?;
             if let Some(name) = field.name {
-                let js_name = escape_js_string(self.string_table.resolve(name));
+                let name = self.string_table.resolve(name);
+                let key = match carrier {
+                    HirVariantCarrier::Choice { .. } => {
+                        build_field_symbol_raw(name, !self.config.pretty)
+                    }
+                    HirVariantCarrier::Option => name.to_owned(),
+                };
+                let js_name = escape_js_string(&key);
                 entries.push(format!("{js_name}: {js_value}"));
             } else {
                 entries.push(js_value);
@@ -271,58 +306,25 @@ impl<'hir> JsEmitter<'hir> {
         Ok(format!("{{ {} }}", all_entries.join(", ")))
     }
 
-    // WHAT: lowers a variant payload field access into a JS bracket-access expression.
-    // WHY: bracket access is safe for field names that collide with JS reserved words.
-    pub(super) fn lower_variant_payload_get(
+    // Preserve retained text transport when extracting the present option value.
+    pub(super) fn lower_option_payload_get(
         &mut self,
-        carrier: &HirVariantCarrier,
         source: HirValueId,
-        variant_index: usize,
-        field_index: usize,
         retain: bool,
     ) -> Result<String, InfrastructureFailure> {
         let source_js = self.lower_expr(source)?;
-        let field_name_js = match carrier {
-            HirVariantCarrier::Choice { choice_id } => {
-                let choice = self.hir.choices.get(choice_id.0 as usize).unwrap_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: invalid ChoiceId {choice_id:?} in VariantPayloadGet"
-                    )
-                });
-                let variant = choice.variants.get(variant_index).unwrap_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: invalid variant index {variant_index} for choice {choice_id:?}"
-                    )
-                });
-                let field = variant.fields.get(field_index).unwrap_or_else(|| {
-                    crate::compiler_bug!(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: invalid field index {field_index} for variant {variant_index} of choice {choice_id:?}"
-                    )
-                });
-                escape_js_string(self.string_table.resolve(field.name))
-            }
-            HirVariantCarrier::Option => "\"value\"".to_owned(),
-        };
         if retain {
             Ok(format!(
-                "__moth_retain_text_payload({source_js}, {field_name_js})"
+                "__moth_retain_text_payload({source_js}, \"value\")"
             ))
         } else {
-            Ok(format!("({source_js})[{field_name_js}]"))
+            Ok(format!("({source_js})[\"value\"]"))
         }
     }
 
-    /// Whether a resolved type is a nominal choice type.
-    ///
-    /// WHY: choice carriers are object literals with a `tag` property, so equality
-    /// must compare tags rather than using reference equality.
-    fn is_choice_type_id(&self, type_id: TypeId) -> bool {
-        self.type_environment
-            .custom_type_for(type_id)
-            .is_some_and(|definition| definition.has_variants())
+    /// Custom values compare their fields, whether or not they have variants.
+    fn is_custom_type_id(&self, type_id: TypeId) -> bool {
+        self.type_environment.custom_type_for(type_id).is_some()
     }
 
     // ----------------------------
@@ -548,7 +550,7 @@ impl<'hir> JsEmitter<'hir> {
         right: String,
         right_type: TypeId,
     ) -> String {
-        if self.is_choice_type_id(left_type) && self.is_choice_type_id(right_type) {
+        if self.is_custom_type_id(left_type) && self.is_custom_type_id(right_type) {
             self.used_choice_equality = true;
             return format!("__moth_choice_eq({left}, {right})");
         }

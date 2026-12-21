@@ -1,2 +1,3 @@
 @sub probe
-~[: [probe(1)]]
+$runtime
+[: [probe(1)]]

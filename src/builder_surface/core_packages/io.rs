@@ -251,6 +251,27 @@ pub fn register_core_io_package(registry: &mut ExternalPackageRegistry) {
         register_io_console_function(registry, package_id, spec);
     }
 
+    // The namespace and signature are available before the task scheduler.
+    // A well-formed call stops at the Channels capability check in the frontend.
+    registry
+        .register_function_at_path(
+            package_id,
+            ExternalSymbolPath::from_components(vec!["task".to_owned(), "yield".to_owned()]),
+            ExternalFunctionId::IoTaskYield,
+            ExternalFunctionDef {
+                name: "yield".to_owned(),
+                parameters: Vec::new(),
+                return_contract: external_returns(
+                    external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
+                    None,
+                ),
+                const_eval: None,
+                numeric_contract: trusted_numeric_contract(false, false, false),
+                lowerings: ExternalFunctionLowerings { js: None },
+            },
+        )
+        .expect("builtin io.task.yield registration should not collide");
+
     register_io_input_type(registry, package_id);
 
     for spec in io_input_functions() {

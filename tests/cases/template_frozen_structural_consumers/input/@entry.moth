@@ -1,4 +1,4 @@
-card #String = [:[$slot]]
+card #String = [:[from]]
 held #= (wrap = card, ready = "RD")
 
 read type T {value T -> String: return held.ready}
@@ -8,4 +8,5 @@ const_file #{-> String: return [((@part.mtf)):X]}
 generic_file type T {value T -> String: return [((@part.mtf)):X]}
 folded #= const_file()
 
-~[:[read("x")]/[read_grouped("x")]|[ordinary_file()]/[folded]/[generic_file("x")]]
+$runtime
+[:[read("x")]/[read_grouped("x")]|[ordinary_file()]/[folded]/[generic_file("x")]]

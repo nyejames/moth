@@ -1,6 +1,6 @@
-DomainError ::
+DomainError = (:
     Missing,
-;
+)
 
 multiply {left I32, right I32  -> I32:
     return left * right

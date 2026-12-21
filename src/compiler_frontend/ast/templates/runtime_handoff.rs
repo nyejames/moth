@@ -56,7 +56,7 @@ pub(crate) enum OwnedRuntimeTemplateBody {
 
 /// AST-resolved role of a contribution relative to the destination element type.
 /// Specialisation preserves the role even when a stored element becomes a collection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OrderedContributionRole {
     StoreOne,
     SpliceElements,
@@ -80,25 +80,9 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
-    /// Owned literal or structural string payload.
-    ///
-    /// WHAT: keeps plain text compact while carrying `Resource` and `SiteRoot`
-    /// pieces as owned data across the AST/HIR handoff.
-    /// WHY: runtime handoff crosses the donor TIR view, so it must preserve
-    /// structural string identity without exposing TIR IDs or flattening URLs.
+    /// Routing has already discarded layout. Every retained text node selects
+    /// output, even when empty, with resource and site-root pieces left intact.
     Text {
-        text: OwnedFoldedString,
-    },
-
-    /// Authored constant `String` value selected as output.
-    ///
-    /// WHAT: carries a slot occurrence's own compile-time fallback as owned
-    /// structural text.
-    /// WHY: selecting the fallback is an authored output decision, so an empty
-    /// or whitespace-only constant still counts as emitted output for
-    /// output-conditioned wrappers. Ordinary template `Text` keeps
-    /// formatting-only whitespace outside that classification.
-    ConstantText {
         text: OwnedFoldedString,
     },
 
@@ -150,21 +134,6 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         span: Option<SourceSpan>,
     },
 
-    /// Output-conditioned wrapper application around one child occurrence.
-    ///
-    /// WHAT: renders `child` into a local accumulator, then renders `wrapper`
-    /// only when the child structurally emitted output. The wrapper uses
-    /// `AggregateOutput` as the child-output splice point.
-    /// WHY: this is the neutral AST/HIR boundary shape for
-    /// `TirWrapperApplicationMode::IfChildEmits`. HIR gets owned nodes only,
-    /// not TIR overlay IDs or AST template handles.
-    ConditionalWrapper {
-        child: Box<OwnedRuntimeTemplateNode>,
-        wrapper: Box<OwnedRuntimeTemplateNode>,
-        #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
-        span: Option<SourceSpan>,
-    },
-
     /// Runtime `if` with one effective selector and one lazily evaluated body.
     Conditional {
         selector: Box<TemplateBranchSelector>,
@@ -174,6 +143,7 @@ pub(crate) enum OwnedRuntimeTemplateNode {
 
     Loop {
         header: TemplateLoopHeader,
+        slot_source: Option<Box<OwnedRuntimeSlotLoopSource>>,
         body: Box<OwnedRuntimeTemplateNode>,
         aggregate_wrapper: Option<Box<OwnedRuntimeTemplateNode>>,
         #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
@@ -183,7 +153,7 @@ pub(crate) enum OwnedRuntimeTemplateNode {
     /// First-entry evaluation and post-loop rendering are separate execution boundaries.
     LoopHead(Box<OwnedRuntimeLoopHead>),
 
-    /// Replays the selected receiver inside its decorations, using already captured sources.
+    /// Replays the selected loop-head receiver application using already captured sources.
     LoopHeadReceiver,
 
     /// Distance to the lexical shared-head binding in the replay tree.
@@ -216,6 +186,14 @@ pub(crate) enum OwnedRuntimeTemplateNode {
         #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
         span: Option<SourceSpan>,
     },
+}
+
+/// Owned ordered source construction for one slot loop.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedRuntimeSlotLoopSource {
+    pub(crate) collection_type: TypeId,
+    pub(crate) element_type: TypeId,
+    pub(crate) source: OwnedRuntimeTemplateNode,
 }
 
 /// Owned source-accumulator plan for one runtime slot contribution.
@@ -310,6 +288,7 @@ pub(crate) fn visit_node_expression_ids(
                     visitor(step);
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => {}
         },
         _ => {}
     }
@@ -324,7 +303,7 @@ fn visit_node_expression_ids_mut(
         | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => visitor(expression),
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => match selector.as_mut() {
             TemplateBranchSelector::Bool(expression) => visitor(expression),
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => visitor(scrutinee),
+            TemplateBranchSelector::Pattern { scrutinee, .. } => visitor(scrutinee),
         },
         OwnedRuntimeTemplateNode::Loop { header, .. } => match header {
             TemplateLoopHeader::Conditional { condition } => visitor(condition),
@@ -341,6 +320,7 @@ fn visit_node_expression_ids_mut(
                     visitor(step);
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => {}
         },
         _ => {}
     }
@@ -413,11 +393,6 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             walk_owned_runtime_template_handoff(template, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            walk_owned_runtime_template_node(child, callback)?;
-            walk_owned_runtime_template_node(wrapper, callback)?;
-        }
-
         OwnedRuntimeTemplateNode::Conditional { body, .. }
         | OwnedRuntimeTemplateNode::Ordered { body, .. }
         | OwnedRuntimeTemplateNode::FixedText { body, .. }
@@ -426,10 +401,14 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
         }
 
         OwnedRuntimeTemplateNode::Loop {
+            slot_source,
             body,
             aggregate_wrapper,
             ..
         } => {
+            if let Some(slot_source) = slot_source {
+                walk_owned_runtime_template_node(&slot_source.source, callback)?;
+            }
             walk_owned_runtime_template_node(body, callback)?;
 
             if let Some(aggregate_wrapper) = aggregate_wrapper {
@@ -447,7 +426,6 @@ pub(crate) fn walk_owned_runtime_template_node<E>(
             walk_owned_runtime_template_node(&head.replay, callback)?;
         }
         OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
@@ -524,11 +502,6 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             walk_owned_runtime_template_handoff_mut(template, callback)?;
         }
 
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            walk_owned_runtime_template_node_mut(child, callback)?;
-            walk_owned_runtime_template_node_mut(wrapper, callback)?;
-        }
-
         OwnedRuntimeTemplateNode::Conditional { body, .. }
         | OwnedRuntimeTemplateNode::Ordered { body, .. }
         | OwnedRuntimeTemplateNode::FixedText { body, .. }
@@ -537,10 +510,14 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
         }
 
         OwnedRuntimeTemplateNode::Loop {
+            slot_source,
             body,
             aggregate_wrapper,
             ..
         } => {
+            if let Some(slot_source) = slot_source {
+                walk_owned_runtime_template_node_mut(&mut slot_source.source, callback)?;
+            }
             walk_owned_runtime_template_node_mut(body, callback)?;
 
             if let Some(aggregate_wrapper) = aggregate_wrapper {
@@ -561,7 +538,6 @@ pub(crate) fn walk_owned_runtime_template_node_mut<E>(
             walk_owned_runtime_template_node_mut(&mut head.replay, callback)?;
         }
         OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::DynamicExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedExpression { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }

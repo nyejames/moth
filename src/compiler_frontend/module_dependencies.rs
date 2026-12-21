@@ -23,11 +23,14 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
+use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::{ModuleSymbols, PublicExportEntry};
 use crate::compiler_frontend::headers::parse_file_headers::LocalDeclarationOrderingHintOrigin;
 use crate::compiler_frontend::headers::parse_file_headers::{
-    BoundModuleHeaders, Header, HeaderKind, LocalDeclarationOrderingHint, TopLevelConstFragment,
+    BoundModuleHeaders, Header, HeaderKind, LocalDeclarationOrderingHint, OrderingFact,
+    TopLevelConstFragment,
 };
 use crate::compiler_frontend::headers::synthetic_content_header::content_constant_path;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
@@ -127,9 +130,10 @@ impl ContentSourceTargets {
 /// Tracks which modules are temporarily marked (in the current DFS stack)
 /// and which have been permanently visited.
 struct DependencyTracker {
-    ordered_dependencies: Option<FxHashMap<PathId, Vec<PathId>>>,
+    ordered_dependencies: Option<FxHashMap<PathId, Vec<RequiredDependency>>>,
     temp_mark: FxHashSet<PathId>,
     visited: FxHashSet<PathId>,
+    reported_cycle_nodes: FxHashSet<PathId>,
     stack: Vec<PathId>,
     visit_count: usize,
 }
@@ -139,6 +143,7 @@ impl DependencyTracker {
             ordered_dependencies: None,
             temp_mark: FxHashSet::with_capacity_and_hasher(capacity, Default::default()),
             visited: FxHashSet::with_capacity_and_hasher(capacity, Default::default()),
+            reported_cycle_nodes: FxHashSet::default(),
             stack: Vec::with_capacity(capacity),
             visit_count: 0,
         }
@@ -277,20 +282,15 @@ impl<'a> DependencyGraph<'a> {
     ) -> Vec<ResolvedDependencyEdge> {
         let source = header.tokens.source();
 
-        // Hints retain every authored occurrence for diagnostics and Stage 0 handoff, but graph
-        // traversal needs one edge per resolved target. In particular, repeated file-value paths
-        // can point at one synthetic `content` header even though their PathSyntaxIds differ.
-        let mut seen_targets = FxHashSet::default();
+        // Repeated occurrences of one target and fact share an edge, but distinct facts must
+        // survive for the Stage 3 sort and Stage 4 prerequisites.
         let mut edges = Vec::with_capacity(header.local_ordering_hints.len());
         for hint in &header.local_ordering_hints {
-            let edge = self.resolve_dependency_edge(header, source, hint, string_table, path_fork);
-            let keep = edge
-                .resolved_path
-                .as_ref()
-                .is_none_or(|resolved_path| seen_targets.insert(*resolved_path));
-            if keep {
-                edges.push(edge);
-            }
+            let mut edge =
+                self.resolve_dependency_edge(header, source, hint, string_table, path_fork);
+            edge.fact = hint.fact();
+            edge.site = hint.occurrence_span();
+            edges.push(edge);
         }
 
         let mut scratch = Vec::new();
@@ -298,13 +298,29 @@ impl<'a> DependencyGraph<'a> {
             let left_order = self.source_order_for_edge(left);
             let right_order = self.source_order_for_edge(right);
 
-            left_order.cmp(&right_order).then_with(|| {
-                let left_text =
-                    path_fork.render_portable(left.requested_path, string_table, &mut scratch);
-                let right_text =
-                    path_fork.render_portable(right.requested_path, string_table, &mut scratch);
-                left_text.cmp(&right_text)
-            })
+            left_order
+                .cmp(&right_order)
+                .then_with(|| {
+                    let left_text =
+                        path_fork.render_portable(left.requested_path, string_table, &mut scratch);
+                    let right_text =
+                        path_fork.render_portable(right.requested_path, string_table, &mut scratch);
+                    left_text.cmp(&right_text)
+                })
+                .then_with(|| match (left.site, right.site) {
+                    (Some(left), Some(right)) => {
+                        use crate::compiler_frontend::headers::hint_span_order_range;
+                        hint_span_order_range(left).cmp(&hint_span_order_range(right))
+                    }
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                })
+        });
+        let mut seen_targets = FxHashSet::default();
+        edges.retain(|edge| {
+            edge.resolved_path
+                .is_none_or(|path| seen_targets.insert((path, edge.fact)))
         });
 
         edges
@@ -339,6 +355,8 @@ impl<'a> DependencyGraph<'a> {
                 .content_header_path(hint, source)
             else {
                 return ResolvedDependencyEdge {
+                    site: None,
+                    fact: OrderingFact::TypeValue,
                     requested_path: hint.path(),
                     resolved_path: None,
                     span,
@@ -357,6 +375,8 @@ impl<'a> DependencyGraph<'a> {
 
         match self.resolve_requested_path(requested_path, string_table, path_fork) {
             Some(ResolvedGraphPath::Header(resolved_path)) => ResolvedDependencyEdge {
+                site: None,
+                fact: OrderingFact::TypeValue,
                 requested_path,
                 resolved_path: Some(resolved_path),
                 span,
@@ -365,6 +385,8 @@ impl<'a> DependencyGraph<'a> {
             },
             Some(ResolvedGraphPath::SourcePackagePublicExport(resolved_path)) => {
                 ResolvedDependencyEdge {
+                    site: None,
+                    fact: OrderingFact::TypeValue,
                     requested_path,
                     resolved_path: Some(resolved_path),
                     span,
@@ -373,6 +395,8 @@ impl<'a> DependencyGraph<'a> {
                 }
             }
             Some(ResolvedGraphPath::ProviderInterface(resolved_path)) => ResolvedDependencyEdge {
+                site: None,
+                fact: OrderingFact::TypeValue,
                 requested_path,
                 resolved_path: Some(resolved_path),
                 span,
@@ -389,6 +413,8 @@ impl<'a> DependencyGraph<'a> {
             ) =>
             {
                 ResolvedDependencyEdge {
+                    site: None,
+                    fact: OrderingFact::TypeValue,
                     requested_path,
                     resolved_path: None,
                     span,
@@ -398,6 +424,8 @@ impl<'a> DependencyGraph<'a> {
             }
             None if hint.origin() == LocalDeclarationOrderingHintOrigin::ContentSource => {
                 ResolvedDependencyEdge {
+                    site: None,
+                    fact: OrderingFact::TypeValue,
                     requested_path,
                     resolved_path: None,
                     span,
@@ -406,6 +434,8 @@ impl<'a> DependencyGraph<'a> {
                 }
             }
             None => ResolvedDependencyEdge {
+                site: None,
+                fact: OrderingFact::TypeValue,
                 requested_path,
                 resolved_path: None,
                 span,
@@ -459,6 +489,8 @@ impl<'a> DependencyGraph<'a> {
 }
 
 struct ResolvedDependencyEdge {
+    site: Option<SourceSpan>,
+    fact: OrderingFact,
     requested_path: PathId,
     resolved_path: Option<PathId>,
     span: Option<SourceSpan>,
@@ -519,7 +551,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
     let top_level_headers: Vec<Header> = headers
         .into_iter()
         .filter_map(|h| {
-            if matches!(h.kind, HeaderKind::StartFunction) {
+            if matches!(h.kind, HeaderKind::StartFunction { .. }) {
                 start_headers.push(h);
                 None
             } else {
@@ -544,19 +576,59 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         let mut diagnostic_bag = DiagnosticBag::new();
         // Resolve retained hints and topologically sort the resulting dependency edges.
         let mut tracker = DependencyTracker::new(graph.len());
-        // Stage 4 can discover additional exact dependencies when a typed postfix call
-        // selects a local const method. Retain the concrete Stage 3 prerequisites for
-        // those modules so the declaration walker can prepare a newly demanded target.
-        if module_symbols.receiver_method_paths.iter().any(|path| {
-            graph.header_for_path(path).is_some_and(|header| matches!(&header.kind, HeaderKind::Function { signature, .. }
-                if signature.evaluation == crate::compiler_frontend::datatypes::CallableEvaluation::Const))
-        }) {
+        // Typed calls can demand any local const callable out of declaration order.
+        // Retain hard prerequisites for the declaration scheduler in those modules.
+        let has_const_function = graph.ordered_paths().iter().any(|path| {
+            graph.header_for_path(path).is_some_and(|header| {
+                matches!(&header.kind, HeaderKind::Function { signature, .. }
+                if signature.evaluation == CallableEvaluation::Const)
+            })
+        });
+        // Only omitted fields introduce extra dependencies. A supplied slot must not
+        // inherit the authored default's edges and create a false declaration cycle.
+        // Defaults also need callable contracts and bodies when no module constant uses them:
+        // every authored default is completed even if no constructor omits its field.
+        let has_custom_default = !has_const_function
+            && graph.ordered_paths().iter().any(|path| {
+                matches!(
+                    graph.header_for_path(path).map(|header| &header.kind),
+                    Some(HeaderKind::Custom { members, .. }) if members.has_field_defaults()
+                )
+            });
+        // A Custom Type whose fields depend on a local capacity or alias must publish its exact
+        // contract before an earlier constructor types operands against provisional shell types.
+        let has_custom_type_prerequisite = !has_const_function
+            && !has_custom_default
+            && graph.ordered_paths().iter().any(|path| {
+                graph.header_for_path(path).is_some_and(|header| {
+                    matches!(header.kind, HeaderKind::Custom { .. })
+                        && header
+                            .local_ordering_hints
+                            .iter()
+                            .any(|hint| hint.fact() == OrderingFact::TypeValue)
+                })
+            });
+        // A constant-dependent alias resolves before user traits through demand-driven roots so
+        // unrelated declarations do not run in the pre-trait alias barrier.
+        let has_constant_dependent_alias = !has_const_function
+            && !has_custom_default
+            && !has_custom_type_prerequisite
+            && graph.ordered_paths().iter().any(|path| {
+                graph.header_for_path(path).is_some_and(|header| {
+                    matches!(header.kind, HeaderKind::TypeAlias { .. })
+                        && !header.capacity_references.is_empty()
+                })
+            });
+        if has_const_function
+            || has_custom_default
+            || has_custom_type_prerequisite
+            || has_constant_dependent_alias
+        {
             tracker.ordered_dependencies = Some(FxHashMap::default());
         }
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());
-
         for path in graph.ordered_paths() {
-            if !tracker.visited.contains(path) {
+            if !tracker.visited.contains(path) && !tracker.reported_cycle_nodes.contains(path) {
                 let diagnostic_span = graph
                     .header_for_path(path)
                     .and_then(|header| header.name_span);
@@ -589,7 +661,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
             return Err(PreparedFailure::Diagnosed(batch));
         }
 
-        module_symbols.const_method_ordering_dependencies = tracker.ordered_dependencies;
+        module_symbols.const_declaration_prerequisites = tracker.ordered_dependencies;
         (sorted, tracker.visit_count)
     };
 
@@ -652,15 +724,20 @@ fn visit_node(
 
     if tracker.is_in_current_stack(&resolved_path) {
         // Preserve the established primary site: the declaration whose walk entered the cycle.
-        // The retained stack labels every participant in walk order; the re-entered declaration is
+        // The retained stack labels a bounded suffix in walk order; the re-entered declaration is
         // the primary site, so it is labelled once there rather than again in the chain.
-        let mut diagnostic = project_config::circular_dependency(resolved_path, diagnostic_span);
         let Some(cycle_start) = tracker.stack.iter().position(|node| *node == resolved_path) else {
             crate::compiler_bug!(
                 CompilerStage::DependencyResolution,
                 "dependency ordering re-entered a path that is missing from its own stack"
             );
         };
+        let mut diagnostic = project_config::circular_dependency(resolved_path, diagnostic_span);
+        // Only the active cycle suffix belongs to this report. Ancestors may still lead
+        // to independent failures when visited from another root.
+        tracker
+            .reported_cycle_nodes
+            .extend(tracker.stack[cycle_start..].iter().copied());
         let mut labelled_spans = Vec::new();
         for node in tracker.stack[cycle_start..]
             .iter()
@@ -673,6 +750,9 @@ fn visit_node(
             if header.name_span == diagnostic_span || labelled_spans.contains(&header.name_span) {
                 continue;
             }
+            if labelled_spans.len() == project_config::MAX_CYCLE_PARTICIPANTS {
+                break;
+            }
             labelled_spans.push(header.name_span);
             diagnostic = diagnostic.with_label(
                 header.name_span,
@@ -680,6 +760,12 @@ fn visit_node(
             );
         }
         return Err(diagnostic);
+    }
+
+    // The module cannot be published after a cycle. Skip its reported participants
+    // during later recovery walks, while continuing to discover independent errors.
+    if tracker.reported_cycle_nodes.contains(&resolved_path) {
+        return Ok(());
     }
 
     if !tracker.visited.contains(&resolved_path) {
@@ -692,23 +778,43 @@ fn visit_node(
             );
         };
 
-        // Recurse on the dependency edges resolved from this header's retained hints.
-        // WHY: edges include type surfaces and constant initializer references.
-        // Executable body references are excluded.
+        // Retain every fact for Stage 4, but sort only on genuine type/value prerequisites.
+        // Structural provider edges still follow their existing traversal rules.
         let dependency_edges =
             graph.sorted_dependency_edges_for_header(header, string_table, path_fork);
         if let Some(dependencies) = &mut tracker.ordered_dependencies {
-            let local: Vec<_> = dependency_edges
-                .iter()
-                .filter(|edge| matches!(edge.kind, DependencyEdgeKind::GraphHeader))
-                .filter_map(|edge| edge.resolved_path)
-                .collect();
-            if !local.is_empty() {
-                dependencies.insert(resolved_path, local);
+            for edge in &dependency_edges {
+                if !matches!(edge.kind, DependencyEdgeKind::GraphHeader) {
+                    continue;
+                }
+                let Some(target) = edge.resolved_path else {
+                    continue;
+                };
+                let dependency = RequiredDependency {
+                    path: target,
+                    site: edge.site.or(edge.span),
+                };
+                if let OrderingFact::ParameterDefault(slot) | OrderingFact::FieldDefault(slot) =
+                    edge.fact
+                {
+                    // Defaults retain prerequisites on the owning slot. Typed calls add
+                    // bodies and omitted slots later.
+                    dependencies.entry(slot).or_default().push(dependency);
+                } else {
+                    dependencies
+                        .entry(resolved_path)
+                        .or_default()
+                        .push(dependency);
+                }
             }
         }
         tracker.enter(resolved_path);
-        for edge in dependency_edges {
+        for edge in &dependency_edges {
+            if edge.fact != OrderingFact::TypeValue
+                && matches!(edge.kind, DependencyEdgeKind::GraphHeader)
+            {
+                continue;
+            }
             if let Err(error) =
                 visit_dependency_edge(edge, graph, tracker, sorted, string_table, path_fork)
             {
@@ -725,7 +831,7 @@ fn visit_node(
 }
 
 fn visit_dependency_edge(
-    edge: ResolvedDependencyEdge,
+    edge: &ResolvedDependencyEdge,
     graph: &DependencyGraph<'_>,
     tracker: &mut DependencyTracker,
     sorted: &mut Vec<Header>,

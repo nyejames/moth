@@ -1,10 +1,10 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-ALT_DISPLAY must:
-    display |This| -> String
-;
+ALT_DISPLAY = {
+    display {This -> String}
+}
 
 render type Item is DISPLAY_TEXT and ALT_DISPLAY {item Item  -> String:
     return item.display()

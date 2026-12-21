@@ -39,7 +39,9 @@ A source function forms a named top-level declaration.
 - The function name comes first.
 - A brace pair encloses the signature head and implementation body.
 - A colon separates the head from the body, including an empty body.
-- An empty parameter list has no entries before the arrow or colon.
+- Optional `must` constraints come first, separated by commas. A function
+  with no parameters can still have constraints before the arrow or colon.
+  See @../directives/#constraints (Execution constraints).
 - `->` introduces the return contract: ordinary success and error slots, or
   the whole Never contract `-> !`.
 - Omit the arrow only when the function has no return slots at all.
@@ -47,7 +49,7 @@ A source function forms a named top-level declaration.
 - `-> !` is mutually exclusive with every success, optional and error slot.
 - `Void` is not written as a return type.
 - Reaching the end of the body follows the declared result contract.
-- Function names use `regular_snake_case`.
+- Function names use `snake_case`.
 
 Scope placement follows @../language-overview/#blocks-and-statements (Blocks and statements).
 
@@ -62,7 +64,7 @@ trailing comma before its outer arrow, colon or closer. Head newlines are
 whitespace and do not replace commas. The opening brace stays on the same
 logical line as the name and modifiers. Canonical named-function layout starts
 the signature on the next line and places the colon on its own line. When
-the head is empty, with no parameters and no return contract, keep the colon
+the head has no constraints, parameters or results, keep the colon
 beside the opening brace as `name {:`.
 Short receiving signatures may stay inline. Nested heads own their delimiters,
 so their arrows and colons cannot end an enclosing head. Calls retain
@@ -121,6 +123,9 @@ never receives a runtime body.
   blocks at their ordinary receiving sites. All results are read before any
   existing target is written. A branch or handler can also leave through
   `return`, or through `break` or `continue` when it is inside a loop.
+- A const function can receive, store and return an existing constant map.
+  Its body cannot construct a map, including in a local constant or a record
+  field, and cannot use a map operation such as `length()`.
 - A call in an ordinary function is folded during compilation. A call that
   cannot be evaluated is a source error rather than a runtime fallback.
 - Invalid const operations and unresolved runtime arguments report the source
@@ -280,7 +285,7 @@ Declare a reusable generic at file level. Its first use in a function's
 signature introduces a parameter for that function.
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
 
     identity {
         value A -> A
@@ -289,7 +294,9 @@ signature introduces a parameter for that function.
     }
 ]
 
-Generic inference and limits are documented by @../generics (Generics).
+A required parameter of an ordinary free function can also use a trait
+directly. Each occurrence introduces an independent parameter. See
+@../generics/#generic-declarations (Generic declarations) for both forms.
 
 ### Function values
 

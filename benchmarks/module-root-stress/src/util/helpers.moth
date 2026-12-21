@@ -1,11 +1,11 @@
 @shared/constants max_items
 
 clamp_page {page I32  -> I32:
-    if page < 0:
+    if page < 0 {
         return 0
-    ;
-    if page > max_items:
+    }
+    if page > max_items {
         return max_items
-    ;
+    }
     return page
 }

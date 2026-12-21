@@ -24,11 +24,11 @@ fn result_without_registered_nominal_identity_keeps_its_opaque_footprint() {
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 
     let (ast, mut paths, mut strings) = parse_single_file_ast(
-        r#"Link = |items [I32]|
+        r#"Link = (items [I32])
 wrap {left [I32], right [I32], branch Bool  -> Link:
-    if branch:
+    if branch {
         return Link(left)
-    ;
+    }
     return Link(right)
 }
 "#,
@@ -92,17 +92,17 @@ wrap {left [I32], right [I32], branch Bool  -> Link:
 // after its own summary becomes known, which resolves the caller's payload holder.
 const RECURSIVE_PICK: &str = r#"
 pick {again Bool, holder ~Link  -> Link?:
-    if again:
-        if pick(false, ~holder) is none:
+    if again {
+        if pick(false, ~holder) is none {
             return holder
-        ;
-    ;
+        }
+    }
     return none
 }
 "#;
 
 const WRITE_THROUGH_PICK: &str = r#"
-through {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
+forward {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
     writer ~= pick(flag, ~holder)?
     ~holder.items = first
     ~writer.items = next
@@ -112,18 +112,18 @@ through {holder ~Link, first [I32], next [I32], flag Bool  -> Link?:
 
 const MUTUAL_PING: &str = r#"
 ping {depth I32, holder ~Link  -> Link?:
-    if depth > 0:
+    if depth > 0 {
         return pong(depth - 1, ~holder)
-    ;
+    }
     return none
 }
 "#;
 
 const MUTUAL_PONG: &str = r#"
 pong {depth I32, holder ~Link  -> Link?:
-    if depth is 1:
+    if depth is 1 {
         return holder
-    ;
+    }
     return ping(depth, ~holder)
 }
 "#;
@@ -137,7 +137,7 @@ relay {holder ~Link, next [I32]  -> Link?:
 "#;
 
 fn recursive_module(declarations: &[&str]) -> String {
-    let mut source = String::from("Link = |items [I32]|\n");
+    let mut source = String::from("Link = (items [I32])\n");
     for declaration in declarations {
         source.push_str(declaration);
     }
@@ -147,12 +147,12 @@ fn recursive_module(declarations: &[&str]) -> String {
 const SLOT_OR_ALIAS_STASH: &str = r#"
 stash {flag Bool, left ~Left, right ~Right, incoming [I32]  -> [I32]:
     writer ~= [0]
-    if flag:
+    if flag {
         ready = gate()
         ~writer = left.items
-    else
+    else:
         ~writer = [0]
-    ;
+    }
     ~writer = right.items
     ~writer = identity(incoming)
     size = writer.length()
@@ -164,7 +164,7 @@ stash {flag Bool, left ~Left, right ~Right, incoming [I32]  -> [I32]:
 fn indexed_paths_preserve_slot_order_and_projected_overwrite() {
     with_results(
         r#"
-Link = |items [I32]|
+Link = (items [I32])
 
 wrap {items [I32]  -> Link:
     temp = Link(items)
@@ -244,18 +244,18 @@ recursive {items [I32]  -> Link:
 fn separate_exits_and_value_if_keep_same_execution_pairs_through_forwarding_and_copy() {
     for (body, shared_body) in [
         (
-            "    if flag:\n        return Pair(a, [2])\n    ;\n    return Pair([3], b)\n",
-            "    if flag:\n        return Pair(a, b)\n    ;\n    return Pair([3], b)\n",
+            "    if flag {\n        return Pair(a, [2])\n    }\n    return Pair([3], b)\n",
+            "    if flag {\n        return Pair(a, b)\n    }\n    return Pair([3], b)\n",
         ),
         (
-            "    chosen Pair = if flag:\n        then Pair(a, [2])\n    else\n        then Pair([3], b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
-            "    chosen Pair = if flag:\n        then Pair(a, b)\n    else\n        then Pair([3], b)\n    ;\n    return Pair(chosen.left, chosen.right)\n",
+            "    chosen Pair = if flag {\n        then Pair(a, [2])\n    else:\n        then Pair([3], b)\n    }\n    return Pair(chosen.left, chosen.right)\n",
+            "    chosen Pair = if flag {\n        then Pair(a, b)\n    else:\n        then Pair([3], b)\n    }\n    return Pair(chosen.left, chosen.right)\n",
         ),
     ] {
         for (body, shares) in [(body, false), (shared_body, true)] {
             let source = format!(
                 r#"
-Pair = |left [I32], right [I32]|
+Pair = (left [I32], right [I32])
 
 forward {{flag Bool, items [I32]  -> Pair:
     selected = select(flag, items, items)
@@ -308,12 +308,12 @@ select {{flag Bool, a [I32], b [I32]  -> Pair:
 fn pairs_from_different_exits_do_not_become_transitive_after_substitution() {
     with_results(
         r#"
-Triple = |left [I32], middle [I32], right [I32]|
+Triple = (left [I32], middle [I32], right [I32])
 
 select {flag Bool, a [I32], b [I32], c [I32], d [I32]  -> Triple:
-    if flag:
+    if flag {
         return Triple(a, b, [3])
-    ;
+    }
     return Triple([1], c, d)
 }
 
@@ -345,18 +345,18 @@ fn stores_are_lane_specific_and_catch_projects_failure_stores_to_its_own_success
     with_results(
         r#"
 fail_after_write {rows ~[[I32]], child [I32], ok Bool  -> I32, Error!:
-    if ok:
+    if ok {
         return 7
-    ;
+    }
     ~rows.push(child)
     return! Error("failed")
 }
 
 write_on_success {rows ~[[I32]], child [I32], ok Bool  -> I32, Error!:
-    if ok:
+    if ok {
         ~rows.push(child)
         return 7
-    ;
+    }
     return! Error("failed")
 }
 
@@ -402,39 +402,39 @@ caught {rows ~[[I32]], child [I32], ok Bool  -> I32:
 fn snapshots_keep_joint_store_results_and_split_invoke_arity() {
     let fixture = ResultFixture::new(
         r#"
-Item = |tag I32|
-Holder = |item Item|
+Item = (tag I32)
+Holder = (item Item)
 replace {dst ~Holder, x Item, y Item, choose_x Bool :
-    if choose_x:
+    if choose_x {
         ~dst.item = x
         return
-    ;
+    }
     ~dst.item = y
 }
 produce {dst ~Holder, x Item, y Item, choose_x Bool, fail Bool  -> Item, I32, Error!:
-    if fail:
+    if fail {
         return! Error("failed before writing")
-    ;
-    if choose_x:
+    }
+    if choose_x {
         ~dst.item = x
         return x, 7
-    ;
+    }
     ~dst.item = y
     return y, 7
 }
 relay {dst ~Holder, x Item, y Item, choose_x Bool, fail Bool  -> Item:
-    value, status = produce(~dst, x, y, choose_x, fail) catch:
+    value, status = produce(~dst, x, y, choose_x, fail) catch {
         return dst.item
-    ;
+    }
     return value
 }
 loan_or_fallback {items [I32], fallback I32  -> I32:
     return items.get(0) catch then fallback
 }
 stop {  -> !:
-    loop true:
+    loop true {
         io.line("no continuation")
-    ;
+    }
 }
 "#,
     );
@@ -716,8 +716,8 @@ fn captured_option_payload_and_new_stored_subtree_keep_distinct_store_coordinate
 fn a_result_and_projected_store_share_one_retained_object() {
     with_results(
         r#"
-Link = |items [I32]|
-Outer = |link Link|
+Link = (items [I32])
+Outer = (link Link)
 
 replace {outer ~Outer, items [I32]  -> Link:
     fresh ~= Link(items)
@@ -755,17 +755,17 @@ through_call {outer ~Outer, items [I32]  -> Link:
 fn returned_option_payload_keeps_the_caller_argument_borrowed() {
     let fixture = ResultFixture::new(
         r#"
-Link = |items [I32]|
+Link = (items [I32])
 
 stop {  -> !:
     assert(false, "missing link")
 }
 
 unwrap_link {maybe Link?  -> Link:
-    if maybe is:
-        |present| => return present
-        none => stop()
-    ;
+    if maybe {
+        case |present|: return present
+        case none: stop()
+    }
 }
 
 probe {  -> I32:
@@ -774,7 +774,8 @@ probe {  -> I32:
     return view.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]
 "#,
     );
     fixture.with_results(|function, checker| {
@@ -826,7 +827,7 @@ fn a_write_through_a_holder_a_recursive_callee_resolves_later_converges_monotoni
     with_results(
         &recursive_module(&[RECURSIVE_PICK, WRITE_THROUGH_PICK]),
         |function, checker| {
-            let facts = facts(checker, function("through"));
+            let facts = facts(checker, function("forward"));
             let items: (usize, &[CallField]) = (0, &[CallField::Field(0)]);
             assert!(has_entry_cell_write(facts, items, Some((2, &[]))));
             assert!(!has_entry_cell_write(facts, items, Some((1, &[]))));
@@ -850,7 +851,7 @@ fn recursive_summaries_reach_the_same_fixed_point_across_definition_orders() {
         MUTUAL_PONG,
         WRITE_THROUGH_PING,
     ];
-    let names = ["pick", "through", "ping", "pong", "relay"];
+    let names = ["pick", "forward", "ping", "pong", "relay"];
     let mut orders = Vec::new();
     for rotation in 0..declarations.len() {
         let mut order = declarations.to_vec();
@@ -888,7 +889,7 @@ fn a_slot_assigned_a_place_writes_through_it_like_a_defined_alias() {
     // `incoming` into `box.items`. Treating it as a rebind would publish the entry items.
     with_results(
         r#"
-Box = |items [I32]|
+Box = (items [I32])
 
 stash {box ~Box, incoming [I32]  -> [I32]:
     writer ~= [0]
@@ -926,16 +927,16 @@ fn projected_aliases_acquired_on_different_branches_keep_their_own_selectors() {
     // holders would apply each selector to both holders and store heap data into scalar `pad`.
     with_results(
         r#"
-Left = |items [I32], pad I32|
-Right = |pad I32, items [I32]|
+Left = (items [I32], pad I32)
+Right = (pad I32, items [I32])
 
 stash {flag Bool, left ~Left, right ~Right  -> I32:
     writer ~= [0]
-    if flag:
+    if flag {
         ~writer = left.items
-    else
+    else:
         ~writer = right.items
-    ;
+    }
     ~writer = [7]
     return writer.length()
 }
@@ -986,7 +987,7 @@ fn a_joined_slot_alternative_still_acquires_an_assigned_alias_in_every_order() {
                 order.reverse();
             }
             let source = format!(
-                "Left = |items [I32]|\nRight = |items [I32]|\n\n{}",
+                "Left = (items [I32])\nRight = (items [I32])\n\n{}",
                 order.join("\n")
             );
             with_results(&source, |function, checker| {
@@ -1011,7 +1012,7 @@ fn elements_captured_from_one_fresh_collection_atom_are_not_must_aliases() {
     // Replacing one capture's field must not strongly kill the other capture's items.
     with_results(
         r#"
-Box = |items [I32]|
+Box = (items [I32])
 
 build {  -> [Box]:
     return [Box([1]), Box([2])]
@@ -1019,12 +1020,12 @@ build {  -> [Box]:
 
 probe {incoming [I32]  -> [I32]:
     boxes ~= build()
-    first ~= boxes.get(0) catch:
+    first ~= boxes.get(0) catch {
         return incoming
-    ;
-    second = boxes.get(1) catch:
+    }
+    second = boxes.get(1) catch {
         return incoming
-    ;
+    }
     ~first.items = incoming
     return second.items
 }
@@ -1040,7 +1041,7 @@ probe {incoming [I32]  -> [I32]:
 fn replacing_an_empty_caller_cell_keeps_member_success_reachable() {
     let fixture = ResultFixture::new(
         r#"
-Box = |items [I32]|
+Box = (items [I32])
 
 seed {boxes ~[Box] :
     ~boxes = [Box([0])]
@@ -1049,9 +1050,9 @@ seed {boxes ~[Box] :
 take {  -> I32, Error!:
     boxes ~[Box] = []
     seed(~boxes)
-    removed ~= ~boxes.remove(0) catch |err|:
+    removed ~= ~boxes.remove(0) catch |err| {
         return! err
-    ;
+    }
     ~removed.items = [1]
     return removed.items.length()
 }
@@ -1102,7 +1103,7 @@ lookup {  -> I32, Error!:
 fn resultless_replacement_publishes_the_cell_write() {
     with_results(
         r#"
-Holder = |items [I32]|
+Holder = (items [I32])
 replace {holder ~Holder, source [I32] :
     ~holder.items = source
 }
@@ -1145,9 +1146,9 @@ fn imported_result_only_invoke_uses_both_original_edges() {
         r#"
 $export
 opaque_provider {flag Bool, left String  -> String, I32!:
-    if flag:
+    if flag {
         return left
-    ;
+    }
     return! 7
 }
 "#,
@@ -1170,9 +1171,9 @@ opaque_provider {flag Bool, left String  -> String, I32!:
         r#"
 @donor opaque_provider
 relay {flag Bool, left String, right String  -> String:
-    value = opaque_provider(flag, left) catch:
+    value = opaque_provider(flag, left) catch {
         return right
-    ;
+    }
     return value
 }
 "#,
@@ -1298,7 +1299,7 @@ retarget {dest ~I32, source ~I32 :
 fn replacement_retains_the_loaded_formal_after_its_payload_changes() {
     with_replayed_export(
         r#"
-Holder = |field I32|
+Holder = (field I32)
 retain_operand {holder ~Holder, source ~I32 :
     ~source = 7
     ~holder.field = source
@@ -1346,8 +1347,8 @@ retain_operand {holder ~Holder, source ~I32 :
 fn retention_follows_a_local_pin_after_its_payload_changes() {
     with_replayed_export(
         r#"
-Holder = |selected I32|
-Output = |item I32|
+Holder = (selected I32)
+Output = (item I32)
 retain_pin {holder ~Holder, out ~Output :
     alias ~= holder.selected
     ~alias = 7
@@ -1366,9 +1367,9 @@ fn rooted_pin_write_changes_which_formals_are_retained() {
         for trailing_write in ["", "    ~alias = 7\n"] {
             let source = format!(
                 r#"
-Holder = |selected I32|
-Output = |item I32|
-Input = |item I32|
+Holder = (selected I32)
+Output = (item I32)
+Input = (item I32)
 retain_pin {{holder ~Holder, out ~Output, incoming {incoming_type} :
     alias ~= holder.selected
     ~alias = {rhs}
@@ -1546,7 +1547,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
     use crate::compiler_frontend::public_call_summary::CallParameterPath;
 
     let fixture = ResultFixture::new(
-        "Inner = |value I32, heap [I32]|\nRow = |tag I32, inner Inner|\n\
+        "Inner = (value I32, heap [I32])\nRow = (tag I32, inner Inner)\n\
          append_child {rows ~[Row], child Row, incoming [I32] :\n    ~rows.push(child)\n}\n",
     );
     let checker = fixture.checker();
@@ -1609,6 +1610,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
             entry_allocations: &entry_allocations,
             entry_views: &views,
             retained: Default::default(),
+            retained_cells: Default::default(),
             loans: Vec::new(),
             post: Post::default(),
         };
@@ -1721,7 +1723,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
 fn projected_pin_preserves_holder_selector_and_derivation() {
     with_replayed_export(
         r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin {dest ~I32, holder ~Pair :
     ~dest = holder.selected
 }
@@ -1748,7 +1750,7 @@ pin {dest ~I32, holder ~Pair :
 fn write_after_projected_pin_names_the_cell_for_each_role() {
     with_replayed_export(
         r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin_write {dest ~I32, holder ~Pair :
     ~dest = holder.selected
     ~dest = 7
@@ -1824,7 +1826,7 @@ fn admitted_replay(
 
 #[test]
 fn read_after_projected_pin_follows_the_address_at_use() {
-    let branch = "    if choose:\n        return dest\n    ;\n";
+    let branch = "    if choose {\n        return dest\n    }\n";
     for (write, branch, writes_through_pin) in [
         ("~holder.selected = 7", "", false),
         ("~holder.selected = 7", branch, false),
@@ -1832,7 +1834,7 @@ fn read_after_projected_pin_follows_the_address_at_use() {
     ] {
         let source = format!(
             r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
     ~dest = holder.selected
     {write}
@@ -1884,11 +1886,11 @@ fn projected_pin_at_a_bypass_join_keeps_its_result_and_binding_together() {
     for (write, selected) in [("", true), ("        ~holder.selected = 7\n", false)] {
         let source = format!(
             r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
-    if choose:
+    if choose {{
         ~dest = holder.selected
-{write}    ;
+{write}    }}
     return dest
 }}
 "#,
@@ -1942,7 +1944,7 @@ pin_read {{dest ~I32, holder ~Pair, choose Bool  -> I32:
 fn coupled_result_and_older_store_keep_their_writer_columns() {
     let candidate = admitted_replay(
         r#"
-Holder = |item I32|
+Holder = (item I32)
 relay {holder ~Holder  -> I32:
     chosen ~= 0
     ~holder.item = chosen
@@ -2012,7 +2014,7 @@ edit {scores ~Scores :
 #[test]
 fn scalar_replacements_distinguish_strength_and_source() {
     const SOURCE: &str = r#"
-Pair = |pad I32, selected I32|
+Pair = (pad I32, selected I32)
 whole {dest ~I32 :
     ~dest = 7
 }
@@ -2123,7 +2125,7 @@ fn assert_imported_installed_post(link: bool) {
         (
             r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
 effect {dest ~Item, replacement ~Item, marker String :
     ~replacement.text = marker
@@ -2142,9 +2144,9 @@ relay {dest ~Item, replacement ~Item, marker String  -> String:
         (
             r#"
 $export
-Item = |text String|
+Item = (text String)
 $export
-Holder = |item Item|
+Holder = (item Item)
 $export
 effect {dest ~Holder, replacement ~Item, marker String :
     ~replacement.text = marker

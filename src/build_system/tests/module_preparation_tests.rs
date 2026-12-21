@@ -14,13 +14,11 @@ use crate::builder_surface::SourceFileKindRegistry;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::compiler_messages::diagnostics::{
-    boundary_accumulator::BoundaryAccumulator,
-    families::names_declarations::IdentifierNamingConventionView, foreign::SiteRef,
-    freeze::InstallMode, test_support::compact_bag_for_test,
+    boundary_accumulator::BoundaryAccumulator, foreign::SiteRef, freeze::InstallMode,
 };
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticSeverity, PreparedFailure,
+    DiagnosticDiscoveryStops, DiagnosticSeverity, PreparedFailure,
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::SourceTokenOwner;
@@ -702,8 +700,7 @@ fn prepare_module_retains_header_syntax_for_semantic_compilation() {
         source_files_view.fork_path_interner(),
         source_byte_count,
     );
-    let (prepared, preparation_warnings) =
-        prepared_result.expect("module preparation should succeed");
+    let prepared = prepared_result.expect("module preparation should succeed");
 
     let return_name_span = prepared
         .semantic
@@ -752,7 +749,6 @@ fn prepare_module_retains_header_syntax_for_semantic_compilation() {
     let semantic_result = compile_module(
         &compile_context,
         prepared.semantic,
-        preparation_warnings,
         generated_store.known_generated(),
         None,
     );
@@ -760,7 +756,6 @@ fn prepare_module_retains_header_syntax_for_semantic_compilation() {
     let semantic_result = compile_module(
         &compile_context,
         prepared.semantic,
-        preparation_warnings,
         generated_store.known_generated(),
     );
     let draft = semantic_result.expect("semantic compilation should succeed");
@@ -933,8 +928,7 @@ fn compile_api_only_root_and_assert_boundary() {
         source_files_view.fork_path_interner(),
         source_byte_count,
     );
-    let (prepared, preparation_warnings) =
-        prepared_result.expect("API-only module preparation should succeed");
+    let prepared = prepared_result.expect("API-only module preparation should succeed");
 
     let external_packages = Arc::new(ExternalPackageRegistry::new());
     let resolution_table = ExternalImportResolutionTable::default();
@@ -961,7 +955,6 @@ fn compile_api_only_root_and_assert_boundary() {
     let semantic_result = compile_module(
         &compile_context,
         prepared.semantic,
-        preparation_warnings,
         generated_store.known_generated(),
         None,
     );
@@ -969,7 +962,6 @@ fn compile_api_only_root_and_assert_boundary() {
     let semantic_result = compile_module(
         &compile_context,
         prepared.semantic,
-        preparation_warnings,
         generated_store.known_generated(),
     );
     let outcome =
@@ -1127,8 +1119,7 @@ third {  -> I32:
         source_files_view.fork_path_interner(),
         source_byte_count,
     );
-    let (prepared, preparation_warnings) =
-        prepared_result.expect("module preparation should succeed");
+    let prepared = prepared_result.expect("module preparation should succeed");
 
     let mut config = Config::new(temp_dir.path().to_path_buf());
     config.max_errors_per_module = NonZeroU32::new(2);
@@ -1157,7 +1148,6 @@ third {  -> I32:
     let semantic_result = compile_module(
         &compile_context,
         prepared.semantic,
-        preparation_warnings,
         generated_store.known_generated(),
         None,
     );
@@ -1165,7 +1155,6 @@ third {  -> I32:
     let semantic_result = compile_module(
         &compile_context,
         prepared.semantic,
-        preparation_warnings,
         generated_store.known_generated(),
     );
     let outcome = semantic_result.expect("a diagnosed module must not fail internally");
@@ -1298,11 +1287,10 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
     let file_c = temp_dir.path().join("c.moth");
 
     // File A is the entry file with a runtime template, a const template, and a declaration.
-    fs::write(&file_a, "alpha = 1\n[:[hello]]\n~[runtime]\n").unwrap();
-    // File B is a normal source file with an exported constant (PascalCase produces a warning).
-    fs::write(&file_b, "Beta #= 2\n").unwrap();
-    // File C is a normal source file with another exported constant (PascalCase produces a warning).
-    fs::write(&file_c, "Gamma #= 3\n").unwrap();
+    fs::write(&file_a, "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n").unwrap();
+    // Files B and C contribute independently ordered value declarations.
+    fs::write(&file_b, "beta #= 2\n").unwrap();
+    fs::write(&file_c, "gamma #= 3\n").unwrap();
 
     let canonical_a = fs::canonicalize(&file_a).unwrap();
     let canonical_b = fs::canonicalize(&file_b).unwrap();
@@ -1317,9 +1305,9 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
     )
     .expect("source file table should build");
     for (path, source) in [
-        (&canonical_a, "alpha = 1\n[:[hello]]\n~[runtime]\n"),
-        (&canonical_b, "Beta #= 2\n"),
-        (&canonical_c, "Gamma #= 3\n"),
+        (&canonical_a, "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n"),
+        (&canonical_b, "beta #= 2\n"),
+        (&canonical_c, "gamma #= 3\n"),
     ] {
         let source_id = source_files
             .get_by_canonical_path(path)
@@ -1340,9 +1328,9 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
     )
     .expect("span owner source table should build");
     for (path, source) in [
-        (&canonical_a, "alpha = 1\n[:[hello]]\n~[runtime]\n"),
-        (&canonical_b, "Beta #= 2\n"),
-        (&canonical_c, "Gamma #= 3\n"),
+        (&canonical_a, "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n"),
+        (&canonical_b, "beta #= 2\n"),
+        (&canonical_c, "gamma #= 3\n"),
     ] {
         let source_id = span_owner_sources
             .get_by_canonical_path(path)
@@ -1379,7 +1367,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
             frontend.style_directives,
             &mut frontend.string_table,
             canonical_a.clone(),
-            "alpha = 1\n[:[hello]]\n~[runtime]\n",
+            "alpha = 1\n[:[hello]]\n$runtime\n[runtime]\n",
             &mut span_builder_a,
         ),
         tokenized_moth_prepared_input(
@@ -1387,7 +1375,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
             frontend.style_directives,
             &mut frontend.string_table,
             canonical_b.clone(),
-            "Beta #= 2\n",
+            "beta #= 2\n",
             &mut span_builder_b,
         ),
         tokenized_moth_prepared_input(
@@ -1395,7 +1383,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
             frontend.style_directives,
             &mut frontend.string_table,
             canonical_c.clone(),
-            "Gamma #= 3\n",
+            "gamma #= 3\n",
             &mut span_builder_c,
         ),
     ];
@@ -1436,7 +1424,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         module_error_allowance: None,
     };
     let mut preparation_path_fork = source_files.fork_path_interner();
-    let (headers, warnings) = preparation_context
+    let headers = preparation_context
         .prepare_module_files(
             &mut frontend.string_table,
             &mut preparation_path_fork,
@@ -1481,7 +1469,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         preparation_path_fork
             .component(h.declaration_path)
             .map(|id| frontend.string_table.resolve(id))
-            == Some("Beta")
+            == Some("beta")
     });
     assert!(beta_header.is_some(), "Beta header should exist");
 
@@ -1489,7 +1477,7 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         preparation_path_fork
             .component(h.declaration_path)
             .map(|id| frontend.string_table.resolve(id))
-            == Some("Gamma")
+            == Some("gamma")
     });
     assert!(gamma_header.is_some(), "Gamma header should exist");
 
@@ -1533,22 +1521,6 @@ fn serial_file_preparation_produces_deterministic_ordered_output() {
         headers.top_level_const_fragments.len(),
         1,
         "entry file should contribute exactly one const fragment"
-    );
-
-    // Verify warnings from multiple files are preserved deterministically.
-    assert_eq!(
-        warnings.len(),
-        2,
-        "expected two naming-convention warnings from Beta and Gamma"
-    );
-    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
-    assert!(
-        compact.views().all(|warning| {
-            warning
-                .family_view::<IdentifierNamingConventionView>()
-                .is_some()
-        }),
-        "all warnings should be naming convention warnings"
     );
 
     // Verify non-identity remapping: Beta and the const template should have different
@@ -1674,7 +1646,7 @@ fn parallel_file_preparation_produces_deterministic_ordered_output() {
         module_error_allowance: None,
     };
     let mut preparation_path_fork = source_files.fork_path_interner();
-    let (headers, warnings) = preparation_context
+    let headers = preparation_context
         .prepare_module_files(
             &mut frontend.string_table,
             &mut preparation_path_fork,
@@ -1686,8 +1658,6 @@ fn parallel_file_preparation_produces_deterministic_ordered_output() {
             source_byte_count,
         )
         .expect("parallel preparation should succeed");
-
-    assert!(warnings.is_empty(), "test declarations should not warn");
 
     let header_source_names =
         header_source_file_names(&headers, &frontend.string_table, &preparation_path_fork);
@@ -1765,7 +1735,7 @@ fn chunked_file_preparation_merges_in_source_order_after_out_of_order_completion
     chunks.reverse();
 
     let mut chunk_path_fork = fixture.frontend.path_fork.fork_source().fork_for_module();
-    let (headers, warnings) = super::ModulePreparationContext::merge_file_preparation_chunks(
+    let headers = super::ModulePreparationContext::merge_file_preparation_chunks(
         &mut fixture.frontend.string_table,
         &mut chunk_path_fork,
         chunks,
@@ -1774,8 +1744,6 @@ fn chunked_file_preparation_merges_in_source_order_after_out_of_order_completion
         None,
     )
     .expect("chunk merge should succeed");
-
-    assert!(warnings.is_empty(), "test declarations should not warn");
 
     let header_source_names =
         header_source_file_names(&headers, &fixture.frontend.string_table, &chunk_path_fork);
@@ -2235,7 +2203,7 @@ fn chunked_file_preparation_remaps_non_identity_later_chunks() {
         module_error_allowance: None,
     };
     let mut preparation_path_fork = fixture.frontend.path_fork.fork_source().fork_for_module();
-    let (headers, warnings) = preparation_context
+    let headers = preparation_context
         .prepare_module_files(
             &mut fixture.frontend.string_table,
             &mut preparation_path_fork,
@@ -2247,8 +2215,6 @@ fn chunked_file_preparation_remaps_non_identity_later_chunks() {
             source_byte_count,
         )
         .expect("chunked preparation should succeed");
-
-    assert!(warnings.is_empty(), "test declarations should not warn");
 
     let header_names: Vec<_> = headers
         .headers
@@ -2377,124 +2343,6 @@ fn every_preparation_strategy_stamps_the_registered_source_identity() {
             "{strategy:?} should prepare every selected source once"
         );
     }
-}
-
-#[test]
-fn indexed_file_preparation_returns_warnings_for_publication() {
-    let mut fixture = frontend_preparation_fixture(&[("main.moth", "Value #= 1\n")]);
-    let input = fixture
-        .input_files
-        .pop()
-        .expect("fixture should contain one source");
-    let source_id = input.source_id();
-    let stable_origin = StableModuleOriginIdentity::from_relative_logical_path(
-        StablePackageIdentity::project_local("preparation-warning-owner"),
-        Path::new(""),
-        ModuleRootRole::Normal,
-    )
-    .expect("test module origin should construct");
-    let source_module_origins = Arc::new(super::SourceModuleOriginTable::from_synthetic_origin(
-        &fixture.frontend.source_files,
-        &stable_origin,
-    ));
-    let preparation_context = super::ModulePreparationContext {
-        source_files: &fixture.frontend.source_files,
-        style_directives: &fixture.frontend.style_directives,
-        module_error_allowance: None,
-    };
-    let mut selected_source_texts = super::super::source_loading::SelectedSourceTextMap::default();
-    let mut syntax = preparation_context
-        .begin_syntax_discovery(
-            stable_origin,
-            super::RegisteredModuleSources {
-                candidate_source_ids: vec![source_id],
-                source_module_origins,
-            },
-            Default::default(),
-            Some((fixture.entry_file_path.clone(), FileRole::ActiveEntryRoot)),
-            std::mem::take(&mut fixture.frontend.string_table),
-            std::mem::replace(&mut fixture.frontend.path_fork, PathInternerFork::empty()),
-            &mut selected_source_texts,
-            #[cfg(feature = "timers")]
-            None,
-        )
-        .expect("syntax discovery should start for the fixture source");
-    let (_, mut source_spans) = fixture.span_builders.split();
-    let output = syntax
-        .prepare_source(input, &mut source_spans)
-        .expect("the fixture source should prepare successfully");
-
-    syntax
-        .retain_prepared_output(0, output)
-        .expect("the prepared output should occupy its candidate slot");
-    let (_prepared, warnings) = syntax
-        .finish()
-        .expect("successful header preparation should finish");
-    assert_eq!(
-        warnings.len(),
-        1,
-        "indexed file preparation should keep the PascalCase value warning exactly once"
-    );
-    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
-    assert_eq!(compact.len(), 1);
-    assert!(
-        compact
-            .first()
-            .and_then(|warning| warning.family_view::<IdentifierNamingConventionView>())
-            .is_some(),
-        "the retained warning should be the identifier naming convention diagnostic"
-    );
-}
-
-#[test]
-fn chunked_file_preparation_preserves_warning_source_order() {
-    let file_sources: Vec<_> = (0..super::FILE_PREPARATION_ALWAYS_PARALLEL_FILE_COUNT)
-        .map(|index| {
-            (
-                format!("{index}.moth"),
-                format!("Value{index} #= {index}\n"),
-            )
-        })
-        .collect();
-    let file_source_refs = fixture_source_refs(&file_sources);
-    let mut fixture = frontend_preparation_fixture(&file_source_refs);
-    let source_byte_count = source_byte_count(&fixture.input_files, &fixture.frontend.source_files);
-    let input_files = std::mem::take(&mut fixture.input_files);
-
-    let preparation_context = super::ModulePreparationContext {
-        source_files: &fixture.frontend.source_files,
-        style_directives: &fixture.frontend.style_directives,
-        module_error_allowance: None,
-    };
-    let (_headers, warnings) = preparation_context
-        .prepare_module_files(
-            &mut fixture.frontend.string_table,
-            &mut fixture.frontend.source_files.fork_path_interner(),
-            input_files,
-            &mut fixture.span_builders.split().1,
-            &Default::default(),
-            Some((fixture.entry_file_path.as_path(), FileRole::ActiveEntryRoot)),
-            &[],
-            source_byte_count,
-        )
-        .expect("chunked preparation should succeed with warnings");
-
-    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
-    let warning_names: Vec<_> = compact
-        .views()
-        .filter_map(|warning| {
-            let facts = warning.family_view::<IdentifierNamingConventionView>()?;
-            Some(fixture.frontend.string_table.resolve(facts.name).to_owned())
-        })
-        .collect();
-    let expected_names: Vec<_> = (0..super::FILE_PREPARATION_ALWAYS_PARALLEL_FILE_COUNT)
-        .map(|index| format!("Value{index}"))
-        .collect();
-
-    assert_eq!(
-        warning_names, expected_names,
-        "warnings should aggregate in source-file order"
-    );
 }
 
 //  ----------------------------------------------------------------------
@@ -2861,7 +2709,7 @@ fn merge_skips_frozen_already_global_output_when_later_chunk_remap_is_non_identi
     source_owner.retain_span_builder(synthetic_id, synthetic_spans);
     source_owner.retain_span_builder(first_id, first_spans);
     source_owner.retain_span_builder(second_id, second_spans);
-    let (headers, warnings) = super::ModulePreparationContext::merge_file_preparation_chunks(
+    let headers = super::ModulePreparationContext::merge_file_preparation_chunks(
         &mut string_table,
         &mut PathInternerFork::empty(),
         vec![first_chunk, second_chunk],
@@ -2872,8 +2720,6 @@ fn merge_skips_frozen_already_global_output_when_later_chunk_remap_is_non_identi
     .expect("already-global output must bypass the second non-identity payload remap");
 
     assert_eq!(headers.headers.len(), 3);
-    assert!(warnings.is_empty());
-
     #[cfg(all(feature = "timers", feature = "benchmark_counters"))]
     {
         log_frontend_counters();
@@ -3151,15 +2997,15 @@ fn forced_path_exhaustion_during_chunk_merge_reports_capacity_diagnostic() {
 }
 
 #[test]
-fn adopted_facade_warning_follows_the_non_identity_string_remap() {
+fn adopted_facade_remaps_prepared_declaration_identity() {
     let mut fixture = frontend_preparation_fixture(&[("main.moth", "")]);
-    let input = fixture
+    let source_id = fixture
         .input_files
         .pop()
-        .expect("fixture should contain one source");
-    let source_id = input.source_id();
+        .expect("fixture source")
+        .source_id();
     let stable_origin = StableModuleOriginIdentity::from_relative_logical_path(
-        StablePackageIdentity::project_local("facade-warning-adoption"),
+        StablePackageIdentity::project_local("facade-adoption"),
         Path::new(""),
         ModuleRootRole::Normal,
     )
@@ -3189,39 +3035,44 @@ fn adopted_facade_warning_follows_the_non_identity_string_remap() {
             #[cfg(feature = "timers")]
             None,
         )
-        .expect("syntax discovery should start for the fixture source");
+        .expect("syntax discovery should start");
     syntax.string_table.intern("destination_only_identifier");
 
-    // The prepared facade owns the warning's local StringId zero. The destination table has no
-    // matching base row, so merging must remap it; the warning has to follow that remap.
     let mut facade_strings = StringTable::new();
-    let warning_name = facade_strings.intern("facade_warning_identifier");
-    let warning = crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::identifier_naming_convention(
-        warning_name,
-        crate::compiler_frontend::compiler_messages::diagnostics::reasons::NamingConvention::LowercaseWithUnderscores,
-        None,
+    let mut facade_paths = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let output = parsed_prepared_output(
+        "facade.moth",
+        "$todo \"review\"\nfacade_value #= 1\n",
+        &mut facade_strings,
+        &mut facade_paths,
+        &mut spans,
+        source_id,
     );
     let prepared = super::FacadePreparedSource {
-        output: FileFrontendPrepareOutput::empty_for_test(),
+        output,
         string_table: facade_strings,
         string_base_len: 0,
-        path_fork: PathInternerFork::empty(),
+        path_fork: facade_paths,
         source_byte_len: 0,
-        warnings: vec![warning],
     };
-    syntax
+    let output = syntax
         .adopt_facade_preparation(prepared)
         .expect("the facade preparation should adopt");
-
-    let warnings = std::mem::take(&mut syntax.warnings);
-    let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(warnings), None);
-    let facts = compact
-        .views()
-        .find_map(|warning| warning.family_view::<IdentifierNamingConventionView>())
-        .expect("the adopted warning should remain a naming-convention warning");
+    let declaration = output
+        .headers
+        .iter()
+        .find(|header| matches!(header.kind, HeaderKind::Constant { .. }))
+        .expect("facade declaration should survive adoption");
     assert_eq!(
-        syntax.string_table.resolve(facts.name),
-        "facade_warning_identifier",
-        "the warning must resolve through the facade string remap, not the destination row"
+        syntax
+            .string_table
+            .resolve(declaration.source_directives[0].name_id),
+        "todo"
+    );
+    assert_eq!(
+        syntax.render_portable_path(declaration.declaration_path),
+        "facade.moth/facade_value",
+        "the declaration must resolve through the facade's non-identity remap"
     );
 }

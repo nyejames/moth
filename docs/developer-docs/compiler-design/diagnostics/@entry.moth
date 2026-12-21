@@ -2,9 +2,9 @@
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
 
-[$in title:["10. Diagnostics"]]
-[$in description:["How compiler failures carry semantic context from owner to renderer."]]
-[$in head:<style>[theme_css] [diagrams_css]</style>]
+[in title:["10. Diagnostics"]]
+[in description:["How compiler failures carry semantic context from owner to renderer."]]
+[in head:<style>[theme_css] [diagrams_css]</style>]
 
 [:[navbar]]
 [:[sidebar]]

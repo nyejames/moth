@@ -124,10 +124,6 @@ impl<'a> HirValidator<'a> {
     ) -> Result<(), InfrastructureFailure> {
         self.validate_pattern(&arm.pattern, pattern_subject_type_id, anchor)?;
 
-        if let Some(guard) = arm.guard {
-            self.validate_expression(guard, anchor)?;
-        }
-
         self.require_block_id(arm.body)?;
         self.require_same_function_cfg_owner(source_block_id, arm.body)?;
         Ok(())
@@ -421,17 +417,37 @@ impl<'a> HirValidator<'a> {
                                 ),
                             ));
                         }
+                        if expression.ty != choice.frontend_type_id {
+                            return Err(self.error_with_hir(
+                                "VariantConstruct type does not match its choice owner",
+                            ));
+                        }
                         let variant = &choice.variants[*variant_index];
-                        if fields.len() != variant.fields.len() {
+                        let common_count = choice.common_fields.len();
+                        if fields.len() != common_count + variant.fields.len() {
                             return Err(self.error_with_hir(
                                 format!(
                                     "VariantConstruct field count {} does not match choice variant field count {}",
                                     fields.len(),
-                                    variant.fields.len()
+                                    common_count + variant.fields.len()
                                 ),
                             ));
                         }
-                        for (actual, expected) in fields.iter().zip(variant.fields.iter()) {
+                        for (actual, expected) in fields.iter().zip(&choice.common_fields) {
+                            if actual.name != Some(expected.name) {
+                                return Err(self.error_with_hir(
+                                    "VariantConstruct common field name does not match its declaration",
+                                ));
+                            }
+                            if self.expression_row(actual.value)?.ty != expected.ty {
+                                return Err(self.error_with_hir(
+                                    "VariantConstruct common field type mismatch",
+                                ));
+                            }
+                        }
+                        for (actual, expected) in
+                            fields[common_count..].iter().zip(variant.fields.iter())
+                        {
                             if actual.name != Some(expected.name) {
                                 return Err(self.error_with_hir(
                                     format!(
@@ -592,7 +608,7 @@ impl<'a> HirValidator<'a> {
             // logical unary expressions need no additional pre-walk checks.
             HirExpressionKind::Range { .. }
             | HirExpressionKind::UnaryOp { .. }
-            | HirExpressionKind::VariantPayloadGet { .. }
+            | HirExpressionKind::OptionPayloadGet { .. }
             | HirExpressionKind::Cast { .. } => {}
         }
         Ok(())
@@ -625,55 +641,15 @@ impl<'a> HirValidator<'a> {
                 }
             }
 
-            // Variant payload extraction: check carrier bounds once the source has validated.
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                variant_index,
-                field_index,
-                ..
-            } => match carrier {
-                HirVariantCarrier::Choice { choice_id } => {
-                    let Some(choice) = self.module.choices.get(choice_id.0 as usize) else {
-                        return Err(self.error_with_hir(format!(
-                            "Invalid ChoiceId {choice_id:?} in VariantPayloadGet"
-                        )));
-                    };
-                    if *variant_index >= choice.variants.len() {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet variant index {variant_index} out of range for choice {choice_id:?} with {} variants",
-                                    choice.variants.len()
-                                ),
-                            ));
-                    }
-                    let variant = &choice.variants[*variant_index];
-                    if *field_index >= variant.fields.len() {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet field index {field_index} out of range for variant with {} fields",
-                                    variant.fields.len()
-                                ),
-                            ));
-                    }
+            // Validate the source first so malformed child expressions retain diagnostic order.
+            HirExpressionKind::OptionPayloadGet { source } => {
+                let source_type = self.expression_row(*source)?.ty;
+                if self.type_environment.option_inner_type(source_type) != Some(expression.ty) {
+                    return Err(self.error_with_hir(
+                        "OptionPayloadGet source must be an option of the result type",
+                    ));
                 }
-                HirVariantCarrier::Option => {
-                    if *variant_index > 1 {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet variant index {variant_index} out of range for Option (valid: 0..=1)",
-                                ),
-                            ));
-                    }
-                    let max_fields = if *variant_index == 0 { 0 } else { 1 };
-                    if *field_index >= max_fields {
-                        return Err(self.error_with_hir(
-                                format!(
-                                    "VariantPayloadGet field index {field_index} out of range for Option variant {variant_index} with {max_fields} fields",
-                                ),
-                            ));
-                    }
-                }
-            },
+            }
 
             HirExpressionKind::Cast {
                 source,
@@ -745,37 +721,76 @@ impl<'a> HirValidator<'a> {
             self.require_type_id(current_type)?;
             current_type = match projection {
                 HirProjection::Field(field) => {
-                    if !self.is_struct_type(current_type) {
-                        return Err(
-                            self.error_with_hir("Field place base does not resolve to struct type")
-                        );
-                    }
-                    let owner_struct_id =
-                        self.field_owner.get(field).copied().ok_or_else(|| {
-                            self.error_with_hir(format!("Unknown field id {field:?}"))
-                        })?;
-                    self.require_field_owned_by(*field, owner_struct_id)?;
-                    let owner_type = self
-                        .struct_types
-                        .get(&owner_struct_id)
-                        .copied()
-                        .ok_or_else(|| {
-                            self.error_with_hir(format!(
-                                "Field {field:?} has no owning struct type in HIR metadata"
-                            ))
-                        })?;
-                    if current_type != owner_type {
-                        return Err(self.error_with_hir(
-                            format!(
+                    if let Some(owner_type) = self.choice_field_owner.get(field) {
+                        if current_type != *owner_type {
+                            return Err(self.error_with_hir(format!(
                                 "Field {field:?} owner type {owner_type:?} does not match place base type {current_type:?}"
-                            ),
-                        ));
+                            )));
+                        }
+                        self.field_types.get(field).copied().ok_or_else(|| {
+                            self.error_with_hir(format!("Unknown field id {field:?}"))
+                        })?
+                    } else {
+                        if !self.is_struct_type(current_type) {
+                            return Err(self.error_with_hir(
+                                "Field place base does not resolve to struct type",
+                            ));
+                        }
+                        let owner_struct_id =
+                            self.field_owner.get(field).copied().ok_or_else(|| {
+                                self.error_with_hir(format!("Unknown field id {field:?}"))
+                            })?;
+                        self.require_field_owned_by(*field, owner_struct_id)?;
+                        let owner_type = self
+                            .struct_types
+                            .get(&owner_struct_id)
+                            .copied()
+                            .ok_or_else(|| {
+                                self.error_with_hir(format!(
+                                    "Field {field:?} has no owning struct type in HIR metadata"
+                                ))
+                            })?;
+                        if current_type != owner_type {
+                            return Err(self.error_with_hir(format!(
+                                "Field {field:?} owner type {owner_type:?} does not match place base type {current_type:?}"
+                            )));
+                        }
+                        self.field_types.get(field).copied().ok_or_else(|| {
+                            self.error_with_hir(format!("Unknown field id {field:?}"))
+                        })?
                     }
-                    self.field_types
-                        .get(field)
-                        .copied()
-                        .ok_or_else(|| self.error_with_hir(format!("Unknown field id {field:?}")))?
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let choice_layout =
+                        self.module.choices.get(choice.0 as usize).ok_or_else(|| {
+                            self.error_with_hir(format!("Unknown choice id {choice:?} in place"))
+                        })?;
+                    if current_type != choice_layout.frontend_type_id {
+                        return Err(self.error_with_hir(format!(
+                            "Payload choice {choice:?} does not match place base type {current_type:?}"
+                        )));
+                    }
+                    let variant_layout = choice_layout.variants.get(*variant).ok_or_else(|| {
+                        self.error_with_hir(format!(
+                            "Unknown variant {variant} for choice {choice:?}"
+                        ))
+                    })?;
+                    variant_layout.fields.get(*field).ok_or_else(|| {
+                        self.error_with_hir(format!(
+                            "Unknown payload field {field} for variant {variant} of choice {choice:?}"
+                        ))
+                    })?.ty
+                }
+                HirProjection::OptionInner => self
+                    .type_environment
+                    .option_inner_type(current_type)
+                    .ok_or_else(|| {
+                        self.error_with_hir("Option inner place base is not an option")
+                    })?,
                 HirProjection::Index(_) => self
                     .type_environment
                     .collection_element_type(current_type)

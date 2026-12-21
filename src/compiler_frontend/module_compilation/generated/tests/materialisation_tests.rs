@@ -17,11 +17,11 @@ fn inactive_generic_demand_detaches_nested_trait_dispatch_without_executable_wor
     let (mut build, paths, strings) = parse_single_file_ast_build_result(
         "selected #= false
 
-NUMERIC must:
-    calculate |This, operand I32| -> I32
-;
+NUMERIC = {
+    calculate {This, operand I32 -> I32}
+}
 
-Scale = |factor I32|
+Scale = (factor I32)
 
 calculate {this Scale, operand I32  -> I32:
     return operand
@@ -38,9 +38,9 @@ forward type T is NUMERIC {value T, operand I32  -> I32:
 }
 
 recover {value I32  -> I32:
-    if selected:
+    if selected {
         return forward(Scale(2), value) catch then -7
-    ;
+    }
     return value
 }
 

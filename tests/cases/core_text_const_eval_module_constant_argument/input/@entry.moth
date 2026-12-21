@@ -9,9 +9,9 @@ show {n I32  -> I32:
 }
 
 flag_value {flag Bool  -> I32:
-    if flag:
+    if flag {
         return 1
-    ;
+    }
     return 0
 }
 
@@ -23,4 +23,5 @@ starts = starts_with(greeting, "h")
 ends = ends_with(greeting, "lo")
 empty = is_empty(blank)
 
-~[:len=[len] next=[next] passed=[passed] has_needle=[flag_value(has_needle)] starts=[flag_value(starts)] ends=[flag_value(ends)] empty=[flag_value(empty)] nested=[length(greeting)]]
+$runtime
+[:len=[len] next=[next] passed=[passed] has_needle=[flag_value(has_needle)] starts=[flag_value(starts)] ends=[flag_value(ends)] empty=[flag_value(empty)] nested=[length(greeting)]]

@@ -1,6 +1,6 @@
-Counter = |
+Counter = (
     count I32,
-|
+)
 
 increment {this ~Counter :
     ~this.count = this.count + 1

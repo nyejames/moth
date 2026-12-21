@@ -1,4 +1,4 @@
-Point = |x I32|
+Point = (x I32)
 
 base #I32 = Point(4).beta()
 

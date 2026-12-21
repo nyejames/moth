@@ -26,26 +26,27 @@ parse_private {text String  -> I32:
 }
 
 
-i I32 = parse_int("42") catch:
+i I32 = parse_int("42") catch {
     then -1
-;
-f F64 = parse_float("3.5") catch:
+}
+f F64 = parse_float("3.5") catch {
     then 0.0
-;
-b Bool = parse_bool("true") catch:
+}
+b Bool = parse_bool("true") catch {
     then false
-;
-c Char = parse_char("X") catch:
+}
+c Char = parse_char("X") catch {
     then ' '
-;
-fi I32 = float_to_int(-7.8) catch:
+}
+fi I32 = float_to_int(-7.8) catch {
     then 0
-;
-ic Char = int_to_char(90) catch:
+}
+ic Char = int_to_char(90) catch {
     then ' '
 
-;
+}
 private_invalid = parse_private("not an integer") catch then -1
 assert(private_invalid is -1)
 
-~[: runtime fallible casts: [i]|[f]|[b]|[c]|[fi]|[ic]]
+$runtime
+[: runtime fallible casts: [i]|[f]|[b]|[c]|[fi]|[ic]]

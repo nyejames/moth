@@ -9,7 +9,6 @@
 //! `InfrastructureFailure::hir_transformation` in this module means an internal
 //! HIR transformation or lowering invariant failure only. Normal user-facing source failures
 //! must be emitted during AST processing or earlier.
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::source::SourceSpan;
 
@@ -27,12 +26,12 @@ use crate::compiler_frontend::builtins::casts::targets::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::TypeId;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirVariantFieldRange;
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX, ValueKind,
+    HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX,
+    ValueKind,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
@@ -41,7 +40,6 @@ use crate::compiler_frontend::hir::hir_side_table::{HirLocalOriginKind, HirLocat
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
-use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
@@ -62,10 +60,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         ast: &Ast,
     ) -> Result<(), HirConstructionFailure> {
-        // Register choices FIRST so struct and function signature lowering can resolve them.
-        // WHY: choices are nominal types discovered from AST declarations. Pre-registering
-        //      them before expression lowering ensures `resolve_choice_id` is a pure
-        //      lookup and never needs lazy creation.
+        // Register named choices first. Hidden types may be materialised on demand.
         for choice_def in &ast.choice_definitions {
             self.register_choice_id(&choice_def.nominal_path)?;
         }
@@ -221,7 +216,6 @@ impl<'a> HirBuilder<'a> {
                     span: None,
                 };
                 self.side_table.map_statement(*span, &statement);
-                self.record_match_guard_pure_definition(statement.id);
                 graph.prelude.push(statement);
                 if index >= graph.definitions.len() {
                     graph.definitions.resize(index + 1, None);
@@ -292,8 +286,26 @@ impl<'a> HirBuilder<'a> {
                     self.module.expressions.append_values(&values, *span)?,
                 )
             }
+            Value::Map(entries) => {
+                value_kind = self.const_payload_value_kind(
+                    may_load,
+                    entries.iter().flat_map(|entry| [entry.key, entry.value]),
+                );
+                let entries = entries
+                    .into_iter()
+                    .map(|entry| HirMapEntry {
+                        key: entry.key,
+                        value: entry.value,
+                    })
+                    .collect::<Vec<_>>();
+                HirExpressionKind::MapLiteral(
+                    self.module
+                        .expressions
+                        .append_map_entries(&entries, *span)?,
+                )
+            }
             Value::Record(fields) => {
-                let struct_id = self.resolve_const_struct_id(type_id)?;
+                let struct_id = self.struct_id_for_type(type_id)?;
                 let mut hir_fields = Vec::with_capacity(fields.len());
                 for field in fields {
                     if may_load
@@ -314,12 +326,8 @@ impl<'a> HirBuilder<'a> {
                         .append_struct_fields(&hir_fields, *span)?,
                 }
             }
-            Value::Choice {
-                nominal_path,
-                tag,
-                fields,
-            } => {
-                let choice_id = self.resolve_const_choice_id(nominal_path, type_id, span)?;
+            Value::Choice { tag, fields } => {
+                let choice_id = self.choice_id_for_type(type_id)?;
                 let mut hir_fields = Vec::with_capacity(fields.len());
                 for field in fields {
                     if may_load
@@ -431,156 +439,42 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
-    fn resolve_const_struct_id(
-        &mut self,
-        type_id: TypeId,
-    ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
-        let Some(definition) = self
-            .type_environment
-            .custom_type_for(type_id)
-            .filter(|definition| definition.is_field_only())
-        else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "HIR invariant: const record value does not carry a struct type",
-            )
-            .into());
-        };
-        let nominal_path = definition.path;
-        if let Some(TypeIdentityKey::GenericInstance(key)) =
-            self.type_environment.type_id_to_type_identity_key(type_id)
-        {
-            return self.resolve_or_register_generic_struct(&key, &nominal_path, type_id);
-        }
-        self.resolve_struct_id_from_nominal_path(&nominal_path)
-    }
-
-    fn resolve_const_choice_id(
-        &mut self,
-        nominal_path: &PathId,
-        type_id: TypeId,
-        span: &Option<SourceSpan>,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        if let Some(TypeIdentityKey::GenericInstance(key)) =
-            self.type_environment.type_id_to_type_identity_key(type_id)
-        {
-            return self.resolve_or_register_generic_choice(&key, nominal_path, type_id, span);
-        }
-        self.resolve_choice_id(nominal_path)
-    }
-
-    fn register_struct_declaration(
+    pub(crate) fn register_struct_declaration(
         &mut self,
         name: &PathId,
         span: &Option<SourceSpan>,
-    ) -> Result<(), HirConstructionFailure> {
-        if self.structs_by_name.contains_key(name) {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "HIR invariant: duplicate struct declaration '{}' during HIR lowering",
-                self.symbol_name_for_diagnostics(name)
-            ))
-            .into());
-        }
-
-        let frontend_type_id = self
+    ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
+        let type_id = self
             .type_environment
             .nominal_id_for_path(name)
-            .and_then(|nominal_id| self.type_environment.type_id_for_nominal_id(nominal_id))
+            .and_then(|id| self.type_environment.type_id_for_nominal_id(id))
             .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(CompilerStage::HirConstruction, format!(
-                    "HIR invariant: struct '{}' is not registered in TypeEnvironment during HIR lowering",
-                    self.symbol_name_for_diagnostics(name)
-                ))
-            })?;
-
-        let fields = self
-            .type_environment
-            .custom_type_for(frontend_type_id)
-            .filter(|definition| definition.is_field_only())
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    format!(
-                        "HIR invariant: nominal type '{}' is not a struct during HIR lowering",
-                        self.symbol_name_for_diagnostics(name)
-                    ),
+                InfrastructureFailure::hir_transformation(
+                    "Struct declaration has no canonical TypeId",
                 )
-            })?
-            .fields
-            .to_vec();
-
-        let struct_id = self.allocate_struct_id();
-        let mut hir_fields = Vec::with_capacity(fields.len());
-
-        for field in &fields {
-            // AST guarantees module-wide unique PathId symbols. For struct fields this
-            // means each field path must be prefixed by its parent struct path.
-            let Some(parent) = self.path_fork.try_parent(field.name) else {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: field '{}' has no parent struct path during HIR lowering",
-                    self.symbol_name_for_diagnostics(&field.name)
-                ))
-                .into());
-            };
-
-            if parent != *name {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: field '{}' is not prefixed by struct '{}'",
-                    self.symbol_name_for_diagnostics(&field.name),
-                    self.symbol_name_for_diagnostics(name)
-                ))
-                .into());
-            }
-
-            if self
-                .fields_by_struct_and_name
-                .contains_key(&(struct_id, field.name))
-            {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: duplicate field '{}' in struct '{}'",
-                    self.symbol_name_for_diagnostics(&field.name),
-                    self.symbol_name_for_diagnostics(name)
-                ))
-                .into());
-            }
-
-            let field_location = if field.span.is_none() {
-                *span
-            } else {
-                field.span
-            };
-
-            let field_type = self.lower_type_id(field.type_id)?;
-            let field_id = self.allocate_field_id();
-
-            self.fields_by_struct_and_name
-                .insert((struct_id, field.name), field_id);
-            self.side_table.bind_field_name(field_id, field.name);
-            self.side_table
-                .map_ast_to_hir(field_location, HirLocation::Field(field_id));
-            self.side_table
-                .map_hir_source_span(HirLocation::Field(field_id), field.span);
-
-            hir_fields.push(HirField {
-                id: field_id,
-                ty: field_type,
-            });
-        }
-
-        let hir_struct = HirStruct {
-            id: struct_id,
-            frontend_type_id,
-            fields: hir_fields,
-        };
-
-        self.structs_by_name.insert(*name, struct_id);
-        self.side_table.bind_struct_name(struct_id, *name);
+            })?;
+        let id = self.struct_id_for_type(type_id)?;
         self.side_table
-            .map_ast_to_hir(*span, HirLocation::Struct(struct_id));
+            .map_ast_to_hir(*span, HirLocation::Struct(id));
         self.side_table
-            .map_hir_source_span(HirLocation::Struct(struct_id), *span);
-        self.push_struct(hir_struct);
+            .map_hir_source_span(HirLocation::Struct(id), *span);
+        Ok(id)
+    }
 
-        Ok(())
+    pub(crate) fn register_choice_id(
+        &mut self,
+        name: &PathId,
+    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
+        let type_id = self
+            .type_environment
+            .nominal_id_for_path(name)
+            .and_then(|id| self.type_environment.type_id_for_nominal_id(id))
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "Choice declaration has no canonical TypeId",
+                )
+            })?;
+        self.choice_id_for_type(type_id)
     }
 
     fn register_function_declaration(
@@ -744,26 +638,21 @@ impl<'a> HirBuilder<'a> {
             .initializer()
             .map(|id| expressions.view(id))
             .transpose()?;
-        if initializer.is_some_and(|initializer| initializer.is_const_record_value()) {
-            if self
-                .module_const_values
-                .value_for_path(&variable.id)
-                .is_none()
-            {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                        "HIR invariant: body-local const record '{}' reached HIR without a folded store binding",
-                        self.symbol_name_for_diagnostics(&variable.id)
-                    )).into());
-            }
+        // Folded bindings have no runtime storage. Each use materialises its own graph.
+        if self
+            .module_const_values
+            .value_for_path(&variable.id)
+            .is_some()
+        {
             return Ok(());
         }
 
         if matches!(
             variable.value,
             DeclarationValue::PendingConstant
+                | DeclarationValue::PendingDefault
                 | DeclarationValue::Shell(_)
                 | DeclarationValue::Default(_)
-                | DeclarationValue::StructDefinition(_)
         ) {
             return Err(InfrastructureFailure::hir_transformation(
                 "Unresolved or non-runtime declaration owner reached HIR statement lowering",
@@ -813,6 +702,21 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
+        let local_id = self.register_authored_local(name, ty, mutable, span, span)?;
+        self.locals_by_name.insert(name, local_id);
+        Ok(local_id)
+    }
+
+    /// Record source identity independently of visibility. Loop and pattern bindings
+    /// enter scope only on the edges where their values have been defined.
+    pub(super) fn register_authored_local(
+        &mut self,
+        name: PathId,
+        ty: TypeId,
+        mutable: bool,
+        span: Option<SourceSpan>,
+        ast_span: Option<SourceSpan>,
+    ) -> Result<LocalId, HirConstructionFailure> {
         let region = self.current_region_or_error()?;
         let block_id = self.current_block_id_or_error()?;
         let local_id = self.allocate_local_id();
@@ -828,12 +732,11 @@ impl<'a> HirBuilder<'a> {
         self.side_table.map_local_source(&local);
         self.register_local_in_block(block_id, local)?;
 
-        self.locals_by_name.insert(name, local_id);
         self.side_table.bind_local_name(local_id, name);
         self.side_table
             .bind_local_origin(local_id, HirLocalOriginKind::User, None, None);
         self.side_table
-            .map_ast_to_hir(span, HirLocation::Local(local_id));
+            .map_ast_to_hir(ast_span, HirLocation::Local(local_id));
 
         Ok(local_id)
     }

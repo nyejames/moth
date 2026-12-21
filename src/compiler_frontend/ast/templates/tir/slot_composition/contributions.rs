@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
-    RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
+    RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
@@ -17,7 +17,8 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
+    CompilerStage, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
+    OrderedConstructionRestriction,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
@@ -62,6 +63,7 @@ enum SlotPresence {
 
 impl TirSlotContributions {
     /// Append one explicit fill, including empty presence.
+    #[cfg(test)]
     pub(crate) fn extend_nodes(
         &mut self,
         target: &SlotKey,
@@ -132,7 +134,8 @@ impl TirSlotContributions {
         environment: &mut TypeEnvironment,
         scope: &ScopeContext,
         strings: &StringTable,
-    ) -> ContributionResult<()> {
+        pending_loop_body: Option<&mut TemplateIrNodeId>,
+    ) -> ContributionResult<Option<(TemplateIrNodeId, super::super::ConstructionOutput)>> {
         let mut typing = RoutedPayloadTyping {
             store,
             expressions,
@@ -141,19 +144,35 @@ impl TirSlotContributions {
             strings,
             leaves_open_occurrences: false,
         };
-        for payload in &mut self.authored_nodes {
-            let receiving = payload
-                .argument
-                .expect("the authored route carries its selected contract");
+        let mut type_payload = |node, receiving: RoutedSlotArgument| -> ContributionResult<_> {
             typing.leaves_open_occurrences = false;
-            payload.node = typing.type_node(payload.node, receiving, false)?;
-            // Forwarded occurrences prevent runtime planning of an ordered
-            // fill, not declaration-time execution of its authored siblings.
-            if receiving.consumes_value() && typing.leaves_open_occurrences {
-                self.leaves_open_occurrences |= receiving.output().is_ordered();
-            }
+            let typed = typing.type_node(node, receiving, false)?;
+            // Even a hidden value consumes its source. Only expansion knows
+            // which of the source's open slots survive into the next receiver.
+            self.leaves_open_occurrences |=
+                receiving.consumes_value() && typing.leaves_open_occurrences;
+            Ok(typed)
+        };
+        for payload in &mut self.authored_nodes {
+            let receiving = payload.argument.ok_or_else(|| {
+                internal_infrastructure_failure("An authored payload has no receiving slot.")
+            })?;
+            payload.node = type_payload(payload.node, receiving)?;
         }
-        Ok(())
+        // A numeric receiver may not have existed while the loop body was
+        // parsed. Its final loose argument is the aggregate marker, not a
+        // scalar contribution in the body. Use its selected slot exactly once.
+        if let Some(body) = pending_loop_body {
+            let aggregate = self.authored_nodes.last().ok_or_else(|| {
+                internal_infrastructure_failure("A routed loop has no aggregate.")
+            })?;
+            let argument = aggregate.argument.ok_or_else(|| {
+                internal_infrastructure_failure("A loop aggregate has no receiving slot.")
+            })?;
+            *body = type_payload(*body, argument)?;
+            return Ok(Some((aggregate.node, argument.output())));
+        }
+        Ok(None)
     }
 
     /// Build per-key buckets only for structural expansion. Runtime sites use the
@@ -165,11 +184,6 @@ impl TirSlotContributions {
             named_nodes: FxHashMap::default(),
             positional_nodes: FxHashMap::default(),
         };
-        for (target, presence) in &self.presence {
-            if let (SlotKey::Named(name), SlotPresence::Empty) = (target, presence) {
-                replay.named_nodes.entry(*name).or_default();
-            }
-        }
         for (target, node) in self.authored_nodes() {
             match target {
                 SlotKey::Default => replay.default_nodes.push(node),
@@ -241,7 +255,7 @@ impl RoutedPayloadTyping<'_> {
         let has_open_occurrences = match &self.node(id)?.kind {
             TemplateIrNodeKind::SuppliedGuard { .. } => true,
             TemplateIrNodeKind::Slot { placeholder } => !placeholder.closed,
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 let child = self
                     .store
                     .get_template(reference.root)
@@ -257,13 +271,19 @@ impl RoutedPayloadTyping<'_> {
                 let mut replacement = None;
                 for index in 0..children.len() {
                     let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
-                        unreachable!("the routed sequence remains a sequence");
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "the routed sequence remains a sequence"
+                        );
                     };
                     let child = children[index];
                     let typed = self.type_node(child, argument, false)?;
                     if typed != child && replacement.is_none() {
                         let TemplateIrNodeKind::Sequence { children } = &self.node(id)?.kind else {
-                            unreachable!("the routed sequence remains a sequence");
+                            crate::compiler_bug!(
+                                CompilerStage::AstConstruction,
+                                "the routed sequence remains a sequence"
+                            );
                         };
                         replacement = Some(children.clone());
                     }
@@ -277,51 +297,17 @@ impl RoutedPayloadTyping<'_> {
                     Ok(id)
                 };
             }
-            TemplateIrNodeKind::Loop {
-                body,
-                aggregate_wrapper,
-                ..
-            } => {
-                let (body, aggregate_wrapper) = (*body, *aggregate_wrapper);
-                let typed = self.type_node(body, argument, false)?;
-                let aggregate = self.routed_loop_aggregate(aggregate_wrapper, argument)?;
-                if typed == body && aggregate == aggregate_wrapper {
-                    return Ok(id);
-                }
-                let mut node = self.node(id)?.clone();
-                let TemplateIrNodeKind::Loop {
-                    body,
-                    aggregate_wrapper,
-                    ..
-                } = &mut node.kind
-                else {
-                    unreachable!("the routed loop remains a loop");
+            TemplateIrNodeKind::SuppliedGuard { key, body } => {
+                let (key, body) = (*key, *body);
+                let typed = self.type_node(body, argument, true)?;
+                return if body == typed {
+                    Ok(id)
+                } else {
+                    self.replace_kind(id, TemplateIrNodeKind::SuppliedGuard { key, body: typed })
                 };
-                *body = typed;
-                *aggregate_wrapper = aggregate;
-                return Ok(self.store.push_node(node));
             }
-            TemplateIrNodeKind::Conditional { body, .. }
-            | TemplateIrNodeKind::SuppliedGuard { body, .. } => {
-                let body = *body;
-                let guard = matches!(node.kind, TemplateIrNodeKind::SuppliedGuard { .. });
-                let typed = self.type_node(body, argument, guard)?;
-                if body == typed {
-                    return Ok(id);
-                }
-                let mut node = self.node(id)?.clone();
-                match &mut node.kind {
-                    TemplateIrNodeKind::Conditional { body, .. }
-                    | TemplateIrNodeKind::SuppliedGuard { body, .. } => *body = typed,
-                    _ => unreachable!("the routed control remains a control"),
-                }
-                return Ok(self.store.push_node(node));
-            }
-            TemplateIrNodeKind::ChildTemplate {
-                reference,
-                occurrence_id,
-            } if node.inherits_slot_contract => {
-                let (reference, occurrence_id) = (*reference, *occurrence_id);
+            TemplateIrNodeKind::ChildTemplate { reference } if node.inherits_slot_contract => {
+                let reference = *reference;
                 let template = self.store.get_template(reference.root).ok_or_else(|| {
                     internal_infrastructure_failure("A routed control body was absent.")
                 })?;
@@ -353,11 +339,9 @@ impl RoutedPayloadTyping<'_> {
                 if typed == body && old_output == scratch {
                     return Ok(id);
                 }
-                let derived = self.store.push_structurally_derived_template(
-                    reference.root,
-                    typed,
-                    super::super::store::DerivedTemplateMetadata::preserve_source(),
-                )?;
+                let derived = self
+                    .store
+                    .push_structurally_derived_template(reference.root, typed)?;
                 if old_output != scratch {
                     let template = self.store.template_mut(derived)?;
                     template.output = scratch;
@@ -367,7 +351,6 @@ impl RoutedPayloadTyping<'_> {
                     id,
                     TemplateIrNodeKind::ChildTemplate {
                         reference: reference.with_root(derived),
-                        occurrence_id,
                     },
                 );
             }
@@ -401,7 +384,7 @@ impl RoutedPayloadTyping<'_> {
             TemplateIrNodeKind::DynamicExpression { expression, .. } => {
                 self.expressions.view(*expression)?.value_type_id()?
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => self
+            TemplateIrNodeKind::ChildTemplate { reference } => self
                 .store
                 .get_template(reference.root)
                 .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
@@ -418,55 +401,30 @@ impl RoutedPayloadTyping<'_> {
                     },
                 ) = &mut self.store.node_mut(id)?.kind
                 else {
-                    unreachable!("the routed intake kind was just checked");
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "the routed intake kind was just checked"
+                    );
                 };
                 *routed_argument = Some(argument);
                 return Ok(id);
             }
-            TemplateIrNodeKind::RetainedNumericIntake(role) => {
-                let body = role.control_body().expect("this position owns a control");
-                let former_render_unit = match role {
-                    RetainedNumericIntakeRole::ConditionalLoopCondition { render_unit, .. }
-                    | RetainedNumericIntakeRole::LoopRange { render_unit, .. }
-                    | RetainedNumericIntakeRole::LoopCollection { render_unit, .. }
-                    | RetainedNumericIntakeRole::ConditionalSelector { render_unit, .. } => {
-                        *render_unit
-                    }
-                    _ => unreachable!("this position owns a control"),
-                };
+            TemplateIrNodeKind::Conditional { .. }
+            | TemplateIrNodeKind::Loop { .. }
+            | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+                let (body, aggregate) = node.kind.control_roots().unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "non-expression control at {id:?} has no body"
+                    )
+                });
                 let typed = self.type_node(body, argument, false)?;
-                if let Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) =
-                    former_render_unit
-                    && self
-                        .routed_loop_aggregate(Some(aggregate_wrapper), argument)?
-                        .is_none()
-                {
-                    self.store.record_retained_control_flow_render_unit(
-                        id,
-                        typed,
-                        RetainedControlFlowRenderUnit::Ordered,
-                    )?;
+                let routed = self.routed_loop_aggregate(aggregate, argument)?;
+                if body == typed && aggregate == routed {
                     return Ok(id);
                 }
-                if body != typed {
-                    let TemplateIrNodeKind::RetainedNumericIntake(role) =
-                        &mut self.store.node_mut(id)?.kind
-                    else {
-                        unreachable!("the routed intake kind was just checked");
-                    };
-                    match role {
-                        RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. }
-                        | RetainedNumericIntakeRole::LoopRange { body, .. }
-                        | RetainedNumericIntakeRole::LoopCollection { body, .. }
-                        | RetainedNumericIntakeRole::ConditionalSelector { body, .. } => {
-                            *body = typed
-                        }
-                        RetainedNumericIntakeRole::Expression { .. } => {
-                            unreachable!("this position owns a control")
-                        }
-                    }
-                }
-                return Ok(id);
+                let node = self.node(id)?.clone();
+                return super::schema::derive_slot_control(self.store, id, node, typed, routed);
             }
             TemplateIrNodeKind::InsertContribution { .. } => {
                 return Err(templates::invalid_template_structure(
@@ -478,10 +436,7 @@ impl RoutedPayloadTyping<'_> {
             _ => return Ok(id),
         };
         let (span, original_role) = (node.span, node.ordered_role);
-        let role = match self.store.take_routed_child_role(id, argument) {
-            Some(intake) => intake?,
-            None => argument.contribution_role(contributed, self.environment, self.scope, span)?,
-        };
+        let role = argument.contribution_role(contributed, self.environment, self.scope, span)?;
         if role == original_role {
             return Ok(id);
         }
@@ -578,7 +533,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     // so this marker keeps the boundary available until the run is classified.
     let mut loose_run_start_after_insert: Option<usize> = None;
 
-    // Walk authored fill content exactly once. Explicit `$in` helpers
+    // Walk authored fill content exactly once. Explicit `in` helpers
     // (either as `InsertContribution` nodes or as `ChildTemplate` references to
     // a `SlotInsert` helper) are bucketed by target key; everything else becomes
     // loose content that flows into positional or default slots.
@@ -592,10 +547,10 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         // Resolve an explicit slot-insert helper to its target key and body
         // template. Both `InsertContribution` nodes and `ChildTemplate`
         // references to a `SlotInsert` helper represent the same authored
-        // named `$in` construct at different TIR construction stages.
+        // named `in` construct at different TIR construction stages.
         let insert_info = match &child_node.kind {
             TemplateIrNodeKind::InsertContribution { template } => Some(*template),
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 let template = store.get_template(reference.root).ok_or_else(|| {
                     internal_infrastructure_failure(
                         "TIR slot routing: child template ID was not present in the store.",
@@ -616,7 +571,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             has_explicit_inserts = true;
             // An explicit insert ends any pending formatting-whitespace run.
             // Leaving the run pending would merge it with the content after the
-            // insert, so `[$in note:] Go` would render both the formatting space
+            // insert, so `[in note:] Go` would render both the formatting space
             // and the authored space.
             discard_trailing_body_whitespace(
                 &mut loose_nodes,
@@ -780,10 +735,10 @@ fn collect_insert_contribution_content(
         }
         .into());
     }
-    let insert_children = children_of_node(store, insert.root)?;
+    let insert_children = children_of_node(store, &insert.root)?;
     let mut has_content = false;
 
-    for child_id in insert_children {
+    for &child_id in insert_children {
         let Some(child_node) = store.get_node(child_id) else {
             return Err(internal_infrastructure_failure(
                 "TIR slot routing: insert contribution child node ID was not present in the store.",

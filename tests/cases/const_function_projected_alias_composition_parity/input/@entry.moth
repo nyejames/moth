@@ -1,12 +1,12 @@
 -- A projected alias composed through an earlier projected alias keeps the canonical collection
 -- identity, while an explicit copy of the same composed projection stays independent.
-Inner = |
+Inner = (
     values [I32],
-|
+)
 
-Outer = |
+Outer = (
     inner Inner,
-|
+)
 
 const_composed #{  -> I32:
     root ~= Outer(Inner(values = [1]))
@@ -54,4 +54,5 @@ b = runtime_composed()
 c = const_copied()
 d = const_retained()
 e = runtime_retained()
-~[: a=[a] b=[b] c=[c] d=[d] e=[e]]
+$runtime
+[: a=[a] b=[b] c=[c] d=[d] e=[e]]

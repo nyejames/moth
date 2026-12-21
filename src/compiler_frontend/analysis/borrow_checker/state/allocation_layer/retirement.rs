@@ -7,8 +7,9 @@ mod tests;
 use super::super::layout::OrderKey;
 use super::super::roots::RootSet;
 use super::super::{
-    BorrowState, Coverage, Init, LocalState, SmallSet, StoredValue, merge_alternatives,
-    narrow_indexed_roots, normalize_stored_values, remap_dependencies, remap_value_alternatives,
+    BorrowState, Coverage, Init, LocalState, ReceiverDependency, SmallSet, StoredValue,
+    merge_alternatives, narrow_indexed_roots, normalize_stored_values, remap_dependencies,
+    remap_dependency_cells, remap_value_alternatives,
 };
 use super::bindings::{BindingAlt, BindingRow, BindingTarget, OWN_SLOT, Origin};
 use super::graph::EdgeEnd;
@@ -213,6 +214,8 @@ impl AllocationLayer {
                 },
                 _ => alt,
             });
+            row.selection_prefix
+                .remap(|cell| cell.remap(|slot| slot, |id| rename(id, &mut table)));
             // Both closures need the same mutable interner.
             for (cell, deps) in &mut row.routes {
                 if let CellId::Projected(holder, _) = cell {
@@ -303,6 +306,11 @@ impl BorrowState {
                     }
                     content.sort_capture_ids();
                     remap_value_alternatives(&mut content.alternatives, &allocation);
+                    for alt in &mut content.alternatives {
+                        remap_dependency_cells(&mut alt.deps, |cell| cell.remap(&wrapper, |id| id));
+                    }
+                    content.alternatives.sort_unstable();
+                    content.alternatives.dedup();
                 }
             }
         }
@@ -376,14 +384,12 @@ impl BorrowState {
     }
 
     fn age_call_wrapper(&mut self, recent: WrapperId, prior: WrapperId) {
-        if self.binding_row(recent).is_none() {
-            return;
+        if self.binding_row(recent).is_some() {
+            self.materialize_wrapper_prior(recent, prior, Init::Yes);
         }
-        self.materialize_wrapper_prior(recent, prior, Init::Yes);
-        self.remap_wrapper_uses(
-            [recent],
-            |wrapper| if wrapper == recent { prior } else { wrapper },
-        );
+        let remap = |wrapper| if wrapper == recent { prior } else { wrapper };
+        self.remap_wrapper_uses([recent], remap);
+        self.remap_selection_wrappers(remap);
         self.remove_wrapper_row(recent);
         self.clear_slot_payload(recent);
         self.refresh_linked_observations(prior);
@@ -415,7 +421,15 @@ impl BorrowState {
             return true;
         }
         let prior = current.retired(|_| true);
-        if retires_wrapper && slot_has_carrier(prior) {
+        if retires_wrapper
+            && (slot_has_carrier(prior)
+                || layer.contents.values().any(|alternatives| {
+                    alternatives.iter().any(|alt| {
+                        alt.deps
+                            .contains(&ReceiverDependency::Selection(CellId::Slot(current)))
+                    })
+                }))
+        {
             return true;
         }
         if layer.route_rows == 0 {
@@ -521,10 +535,13 @@ impl BorrowState {
                 wrapper: current,
                 alts: SmallSet::One(OWN_SLOT),
                 coverage: Coverage::Complete,
+                projected_only: false,
                 route_roots: RootSet::empty(self.locals.len()),
                 slot_roots: None,
                 routes: Vec::new(),
                 holder_views: HolderViews::default(),
+                selection_prefix: SmallSet::Empty,
+                selection_prefix_coverage: Coverage::Complete,
             });
         row.wrapper = prior;
         if init == Init::Maybe {
@@ -599,9 +616,30 @@ impl BorrowState {
         locals: impl IntoIterator<Item = usize>,
         retires: impl Fn(usize) -> bool,
     ) {
-        self.remap_wrapper_uses(locals.into_iter().map(WrapperId::current), |wrapper| {
-            wrapper.retired(&retires)
-        });
+        let remap = |wrapper: WrapperId| wrapper.retired(&retires);
+        self.remap_wrapper_uses(locals.into_iter().map(WrapperId::current), remap);
+        self.remap_selection_wrappers(remap);
+    }
+
+    fn remap_selection_wrappers(&mut self, remap: impl Fn(WrapperId) -> WrapperId) {
+        if !self.has_dependency_carriers() && self.layer.observations.is_empty() {
+            return;
+        }
+        let mut contents = std::mem::take(&mut self.layer.contents);
+        for alternatives in contents.values_mut() {
+            for alt in alternatives.iter_mut() {
+                remap_dependency_cells(&mut alt.deps, |cell| cell.remap(&remap, |id| id));
+            }
+            alternatives.sort_unstable();
+            alternatives.dedup();
+        }
+        self.layer.replace_contents(contents);
+        for observation in self.layer.observations.values_mut() {
+            for alt in &mut observation.alternatives {
+                remap_dependency_cells(&mut alt.deps, |cell| cell.remap(&remap, |id| id));
+            }
+            normalize_observation(observation);
+        }
     }
 
     fn remap_wrapper_uses(
@@ -644,8 +682,11 @@ impl BorrowState {
                     ..alt
                 }
             });
-            for (cell, _) in &mut row.routes {
+            row.selection_prefix
+                .remap(|cell| cell.remap(&remap, |id| id));
+            for (cell, deps) in &mut row.routes {
                 *cell = cell.remap(&remap, |allocation| allocation);
+                remap_dependency_cells(deps, |cell| cell.remap(&remap, |id| id));
             }
             row.routes.sort_unstable();
             row.routes.dedup();
@@ -742,6 +783,12 @@ impl BorrowState {
         let current = WrapperId::current(local);
         if self.locals[local].init != Init::No
             && (self.has_link_to(current, true)
+                || self.layer.contents.values().any(|alternatives| {
+                    alternatives.iter().any(|alt| {
+                        alt.deps
+                            .contains(&ReceiverDependency::Selection(CellId::Slot(current)))
+                    })
+                })
                 || self
                     .layer
                     .held_rows()
@@ -944,6 +991,18 @@ impl BorrowState {
                     .then_some(row.wrapper)
             })
             .collect();
+        for alternatives in self.layer.contents.values().chain(
+            self.layer
+                .observations
+                .values()
+                .map(|entry| &entry.alternatives),
+        ) {
+            for dep in alternatives.iter().flat_map(|alt| &alt.deps) {
+                if let ReceiverDependency::Selection(CellId::Slot(slot)) = dep {
+                    roots.push(*slot);
+                }
+            }
+        }
         for row in self.layer.held_rows() {
             roots.extend(row.wrappers.as_slice());
             roots.extend(row.cells().filter_map(|cell| match cell {
@@ -960,6 +1019,17 @@ impl BorrowState {
             if reached.insert(wrapper)
                 && let Some(row) = self.binding_row(wrapper)
             {
+                pending.extend(row.selection_prefix.as_slice().iter().filter_map(
+                    |cell| match cell {
+                        CellId::Slot(slot) => Some(*slot),
+                        CellId::Projected(..) => None,
+                    },
+                ));
+                for dep in row.routes.iter().flat_map(|(_, deps)| deps) {
+                    if let ReceiverDependency::Selection(CellId::Slot(slot)) = dep {
+                        pending.push(*slot);
+                    }
+                }
                 pending.extend(
                     row.alts
                         .as_slice()
@@ -1037,6 +1107,35 @@ impl BorrowState {
             }
         }
         live.extend(self.layer.projected_holders());
+        for row in &self.layer.wrappers {
+            live.extend(
+                row.selection_prefix
+                    .as_slice()
+                    .iter()
+                    .filter_map(|cell| match cell {
+                        CellId::Projected(holder, _) => Some(*holder),
+                        CellId::Slot(_) => None,
+                    }),
+            );
+            for (cell, deps) in &row.routes {
+                if let CellId::Projected(holder, _) = cell {
+                    live.push(*holder);
+                }
+                live.extend(deps.iter().flat_map(|dep| dep.allocations()));
+            }
+        }
+        for alternatives in self.layer.contents.values().chain(
+            self.layer
+                .observations
+                .values()
+                .map(|entry| &entry.alternatives),
+        ) {
+            for dep in alternatives.iter().flat_map(|alt| &alt.deps) {
+                if let ReceiverDependency::Selection(CellId::Projected(holder, _)) = dep {
+                    live.push(*holder);
+                }
+            }
+        }
         for row in self.layer.held_rows() {
             row.visit_allocations(|id| live.push(id));
         }

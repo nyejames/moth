@@ -431,6 +431,7 @@ impl LaneInstaller<'_> {
         self.hir
             .side_table
             .move_terminator_location(block_id, success);
+        self.hir.side_table.split_guard_block(block_id, success);
         self.hir
             .side_table
             .call_operands_mut()

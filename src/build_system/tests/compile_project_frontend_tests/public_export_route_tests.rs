@@ -488,7 +488,7 @@ fn registered_source_package_route_selects_root_facade_and_internal_child_route(
          @builder/test/routepkg root_label\n\n\
          primary = decorate_button\n\
          bare = route_ns.decorate\n\
-         ~[:primary=[primary] bare=[bare] root=[root_label]]\n",
+         $runtime\n[:primary=[primary] bare=[bare] root=[root_label]]\n",
     )
     .expect("should write routed route consumer");
     fs::create_dir_all(package_root.join("widgets")).expect("should create child facade folder");
@@ -551,7 +551,10 @@ fn route_under_an_ambiguous_base_reports_the_base_collision() {
     // ambiguity: `@forms/y` names a real route on the discarded claimant, not an undeclared path.
     let result = compile_fixture_result(
         &[
-            ("src/@entry.moth", "@forms/y value\n\n~[:[value]]\n"),
+            (
+                "src/@entry.moth",
+                "@forms/y value\n\n$runtime\n[:[value]]\n",
+            ),
             ("src/@mod.moth", ""),
             ("src/a/forms/@package.moth", "$export @x\nvalue #= 1\n"),
             ("src/b/forms/@package.moth", "$export @y\nvalue #= 2\n"),
@@ -910,7 +913,7 @@ fn registered_package_route_source_diagnostic_preempts_route_miss() {
     let result = compile_registered_package_project(
         "builder/test/broken",
         &[("@package.moth", "$export @forms\nvalue #= \"unterminated\n")],
-        "@builder/test/broken/forms value\n~[:[value]]\n",
+        "@builder/test/broken/forms value\n$runtime\n[:[value]]\n",
     );
     let (primary, related) = diagnostic_sites(&result, "MOTH-SYNTAX-0006");
     assert!(
@@ -1239,7 +1242,7 @@ fn package_case_conflict_precedes_consumer_route_ambiguity() {
             ),
             ("b/forms/@package.moth", "$export @x\nvalue #= 3\n"),
         ],
-        "@builder/test/routecase root_label\n~[:[root_label]]\n",
+        "@builder/test/routecase root_label\n$runtime\n[:[root_label]]\n",
     );
     let (primary, related) = diagnostic_sites(&result, "MOTH-RULE-0092");
     assert!(
@@ -3565,6 +3568,26 @@ fn repeated_route_claims_keep_the_earliest_authored_operand() {
 }
 
 #[test]
+fn routed_reexport_checks_the_alias_at_its_authored_site() {
+    let facade = "$export @forms\n@child render as Render\n";
+    let result = compile_fixture_result(
+        &[
+            ("src/child/@mod.moth", "$export\nrender #= \"child\"\n"),
+            ("src/@mod.moth", facade),
+        ],
+        false,
+    );
+    assert_single_diagnostic(&result, "MOTH-RULE-0021", "the alias names a constant");
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let (report, diagnostic) = reports.iter().next().unwrap();
+    let position = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .expect("the authored rename has a source location");
+    assert_eq!(position.line, "@child render as Render");
+    assert_eq!((position.start.column, position.end.column), (17, 23));
+}
+
+#[test]
 fn duplicate_leaf_in_one_route_across_declaration_and_reexport_reports_both_sites() {
     let result = compile_fixture_result(
         &[
@@ -3585,11 +3608,11 @@ fn routed_facade_export_of_private_struct_field_type_is_rejected() {
         &[
             (
                 "src/sub/@mod.moth",
-                "PrivateData = |\n    value String,\n|\n\n$export @forms\nPublicData = |\n    private_data PrivateData,\n|\n",
+                "PrivateData = (\n    value String,\n)\n\n$export @forms\nPublicData = (\n    private_data PrivateData,\n)\n",
             ),
             (
                 "src/@entry.moth",
-                "@sub/forms PublicData\n\n~[:routed_private_field]",
+                "@sub/forms PublicData\n\n$runtime\n[:routed_private_field]",
             ),
         ],
         false,
@@ -3602,11 +3625,11 @@ fn root_export_may_use_a_type_published_only_under_a_nested_route() {
     let frontend = compile_fixture(&[
         (
             "src/sub/@mod.moth",
-            "$export @forms\nPublicData = |\n    value String,\n|\n\n$export\nRootData = |\n    public_data PublicData,\n|\n",
+            "$export @forms\nPublicData = (\n    value String,\n)\n\n$export\nRootData = (\n    public_data PublicData,\n)\n",
         ),
         (
             "src/@entry.moth",
-            "@sub RootData\n\n~[:root_uses_nested_type]",
+            "@sub RootData\n\n$runtime\n[:root_uses_nested_type]",
         ),
     ]);
     let interface = normal_interface_for(&frontend, "sub");
@@ -3740,7 +3763,7 @@ fn compile_route_reuse_family(
             ("src/bystander/@mod.moth", "$export\nunrelated #= 1\n"),
             (
                 "src/@entry.moth",
-                "@affected rendered\n@bystander unrelated\n~[: [rendered] [unrelated] ]\n",
+                "@affected rendered\n@bystander unrelated\n$runtime\n[: [rendered] [unrelated] ]\n",
             ),
         ],
         false,
@@ -3848,13 +3871,13 @@ const CONST_GRAPH_CONSUMER: &str = r"@builder/test/graphs/forms graph
 
 observe #{source [[I32]]  -> I32:
     owned ~= copy source
-    child ~= ~owned.remove(0) catch:
+    child ~= ~owned.remove(0) catch {
         return -1
-    ;
+    }
     ~child.push(2)
-    sibling = owned.get(0) catch:
+    sibling = owned.get(0) catch {
         return -2
-    ;
+    }
     return sibling.length()
 }
 
@@ -3873,7 +3896,8 @@ run {  -> I32:
 
 whole = graph
 outer_length = whole.length()
-~[:folded=[observed] callable=[run()] outer=[outer_length]]
+$runtime
+[:folded=[observed] callable=[run()] outer=[outer_length]]
 ";
 
 fn const_graph_package_builder(package: &Path) -> RegisteredPackagesHtmlBuilder {
@@ -4136,6 +4160,60 @@ fn assert_only_exported_fold_changes(
 }
 
 #[test]
+fn routed_constant_views_keep_one_allocation_without_merging_distinct_constants() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = write_project_fixture(&[
+        (
+            "@entry.moth",
+            r"@facade word as direct
+@facade as one
+@facade/origin as two
+
+Duo = (left String, right String)
+probe #{value Duo -> I32:
+    owned ~= copy value
+    writer ~= owned.left
+    ~writer.push('x')
+    return owned.right.length()
+}
+
+same #= probe(Duo(one.word, one.word))
+routed #= probe(Duo(one.word, two.word))
+mixed #= probe(Duo(direct, two.word))
+distinct #= probe(Duo(one.word, two.other))
+$runtime
+[:[same]/[routed]/[mixed]/[distinct]]
+",
+        ),
+        (
+            "facade/@mod.moth",
+            "$export\n@provider word, other\n$export @origin\n@provider word, other\n",
+        ),
+        (
+            "facade/provider/@mod.moth",
+            "$export\nword #String = \"a\"\n$export\nother #String = \"a\"\n",
+        ),
+    ]);
+    let builder = RegisteredPackagesHtmlBuilder {
+        packages: Vec::new(),
+    };
+    for flags in CONST_GRAPH_PROFILES {
+        let mut built = successful_compilation_value(build_const_graph_project(
+            &builder,
+            project.path(),
+            flags,
+        ));
+        let rendered =
+            crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test(
+                &mut built,
+            )
+            .expect("the routed constant consumer must execute");
+        assert_eq!(rendered.runtime_error_message(), None);
+        assert_eq!(rendered.combined_output(), "2/2/2/1", "{flags:?}");
+    }
+}
+
+#[test]
 fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer_results() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let project = write_project_fixture(&[
@@ -4155,7 +4233,7 @@ fn registered_package_const_graph_sharing_changes_the_contract_and_both_consumer
             |(padding, second, expected)| {
                 let provider = format!(
                     r"{padding}$export @forms
-Duo = |first [I32], second [I32]|
+Duo = (first [I32], second [I32])
 
 pair #{{  -> Duo:
     items [I32] = [1]
@@ -4236,7 +4314,7 @@ fn registered_package_const_graph_donor_trace_keeps_canonical_source_owners() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let project = write_project_fixture(&[(
         "@entry.moth",
-        "@builder/test/graphs/forms probe\nresult #I32 = probe()\n~[:[result]]\n",
+        "@builder/test/graphs/forms probe\nresult #I32 = probe()\n$runtime\n[:[result]]\n",
     )]);
     let package = tempfile::tempdir().expect("should create a registered package root");
     fs::write(
@@ -4314,30 +4392,56 @@ fn registered_package_const_graph_donor_trace_keeps_canonical_source_owners() {
 }
 
 #[test]
-fn registered_package_const_graph_does_not_admit_a_whole_nominal_constant() {
+fn registered_package_const_graph_materialises_whole_nominal_constants() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let project = write_project_fixture(&[(
-        "@entry.moth",
-        "@builder/test/graphs/forms point_value\nwhole = point_value\n",
-    )]);
+    let project = write_project_fixture(&[
+        (
+            "@entry.moth",
+            r"@builder/test/graphs/forms point_value, settings, pair
+@relay original, forwarded, forwarded_pair
+whole = point_value
+local ~= settings
+~local = forwarded
+~local = (count = 4)
+other ~= forwarded_pair
+~other.left.x = 9
+$runtime
+[:[whole.x] [local.count] [settings.count] [original.detail.width] [other.right.x] [pair.right.x]]
+",
+        ),
+        (
+            "relay/@mod.moth",
+            r"$export
+@builder/test/graphs/forms point_value as original, settings as forwarded, pair as forwarded_pair
+",
+        ),
+    ]);
     let package = tempfile::tempdir().expect("should create a registered package root");
     fs::write(
         package.path().join("@package.moth"),
-        "$export @forms\nPoint = |x I32|\n\n$export @forms\npoint_value #= Point(1)\n",
+        r"$export @forms
+Point = (x I32, detail = (width I32 = 8))
+$export @forms
+Pair = (left Point, right Point)
+$export @forms
+point_value #= Point(1)
+$export @forms
+settings #= (count = 3)
+$export @forms
+pair #= Pair(point_value, point_value)
+",
     )
     .expect("should write the nominal constant provider");
     let builder = const_graph_package_builder(package.path());
-    let entry = project.path().join("@entry.moth").canonicalize().unwrap();
-    let expected_path = portable_path_text(&entry);
-
     for flags in CONST_GRAPH_PROFILES {
-        let result = build_const_graph_project(&builder, project.path(), flags);
-        const CODE: &str = "MOTH-RULE-0068";
-        assert_single_diagnostic(&result, CODE, "the whole nominal use must remain rejected");
-        assert_eq!(
-            diagnostic_canonical_sites(&result, CODE).0,
-            (expected_path.clone(), 1, 8)
-        );
+        let mut built = successful_compilation_value(build_const_graph_project(
+            &builder,
+            project.path(),
+            flags,
+        ));
+        let rendered = crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test(&mut built).expect("the constant consumer must execute");
+        assert_eq!(rendered.runtime_error_message(), None);
+        assert_eq!(rendered.combined_output(), "1 4 3 8 9 1");
     }
 }
 
@@ -4354,7 +4458,7 @@ fn compile_routed_private_body(body_line: &str) -> ProjectFrontendCompilation {
         ),
         (
             "src/@entry.moth",
-            "@consumer wrapped\n\n~[: [wrapped(\"ok\")] ]\n",
+            "@consumer wrapped\n\n$runtime\n[: [wrapped(\"ok\")] ]\n",
         ),
     ])
 }
@@ -4397,11 +4501,11 @@ fn private_implementation_body_edit_preserves_the_routed_interface_and_consumer_
 }
 
 /// One routed provider facade exporting every declaration category that must survive a route.
-const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = |\n    value I32,\n|\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\n$export @forms\ntwice type T {value T  -> T:\n    return value\n}\n\n$export @forms\nROUTE_LABEL #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n";
+const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = (\n    value I32,\n)\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\n$export @forms\ntwice type T {value T  -> T:\n    return value\n}\n\n$export @forms\nroute_label #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n";
 
 /// One re-exporting facade that republishes the routed declarations under a second route and
 /// aliases their leaf names.
-const ROUTED_LIBRARY_FACADE: &str = "$export @mirror\n@shapes/forms Box as Crate, twice, ROUTE_LABEL, wrap as label, Crate as BoxAlias\n";
+const ROUTED_LIBRARY_FACADE: &str = "$export @mirror\n@shapes/forms Box as Crate, twice, route_label, wrap as label, Crate as BoxAlias\n";
 
 /// Returns the export binding published at exactly `route` and `name`.
 fn route_binding<'a>(
@@ -4429,7 +4533,7 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
         ("src/library/@mod.moth", ROUTED_LIBRARY_FACADE),
         (
             "src/@entry.moth",
-            "@library/mirror Crate, twice, ROUTE_LABEL, label, BoxAlias\n\nitem Crate = Crate(2)\nmirrored = twice(\"twice\")\naliased BoxAlias = Crate(3)\ntext = label(\"ok\")\n\n~[: [mirrored] [ROUTE_LABEL] [text] [item.peek()] [aliased.value] ]\n",
+            "@library/mirror Crate, twice, route_label, label, BoxAlias\n\nitem Crate = Crate(2)\nmirrored = twice(\"twice\")\naliased BoxAlias = Crate(3)\ntext = label(\"ok\")\n\n$runtime\n[: [mirrored] [route_label] [text] [item.peek()] [aliased.value] ]\n",
         ),
     ]);
 
@@ -4447,12 +4551,12 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
         panic!("Box must publish a type origin");
     };
     assert_eq!(box_origin.defining_name(), "Box");
-    assert_eq!(box_origin.category(), OriginTypeCategory::Struct);
+    assert_eq!(box_origin.category(), OriginTypeCategory::Custom);
     let box_declaration = provider
         .declaration(box_binding.origin())
         .expect("the routed type binding must join its declaration record");
-    let PublicDeclarationSemantics::Struct(structure) = &box_declaration.semantics else {
-        panic!("Box must retain struct semantics under its route");
+    let PublicDeclarationSemantics::Custom(structure) = &box_declaration.semantics else {
+        panic!("Box must retain Custom Type semantics under its route");
     };
     assert_eq!(structure.fields.len(), 1);
     assert_eq!(
@@ -4479,16 +4583,16 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
     };
     assert_eq!(template.generic_parameters.len(), 1);
 
-    let label_binding = route_binding(provider, "forms", "ROUTE_LABEL");
+    let label_binding = route_binding(provider, "forms", "route_label");
     assert_eq!(
-        exported_constant_text(provider, "ROUTE_LABEL"),
+        exported_constant_text(provider, "route_label"),
         "route constant",
         "a routed constant must publish its fully folded value"
     );
     let OriginDeclarationId::Constant(label_origin) = label_binding.origin() else {
-        panic!("ROUTE_LABEL must publish a constant origin");
+        panic!("route_label must publish a constant origin");
     };
-    assert_eq!(label_origin.defining_name(), "ROUTE_LABEL");
+    assert_eq!(label_origin.defining_name(), "route_label");
 
     let wrap_binding = route_binding(provider, "forms", "wrap");
     assert_eq!(wrap_binding.origin().defining_name(), "wrap");
@@ -4525,7 +4629,7 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
         "a leaf alias must not change the routed function origin"
     );
     assert_eq!(
-        route_binding(library, "mirror", "ROUTE_LABEL").origin(),
+        route_binding(library, "mirror", "route_label").origin(),
         label_binding.origin(),
         "a re-export must not change the routed constant origin"
     );
@@ -4542,8 +4646,8 @@ fn routed_declarations_publish_stable_origins_types_templates_receivers_constant
     let library_box = library
         .declaration(box_binding.origin())
         .expect("the re-exporter must join the provider's struct declaration");
-    let PublicDeclarationSemantics::Struct(library_structure) = &library_box.semantics else {
-        panic!("the re-exported type must retain struct semantics");
+    let PublicDeclarationSemantics::Custom(library_structure) = &library_box.semantics else {
+        panic!("the re-exported type must retain Custom Type semantics");
     };
     assert_eq!(
         library_structure.receiver_methods.len(),
@@ -4622,7 +4726,7 @@ fn namespaced_route_builds_are_deterministic_across_creation_order() {
              also = route_ns.also\n\
              folded #I32 = 40 + 2\n\
              [: folded=[folded] ]\n\
-             ~[: [alpha] [mirrored] [also] ]\n",
+             $runtime\n[: [alpha] [mirrored] [also] ]\n",
         ),
         (
             "src/alpha/@mod.moth",

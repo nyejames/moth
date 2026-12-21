@@ -16,10 +16,11 @@ widened = widen_add(100, 100)
 widened_text String = cast widened
 
 repair_code ~U32 = 0
-repaired = grow_via_i8(120, 10) catch |repair_error|:
+repaired = grow_via_i8(120, 10) catch |repair_error| {
     ~repair_code = copy repair_error.code
     then 0
-;
+}
 repaired_text String = cast repaired
 
-~[:scalar i8 widening widened=[widened_text] repair=[repair_code]/[repaired_text]]
+$runtime
+[:scalar i8 widening widened=[widened_text] repair=[repair_code]/[repaired_text]]

@@ -1,8 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-
-[[backends.html.artifact_assertions]]
-path = "index.html"
-kind = "html"
-must_contain = ["{ tag: 0, \"message\": ", ".tag === 0"]
+rendered_output_exact = "imported=bad"

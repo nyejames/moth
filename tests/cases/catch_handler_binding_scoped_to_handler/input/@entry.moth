@@ -1,25 +1,25 @@
 non_negative {count I32  -> I32, Error!:
-    if count < 0:
+    if count < 0 {
         return! Error("negative")
-    ;
+    }
     return count
 }
 
 -- Sibling handlers in one function each own their binding.
 recover_pair {left I32, right I32  -> String:
-    first = non_negative(left) catch |err|:
+    first = non_negative(left) catch |err| {
         io.line([:first=[err.message]])
         then 0
-    ;
+    }
     second = non_negative(right) catch |err| then 1
     return [:[first]/[second]]
 }
 
 -- Top-level sibling handlers, then an ordinary local reusing the name.
-top_first = non_negative(-1) catch |err|:
+top_first = non_negative(-1) catch |err| {
     io.line([:top=[err.message]])
     then 10
-;
+}
 top_second = non_negative(-2) catch |err| then 20
 err = "after"
 

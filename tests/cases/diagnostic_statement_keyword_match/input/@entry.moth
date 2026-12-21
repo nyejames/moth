@@ -1,5 +1,5 @@
--- Test match keyword
+-- A subject match still starts with `if`, not `match`.
 x = 1
-match x:
-    1 => io.line("one")
-;
+match x {
+    case 1: io.line("one")
+}

@@ -174,10 +174,10 @@ theme_css #= [..docs_font, $css:
 ]
 
 $export
-red #= [$html:<span style="color: light-dark(hsl(0, 84%, 35%), hsl(0, 73%, 65%));">[$slot]</span>]
+red #= [$html:<span style="color: light-dark(hsl(0, 84%, 35%), hsl(0, 73%, 65%));">[from]</span>]
 
 $export
-highlight #= [$html:<span style="color: light-dark(hsl(254, 86%, 42%), hsl(184, 85%, 76%));">[$slot]</span>]
+highlight #= [$html:<span style="color: light-dark(hsl(254, 86%, 42%), hsl(184, 85%, 76%));">[from]</span>]
 
 $export
 theme_head #= [$html:
@@ -469,21 +469,21 @@ language_theme_head #= [$html:
 
 $export
 section #= [$html:
-    <section class="container">[$slot]</section>
+    <section class="container">[from]</section>
 ]
 
 $export
 doc_level #= [$html:
     <fieldset class="doc-level">
         <legend class="visually-hidden">
-            Choose the explanation level: [$slot title]
+            Choose the explanation level: [from title]
         </legend>
 
         <input
             class="doc-level__input doc-level__input--basic"
             type="radio"
-            name="[$slot key]-level"
-            id="[$slot key]-basic"
+            name="[from key]-level"
+            id="[from key]-basic"
             value="basic"
             checked
         >
@@ -491,27 +491,27 @@ doc_level #= [$html:
         <input
             class="doc-level__input doc-level__input--advanced"
             type="radio"
-            name="[$slot key]-level"
-            id="[$slot key]-advanced"
+            name="[from key]-level"
+            id="[from key]-advanced"
             value="advanced"
         >
 
         <header class="doc-level__header">
-            <h2 class="doc-level__title" id="[$slot key]">
-                [$slot title]
+            <h2 class="doc-level__title" id="[from key]">
+                [from title]
             </h2>
 
             <div class="doc-level__switch">
                 <label
                     class="doc-level__option doc-level__option--basic"
-                    for="[$slot key]-basic"
+                    for="[from key]-basic"
                 >
                     Basic
                 </label>
 
                 <label
                     class="doc-level__option doc-level__option--advanced"
-                    for="[$slot key]-advanced"
+                    for="[from key]-advanced"
                 >
                     Advanced
                 </label>
@@ -519,11 +519,11 @@ doc_level #= [$html:
         </header>
 
         <div class="doc-level__panel doc-level__panel--basic">
-            [$slot]
+            [from]
         </div>
 
         <div class="doc-level__panel doc-level__panel--advanced">
-            [$slot advanced]
+            [from advanced]
         </div>
     </fieldset>
 ]
@@ -533,23 +533,23 @@ doc_pager #= [$html:
     <nav class="doc-pager" aria-label="Language documentation">
         <a
             class="doc-pager__link doc-pager__link--previous"
-            href="[$slot previous_path]"
+            href="[from previous_path]"
             rel="prev"
         >
             <span class="doc-pager__direction">← Previous</span>
-            <span class="doc-pager__title">[$slot previous_title]</span>
+            <span class="doc-pager__title">[from previous_title]</span>
         </a>
 
         <a
             class="doc-pager__link doc-pager__link--next"
-            href="[$slot next_path]"
+            href="[from next_path]"
             rel="next"
         >
             <span class="doc-pager__direction">Next →</span>
-            <span class="doc-pager__title">[$slot next_title]</span>
+            <span class="doc-pager__title">[from next_title]</span>
         </a>
 
-        [$slot]
+        [from]
     </nav>
 ]
 
@@ -558,14 +558,14 @@ doc_pager_previous #= [$html:
     <nav class="doc-pager doc-pager--single" aria-label="Language documentation">
         <a
             class="doc-pager__link doc-pager__link--previous"
-            href="[$slot previous_path]"
+            href="[from previous_path]"
             rel="prev"
         >
             <span class="doc-pager__direction">← Previous</span>
-            <span class="doc-pager__title">[$slot previous_title]</span>
+            <span class="doc-pager__title">[from previous_title]</span>
         </a>
 
-        [$slot]
+        [from]
     </nav>
 ]
 
@@ -574,14 +574,14 @@ doc_pager_next #= [$html:
     <nav class="doc-pager doc-pager--single" aria-label="Language documentation">
         <a
             class="doc-pager__link doc-pager__link--next"
-            href="[$slot next_path]"
+            href="[from next_path]"
             rel="next"
         >
             <span class="doc-pager__direction">Next →</span>
-            <span class="doc-pager__title">[$slot next_title]</span>
+            <span class="doc-pager__title">[from next_title]</span>
         </a>
 
-        [$slot]
+        [from]
     </nav>
 ]
 
@@ -599,9 +599,7 @@ footer #= [$html:
 ]
 
 $export
-header #= [$html:
-    [$before [$html:<th style="border: 1px solid; padding: 0.5em; text-align: left;">], $after [$html:</th>]:[$slot]]
-]
+header #String = [$html:[loop from [String] |cell|:<th style="border: 1px solid; padding: 0.5em; text-align: left;">[cell]</th>]]
 
 $export
 styled_table #= [$html:
@@ -609,23 +607,17 @@ styled_table #= [$html:
 
         [$note: The first row is styled differently to indicate that it is a header row.]
         <tr style="background-color: hsla(192, 100%, 32%, 0.23);">
-            [$slot 1]
+            [from 1]
         </tr>
 
         [$note: Each remaining row is styled with a dotted border to separate the rows visually.]
-        [$before [$html:<tr style="border-bottom: 1px dotted grey;">], $after [$html:</tr>]:
-            [$slot]
-        ]
+        [loop from [String] |row|:<tr style="border-bottom: 1px dotted grey;">[row]</tr>]
 
     </table>
 ]
 
 $export
-data #= [$html:
-    [$before [$html: <td style="padding: 0.1em 0.5em; [$slot style]">], $after [$html:</td>]:
-        [$slot]
-    ]
-]
+data #String = [$html:[loop from [String] |cell|: <td style="padding: 0.1em 0.5em; [from style]">[cell]</td>]]
 
 $export
 codeblock #= [$html:
@@ -635,8 +627,8 @@ codeblock #= [$html:
         max-width: 100%;
         white-space: pre;
         overflow-x: auto;
-    ">[$slot]</pre>
+    ">[from]</pre>
 ]
 
 $export
-title #= [$html: <h1 style="font-size: 2em;[$slot style]">[$slot]</h1>]
+title #= [$html: <h1 style="font-size: 2em;[from style]">[from]</h1>]

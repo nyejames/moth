@@ -1,7 +1,7 @@
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 p = Point(10, y = 20)
 io.line([: mixed-point=([p.x], [p.y])])

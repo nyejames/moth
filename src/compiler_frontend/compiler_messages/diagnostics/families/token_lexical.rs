@@ -63,6 +63,7 @@ unit_code! {
         ConstValues = 3,
         ChoiceTags = 4,
         GroupDistances = 5,
+        OrderedDecisionDepth = 6,
     }
 }
 
@@ -95,6 +96,7 @@ impl FactCodec for CapacityResourceFact {
             CapacityResource::Ast(resource) => GROUP_STRIDE + resource.code(),
             CapacityResource::Store(resource) => 2 * GROUP_STRIDE + resource.code(),
             CapacityResource::PathNodes => 3 * GROUP_STRIDE + 1,
+            CapacityResource::CustomTypeNesting => 3 * GROUP_STRIDE + 2,
         };
         Ok(())
     }
@@ -106,6 +108,7 @@ impl FactCodec for CapacityResourceFact {
             1 => AstCapacityResource::from_code(code).map(CapacityResource::Ast),
             2 => DiagnosticCapacityResource::from_code(code).map(CapacityResource::Store),
             3 if code == 1 => Some(CapacityResource::PathNodes),
+            3 if code == 2 => Some(CapacityResource::CustomTypeNesting),
             _ => None,
         }
     }
@@ -370,12 +373,13 @@ unit_code! {
         UnresolvedStackShape = 2,
         MothFileHasNoValue = 3,
         ExtensionlessFileValue = 4,
-        EmptyRuntimeAnonymousRecord = 5,
         AnonymousRecordFieldNotNamed = 6,
         NotAfterOperand = 7,
         MisplacedSpread = 8,
         SpreadTypo = 9,
         MissingSpreadOperand = 10,
+        FromOutsideTemplateHead = 11,
+        InOutsideTemplateHead = 12,
     }
 }
 
@@ -1395,10 +1399,7 @@ pub(crate) fn unexpected_token_in_declaration(span: Option<SourceSpan>) -> Diagn
 
 unit_code! {
     impl InvalidScopeLayoutReason {
-        NestedScopeOpenerOnLine = 1,
-        MultilineCloserAfterCode = 2,
         ContentAfterCloser = 3,
-        AdditionalCloserOnLine = 4,
     }
 }
 
@@ -1410,11 +1411,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid scope layout",
         facts: [reason: UnitFact<InvalidScopeLayoutReason>],
-        labels: [
-            LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
-            LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE,
-            LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS,
-        ],
+        labels: [LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS],
         extra: None,
         ctor: manual,
         reason_key: reason,
@@ -1443,9 +1440,8 @@ unit_code! {
         LoopBlock = 3,
         CatchHandler = 4,
         MatchBlock = 5,
-        ChoiceDeclaration = 6,
         TraitDeclaration = 7,
-        DeclaredRegion = 8,
+        PlainScope = 9,
     }
 }
 

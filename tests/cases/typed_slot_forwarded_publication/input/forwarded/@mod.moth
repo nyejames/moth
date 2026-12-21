@@ -1,4 +1,0 @@
-deco #[8 Char] = [:<[$slot tone = "q"]>]
-internal #String = [$before deco:[$slot]]
-$export
-relay #String = [:[internal:[$slot]]]

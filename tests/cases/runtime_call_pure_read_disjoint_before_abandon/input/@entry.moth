@@ -1,4 +1,4 @@
-Pair = |left I32, right I32|
+Pair = (left I32, right I32)
 
 stop {  -> I32, Error!:
     return! Error("later argument")
@@ -12,4 +12,5 @@ pair ~= Pair(2, 9)
 writer ~= pair.left
 value = inspect(pair.right is 9, stop()) catch then false
 ~writer = 5
-~[:[value],[writer]]
+$runtime
+[:[value],[writer]]

@@ -13,14 +13,14 @@
 -- unannotated so the identity argument is genuinely pending when the handler
 -- error type is selected.
 
-CustomFailure = |
+CustomFailure = (
     marker I32,
-|
+)
 
 ready_custom {fail Bool  -> I32, CustomFailure!:
-    if fail:
+    if fail {
         return! CustomFailure(marker = 9)
-    ;
+    }
     return 5
 }
 
@@ -38,4 +38,5 @@ sibling_probe {fail Bool  -> Bool:
     return outcome
 }
 
-~[:scalar retained sibling custom failure=[sibling_probe(true)] success=[sibling_probe(false)]]
+$runtime
+[:scalar retained sibling custom failure=[sibling_probe(true)] success=[sibling_probe(false)]]

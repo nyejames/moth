@@ -3,9 +3,9 @@ can_error {value String  -> String, I32, Error!:
 }
 
 recover {value String  -> String, I32:
-    a, b = can_error(value) catch |err|:
+    a, b = can_error(value) catch |err| {
         io.line([: [err.message]])
-    ;
+    }
     return a, b
 }
 

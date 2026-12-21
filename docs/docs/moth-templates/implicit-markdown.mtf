@@ -36,7 +36,7 @@ syntax in inline code, insert a quoted string. For example,
 
 Use `@/docs/packages (Packages)` for internal routes or `@https://example.com (Example)` for external links. Ordinary ["[label](path)"] Markdown links belong to Plain Markdown and aren't parsed as links by a moth template's `$md` formatter.
 
-A target beginning with a single `/` is a site route and renders through the site root, so the configured `origin` is applied for you. Relative, fragment, protocol-relative and absolute targets render literally. See @../templates/#markdown-formatting (Markdown formatting).
+A target beginning with a single `/` is a site route and renders through the site root, so the configured `origin` is applied for you. Use `@::hello (Read)` to check a generated child link. Ordinary relative, fragment, protocol-relative and absolute targets render literally. See @../templates/#markdown-formatting (Markdown formatting).
 
 ### `--` is content
 

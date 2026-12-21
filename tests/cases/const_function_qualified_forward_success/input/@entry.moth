@@ -2,4 +2,5 @@
 
 result #I32 = caller()
 
-~[: result=[result] ]
+$runtime
+[: result=[result] ]

@@ -1,38 +1,28 @@
 //! Receiving-site parser entrypoint for value-producing control flow.
 //!
-//! WHAT: consumes `if` at closed receiver sites and routes through the shared
-//! `if_headers` classifier to inline bool, inline single-predicate match, block
-//! bool, block single-predicate match, or full match forms.
-//! WHY: this is the only place where `if` is permitted in expression position;
-//! general expression parsing continues to reject bare `if` everywhere else.
-//!
-//! This module must not make value blocks general expressions.
+//! Closed receivers route inline predicates, brace blocks and decisions through the same
+//! predicate and arm owners as statements. They install their own result target before any
+//! branch body parses. None of these forms become general expressions.
 
-use crate::compiler_frontend::ast::ContextKind;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::parse_expression::{
-    ExpressionParseSeed, create_expression_until, create_expression_until_with_seed,
+use crate::compiler_frontend::ast::numeric_construction::StatementExpression;
+use crate::compiler_frontend::ast::statements::if_headers::{
+    IfHeaderShape, ParsedPredicateHeader, PredicateReceiver, classify_braced_if,
+    decision_header_boundary, expected_opening_brace, parse_predicate,
 };
-use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources,
-};
-use crate::compiler_frontend::ast::numeric_construction::{
-    StatementExpression, deferred_numeric_expression,
-};
-use crate::compiler_frontend::ast::statements::condition_validation::{
-    ensure_if_statement_condition, if_condition_is_missing,
-};
-use crate::compiler_frontend::ast::statements::if_headers::{IfHeaderShape, classify_if_header};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ActiveValueProductionTarget, ParsedReceiverValue, ValueReceiverKind,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, token_lexical,
+};
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, InvalidControlFlowStatementReason,
 };
@@ -41,25 +31,22 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
-use crate::compiler_frontend::type_coercion::parse_context::CastTargetContext;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
-use crate::compiler_frontend::value_mode::ValueMode;
 
 mod block_body;
 mod block_if;
-mod block_match;
 mod full_match;
 mod inline_if;
 mod inline_match;
 mod inline_then_else;
 mod result_type;
 mod retained;
-mod single_predicate;
 
+pub(crate) use inline_then_else::InlineBranchWait;
 pub(crate) use retained::{DeferredValueBlock, RetainedValueBlock, complete_deferred_value_block};
+pub(crate) use retained::{NumericValueBlockFrame, resume_deferred_value_block};
 
+use full_match::{ValueMatchHead, ValueMatchParseInput};
 use inline_then_else::same_logical_line;
-use single_predicate::SinglePredicateParseOutcome;
 
 /// Forwards accumulated parser warnings into the outer scope.
 ///
@@ -153,33 +140,108 @@ pub fn try_parse_value_block_at_receiver_with_target(
         return None;
     }
 
+    Some(parse_value_if(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        target,
+        string_table,
+        path_fork,
+    ))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the closed receiver supplies its own target and the shared parser state"
+)]
+fn parse_value_if(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    target: ActiveValueProductionTarget,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<ParsedReceiverValue, ExpressionParseError> {
     let header_index = token_stream.position();
     let span = Some(token_stream.current_span());
     token_stream.advance();
 
-    let classification = classify_if_header(token_stream);
-
-    match single_predicate::unsupported_optional_single_predicate_reason(
+    let boundary = decision_header_boundary(
         token_stream,
-        context,
-        type_interner.environment(),
-        string_table,
-        classification,
-    ) {
-        Ok(Some(reason)) => {
-            return Some(Err(choices_control_flow::invalid_control_flow_statement(
-                reason,
-                Some(token_stream.current_span()),
-            )
-            .into()));
+        &[
+            TokenTag::OPEN_CURLY,
+            TokenTag::THEN,
+            TokenTag::CATCH,
+            TokenTag::NEWLINE,
+            TokenTag::EOF,
+        ],
+    )?;
+    let Some((boundary_index, delimiter)) = boundary else {
+        return Err(expected_opening_brace(token_stream.current_span()));
+    };
+    let boundary_span = token_stream.span_at(boundary_index);
+    let eof_span = match delimiter {
+        TokenTag::EOF => boundary_span
+            .or_else(|| {
+                boundary_index
+                    .checked_sub(1)
+                    .and_then(|index| token_stream.span_at(index))
+            })
+            .or(span),
+        TokenTag::NEWLINE => {
+            let next = token_stream.after_newlines(boundary_index);
+            let next_span = token_stream.span_at(next);
+            match token_stream.token_ref_at(next).map(|token| token.tag()) {
+                Some(TokenTag::THEN) => return Err(inline_if_multiline(next_span)),
+                None | Some(TokenTag::EOF) => next_span.or(boundary_span),
+                _ => {
+                    return Err(expected_opening_brace(
+                        boundary_span.unwrap_or(token_stream.current_span()),
+                    ));
+                }
+            }
         }
-        Ok(None) => {}
-        Err(error) => return Some(Err(error)),
+        _ => None,
+    };
+    if let Some(eof_span) = eof_span {
+        return Err(token_lexical::unexpected_end_of_file(
+            Some(string_table.intern("then, {")),
+            Some(eof_span),
+        )
+        .into());
     }
-
-    match classification.shape {
-        IfHeaderShape::FullMatch => Some(full_match::parse_value_match_at_receiver(
-            full_match::ValueMatchParseInput {
+    if delimiter == TokenTag::THEN {
+        if token_stream.position() == boundary_index {
+            return Err(choices_control_flow::invalid_control_flow_statement(
+                InvalidControlFlowStatementReason::ExpectedConditionAfterIf,
+                boundary_span,
+            )
+            .into());
+        }
+        if !same_logical_line(token_stream, header_index, boundary_index) {
+            return Err(inline_if_multiline(boundary_span));
+        }
+    }
+    if delimiter == TokenTag::OPEN_CURLY {
+        let head = match classify_braced_if(token_stream, boundary_index)? {
+            IfHeaderShape::Binary => ValueMatchHead::Binary,
+            IfHeaderShape::SubjectMatch => ValueMatchHead::Subject,
+            IfHeaderShape::Ordered => ValueMatchHead::Ordered,
+            IfHeaderShape::Readiness => {
+                let when_index = token_stream.after_newlines(boundary_index + 1);
+                return Err(choices_control_flow::invalid_control_flow_statement(
+                    InvalidControlFlowStatementReason::ReadinessSelectionAsValue,
+                    token_stream.span_at(when_index),
+                )
+                .into());
+            }
+        };
+        return full_match::parse_value_match_at_receiver(
+            ValueMatchParseInput {
                 token_stream,
                 context,
                 type_interner,
@@ -190,219 +252,87 @@ pub fn try_parse_value_block_at_receiver_with_target(
                 span,
                 path_fork,
             },
-        )),
+            head,
+        );
+    }
 
-        IfHeaderShape::PotentialInlineSinglePredicate => {
-            let seed = match inline_match::try_parse_inline_single_predicate_value_match(
-                inline_match::InlineSinglePredicateParseInput {
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    target: target.clone(),
-                    string_table,
-                    header_index,
-                    span,
-                    classification,
-                    path_fork,
-                },
-            ) {
-                SinglePredicateParseOutcome::Decided(result) => return Some(result),
-                SinglePredicateParseOutcome::OrdinarySubject(seed) => Some(seed),
-            };
-
-            Some(parse_bool_value_if_after_condition(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                target,
-                string_table,
-                header_index,
-                span,
-                seed,
-                path_fork,
-            ))
-        }
-
-        IfHeaderShape::PotentialBlockSinglePredicate => {
-            let seed = match block_match::try_parse_block_single_predicate_value_match(
-                block_match::BlockSinglePredicateParseInput {
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    target: target.clone(),
-                    string_table,
-                    span,
-                    classification,
-                    path_fork,
-                },
-            ) {
-                SinglePredicateParseOutcome::Decided(result) => return Some(result),
-                SinglePredicateParseOutcome::OrdinarySubject(seed) => Some(seed),
-            };
-
-            Some(parse_bool_value_if_after_condition(
-                token_stream,
-                context,
-                type_interner,
-                expression_builder,
-                const_values,
-                target,
-                string_table,
-                header_index,
-                span,
-                seed,
-                path_fork,
-            ))
-        }
-
-        IfHeaderShape::OrdinaryBool => Some(parse_bool_value_if_after_condition(
+    let saved =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::ValueDecision(_)));
+    let predicate = if let Some(DirectiveFrame::ValueDecision(saved)) = saved {
+        token_stream.set_position(saved.position)?;
+        saved.predicate.map_scope(|scope| scope.resume(context))
+    } else {
+        parse_predicate(
             token_stream,
             context,
             type_interner,
             expression_builder,
             const_values,
-            target,
+            &[TokenTag::THEN],
+            PredicateReceiver::Value,
             string_table,
-            header_index,
-            span,
-            None,
             path_fork,
-        )),
+        )?
+    };
+    let position = token_stream.position();
+    match predicate {
+        ParsedPredicateHeader::Bool(condition) => {
+            let input = ValueIfParseInput {
+                token_stream,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                target,
+                string_table,
+                condition,
+                span,
+                path_fork,
+            };
+            inline_if::parse_inline_value_if(input, position)
+        }
+        ParsedPredicateHeader::Pattern(predicate) => inline_match::parse_inline_value_match(
+            inline_match::InlineValueMatchParseInput {
+                token_stream,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                target,
+                string_table,
+                predicate: *predicate,
+                span,
+                path_fork,
+            },
+            position,
+        ),
     }
 }
 
-/// The receiver parser is the local join between expression parsing and recursive body parsing.
-/// It therefore carries the shared two-lane error type instead of collapsing an internal frozen
-/// The receiver parser preserves infrastructure failures from recursive expression/body parsing.
-type ReceiverResult<T> = Result<T, ExpressionParseError>;
-#[allow(
-    clippy::too_many_arguments,
-    reason = "receiver value parsing keeps the token stream, scope, mutable interner/string/path state, the value target, header position, and span as separate borrows"
-)]
-fn parse_bool_value_if_after_condition(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    target: ActiveValueProductionTarget,
-    string_table: &mut StringTable,
-    header_index: usize,
-    span: Option<SourceSpan>,
-    seed: Option<StatementExpression>,
-    path_fork: &mut PathInternerFork,
-) -> ReceiverResult<ParsedReceiverValue> {
-    if seed.is_none() && if_condition_is_missing(token_stream) {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::ExpectedConditionAfterIf,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
+/// Inline branch expressions can suspend inside a template directive. The completed selector
+/// must not be parsed again when that expression resumes.
+pub(crate) struct ValueDecisionWait {
+    position: usize,
+    predicate: ParsedPredicateHeader<ScopeContext<()>>,
+}
 
-    let mut condition_type = ExpectedType::Infer;
-    let condition_context =
-        context.new_child_control_flow(ContextKind::Condition, string_table, path_fork)?;
-    let mut cast_target_context = CastTargetContext::None;
-    // An ordinary single-predicate subject already parsed exactly once; resume the central parser
-    // from its seed instead of relexing it, so forward producers and generic requests stay issued
-    // once. A completed subject contributes its ID, a retained one its ordered fragment.
-    let seed = seed.map(|seed| match seed {
-        StatementExpression::Built(id) => {
-            ExpressionParseSeed::Completed(expression_builder.own(id))
-        }
-        StatementExpression::Retained(fragment) => ExpressionParseSeed::Fragment(fragment),
-    });
-    let input = ExpressionParseInput::until(ExpressionParseResources {
-        token_stream,
-        scope_context: &condition_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        expected_type: &mut condition_type,
-        cast_target_context: &mut cast_target_context,
-        value_mode: &ValueMode::ImmutableOwned,
-        string_table,
-        path_fork,
+fn retain_inline_predicate(
+    error: ExpressionParseError,
+    position: usize,
+    predicate: ParsedPredicateHeader,
+) -> Result<ParsedReceiverValue, ExpressionParseError> {
+    DirectiveFrame::retain(Err(error), || {
+        DirectiveFrame::ValueDecision(Box::new(ValueDecisionWait {
+            position,
+            predicate: predicate.map_scope(|scope| scope.suspend()),
+        }))
     })
-    .with_numeric_deferral_owner();
-    let condition = match match seed {
-        Some(seed) => {
-            create_expression_until_with_seed(input, &[TokenTag::THEN, TokenTag::COLON], seed)
-                .map(|expression| expression.id())
-        }
-        None => create_expression_until(input, &[TokenTag::THEN, TokenTag::COLON])
-            .map(|expression| expression.id()),
-    } {
-        Ok(expression) => {
-            ensure_if_statement_condition(
-                expression_builder.view(expression)?,
-                type_interner.environment(),
-            )?;
-            StatementExpression::Built(expression)
-        }
-        // A pending origin keeps the condition authored as `Bool` for the enclosing body root,
-        // matching statement `if` headers. Only an owning deferral can be retained.
-        Err(error @ ExpressionParseError::NumericDeferral(_)) => {
-            let deferral = error.take_numeric_deferral("an if condition")?;
-            StatementExpression::Retained(deferred_numeric_expression(
-                deferral.items,
-                ExpectedType::Known(type_interner.environment().builtins().bool),
-                deferral.value_mode,
-                deferral.span,
-                deferral.suffix,
-            ))
-        }
-        Err(error) => return Err(error),
-    };
+}
 
-    if token_stream.current_tag() == TokenTag::THEN {
-        if !same_logical_line(token_stream, header_index, token_stream.position()) {
-            return Err(choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::InlineValueIfMultiline,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        return inline_if::parse_inline_value_if(ValueIfParseInput {
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            target,
-            string_table,
-            condition,
-            span,
-            path_fork,
-        });
-    }
-
-    if token_stream.current_tag() == TokenTag::COLON {
-        return block_if::parse_block_value_if(ValueIfParseInput {
-            token_stream,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            target,
-            string_table,
-            condition,
-            span,
-            path_fork,
-        });
-    }
-
-    Err(choices_control_flow::invalid_control_flow_statement(
-        InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
-        Some(token_stream.current_span()),
+fn inline_if_multiline(span: Option<SourceSpan>) -> ExpressionParseError {
+    choices_control_flow::invalid_control_flow_statement(
+        InvalidControlFlowStatementReason::InlineValueIfMultiline,
+        span,
     )
-    .into())
+    .into()
 }

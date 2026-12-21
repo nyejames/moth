@@ -5,9 +5,7 @@ Jump to @#declarations (bindings), @#functions (functions), @#numbers (numbers),
 
 ## Reading a declaration @#declarations
 
-Read from left to right. The name comes first. An optional type says what
-the name holds. A marker tells you when the value is available or who can
-change it.
+Write the name first, then an optional type.
 
 [codeblock, $code "moth":
     title = "Moth"             -- inferred String
@@ -22,7 +20,10 @@ change it.
 Use `snake_case` for values, constants and functions, `PascalCase` for types
 and variants and `UPPER_CASE` for traits. A name can't shadow a visible name.
 Newlines separate statements. Put spaces around binary operators and
-assignments. In code, `--` starts a line comment.
+assignments. `--` starts a line comment in code or a template head.
+Use `["[-- note]"]` inside a template body. Start a code line with
+`["--[:Description]"]` to document the next declaration. At the top of
+a file, leave a blank line after it to document the file.
 
 ### Shared and mutable access
 
@@ -43,8 +44,7 @@ See @../bindings (Bindings) and @../memory (Memory and lifetimes).
 
 ## Functions and calls @#functions
 
-A function puts its signature inside braces. The colon starts the body.
-Keep `{:` together when there are no parameters or results.
+Braces enclose a signature and body. Keep `{:` together for an empty head.
 
 [codeblock, $code "moth":
     greet {
@@ -74,6 +74,11 @@ the caller marks the existing value that grants it.
     total ~= 0
     increment(~total)
 ]
+
+Start a runtime head with `must NOT_FAIL,` to rule out escaping errors
+and traps, `must NOT_USE_FAST_MATH,` to exclude fast arithmetic or
+`must NOT_SUSPEND,` to exclude suspension. The first two can also go
+above a statement, one per line without commas.
 
 Write `name #{` for a compile-time function. Its arguments must be constant.
 An ordinary function still runs at runtime when passed constants.
@@ -269,7 +274,7 @@ Unicode scalar. Strings compare by content. A fixed buffer such as
     scores ~[String = I32] = [=]
     ~scores.set("Priya", 10)!
     score = scores.get("Priya") catch then 0
-    entries = scores.length        -- map property
+    entries = scores.length()      -- map method
     length = first.length()        -- collection method
 ]
 
@@ -293,12 +298,12 @@ A text body can format numbers and Booleans. A wrapper routes each argument
 to a slot. The slot composes it just as a body would.
 
 [codeblock, $code "moth":
-    img #= [$html:<img src="[$slot 1]" alt="[$slot]">]
+    img #= [$html:<img src="[from 1]" alt="[from]">]
     [img, @assets/logo.svg:Moth logo]
 
-    card #= [$html:<h2>[$slot title = "Draft"]</h2>[$slot = "Body"]]
+    card #= [$html:<h2>[from title = "Draft"]</h2>[from = "Body"]]
     [card:]                      -- both defaults
-    [card:[$in title:]]          -- empty title, default body
+    [card:[in title:]]          -- empty title, default body
     [card:[""]]                  -- default title, empty body text
 ]
 
@@ -307,49 +312,31 @@ The image path fills one position. To assemble a path from two texts, write
 never on a slot argument. A bare `["[:]"]` is invalid even with a known
 type. An empty colon body needs a structural purpose such as `["[card:]"]`.
 Apply one wrapper per head and nest additional wrappers explicitly.
+
+A slot loop repeats markup for each element supplied to a slot. Its body
+places each item directly. Prepare calculated values with an ordinary loop
+first.
+
+[codeblock, $code "moth":
+    list #= [$html:<ul>[loop from [String] |item|:<li>[item]</li>]</ul>]
+    [list:[:Build][:Test]]       -- two list items
+    [list:[:[:Build][:Test]]]    -- one list item
+]
+
 See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-An alias gives a type another name. A file-private generic declaration
-uses `=` to name one limit. It has no value to fold with `#=`.
-`ANY` accepts every eligible type and promises no operations. `NUMERIC`
-limits the choice to numbers. A trait like `DISPLAY_TEXT` requires
-explicit conformance. Each function signature introduces its own
-parameters. A generic Custom Type lists its parameters after `of`.
-Its constructor needs a receiving type even when all the arguments have
-known types.
+`as` aliases a type. A file-private generic names one limit. Use `{}`
+for any eligible type, `NUMERIC` for numbers or a trait for members.
+A generic constructor needs a receiving type.
 
 [codeblock, $code "moth":
     UserId as I32
-    Item = ANY
-    Other = ANY
+    Item = {}
+    Other = {}
     Pair of Item, Other = (first Item, second Other)
     pair Pair of String, I32 = Pair("count", 3)
-    -- Rejected: missing = Pair("count", 3)
-
-    Maybe of Item = (:
-        Some = (value Item),
-        Empty,
-    )
-    empty {
-        -> Maybe of Item
-    :
-        return Maybe::Empty
-    }
-    result Maybe of String = empty()
-]
-
-The receiving type tells `empty()` which `Item` to use. In `greater`, the
-two arguments must agree on one concrete numeric type.
-
-[codeblock, $code "moth":
-    Number = NUMERIC
-    greater {
-        left Number, right Number -> Bool
-    :
-        return left > right
-    }
 
     DISPLAY_TEXT = {
         display {This -> String},
@@ -361,11 +348,9 @@ two arguments must agree on one concrete numeric type.
     :
         return this.text
     }
-    Label must DISPLAY_TEXT
 
-    Textual = DISPLAY_TEXT
     render {
-        item Textual -> String
+        item DISPLAY_TEXT -> String
     :
         return item.display()
     }
@@ -373,9 +358,10 @@ two arguments must agree on one concrete numeric type.
     title = render(Label("Moth"))
 ]
 
-Write `MARKER = {}` for a trait without requirements. A callback also
-declares its signature in braces. The receiving parameter supplies the
-types and the caller supplies the body.
+Moth matches exact common fields and methods, including public builtins,
+per concrete type. Each required direct trait input of an ordinary free
+function is independent. Declare `Textual = DISPLAY_TEXT` and repeat
+`Textual` to link types. A callback gets its signature from the receiving slot.
 
 [codeblock, $code "moth":
     label {
@@ -439,11 +425,11 @@ to publish it. `@config.moth` holds project settings and exact external
 package dependencies. `$config` marks a typed constant as a build input.
 
 `@entry.moth` owns top-level work. An HTML page combines static and
-runtime fragments in source order. A direct `$in` supplies static metadata.
+runtime fragments in source order. A direct `in` supplies static metadata.
 Use `$runtime` on the preceding line for a fragment that runs at startup.
 
 [codeblock, $code "moth":
-    [$in title:Guide]
+    [in title:Guide]
     page #= [:<h1>Moth</h1>]
     [..page]
 
@@ -452,9 +438,10 @@ Use `$runtime` on the preceding line for a fragment that runs at startup.
     [:Welcome, [visitor]!]
 ]
 
-A `.mtf` file supplies Markdown content as a constant named `content`.
-MON stores literal data against a schema. Text uses double quotes even
-when empty. See @../project-structure (Project structure), @../packages
+A bare file path gives a URL. Use `@intro.mtf::Content` for rendered text,
+`::Utf8` or `::Bytes` for source data and `@posts/*.mtf::File(Content)`
+for files with metadata. Use `in routes` for static children and `@::hello`
+to link to one. MON stores literal data against a schema. Quote empty text. See @../project-structure (Project structure), @../packages
 (Packages), @../resources (Resources), @../moth-templates (Template files)
 and @../mon (MON).
 

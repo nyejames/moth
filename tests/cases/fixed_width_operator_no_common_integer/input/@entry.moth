@@ -4,4 +4,5 @@ hidden { :
     value = left + right
 }
 
-~[:unreachable]
+$runtime
+[:unreachable]

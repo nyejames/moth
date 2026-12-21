@@ -195,15 +195,15 @@ fn lane_installation_splits_code_carrying_traps_but_not_codeless_float_negation(
 #[test]
 fn start_narrowing_drops_only_a_non_escaping_error_channel() {
     for (source, escapes) in [
-        ("value = \"plain\"\n~[:[value]]\n", false),
+        ("value = \"plain\"\n$runtime\n[:[value]]\n", false),
         (
             "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-             value = load()!\n~[:[value]]\n",
+             value = load()!\n$runtime\n[:[value]]\n",
             true,
         ),
         (
             "load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-             value = load() catch then \"recovered\"\n~[:[value]]\n",
+             value = load() catch then \"recovered\"\n$runtime\n[:[value]]\n",
             false,
         ),
     ] {
@@ -264,7 +264,7 @@ fn start_narrowing_drops_only_a_non_escaping_error_channel() {
 
 #[test]
 fn lane_receipt_reports_outcome_only_entry_narrowing() {
-    let mut fixture = LaneFixture::new("value = \"plain\"\n~[:[value]]\n");
+    let mut fixture = LaneFixture::new("value = \"plain\"\n$runtime\n[:[value]]\n");
     let start = fixture
         .hir
         .start_function
@@ -285,6 +285,55 @@ fn lane_receipt_reports_outcome_only_entry_narrowing() {
             .get(BlockId(fixture.hir.blocks.len() as u32)),
         None
     );
+}
+
+#[test]
+fn private_call_split_preserves_selection_only_on_guard_success_continuation() {
+    let mut fixture = LaneFixture::new(
+        "Status = (: Ready, Busy)\n\
+         double {value I32 -> I32: return value * 2}\n\
+         check {state Status, n I32 -> Bool:\n\
+             if state {\n\
+                 case Ready if double(n) > 1: return true\n\
+                 else: return false\n\
+             }\n\
+         }\n",
+    );
+    let double = fixture.function_id("double");
+    fixture.install_with_receipt();
+    let (block, success, failure) = fixture
+        .hir
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let HirTerminator::Invoke {
+                operation:
+                    HirFallibleOperation::Call {
+                        target:
+                            crate::compiler_frontend::external_packages::CallTarget::Local(target),
+                        ..
+                    },
+                success,
+                failure,
+                ..
+            } = &block.terminator
+            else {
+                return None;
+            };
+            (*target == double).then_some((block.id, *success, *failure))
+        })
+        .expect("inferred overflow splits the guard call");
+    let protected = |id| {
+        fixture
+            .hir
+            .side_table
+            .guard_selections_for_block(id)
+            .map(|selection| selection.scrutinee)
+            .next()
+    };
+    let subject = protected(block).expect("the pattern hit selects a subject");
+    assert_eq!(protected(success), Some(subject));
+    assert_eq!(protected(failure), None);
 }
 
 #[test]
@@ -428,7 +477,7 @@ fn lane_receipt_reports_prune_only_compaction_without_dirtying_transfer_inputs()
          plain {value I32  -> I32:\n    return value\n}\n\
          calm {value I32  -> I32:\n    return value\n}\n\
          load {  -> String, Error!:\n    return! Error(\"failed\")\n}\n\
-         value = load()!\n~[:[value]]\n",
+         value = load()!\n$runtime\n[:[value]]\n",
     );
     let mixed = fixture.function_id("mixed");
     let handler = fixture
@@ -475,7 +524,7 @@ fn lane_receipt_reports_prune_only_compaction_without_dirtying_transfer_inputs()
 #[test]
 fn inferred_range_guard_has_no_success_slots() {
     let (hir, _, _, _, _) =
-        install_lanes("walk {step I32 :\n    loop 0 to 4 by step |value|:\n    ;\n}\n");
+        install_lanes("walk {step I32 :\n    loop 0 to 4 by step |value| {\n    }\n}\n");
     let mut guards = 0;
     for block in &hir.blocks {
         if let HirTerminator::Invoke {
@@ -611,8 +660,8 @@ fn fast_range_guards_and_ordinal_never_join_the_private_failure_lane() {
          $fast_math\n\
          looper {start F32, end F32, step F32, seed I32  -> I32:\n\
          \x20   bumped = failer(seed)\n\
-         \x20   loop start to end by step |i, ordinal|:\n\
-         \x20   ;\n\
+         \x20   loop start to end by step |i, ordinal| {\n\
+         \x20   }\n\
          \x20   return bumped\n\
          }\n";
     let LaneFixture {

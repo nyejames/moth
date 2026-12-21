@@ -3,12 +3,12 @@ find_name {  -> String?, Error!:
 }
 
 recover {  -> String?:
-    return find_name() catch:
+    return find_name() catch {
         then none
-    ;
+    }
 }
 
 value = recover()
-if value is none:
+if value is none {
     io.line("then_none_ok")
-;
+}

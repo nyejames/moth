@@ -678,11 +678,6 @@ impl<'a> TokenCursor<'a> {
         self.tokens.token(self.next).ok()
     }
 
-    /// Peek at the current token without consuming it.
-    pub fn peek(self) -> Option<TokenRef<'a>> {
-        self.current()
-    }
-
     /// Peek one token after the current cursor position.
     ///
     /// A segmented cursor never crosses a range boundary for `peek_next`.

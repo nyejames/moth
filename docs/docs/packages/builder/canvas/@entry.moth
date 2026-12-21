@@ -9,9 +9,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["@builder/web/canvas"]]
-[$in description:["2D canvas drawing as a builder binding-backed runtime package."]]
-[$in head:[language_theme_head]]
+[in title:["@builder/web/canvas"]]
+[in description:["2D canvas drawing as a builder binding-backed runtime package."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -27,9 +27,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:canvas-drawing]
-        [$in title:Canvas drawing]
-        [$in advanced:[canvas_advanced]]
+        [in key:canvas-drawing]
+        [in title:Canvas drawing]
+        [in advanced:[canvas_advanced]]
 
         [canvas_basic]
     ]
@@ -37,9 +37,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../]
-        [$in previous_title:Builder packages]
-        [$in next_path:../graphics/]
-        [$in next_title:@builder/web/graphics]
+        [in previous_path:../]
+        [in previous_title:Builder packages]
+        [in next_path:../graphics/]
+        [in next_title:@builder/web/graphics]
     ]
 ]

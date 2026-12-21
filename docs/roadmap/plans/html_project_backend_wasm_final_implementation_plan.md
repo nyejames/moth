@@ -175,10 +175,14 @@ The numeric checkpoint adds no Wasm capabilities. Preserve its revised reachable
 inventory: every user aggregate holding a fixed scalar, recoverable numeric failure, unsupported
 conversions, collections and host bindings. A fixed scalar field remains unsupported even when
 its width matches a Wasm carrier. Retain the pre-existing runtime Bool template-interpolation
-gap separately from numeric regressions. Core Math has F64-only signatures but no Wasm Math
-lowerings. Core IO, Text, Time, Random and Canvas retain their documented Wasm gaps.
+gap separately from numeric regressions. The numeric checkpoint predates generic Core Math and scalar WAT assets.
+Require the delivered concrete scalar binding instances and file-backed provider
+matrix before activation. Preserve exact `min`, `max` and `clamp`, the uniform
+`abs` error slot and remaining F64 contracts. Reuse validated adapters. A scalar
+WAT asset executing through HTML glue proves no general Wasm call or Error ABI.
+Core IO, Text, Time, Random and Canvas retain their documented Wasm gaps.
 
-This mixed-backend plan owns all further Wasm conversion, error-channel, Math and Dec support.
+This mixed-backend plan owns the remaining Wasm conversion, error-channel, Math and Dec support.
 Activation inventories and phases below must carry these gaps through to explicit delivery and
 target coverage, not treat scalar arithmetic as their implementation. Reuse shared finite guards
 and preserve builtin Error! recovery versus fatal integrity delivery.

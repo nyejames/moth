@@ -1,0 +1,4 @@
+@lib cells
+fits #String = [cells:[:a][:b]]
+$export
+over_imported #String = [:[fits]|[cells:[:a][:b][:c]]]

@@ -38,7 +38,6 @@ use crate::compiler_frontend::headers::public_exports::build_public_exports;
 use crate::compiler_frontend::headers::symbol_collection::build_module_symbols;
 #[cfg(test)]
 pub use crate::compiler_frontend::headers::types::HeaderExportMode;
-pub(crate) use crate::compiler_frontend::headers::types::SourcePreparationDelta;
 pub use crate::compiler_frontend::headers::types::{
     BoundModuleHeaders, FileFrontendPrepareError, FileFrontendPrepareFailure,
     FileFrontendPrepareOutput, FileRole, Header, HeaderKind, HeaderParseOptions,
@@ -48,6 +47,7 @@ pub use crate::compiler_frontend::headers::types::{
 use crate::compiler_frontend::headers::types::{
     HeaderParseContext, HeaderParseFailure, SourceTokenOwner,
 };
+pub(crate) use crate::compiler_frontend::headers::types::{OrderingFact, SourcePreparationDelta};
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::semantic_identity::ModuleRootFiles;
@@ -96,7 +96,7 @@ fn reached_file_role_for_source(
 /// WHY: fused frontend preparation owns local-table creation and merging in the pipeline layer,
 /// while the header stage owns only header parsing against whichever table the caller provides.
 ///
-/// The caller lends the source's original live span builder so per-file diagnostics and warnings
+/// The caller lends the source's original live span builder so per-file diagnostics
 /// can retain their exact primary and related byte ranges before the result crosses a preparation boundary.
 #[allow(
     clippy::too_many_arguments,
@@ -203,7 +203,7 @@ pub fn parse_file_headers_with_table(
     capture_preparation_spans(file_output, file_id)
 }
 
-/// Attach exact primary and related spans to warnings and diagnostics emitted for one source file.
+/// Validate exact primary and related spans of a diagnosed source file.
 ///
 /// WHAT: encodes the already-produced byte bounds at the header entry boundary, where the
 ///       caller still owns the source's original span builder.
@@ -215,17 +215,8 @@ fn capture_preparation_spans(
     file_id: SourceId,
 ) -> Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure> {
     match &mut file_output {
-        Ok(output) => {
-            for warning in output.warnings.iter_mut() {
-                validate_preparation_draft_spans(warning, file_id)
-                    .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            }
-        }
+        Ok(_) => {}
         Err(FileFrontendPrepareFailure::Diagnosed(error)) => {
-            for warning in error.warnings.iter_mut() {
-                validate_preparation_draft_spans(warning, file_id)
-                    .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            }
             validate_preparation_draft_spans(&error.diagnostic, file_id)
                 .map_err(FileFrontendPrepareFailure::Infrastructure)?;
         }
@@ -623,7 +614,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
         path_fork,
     )?;
 
-    let _constant_report = add_constant_initializer_dependencies(ConstantDependencyInput {
+    add_constant_initializer_dependencies(ConstantDependencyInput {
         headers: &mut headers,
         module_symbols: &module_symbols,
         binding_environment: &binding_environment,
@@ -673,10 +664,7 @@ fn validate_prelude_declaration_shells(
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => Some(generic_parameters),
             _ => None,

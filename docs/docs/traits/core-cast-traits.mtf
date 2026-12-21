@@ -23,8 +23,6 @@ Define both methods in the same file as the type.
         return cast this.text
     }
 
-    PortSetting must CASTABLE_TO_STRING, TRY_CASTABLE_TO_U16
-
     setting = PortSetting("443")
     spelling String = cast setting
     port U16 = cast setting catch then 8080
@@ -64,14 +62,16 @@ explicit casts. Interpolation never calls a custom cast on its own.
 
 ### Conformance and failure
 
-Moth supplies the core trait names. Use them directly in a conformance
-declaration or a generic limit. They can't serve as values and you can't
-redeclare, import, export, alias or shadow them. A matching method needs
-an explicit conformance declaration before `cast` can select it.
-
-A same-file named Custom Type can declare conformance. A generic Custom Type
-can do so for its whole constructor when the method's type
-parameters match the declaration. See @#conformance (Conformance).
+Moth supplies the core trait names for generic limits and direct inputs.
+They cannot be declared, imported, exported, aliased or shadowed.
+Moth checks builtin pairs against its fixed conversion table. For a named
+Custom Type the exact runtime method supplies the conversion automatically.
+Each applied type is checked separately. Use `cast` in a generic body
+that requires a core conversion. A builtin conversion does not make a
+method named `to_string` available on every source. A user trait with
+that method name promises only the declared method.
+See @#conversion-conflicts
+(Conversion conflicts).
 
 An infallible method must handle any operation that could let failure
 escape, including inferred failure. A fallible method reports a builtin

@@ -1,20 +1,21 @@
 prefix = "runtime"
 
-runtime_wrapper #= [:[$slot prefix]
+runtime_wrapper #= [:[from prefix]
     BEFORE [:
-        first slot lives here [$slot first]
-        bridge [$slot]
+        first slot lives here [from first]
+        bridge [from]
         second slot lives here [:
-            deeper scene [$slot second]
+            deeper scene [from second]
         ]
     ] AFTER
 ]
 
 using_runtime_slots = [runtime_wrapper:
-    [$in prefix:[prefix]]
-    [$in first: first]
+    [in prefix:[prefix]]
+    [in first: first]
     in between
-    [$in second: second]
+    [in second: second]
 ]
 
-~[:template_slots_nested_runtime [using_runtime_slots]]
+$runtime
+[:template_slots_nested_runtime [using_runtime_slots]]

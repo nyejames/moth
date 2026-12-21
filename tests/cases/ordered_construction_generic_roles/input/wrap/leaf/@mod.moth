@@ -5,7 +5,7 @@ one type T {value T -> [T]:
 }
 
 $export
-Box type T = |value T|
+Box type T = (value T)
 
 rows type T {this Box of T -> [T]:
     return [this.value:[this.value]]

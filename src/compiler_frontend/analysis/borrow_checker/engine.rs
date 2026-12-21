@@ -408,6 +408,7 @@ impl<'a> BorrowChecker<'a> {
             choices: &self.module.choices,
             expressions: &self.module.expressions,
             call_operands: schedule,
+            guard_selections: &self.module.side_table,
             retention_ports: None,
             scoped_operand_holders: (schedule.is_some() && !self.scoped_operand_holders.is_empty())
                 .then_some(&self.scoped_operand_holders),
@@ -1816,6 +1817,7 @@ impl<'a> BorrowChecker<'a> {
             }
             if let Some(mut value) = payload {
                 value.remap_allocations(remap);
+                value.remap_wrappers(|slot| slot.retired(retires));
                 let readonly = value.readonly();
                 let explicit_allocation = value.alternatives.is_empty() || !value.values.is_empty();
                 let store = TypedStore::receive_result(

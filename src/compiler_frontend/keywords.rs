@@ -7,6 +7,10 @@
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use moth_lexical::words::{SourceWord, SourceWordClass, classify_source_word};
 
+/// The authored spelling of the `[if from ...]` presence guard, which diagnostics name as one
+/// structural item although it spans the `if` and `from` keywords.
+pub(crate) const PRESENCE_GUARD_SPELLING: &str = "if from";
+
 /// Returns the compiler token identity for a shared exact source word.
 pub(crate) fn token_tag_for_source_word(word: SourceWord) -> TokenTag {
     match word {
@@ -19,7 +23,8 @@ pub(crate) fn token_tag_for_source_word(word: SourceWord) -> TokenTag {
         SourceWord::Catch => TokenTag::CATCH,
         SourceWord::Then => TokenTag::THEN,
         SourceWord::Else => TokenTag::ELSE,
-        SourceWord::Checked => TokenTag::CHECKED,
+        SourceWord::Case => TokenTag::CASE,
+        SourceWord::When => TokenTag::WHEN,
         SourceWord::Cast => TokenTag::CAST,
         SourceWord::Break => TokenTag::BREAK,
         SourceWord::Continue => TokenTag::CONTINUE,
@@ -27,9 +32,12 @@ pub(crate) fn token_tag_for_source_word(word: SourceWord) -> TokenTag {
         SourceWord::This => TokenTag::THIS,
         SourceWord::ThisType => TokenTag::TRAIT_THIS,
         SourceWord::Assert => TokenTag::ASSERT,
-        SourceWord::Async => TokenTag::ASYNC,
         SourceWord::Loop => TokenTag::LOOP,
+        SourceWord::From => TokenTag::FROM,
+        SourceWord::In => TokenTag::IN,
+        SourceWord::Into => TokenTag::INTO,
         SourceWord::To => TokenTag::EXCLUSIVE_RANGE,
+        SourceWord::Through => TokenTag::THROUGH,
         SourceWord::By => TokenTag::BY,
         SourceWord::Is => TokenTag::IS,
         SourceWord::Not => TokenTag::NOT,

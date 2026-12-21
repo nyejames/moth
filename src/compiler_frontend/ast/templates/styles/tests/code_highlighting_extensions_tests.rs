@@ -61,12 +61,12 @@ fn moth_error_bangs_are_separate_from_keywords_types_and_delimiters() {
 }
 
 #[test]
-fn moth_future_word_roles_do_not_override_dependency_names() {
+fn moth_dependency_names_keep_their_presentation_roles() {
     let highlighted = highlight_code_html(
-        "@core/tool into as placement, Dec2 as Money",
+        "@core/tool input as placement, Dec2 as Money",
         CodeLanguage::Moth,
     );
-    for name in ["into", "placement", "Dec2", "Money"] {
+    for name in ["input", "placement", "Dec2", "Money"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-nominal'>{name}</span>")));
     }
 }
@@ -189,14 +189,14 @@ fn moth_bracket_construction_highlights_heads_and_keeps_raw_bodies_plain() {
 }
 
 #[test]
-fn moth_highlighter_keeps_catch_handlers_in_code_until_their_terminator() {
+fn moth_highlighter_keeps_braced_catch_handlers_in_the_bracket_head() {
     let highlighted = highlight_code_html(
-        "scores = [\"key\" = read() catch |err|:\n\
-             if true:\nthen 1\n;\nthen 0\n;\n\
-         : catch then if 123]",
+        "preview = [read() catch |err| {\n\
+             if true { then 1\nelse: then 0 }\n\
+         }: catch then if 123]",
         CodeLanguage::Moth,
     );
-    for word in ["catch", "if", "then"] {
+    for word in ["catch", "if", "else", "then"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")));
     }
     assert!(highlighted.contains("<span class='moth-code-number'>0</span>"));
@@ -336,16 +336,16 @@ fn moth_template_bodies_are_plain_text_around_highlighted_interpolations() {
     // Heads keep code roles, including nested templates inside head arguments,
     // while body markup and quotes stay plain.
     let highlighted = highlight_code_html(
-        "[$before [:<li>[$slot style]]: <ul class=\"x\">[$slot]</ul>]",
+        "[$md [:<li>[from style]]: <ul class=\"x\">[from]</ul>]",
         CodeLanguage::Moth,
     );
     assert_eq!(
         highlighted
-            .matches("<span class='moth-code-directive'>$slot</span>")
+            .matches("<span class='moth-code-keyword'>from</span>")
             .count(),
         2
     );
-    assert!(highlighted.contains("<span class='moth-code-directive'>$before</span>"));
+    assert!(highlighted.contains("<span class='moth-code-directive'>$md</span>"));
     assert!(highlighted.contains(
         "<span class='moth-code-delimiter'>:</span> &lt;ul class=&quot;x&quot;&gt;<span class='moth-code-delimiter'>[</span>"
     ));

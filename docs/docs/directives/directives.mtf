@@ -1,42 +1,8 @@
-Directives modify existing constructs. Template-head directives modify the containing
-template. Source directives annotate the following construct when their own
-target contract permits it. Targets include declarations, statements and direct
-entry fragments. The compiler owns all directives.
+A source directive changes how Moth treats the construct on the next
+line. A @../template-directives (template directive) belongs to the head
+that contains it. The compiler defines both sets.
 
-The accepted post-syntax follow-ups separate proof requirements from directives
-and replace the documentation and TODO source directives with structured
-comments. The attachment rules below govern the existing surface until
-those migrations land. See @../progress/ (Progress Matrix).
-
-### Template-head directives
-
-A template-head directive belongs to the template that contains it:
-
-[codeblock, $code "moth":
-    message #= [$md: Hello from Moth]
-]
-
-Template heads separate meaningful items with commas, including directives and
-expressions. Each head directive has its own operand and compatibility rules. A directive
-name may occur only once per template head.
-See @../template-directives (Template directives).
-
-### Source directives
-
-Source directives attach to one following construct:
-
-[codeblock, $code "moth":
-    $export $doc [$md: Public greeting.]
-    greeting #= "Hello"
-
-    $doc [: Parses input text.]
-    parse_text {
-        source String -> String
-    :
-        $todo [: Add Unicode escapes.]
-        return source
-    }
-]
+### Publishing a name
 
 `$export` publishes a declaration or strict direct-selection dependency clause
 in `@mod.moth` or `@package.moth`. Without an operand, it publishes at the
@@ -81,39 +47,44 @@ so two `$export` directives on the same target fail as a duplicate
 @../project-structure/#public-api (Public API) and
 @../packages/#public-reexports (Public re-exports).
 
-`$config` marks one explicitly typed top-level compile-time `#` binding in
-`@config.moth` or a selected source module as a build input:
+### Choosing a build input
+
+Use `$config` on an explicitly typed top-level constant in `@config.moth`
+or a selected source module.
 
 [codeblock, $code "moth":
     $config
     api_url #String = "https://example.com"
 ]
 
-Its name is the input key, its type is the contract and its initializer is
-the fallback. Only a marked input can omit its initializer. See
-@../project-structure/#build-inputs (Build configuration values).
+The name is the input key. The type determines which values you can supply.
+The initialiser provides the fallback. Only a marked input can omit it.
+See @../project-structure/#build-inputs (Build inputs).
 
-`$doc value` documents a declaration, including an eligible local declaration.
-Its operand must evaluate at compile time to a `String`. The compiler attaches
-the resolved text to the declaration's semantic identity as documentation
-metadata. It does not publish a template fragment or emit runtime work.
-`$doc` does not format its argument automatically. Use [$html:<code>$doc &#91;$md: ...&#93;</code>]
-for Markdown or [$html:<code>$doc &#91;: ...&#93;</code>] for ordinary template content.
+### Marking a test
 
-`$todo value` annotates a declaration or a complete executable statement,
-including a branch, loop or return. It also requires a compile-time `String`
-operand. Moth checks it without emitting a diagnostic for the note itself.
-It produces no page content or runtime work.
+In a test module, put `$test` above each function the test runner should
+discover. A helper without the directive runs only when called.
 
-`$doc` and `$todo` are source directives, not template-head directives.
-`$note` is the template-only comment directive and works only as a child of a
-template body. Neither source annotations nor a discarded note contribute an
-entry page fragment.
+[codeblock, $code "moth":
+    Size = (width I32, height I32 = 720)
 
-`$fast_math`, `$safe_math` and `$infallible` are parameterless numeric
-constraints. They attach like other source modifiers and each owns an
-independent semantic guarantee. See @./#constraints (Constraints) for
-placement, reach, proof policy and trap behaviour.
+    $test
+    checks_default_size {:
+        size = Size(1280)
+        assert(size.height is 720)
+    }
+]
+
+Here `Size` is the type from @../language-overview (Language basics).
+Tests need no `$export`. Use a @../project-structure/#project-layout
+(test directory) to keep them out of production builds.
+
+### Choosing arithmetic behaviour
+
+Put `$fast_math` above a runtime function or statement to change eligible
+arithmetic. Use @#constraints (execution constraints) to require a guarantee
+about what can happen when the code runs.
 
 ### Runtime entry fragments
 
@@ -135,7 +106,7 @@ source-directive attachment, so the fragment begins on a later line and a
 blank physical line breaks attachment. The directive does not change the
 default for later fragments.
 
-The target must be a direct entry fragment without a named builder `$in`
+The target must be a direct entry fragment without a named builder `in`
 destination. Assigned, returned or nested templates, ordinary declarations,
 functions and fragments outside `@entry.moth` are unsuitable targets. A
 template-head `$runtime` is a placement error. A nested construct cannot
@@ -176,77 +147,47 @@ placement, cleanup and the single unused-region warning per annotation.
 
 ### Attachment and stacking
 
-A contiguous run of source directives attaches to the **immediately following**
-construct. All directives in the run attach to that same construct
-independently. Their order does not change the target or meaning.
-
-Different directives may occupy separate consecutive lines or share a line,
-separated by whitespace. Commas are not used:
+Put each modifier above its target. Different directives can share a line,
+separated by spaces, or occupy consecutive lines. The following example
+publishes `increment` from a facade and selects wrapping addition.
 
 [codeblock, $code "moth":
-    $doc [: Returns a greeting.] $todo [: Consider localisation.]
-    greeting {
-        -> String
+    --[:Adds one, wrapping from 255 to zero.]
+    $export $fast_math
+    increment {
+        value U8 -> U8
     :
-        return "Hello"
+        return value + 1
     }
 ]
 
-The target construct begins on a later line, never after the final directive
-on the same line. A comment-only line may intervene. A blank physical line,
-scope boundary or end of file breaks attachment, and an intervening unrelated
-construct cannot be skipped. LF and CRLF follow the same rules.
+The @../language-overview/#comments-and-naming (documentation comment)
+describes the function. Both directives apply independently in either
+order. Each name may occur only once per target, even with different
+operands. Moth identifies both occurrences of a duplicate.
 
-A directive consumes at most one permitted operand. Another source directive
-terminates that operand only at its outer expression boundary. A nested template
-directive, such as `$md` in [$html:<code>$doc &#91;$md: text&#93;</code>], remains part of that template.
-No source directive can be the operand of another.
-
-**Each directive name may occur at most once in one attachment run.** Every
-duplicate is an error, even if the operands match or repetition would otherwise
-be harmless. Diagnostics identify both authored occurrences. Two `$export`
-directives on one target are a duplicate even when their route operands name
-different routes, because one target has one public destination. The same
-directive may annotate a different following construct. There is no blanket
-pairwise compatibility hierarchy: each distinct directive validates its own
-eligible target and semantic requirements. Constraint directives therefore
-evaluate the resulting program semantics independently of source order.
+Start the target on a later line. Ordinary comment lines may intervene.
+A blank physical line, scope boundary or end of file breaks attachment.
+LF and CRLF behave alike. Moth reports an unsuitable target immediately
+and never skips ahead to find a suitable one.
 
 ### Operands and diagnostics
 
-The general directive surface is:
+Separate an operand from its directive with a space. Only `$export` and
+`$region` take operands here. The route and label are names, so neither
+is evaluated. Another directive starts a separate modifier. Commas belong
+between items in template heads. Parenthesised calls such as `$name(...)`
+aren't directive syntax.
 
-[codeblock, $code "text":
-    $name
-    $name value
-    $name key = value
-]
+Omit the route for a root export. A bare `@` is an empty path
+(`MOTH-SYNTAX-0018`). An explicit `@/` fails route validation
+(`MOTH-SYNTAX-0021`, `invalid_template_directive.export_route_public_root`).
+Write `$export @tables/layout` without a file extension.
 
-The directive contract selects which of these forms is legal. A named operand
-has exactly one key and value, without a type annotation. Expression operands
-use ordinary compile-time rules and may contain balanced nested templates.
-`$config` and `$runtime` accept no operand. `$export` accepts no operand or one
-bare `@route` path. `$region` requires one bare identifier declaring its label.
-Route and label operands are not evaluated expressions. The target construct still
-starts on a later line. Parenthesised calls such as `$name(...)` are not
-directive syntax.
+Moth distinguishes an unknown name from a known directive in the wrong
+place. It reports invalid operands, missing targets and duplicate names
+where you wrote them. A source file or builder can't add directives.
 
-A route operand names a public suffix under the declaring facade. It uses
-slash-separated path components, not a file path. A bare `@` is an empty path
-and fails lexically with `MOTH-SYNTAX-0018`. An `@/` operand reaches route
-validation and is rejected as a public root (`MOTH-SYNTAX-0021`,
-`invalid_template_directive.export_route_public_root`). The compiler also
-rejects a `.` or `..` component, an extension-bearing component and any second
-or malformed operand. Omit the operand for a root export. Write
-`$export @tables/layout`, not `$export @tables/layout.moth`.
-
-The compiler diagnoses unknown names, wrong locations, invalid operands,
-nonconstant required values, duplicate names, missing targets and unsuitable
-targets at their authored sites. It never searches past an invalid target to
-find a later eligible one. A known directive in the wrong context is a
-placement error, not an unknown name.
-
-Module roles come from `@mod.moth`, `@package.moth` and `@entry.moth`
-filenames. Project and builder settings are anonymous custom values in
-`@config.moth`, a reserved build-only filename with no module role. Source
-files and builders cannot register directives or use them as macros.
+File names determine the roles of `@mod.moth`, `@package.moth` and
+`@entry.moth`. Project and builder settings are ordinary anonymous Custom
+Type values in the build-only file `@config.moth`.

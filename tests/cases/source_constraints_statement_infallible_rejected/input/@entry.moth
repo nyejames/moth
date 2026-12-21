@@ -10,4 +10,5 @@ escapes {left I32, right I32  -> I32:
     return value
 }
 
-~[:ok=1]
+$runtime
+[:ok=1]

@@ -1,7 +1,7 @@
 $export
-STOPPABLE must:
-    stop |This| -> !
-;
+STOPPABLE = {
+    stop {This -> !}
+}
 
 $export
 abort type T is STOPPABLE {value T  -> !:
@@ -9,9 +9,9 @@ abort type T is STOPPABLE {value T  -> !:
 }
 
 $export
-Other = |
+Other = (
     code I32,
-|
+)
 
 settle type T is STOPPABLE {value T  -> !:
     value.stop()

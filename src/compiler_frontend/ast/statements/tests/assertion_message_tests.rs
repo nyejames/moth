@@ -202,6 +202,7 @@ fn owned_runtime_handoff_checks_dynamic_selectors_and_loop_headers() {
     let header_condition = fx.propagated();
     let header_span = fx.span_of(header_condition);
     let header_node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Conditional {
             condition: header_condition,
         },
@@ -395,16 +396,16 @@ fn effect_classifier_respects_function_and_loop_control_boundaries() {
 fn parser_rejects_value_block_before_outer_loop_control_can_reach_assertion_message() {
     let source = r#"
 check {  -> String:
-    loop true:
-        assert(true, if true:
+    loop true {
+        assert(true, if true {
             break
             then "unreachable"
-        else
+        else:
             then "message"
-        ;
+        }
         )
         break
-    ;
+    }
     return "done"
 }
 "#;

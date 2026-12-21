@@ -1,9 +1,9 @@
 @util/formatting format_label
 
-Card = |
+Card = (
     title String,
     body String,
-|
+)
 
 render_card {card Card  -> String:
     return [:

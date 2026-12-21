@@ -1,4 +1,4 @@
 -- assert cannot be caught
 
-assert(true) catch:
-;
+assert(true) catch {
+}

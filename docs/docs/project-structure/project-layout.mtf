@@ -57,17 +57,20 @@ A source directory recognises exactly three optional root files: `@mod.moth`, `@
 
 `@mod.moth` publishes a normal API facade. `@package.moth` publishes a scoped support facade, or the external project package surface when it sits at the selected project root. `@entry.moth` owns executable page or application work. Only entry roots may hold top-level runtime code, page fragments and direct builder slots.
 
-Apart from the reserved `@config.moth`, any other `@*.moth` or `+*.moth` spelling, such as `@page.moth`, is rejected as a structure error. The exact filename is the role. See @#module-roots (Module roots) for the full vocabulary and visibility rules.
+Apart from `@config.moth` and `@resources.moth`, any other `@*.moth` or `+*.moth` spelling, such as `@page.moth`, is rejected as a structure error. The exact filename is the role. See @#module-roots (Module roots) for the full vocabulary and visibility rules.
 
 A project produces an HTML page for each `@entry.moth` directory. Entry eligibility comes from file presence, not from the amount of authored activity:
 
 [codeblock, $code "moth":
-    [$in title:Welcome]
+    [in title:Welcome]
 ]
 
 This metadata-only entry still produces a complete document. An empty `@entry.moth` is also eligible.
 
 Helpers in ordinary files stay inside the surrounding module. They never become entries on their own.
+
+An empty `@resources.moth` shares raw files with eligible nearby modules.
+It creates no API or page. See @../resources/#file-paths (File paths).
 
 ### Structural packages
 
@@ -97,6 +100,26 @@ For the full package contract see @../packages/#project-local-packages (Project-
 ]
 
 The generated entry contributes document metadata and a starter page through direct root inserts. Deleting the generated config is valid when the directory name is a valid project identifier.
+
+### Where tests belong
+
+Place a `tests/` directory immediately inside a production module or beside
+the project's `@config.moth`. Each is one test module. Other directories
+with that name don't create test modules by themselves. Keep test helpers
+and fixtures there. Ordinary builds exclude the whole test module.
+
+- A module's tests can bind that module's private declarations. This access
+  doesn't extend to its children, siblings or parents.
+- Project tests consume public APIs. They have no project-wide private access.
+- To share helpers, publish them from the test directory's optional
+  `@package.moth`. For example, `@parser/tests` belongs to the parser's
+  tests and `@tests` belongs to the project. A test facade can't pass on
+  private access or supply dependencies to production code.
+
+Use `$test` on functions you want the runner to discover. Tests don't need
+an export. A test directory can't have an `@entry.moth` or `@mod.moth`,
+top-level executable work or page fragments. Loading a helper doesn't run
+the tests. See @../directives/#directive-pages (Source directives).
 
 ### Source versus output
 

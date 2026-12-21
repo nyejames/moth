@@ -15,7 +15,7 @@ Use a trait as the limit when a generic function needs a particular method.
 ]
 
 `Textual = DISPLAY_TEXT` gives `render` permission to call `display`.
-Writing `Textual = ANY` would accept more argument types but leave that
+Writing `Textual = {}` would accept more argument types but leave that
 call invalid.
 
 Each generic has one limit. If a function needs two methods, name both

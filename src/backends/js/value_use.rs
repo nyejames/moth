@@ -135,19 +135,8 @@ impl<'hir> JsEmitter<'hir> {
                         self.lower_place(place)?
                     ));
                 }
-                HirExpressionKind::VariantPayloadGet {
-                    carrier,
-                    source,
-                    variant_index,
-                    field_index,
-                } => {
-                    return self.lower_variant_payload_get(
-                        carrier,
-                        *source,
-                        *variant_index,
-                        *field_index,
-                        true,
-                    );
+                HirExpressionKind::OptionPayloadGet { source, .. } => {
+                    return self.lower_option_payload_get(*source, true);
                 }
                 _ => {}
             }

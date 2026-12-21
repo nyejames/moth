@@ -1,36 +1,15 @@
-//! Focused tests for nominal blueprint semantic agreement.
-//!
-//! WHAT: proves field provenance is carried without changing nominal identity agreement, including
-//!       struct and choice payload blueprints.
-//! WHY: imported public projections have no authored field range, so generated defaults must not
-//! replace source-owned spans when equivalent nominal blueprints are merged.
+//! Nominal blueprint agreement and diagnostic provenance.
 
 use super::*;
 use crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType;
-use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::semantic_identity::{
+    ConstSiteOrigin, ConstSiteOwner, OriginTypeId, StableModuleOriginIdentity,
+    StableOwnedSourceIdentity, StablePackageIdentity,
+};
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::symbols::path_interner::ForcedExhaustionGuard;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
-
-fn authored_span() -> SourceSpan {
-    SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start())
-}
-
-fn exported_identity() -> ExportedGenericParameterIdentity {
-    let origin = OriginTypeId::new(
-        StableModuleOriginIdentity::from_portable_path(
-            StablePackageIdentity::project_local("blueprint-tests"),
-            "provider".to_owned(),
-            ModuleRootRole::Normal,
-        ),
-        "Box".to_owned(),
-        OriginTypeCategory::Struct,
-    );
-    ExportedGenericParameterIdentity::new(
-        GenericDeclarationOrigin::nominal_type(origin).expect("struct origins declare generics"),
-        0,
-        "T".to_owned(),
-    )
-}
+use std::sync::Arc;
 
 fn field() -> NominalFieldBlueprint {
     NominalFieldBlueprint {
@@ -41,11 +20,14 @@ fn field() -> NominalFieldBlueprint {
         folded_default: Some(PublicFoldedValue::FixedScalar(
             FixedScalarValue::signed(FixedScalar::I32, 7).expect("7 fits I32"),
         )),
-        span: Some(authored_span()),
+        span: Some(SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::source_start(),
+        )),
     }
 }
 
-fn struct_blueprint() -> NominalMaterialisationBlueprint {
+fn blueprint() -> NominalMaterialisationBlueprint {
     NominalMaterialisationBlueprint {
         generic_parameters: vec![NominalGenericParameterBlueprint {
             name: "T".to_owned(),
@@ -53,16 +35,8 @@ fn struct_blueprint() -> NominalMaterialisationBlueprint {
             bounds: Box::new([]),
         }]
         .into_boxed_slice(),
-        definition: NominalMaterialisationDefinition::Struct {
+        definition: NominalMaterialisationDefinition {
             fields: vec![field()].into_boxed_slice(),
-        },
-    }
-}
-
-fn choice_blueprint() -> NominalMaterialisationBlueprint {
-    NominalMaterialisationBlueprint {
-        generic_parameters: Box::new([]),
-        definition: NominalMaterialisationDefinition::Choice {
             variants: vec![NominalChoiceVariantBlueprint {
                 name: "Some".to_owned(),
                 tag: 0,
@@ -74,148 +48,172 @@ fn choice_blueprint() -> NominalMaterialisationBlueprint {
 }
 
 #[test]
-fn nominal_blueprint_agreement_ignores_provenance_but_checks_identity() {
-    let source = struct_blueprint();
-    let mut provenance_only = source.clone();
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &mut provenance_only.definition
-    else {
-        unreachable!();
+fn hidden_const_blueprint_path_exhaustion_stays_a_source_diagnostic() {
+    use super::super::artefact_emit::ModuleMaterialisationContext;
+    use super::super::const_materialisation::{
+        ConstFunctionMaterialisationTarget, register_materialised_nominals,
     };
-    fields[0].span = None;
-    assert!(
-        source == provenance_only,
-        "field provenance must not decide nominal blueprint agreement"
+    use super::super::stable_types::StableNominalBinding;
+    use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+    use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+    use crate::compiler_frontend::ast::module_ast::environment::TopLevelDeclarationTable;
+    use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+    use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+    use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+    use std::cell::RefCell;
+
+    let module = StableModuleOriginIdentity::from_portable_path(
+        StablePackageIdentity::project_local("blueprint-tests"),
+        "provider".to_owned(),
+        ModuleRootRole::Normal,
     );
-
-    let mut different_name = source.clone();
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &mut different_name.definition
-    else {
-        unreachable!();
+    let source = StableOwnedSourceIdentity::from_relative_source_path(
+        module.clone(),
+        std::path::Path::new("@mod.moth"),
+    )
+    .expect("the provider source has a portable path");
+    let identity =
+        CanonicalTypeIdentity::SourceNominal(OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::PrivateConstant {
+                source,
+                name: "settings".to_owned(),
+            },
+            ordinal: 0,
+        }));
+    let mut context = ModuleMaterialisationContext::from_const_origins_for_test(vec![None]);
+    let row = &mut Arc::make_mut(&mut context.const_functions)[0];
+    let mut definition = blueprint();
+    definition.generic_parameters = Box::new([]);
+    definition.definition.fields = Box::new([]);
+    row.nominal_blueprints.insert(identity, definition.clone());
+    let mut target = ConstFunctionMaterialisationTarget {
+        declaration_table: &mut Rc::new(TopLevelDeclarationTable::empty()),
+        resolved_constants: &mut Rc::default(),
+        early_const_function_signatures: &Default::default(),
+        const_function_executables: &Default::default(),
+        type_environment: &mut TypeEnvironment::new(),
+        expression_builder: &mut AstExpressionBuilder::new().unwrap(),
+        const_values: &mut ConstValueStore::default(),
+        string_table: &mut StringTable::new(),
+        path_fork: &mut PathInternerFork::empty(),
+        external_package_registry: &Arc::new(ExternalPackageRegistry::new()),
+        style_directives: &StyleDirectiveRegistry::built_ins(),
+        file_value_resolution: None,
+        template_ir_store: &Rc::new(RefCell::new(TemplateIrStore::new())),
+        provider_materialisations: None,
+        materialised_const_provider_origins: &mut FxHashMap::default(),
+        materialised_const_function_paths: &mut FxHashSet::default(),
+        materialised_const_constant_paths: &mut FxHashSet::default(),
+        budget_span: None,
+        budget_owner: None,
     };
-    fields[0].name = "other".to_owned();
-    assert!(source != different_name);
+    let mut fields = FxHashMap::default();
+    let mut variants = FxHashMap::default();
+    let exhausted = ForcedExhaustionGuard::new();
+    let error = register_materialised_nominals(row, &mut fields, &mut variants, &mut target)
+        .expect_err("an unregistered hidden const identity needs a new path");
+    assert!(matches!(error, ExpressionParseError::Diagnostic(_)));
+    drop(exhausted);
 
-    let mut different_type = source.clone();
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &mut different_type.definition
-    else {
-        unreachable!();
-    };
-    fields[0].field_type = MaterialisationTypeBlueprint::Canonical(CanonicalTypeIdentity::Builtin(
-        CanonicalBuiltinType::Bool,
+    // Two visible routes and a second reachable helper must reuse the same folded slots.
+    let named = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
+        module.clone(),
+        "Choice".into(),
+        OriginTypeCategory::Custom,
     ));
-    assert!(source != different_type);
-
-    let mut different_default = source.clone();
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &mut different_default.definition
-    else {
-        unreachable!();
-    };
-    fields[0].folded_default = Some(PublicFoldedValue::FixedScalar(
-        FixedScalarValue::signed(FixedScalar::I32, 8).expect("8 fits I32"),
+    row.nominal_blueprints.clear();
+    row.nominal_blueprints.insert(named.clone(), definition);
+    row.nominals = ["Choice", "Alias"]
+        .map(|name| StableNominalBinding {
+            local_path: target
+                .path_fork
+                .try_intern_portable_path(name, target.string_table)
+                .unwrap(),
+            identity: named.clone(),
+        })
+        .into();
+    let before = target.const_values.value_count();
+    for _ in 0..2 {
+        register_materialised_nominals(row, &mut fields, &mut variants, &mut target).unwrap();
+        assert_eq!(
+            target.const_values.value_count() - before,
+            1,
+            "one published payload default"
+        );
+    }
+    row.nominals[0].identity = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
+        module,
+        "Missing".into(),
+        OriginTypeCategory::Custom,
     ));
-    assert!(source != different_default);
-
-    let mut different_parameter_name = source.clone();
-    different_parameter_name.generic_parameters[0].name = "U".to_owned();
-    assert!(source != different_parameter_name);
-
-    let mut different_parameter_bounds = source.clone();
-    different_parameter_bounds.generic_parameters[0].bounds = vec![CanonicalTraitIdentity::Core(
-        crate::compiler_frontend::canonical_type_identity::CanonicalCoreTraitIdentity::Displayable,
-    )]
-    .into_boxed_slice();
-    assert!(source != different_parameter_bounds);
-
-    let mut different_parameter_export = source.clone();
-    different_parameter_export.generic_parameters[0].exported_identity = Some(exported_identity());
-    assert!(source != different_parameter_export);
-
-    let choice = choice_blueprint();
-    let mut choice_provenance_only = choice.clone();
-    let NominalMaterialisationDefinition::Choice { variants } =
-        &mut choice_provenance_only.definition
-    else {
-        unreachable!();
+    let error = register_materialised_nominals(row, &mut fields, &mut variants, &mut target)
+        .expect_err("a missing retained blueprint is a malformed contract");
+    let ExpressionParseError::Infrastructure(errors) = error else {
+        panic!("a malformed blueprint contract must remain an infrastructure failure");
     };
-    variants[0].payload_fields[0].span = None;
-    assert!(
-        choice == choice_provenance_only,
-        "choice payload provenance must not decide nominal blueprint agreement"
-    );
-
-    let mut different_variant_name = choice.clone();
-    let NominalMaterialisationDefinition::Choice { variants } =
-        &mut different_variant_name.definition
-    else {
-        unreachable!();
-    };
-    variants[0].name = "None".to_owned();
-    assert!(choice != different_variant_name);
-
-    let mut different_variant_tag = choice.clone();
-    let NominalMaterialisationDefinition::Choice { variants } =
-        &mut different_variant_tag.definition
-    else {
-        unreachable!();
-    };
-    variants[0].tag = 1;
-    assert!(choice != different_variant_tag);
-
-    let mut different_payload_name = choice.clone();
-    let NominalMaterialisationDefinition::Choice { variants } =
-        &mut different_payload_name.definition
-    else {
-        unreachable!();
-    };
-    variants[0].payload_fields[0].name = "other".to_owned();
-    assert!(choice != different_payload_name);
+    assert_eq!(errors.primary.kind, InfrastructureFailureKind::Internal);
 }
 
 #[test]
-fn equivalent_nominal_blueprints_keep_authored_provenance_deterministically() {
-    let authored = struct_blueprint();
-    let mut imported = authored.clone();
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &mut imported.definition else {
-        unreachable!();
-    };
-    fields[0].span = None;
-
-    let mut imported_first = imported.clone();
-    imported_first.merge_provenance_from(&authored);
-    let NominalMaterialisationDefinition::Struct {
-        fields: imported_first_fields,
-        ..
-    } = &imported_first.definition
-    else {
-        unreachable!();
-    };
-    assert!(imported_first_fields[0].span == Some(authored_span()));
-
-    let mut authored_first = authored.clone();
-    authored_first.merge_provenance_from(&imported);
-    let NominalMaterialisationDefinition::Struct {
-        fields: authored_first_fields,
-        ..
-    } = &authored_first.definition
-    else {
-        unreachable!();
-    };
-    assert!(authored_first_fields[0].span == Some(authored_span()));
-
-    let mut later_authored = authored.clone();
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &mut later_authored.definition
-    else {
-        unreachable!();
-    };
-    fields[0].span = Some(authored_span());
-    let mut earlier_authored = authored.clone();
-    earlier_authored.merge_provenance_from(&later_authored);
-    let NominalMaterialisationDefinition::Struct { fields, .. } = &earlier_authored.definition
-    else {
-        unreachable!();
-    };
+fn nominal_blueprint_agreement_checks_both_member_sets_but_not_provenance() {
+    let source = blueprint();
+    let mut imported = source.clone();
+    imported.definition.fields[0].span = None;
+    imported.definition.variants[0].payload_fields[0].span = None;
+    assert!(source == imported);
+    imported.merge_provenance_from(&source);
+    assert!(imported.definition.fields[0].span == source.definition.fields[0].span);
     assert!(
-        fields[0].span == Some(authored_span()),
-        "both authored ranges use a stable tie-break independent of lane order"
+        imported.definition.variants[0].payload_fields[0].span
+            == source.definition.variants[0].payload_fields[0].span
     );
+
+    let mut changed = source.clone();
+    changed.definition.fields[0].name = "other".to_owned();
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.definition.fields[0].field_type = MaterialisationTypeBlueprint::Canonical(
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+    );
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.definition.fields[0].folded_default = None;
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.definition.variants[0].payload_fields[0].folded_default = None;
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.definition.variants[0].name = "None".to_owned();
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.definition.variants[0].tag = 1;
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.definition.variants[0].payload_fields[0].name = "other".to_owned();
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.generic_parameters[0].name = "U".to_owned();
+    assert!(source != changed);
+    let mut changed = source.clone();
+    changed.generic_parameters[0].bounds = vec![CanonicalTraitIdentity::Core(
+        crate::compiler_frontend::canonical_type_identity::CanonicalCoreTraitIdentity::Displayable,
+    )]
+    .into_boxed_slice();
+    assert!(source != changed);
+    let origin = OriginTypeId::new(
+        StableModuleOriginIdentity::from_portable_path(
+            StablePackageIdentity::project_local("blueprint-tests"),
+            "provider".to_owned(),
+            ModuleRootRole::Normal,
+        ),
+        "Box".to_owned(),
+        OriginTypeCategory::Custom,
+    );
+    let mut changed = source.clone();
+    changed.generic_parameters[0].exported_identity = Some(ExportedGenericParameterIdentity::new(
+        GenericDeclarationOrigin::nominal_type(origin).expect("custom origins declare generics"),
+        0,
+        "T".to_owned(),
+    ));
+    assert!(source != changed);
 }

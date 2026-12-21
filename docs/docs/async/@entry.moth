@@ -1,9 +1,9 @@
 @channels content as channels_reference
 @docs_styles navbar, section, codeblock, theme_head, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Channels and readiness"]]
-[$in description:["Start child tasks, send and receive typed messages and select a ready channel operation."]]
-[$in head:[theme_head]]
+[in title:["Channels and readiness"]]
+[in description:["Start child tasks, send and receive typed messages and select a ready channel operation."]]
+[in head:[theme_head]]
 
 [:[navbar]]
 [:[sidebar]]

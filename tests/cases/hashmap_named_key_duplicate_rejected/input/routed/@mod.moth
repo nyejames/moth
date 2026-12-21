@@ -1,0 +1,21 @@
+@keys imported_key
+
+greet #{-> String:
+    return "Rob"
+}
+
+$export
+routed {-> I32:
+    table = ["Rob" = 1, imported_key = 2]
+    return table.length
+}
+
+required_local {-> I32:
+    table #[String = I32] = [imported_key = 1, "Rob" = 2]
+    return table.length
+}
+
+required_called {-> I32:
+    table #[String = I32] = [imported_key = 1, greet() = 2]
+    return table.length
+}

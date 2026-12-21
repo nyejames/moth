@@ -364,13 +364,13 @@ flow_diagram_head #= [$html:
 ]
 
 flow_diagram #= [$html:
-    <figure class="moth-flow" aria-label="[$slot label]">
+    <figure class="moth-flow" aria-label="[from label]">
         <div class="moth-flow__pipeline">
-            [$slot]
+            [from]
         </div>
 
         <figcaption class="moth-flow__caption">
-            [$slot caption]
+            [from caption]
         </figcaption>
     </figure>
 ]
@@ -378,54 +378,54 @@ flow_diagram #= [$html:
 flow_stage #= [$html:
     <section class="moth-flow__stage">
         <div class="moth-flow__main">
-            [$slot]
+            [from]
         </div>
 
         <div class="moth-flow__details">
-            [$slot details]
+            [from details]
         </div>
     </section>
 ]
 
 flow_node #= [$html:
-    <a class="moth-flow__node" href="[$slot href]">
-        <span class="moth-flow__eyebrow">[$slot eyebrow]</span>
-        <span class="moth-flow__title">[$slot title]</span>
-        <span class="moth-flow__description">[$slot]</span>
+    <a class="moth-flow__node" href="[from href]">
+        <span class="moth-flow__eyebrow">[from eyebrow]</span>
+        <span class="moth-flow__title">[from title]</span>
+        <span class="moth-flow__description">[from]</span>
     </a>
 ]
 
 flow_branch #= [$html:
     <div class="moth-flow__branch">
-        <div class="moth-flow__branch-label">[$slot label]</div>
-        [$slot]
+        <div class="moth-flow__branch-label">[from label]</div>
+        [from]
     </div>
 ]
 
 flow_lane #= [$html:
     <div class="moth-flow__lane">
-        [$slot]
+        [from]
     </div>
 ]
 
 flow_detail #= [$html:
-    <a class="moth-flow__detail" href="[$slot href]">
-        [$slot]
+    <a class="moth-flow__detail" href="[from href]">
+        [from]
     </a>
 ]
 
 flow_island #= [$html:
     <aside class="moth-flow__island">
-        <a class="moth-flow__island-link" href="[$slot href]">
-            <span class="moth-flow__island-title">[$slot title]</span>
-            <span class="moth-flow__island-description">[$slot]</span>
+        <a class="moth-flow__island-link" href="[from href]">
+            <span class="moth-flow__island-title">[from title]</span>
+            <span class="moth-flow__island-description">[from]</span>
         </a>
     </aside>
 ]
 
 flow_fanout #= [$html:
     <div class="moth-flow__fanout">
-        [$slot]
+        [from]
     </div>
 ]
 

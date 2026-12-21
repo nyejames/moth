@@ -6,14 +6,14 @@ number_to_i32 {value Dec2  -> I32, Error!:
     return try_to_i32(value)!
 }
 
-converted = number_to_i32(123.00) catch:
+converted = number_to_i32(123.00) catch {
     then -1
-;
+}
 fractional_error_code ~U32 = 0
-fractional = number_to_i32(1.25) catch |fractional_error|:
+fractional = number_to_i32(1.25) catch |fractional_error| {
     ~fractional_error_code = copy fractional_error.code
     then -1
-;
+}
 assert(converted is 123)
 assert(fractional is -1)
 assert(fractional_error_code is 262)
@@ -28,10 +28,10 @@ assert(recovered_fractional is -7)
 source_text ~String = "not an integer"
 forwarded_label Label = label_from_text(source_text)
 forwarded_error_code ~U32 = 0
-forwarded_result = label_to_i32(forwarded_label) catch |cast_error|:
+forwarded_result = label_to_i32(forwarded_label) catch |cast_error| {
     ~forwarded_error_code = copy cast_error.code
     then -1
-;
+}
 assert(forwarded_result is -1)
 assert(forwarded_error_code is 200)
 recovered_label = recovered_to_i32(forwarded_label)
@@ -52,17 +52,18 @@ boxed_value_text String = cast recovered_boxed_text
 
 mapped_label Label = label_from_text(source_text)
 mapped_error_code ~U32 = 0
-mapped_result = mapped_label_to_i32(mapped_label, ~mapped_error_code) catch |domain_error|:
-    if domain_error is DomainError::Invalid:
+mapped_result = mapped_label_to_i32(mapped_label, ~mapped_error_code) catch |domain_error| {
+    if domain_error is DomainError::Invalid {
         then -2
-    else
+    else:
         then -3
-    ;
-;
+    }
+}
 assert(mapped_result is -2)
 assert(mapped_error_code is 200)
 converted_text String = cast converted
 fractional_text String = cast fractional
 fractional_error_code_text String = cast fractional_error_code
-~[:generic Dec TRY_CASTABLE_TO_I32 [converted_text]/[fractional_text]/[fractional_error_code_text]/[boxed_number_text]/[boxed_value_text]]
+$runtime
+[:generic Dec TRY_CASTABLE_TO_I32 [converted_text]/[fractional_text]/[fractional_error_code_text]/[boxed_number_text]/[boxed_value_text]]
 

@@ -823,6 +823,7 @@ impl SparseFunction {
                                 entry_allocations: &entry_allocations,
                                 entry_views: &entry_views,
                                 retained: FxHashMap::default(),
+                                retained_cells: FxHashMap::default(),
                                 loans: Vec::new(),
                                 uncovered: BTreeMap::new(),
                                 post: typed::Post::default(),

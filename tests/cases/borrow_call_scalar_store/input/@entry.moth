@@ -1,4 +1,4 @@
-Saved = |item I32|
+Saved = (item I32)
 store {dst ~Saved, item I32 :
     ~dst.item = item
 }
@@ -7,4 +7,5 @@ score = scores.get("k")!
 saved ~= Saved(3)
 store(~saved, score)
 ~scores.clear()
-~[:[saved.item]]
+$runtime
+[:[saved.item]]

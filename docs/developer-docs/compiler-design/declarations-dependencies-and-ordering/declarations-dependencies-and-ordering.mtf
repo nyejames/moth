@@ -8,9 +8,9 @@ Header work finds that shape **once**. Later stages bind and consume retained sy
 
 From located tokens, syntax preparation extracts **shells**:
 
-- declaration shells for constants, functions, Custom Types, aliases, traits and conformances
+- declaration shells for constants, functions, Custom Types, aliases, traits and reusable generics
 - dependency shells, direct selections and aliases
-- const-template, entry-root body and trait-incompatibility shells
+- const-template and entry-root body shells
 - entry-root activity and fragment-placement metadata
 - structural provider references and structural file references for the graph
 - retained runs of independently attached source directives with unique names, `$config` input contracts, per-item `$export` visibility and `$doc`/`$todo` operand ranges
@@ -38,32 +38,32 @@ Header processing keeps four edge families distinct. Mixing them is a reliable w
 A dependency-bound declaration is never a node in the consumer's local declaration graph. Copying provider declarations into each consumer would destroy identity and explode work.
 
 [@diagrams diagram:
-    [$in label: Four kinds of edge, four owners]
-    [$in caption: One authored path has exactly one role. When a design discussion gets confusing, it is usually because two of these four are being called the same thing.]
+    [in label: Four kinds of edge, four owners]
+    [in caption: One authored path has exactly one role. When a design discussion gets confusing, it is usually because two of these four are being called the same thing.]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../project-graphs-and-modules/]
-            [$in eyebrow: Stage 0]
-            [$in title: Structural references]
+            [in href: ../project-graphs-and-modules/]
+            [in eyebrow: Stage 0]
+            [in title: Structural references]
             Provider references ask which module must exist first. File references ask which file on disk a path points at.
         ]
     ]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../ast-semantics-and-types/]
-            [$in eyebrow: Visibility and AST]
-            [$in title: Dependency symbol bindings]
+            [in href: ../ast-semantics-and-types/]
+            [in eyebrow: Visibility and AST]
+            [in title: Dependency symbol bindings]
             Which public names from a provider become usable here, and under which local spellings.
         ]
     ]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ./]
-            [$in eyebrow: Stage 3]
-            [$in title: Local ordering edges]
+            [in href: ./]
+            [in eyebrow: Stage 3]
+            [in title: Local ordering edges]
             Which top-level declarations inside this one module must be processed before which others.
         ]
     ]
@@ -109,7 +109,7 @@ Edges include facts AST needs before linear consumption:
 - local explicit constant type references
 - fixed collection capacities that use local constants
 - local constant initializer references
-- local trait and conformance ordering where required
+- local trait and generic limit ordering where required
 
 **Function-body references do not create ordering edges.** Bodies may call functions declared later in the file. Only the top-level shape needs a stable process order.
 

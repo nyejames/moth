@@ -3,4 +3,5 @@ hide_optional_arithmetic { :
     fixed_value U8 = 1
     result = optional_value + fixed_value
 }
-~[:optional fixed-width arithmetic rejected]
+$runtime
+[:optional fixed-width arithmetic rejected]

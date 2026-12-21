@@ -1,0 +1,18 @@
+Point = (value I32)
+
+warmup #{ -> I32: return 0 }
+
+width #I32 = 2
+
+show {this Point, n I32 = Point(1).size([1, 2]) -> I32:
+    return n
+}
+
+size #{this Point, items [width I32] -> I32:
+    return items.length()
+}
+
+answer = Point(1).show()
+
+$runtime
+[:[answer]]

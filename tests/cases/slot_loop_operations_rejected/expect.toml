@@ -1,0 +1,200 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = [
+    "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022",
+    "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022",
+    "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022",
+    "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022",
+]
+message_contains = ["A slot loop cannot", "its item or index yet", "Prepare the values in an ordinary loop first"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 1
+path = "input/@entry.moth"
+line = 5
+column = 14
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 2
+path = "input/probe_2/@entry.moth"
+line = 5
+column = 6
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_2/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 3
+path = "input/probe_3/@entry.moth"
+line = 5
+column = 27
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_3/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 4
+path = "input/probe_4/@entry.moth"
+line = 5
+column = 21
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_4/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 5
+path = "input/probe_5/@entry.moth"
+line = 5
+column = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_5/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 6
+path = "input/probe_6/@entry.moth"
+line = 5
+column = 11
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_6/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 7
+path = "input/probe_7/@entry.moth"
+line = 5
+column = 23
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_7/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 8
+path = "input/probe_8/@entry.moth"
+line = 5
+column = 10
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_8/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 9
+path = "input/probe_9/@entry.moth"
+line = 3
+column = 27
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_9/@entry.moth"
+line = 2
+column = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 10
+path = "input/probe_discarded_call/@entry.moth"
+line = 9
+column = 22
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_discarded_call/@entry.moth"
+line = 8
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 11
+path = "input/probe_discarded_operand/@entry.moth"
+line = 3
+column = 28
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_discarded_operand/@entry.moth"
+line = 2
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 12
+path = "input/probe_nested_call/@entry.moth"
+line = 8
+column = 6
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_nested_call/@entry.moth"
+line = 7
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 13
+path = "input/probe_nested_copy/@entry.moth"
+line = 3
+column = 6
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_nested_copy/@entry.moth"
+line = 2
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 14
+path = "input/probe_nested_copy_discarded/@entry.moth"
+line = 4
+column = 22
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe_nested_copy_discarded/@entry.moth"
+line = 3
+column = 14

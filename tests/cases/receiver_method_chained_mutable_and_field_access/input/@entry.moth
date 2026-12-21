@@ -1,6 +1,6 @@
-Box = |
+Box = (
     x I32,
-|
+)
 
 shift {this ~Box :
     ~this.x = this.x + 1

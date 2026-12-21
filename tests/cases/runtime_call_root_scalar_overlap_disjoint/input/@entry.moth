@@ -10,4 +10,5 @@ observe {target ~I32, number I32  -> I32:
 slot ~= 2
 other ~= 1
 result = observe(~slot, replace(~other))
-~[:[result]]
+$runtime
+[:[result]]

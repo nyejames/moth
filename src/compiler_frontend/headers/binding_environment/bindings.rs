@@ -9,7 +9,7 @@
 use crate::compiler_frontend::canonical_type_identity::CanonicalEvidenceIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticBag, NamespaceMemberRole, NamespaceRecordKind,
+    CompilerStage, NamespaceMemberRole, NamespaceRecordKind,
 };
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
@@ -388,6 +388,15 @@ pub(crate) struct HeaderBindingEnvironment {
     /// WHY: imported declarations cross the interface boundary without provider source spans, but
     ///      a consumer diagnostic can still point at the binding that introduced the callee.
     pub(crate) imported_declaration_spans_by_local_path: FxHashMap<PathId, SourceSpan>,
+    /// Unselected trait and evidence roots can still pull default graphs into the consumer.
+    /// Two facades of one module need not expose the same roots.
+    pub(crate) imported_trait_spans: FxHashMap<OriginDeclarationId, SourceSpan>,
+    pub(crate) imported_evidence_spans: FxHashMap<CanonicalEvidenceIdentity, SourceSpan>,
+    /// Requester site for generated imports and evidence-only closure roots without a binding.
+    pub(crate) imported_projection_request_span: Option<SourceSpan>,
+    /// Identity domain of the generated request site, when different from this module.
+    pub(crate) imported_projection_request_owner:
+        Option<crate::compiler_frontend::source::FrozenIdentityHandle>,
     /// Resolved targets for authored expression-qualified references.
     ///
     /// WHAT: one shared map with one entry per `(owning source, authored path row)` occurrence.
@@ -425,7 +434,6 @@ pub(crate) struct HeaderBindingEnvironment {
         Arc<crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor>,
     >,
     pub(crate) imported_functions_by_local_path: FxHashMap<PathId, ImportedFunctionContract>,
-    pub(crate) warnings: DiagnosticBag,
 }
 
 #[derive(Clone, Debug)]

@@ -1326,7 +1326,7 @@ fn synthetic_identity_fixture(dependency_order: &[&str]) -> Vec<SyntheticPrepare
     )
     .expect("synthetic origin should construct");
     #[cfg(feature = "timers")]
-    let (prepared, _) = preparation_context
+    let prepared = preparation_context
         .prepare_module(
             stable_origin,
             input_files,
@@ -1340,7 +1340,7 @@ fn synthetic_identity_fixture(dependency_order: &[&str]) -> Vec<SyntheticPrepare
         )
         .expect("synthetic outputs should prepare against the retained source table");
     #[cfg(not(feature = "timers"))]
-    let (prepared, _) = preparation_context
+    let prepared = preparation_context
         .prepare_module(
             stable_origin,
             input_files,

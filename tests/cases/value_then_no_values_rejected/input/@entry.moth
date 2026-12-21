@@ -1,5 +1,5 @@
-value = if true:
+value = if true {
     then
-else
+else:
     then 0
-;
+}

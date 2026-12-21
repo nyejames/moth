@@ -1,0 +1,19 @@
+source_items #{  -> [I32]:
+    assert(false, "source")
+    return [1, 2]
+}
+
+stride_value #{  -> I32:
+    assert(false, "stride")
+    return 1
+}
+
+probe #{  -> I32:
+    visits ~= 0
+    loop source_items() by stride_value() {
+        ~visits += 1
+    }
+    return visits
+}
+
+result #I32 = probe()

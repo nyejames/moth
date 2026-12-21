@@ -53,7 +53,7 @@ fn joined_scalar_observations_keep_retained_dependencies_until_invalidated() {
     let second = left.local_alloc_ids(1).0[0];
     let alternative = |id| ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(id),
             coverage: Coverage::Complete,
         }],

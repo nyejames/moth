@@ -14,15 +14,15 @@ use crate::compiler_frontend::ast::const_eval::{
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     CoercionOperation, ConstructorFieldView, ExprId, ExpressionOperationView, ExpressionView,
+    MapEntry,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, ConstValueKind,
-};
+use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::environment::declaration_table::{
     ResolvedConstantSet, TopLevelDeclarationTable,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{StoredTemplateKind, Template};
+use crate::compiler_frontend::ast::templates::template_folding::TemplateWorkBudget;
 use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TirSlotSchema};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::AstCapacityResource;
@@ -34,7 +34,9 @@ use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplate
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::number::NumberValue;
-use crate::compiler_frontend::folded_value::{PublicConstTemplate, PublicConstTemplateKind};
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, TemplatePatternKind, TemplatePiece,
+};
 use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
 use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -105,9 +107,12 @@ pub(crate) enum ConstTemplateValue {
         output: ConstructionOutput,
         schema: Rc<TirSlotSchema>,
         kind: ConstValueKind,
+        pattern: Box<ConstTemplatePattern<LocalLeaves>>,
+        sites: Box<LocalTemplateSites>,
     },
-    Public {
-        template: PublicConstTemplate,
+    Portable {
+        template: Box<ConstTemplatePattern<LocalLeaves>>,
+        sites: Box<LocalTemplateSites>,
         kind: ConstValueKind,
         /// The template's folded string when finalization produced one; structural pieces
         /// stay intact until a consumer can represent them.
@@ -168,7 +173,6 @@ pub(crate) struct ConstValueMetadata {
     pub(crate) type_id: TypeId,
     pub(crate) value_mode: ValueMode,
     pub(crate) span: Option<SourceSpan>,
-    pub(crate) const_record_state: ConstRecordState,
     pub(crate) contains_regular_division: bool,
     pub(crate) synthetic_interface_provenance: SyntheticInterfaceProvenance,
     pub(crate) value_kind: ConstValueKind,
@@ -184,7 +188,6 @@ impl ConstValueMetadata {
             type_id,
             span,
             value_mode,
-            const_record_state: ConstRecordState::RuntimeValue,
             contains_regular_division: false,
             synthetic_interface_provenance: SyntheticInterfaceProvenance::empty(),
             value_kind: ConstValueKind::Literal,
@@ -231,14 +234,14 @@ pub(crate) struct ConstValueField {
 /// rendered to URL text at fold time.
 /// WHY: a resource-bearing `String` is an ordinary `String` at the language level, so its
 /// structure must survive folding until the builder resolves each piece's URL context.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ConstStringValue {
     Text(StringId),
     Pieces(Vec<ConstStringPiece>),
 }
 
 /// One structural piece of a folded `String`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ConstStringPiece {
     /// A literal text run inside a piece-bearing value.
     ///
@@ -343,6 +346,8 @@ pub(crate) enum ConstValuePayload {
     Char(char),
     String(ConstStringValue),
     Collection(Vec<ConstValueId>),
+    /// Insertion-ordered entries. Source key validation has already rejected duplicate keys.
+    Map(Vec<MapEntry<ConstValueId>>),
     Record(Vec<ConstValueField>),
     Choice {
         nominal_path: PathId,
@@ -362,37 +367,51 @@ pub(crate) enum ConstValuePayload {
     },
 }
 
-/// Composition metadata stays in the template carrier even when no portable
-/// representation can express the receiving contract yet.
+/// Composition metadata stays in the template carrier.
+///
+/// WHAT: `Portable` keeps a pattern that every consumer rebuilds. `Local` also keeps the selected
+///       authored construction and its completed schema for same-module application.
+/// WHY: a same-module typed wrapper retains its declaration's proven TIR, while every module
+///      boundary reads the one pattern shape.
 #[derive(Clone, Debug)]
 pub(crate) enum StoredConstTemplate {
     Portable {
-        projection: PublicConstTemplate,
+        pattern: Box<ConstTemplatePattern<LocalLeaves>>,
         // A same-module insert still has typed interpolation boundaries.
         authored_insert: Option<ExprId>,
+        /// `None` when no declaration site survives, as in a generated capture.
+        sites: Option<Box<LocalTemplateSites>>,
     },
     Local {
         output: ConstructionOutput,
         schema: Rc<TirSlotSchema>,
         authored: ExprId,
-        kind: ConstValueKind,
+        pattern: Box<ConstTemplatePattern<LocalLeaves>>,
+        sites: Box<LocalTemplateSites>,
     },
 }
 
-impl From<PublicConstTemplate> for StoredConstTemplate {
-    fn from(value: PublicConstTemplate) -> Self {
-        Self::Portable {
-            projection: value,
-            authored_insert: None,
+impl StoredConstTemplate {
+    /// The published pattern every module boundary reads.
+    pub(crate) fn pattern(&self) -> &ConstTemplatePattern<LocalLeaves> {
+        match self {
+            Self::Portable { pattern, .. } => pattern,
+            Self::Local { pattern, .. } => pattern,
         }
     }
-}
 
-impl StoredConstTemplate {
-    pub(crate) fn portable(&self) -> Option<&PublicConstTemplate> {
+    /// Where the pattern and its receivers were declared.
+    pub(crate) fn sites(&self) -> Option<&LocalTemplateSites> {
         match self {
-            Self::Portable { projection, .. } => Some(projection),
-            Self::Local { .. } => None,
+            Self::Portable { sites, .. } => sites.as_deref(),
+            Self::Local { sites, .. } => Some(sites),
+        }
+    }
+
+    pub(crate) fn kind(&self) -> StoredTemplateKind {
+        match self.pattern().kind {
+            TemplatePatternKind::Wrapper => StoredTemplateKind::OpenWrapper,
+            TemplatePatternKind::SlotInsert(_) => StoredTemplateKind::Insert,
         }
     }
 }
@@ -403,6 +422,7 @@ impl ConstValuePayload {
             self,
             Self::String(_)
                 | Self::Collection(_)
+                | Self::Map(_)
                 | Self::Record(_)
                 | Self::Choice { .. }
                 | Self::Coerced(_)
@@ -419,6 +439,11 @@ pub(crate) struct ConstValue {
     shared_allocation: Option<ConstValueId>,
     structural: StoredTemplateVerdict,
 }
+
+const _: () = assert!(
+    std::mem::size_of::<ConstValue>() == 120,
+    "the const memory budget charges this row per stored value; growing it needs a measured reason"
+);
 
 impl ConstValue {
     /// A published allocation's identity belongs to its owned payload row.
@@ -453,29 +478,16 @@ impl ConstValue {
 struct StoredTemplateVerdict {
     direct: Option<StoredTemplateKind>,
     contained: Option<StoredTemplateKind>,
-    nonportable: bool,
 }
 
 impl StoredTemplateVerdict {
     fn classify(payload: &ConstValuePayload, child: impl Fn(ConstValueId) -> Self) -> Self {
         match payload {
             ConstValuePayload::Template { template, .. } => {
-                let kind = match template {
-                    StoredConstTemplate::Portable { projection, .. }
-                        if matches!(projection.kind, PublicConstTemplateKind::SlotInsert(_)) =>
-                    {
-                        StoredTemplateKind::Insert
-                    }
-                    StoredConstTemplate::Local {
-                        kind: ConstValueKind::SlotInsertTemplate,
-                        ..
-                    } => StoredTemplateKind::Insert,
-                    _ => StoredTemplateKind::OpenWrapper,
-                };
+                let kind = template.kind();
                 Self {
                     direct: Some(kind),
                     contained: Some(kind),
-                    nonportable: matches!(template, StoredConstTemplate::Local { .. }),
                 }
             }
             ConstValuePayload::Coerced(inner) | ConstValuePayload::OptionSome(inner) => {
@@ -484,10 +496,8 @@ impl StoredTemplateVerdict {
             _ => {
                 let mut verdict = Self::default();
                 let _ = try_visit_payload_children(payload, |id| {
-                    let member = child(id);
-                    verdict.contained = verdict.contained.or(member.contained);
-                    verdict.nonportable |= member.nonportable;
-                    if verdict.nonportable && verdict.contained.is_some() {
+                    verdict.contained = verdict.contained.or(child(id).contained);
+                    if verdict.contained.is_some() {
                         Err(())
                     } else {
                         Ok(())
@@ -511,9 +521,9 @@ pub(crate) enum ConstValueVisit<'a, T> {
     Char(char),
     String(&'a ConstStringValue),
     Collection(Vec<T>),
+    Map(Vec<MapEntry<T>>),
     Record(Vec<ConstValueFieldVisit<'a, T>>),
     Choice {
-        nominal_path: &'a PathId,
         tag: usize,
         fields: Vec<ConstValueFieldVisit<'a, T>>,
     },
@@ -573,6 +583,9 @@ pub(crate) struct ConstValueFieldVisit<'a, T> {
 pub(crate) struct ConstExecutionMeter {
     #[cfg(test)]
     pub(crate) entered_calls: usize,
+    /// Parser re-entries that resumed a retained directive frame while preparing this module.
+    #[cfg(test)]
+    pub(crate) declaration_wait_resumptions: usize,
     pub(crate) steps: usize,
     pub(crate) retained_values: usize,
     pub(crate) retained_memory_bytes: usize,
@@ -731,7 +744,7 @@ impl Clone for ConstValueStore {
 /// Temporary IDs address this borrowed prefix plus staged suffix only inside `stage_values`.
 /// No staged payload is installed in expressions, defaults or module bindings.
 pub(crate) struct ConstValueCandidate<'a> {
-    prefix: &'a ConstValueStore,
+    pub(in crate::compiler_frontend::ast) prefix: &'a ConstValueStore,
     values: Vec<ConstValue>,
 }
 
@@ -748,68 +761,183 @@ impl ConstValueCandidate<'_> {
         self.value(id).map(|value| &value.metadata)
     }
 
+    pub(crate) fn require_owned_allocation(
+        &self,
+        id: ConstValueId,
+    ) -> Result<(), ConstValueStoreError> {
+        let value = self
+            .value(id)
+            .ok_or_else(|| ingest_invariant("Owned allocation definition is missing."))?;
+        if value.shared_allocation != Some(id) || value.payload.is_none() {
+            return Err(ingest_invariant(
+                "Allocation definition must own a fresh payload.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn insert_imported_allocation_reference(
+        &mut self,
+        definition: ConstValueId,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+        provenance: SyntheticInterfaceProvenance,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        let value = self
+            .value(definition)
+            .filter(|value| {
+                value.shared_allocation == Some(definition)
+                    && value.payload.is_some()
+                    && value.metadata.type_id == type_id
+            })
+            .ok_or_else(|| {
+                ingest_invariant("Imported reference has no same-type allocation definition.")
+            })?;
+        if value.metadata.span == span
+            && value.metadata.synthetic_interface_provenance == provenance
+        {
+            return Ok(definition);
+        }
+        let metadata = ConstValueMetadata {
+            type_id,
+            span,
+            synthetic_interface_provenance: provenance,
+            ..value.metadata.clone()
+        };
+        self.insert_shared_occurrence(metadata, definition)
+    }
+
+    pub(crate) fn shared_allocation(&self, id: ConstValueId) -> Option<ConstValueId> {
+        self.value(id)?.shared_allocation
+    }
+
     pub(crate) fn allocation_definition(&self, id: ConstValueId) -> Option<ConstValueId> {
         self.value(id)
             .map(|value| value.shared_allocation.unwrap_or(id))
     }
 
+    pub(crate) fn comparison_budget(
+        &self,
+        span: Option<SourceSpan>,
+        work: Option<&TemplateWorkBudget>,
+    ) -> super::const_execution::EagerOrderedPublication {
+        match work {
+            Some(work) => super::const_execution::EagerOrderedPublication::new(work, span),
+            None => {
+                let (_, work) =
+                    super::const_execution::standalone_template_budget(self.prefix, span);
+                super::const_execution::EagerOrderedPublication::new(&work, span)
+            }
+        }
+    }
+
     fn clone_default_graph(
         &mut self,
         root: ConstValueId,
+        target: Option<(TypeId, &TypeEnvironment)>,
+        initial_depth: usize,
+        span: Option<SourceSpan>,
         budget: &mut super::const_execution::EagerOrderedPublication,
     ) -> Result<ConstValueId, TemplateError> {
         let prefix = self.prefix;
-        let mut remapped = FxHashMap::default();
+        // Height is cached with each remapped row, including non-allocation leaves. This checks
+        // the longest path even when a shared subtree was first reached by a shorter path.
+        let mut remapped: FxHashMap<ConstValueId, (ConstValueId, usize)> = FxHashMap::default();
         let mut map_bytes = 0;
         let mut work = Vec::new();
-        budget.push(&mut work, (root, false))?;
-        while let Some((id, children_ready)) = work.pop() {
+        budget.push(&mut work, (root, target.map(|(id, _)| id), false))?;
+        while let Some((id, target_type, children_ready)) = work.pop() {
             budget.step()?;
             let value = &prefix.values[id.index()];
-            let Some(definition) = value.shared_allocation else {
-                // Scalars and range bounds have no live allocation to instantiate.
-                continue;
-            };
             if remapped.contains_key(&id) {
                 continue;
             }
+            let rebound_type = target_type.filter(|target_type| {
+                target.is_some_and(|(_, environment)| {
+                    environment
+                        .nominal_path(value.metadata.type_id)
+                        .is_some_and(|path| environment.nominal_path(*target_type) == Some(path))
+                })
+            });
             if !children_ready {
-                budget.push(&mut work, (id, true))?;
-                if let Some(payload) = &value.payload {
+                budget.push(&mut work, (id, rebound_type, true))?;
+                if let Some(ConstValuePayload::Record(fields)) = &value.payload
+                    && let Some((_, environment)) = target
+                    && let Some(target_fields) =
+                        rebound_type.and_then(|id| environment.fields_for(id))
+                {
+                    for (index, field) in fields.iter().enumerate() {
+                        let child_type = target_fields
+                            .get(index)
+                            .filter(|candidate| candidate.name == field.name)
+                            .map(|candidate| candidate.type_id);
+                        budget.push(&mut work, (field.value, child_type, false))?;
+                    }
+                } else if let Some(payload) = &value.payload {
                     try_visit_payload_children(payload, |child| {
-                        budget.push(&mut work, (child, false))
+                        budget.push(&mut work, (child, None, false))
                     })?;
-                } else {
-                    budget.push(&mut work, (definition, false))?;
+                } else if let Some(definition) = value.shared_allocation {
+                    budget.push(&mut work, (definition, rebound_type, false))?;
                 }
                 continue;
             }
 
+            let mut changed_children = false;
+            let height = if let Some(payload) = &value.payload {
+                try_visit_payload_children(payload, |child| {
+                    changed_children |= remapped[&child].0 != child;
+                    Ok::<_, TemplateError>(())
+                })?;
+                const_payload_graph_height(payload, budget, |child| remapped[&child].1)?
+            } else if let Some(definition) = value.shared_allocation {
+                // An occurrence and its definition denote the same allocation, not another edge.
+                remapped[&definition].1
+            } else {
+                0
+            };
+            check_const_graph_height(initial_depth, height, span)?;
+            budget.reserve_map(&mut remapped, &mut map_bytes)?;
+            if value.shared_allocation.is_none() && !changed_children {
+                remapped.insert(id, (id, height));
+                continue;
+            }
             budget.charge_scratch(
                 value
                     .metadata
                     .synthetic_interface_provenance
                     .cloned_allocation_bytes(),
             )?;
-            budget.reserve_map(&mut remapped, &mut map_bytes)?;
+            let (bytes, edges) = value.payload.as_ref().map_or(
+                (0, 0),
+                super::const_execution::occurrence_payload_allocation,
+            );
+            budget.reserve_default_slots(edges)?;
+            budget.charge_scratch(bytes)?;
             self.reserve_staged_row(budget)?;
-            let metadata = value.metadata.clone();
+            let mut metadata = value.metadata.clone();
+            if let Some(type_id) = rebound_type {
+                metadata.type_id = type_id;
+            }
             let replacement = if let Some(payload) = &value.payload {
-                budget.charge_scratch(super::const_execution::occurrence_payload_bytes(payload))?;
                 let mut payload = payload.clone();
                 remap_payload_children(&mut payload, |child| {
-                    if let Some(&replacement) = remapped.get(child) {
+                    if let Some(&(replacement, _)) = remapped.get(child) {
                         *child = replacement;
                     }
                 });
                 self.insert_value(metadata, payload)?
             } else {
-                self.insert_shared_occurrence(metadata, remapped[&definition])?
+                let definition = value
+                    .shared_allocation
+                    .expect("shared occurrence has a definition");
+                self.insert_shared_occurrence(metadata, remapped[&definition].0)?
             };
-            remapped.insert(id, replacement);
+            remapped.insert(id, (replacement, height));
         }
-        let result = remapped[&root];
-        let work_bytes = work.capacity() * std::mem::size_of::<(ConstValueId, bool)>();
+        let result = remapped[&root].0;
+        let work_bytes =
+            work.capacity() * std::mem::size_of::<(ConstValueId, Option<TypeId>, bool)>();
         drop(work);
         drop(remapped);
         budget.release_scratch(work_bytes + map_bytes);
@@ -968,6 +1096,83 @@ fn occurrence_copy(
     stored.metadata.with_occurrence_provenance(provenance?)
 }
 
+/// Height is measured in value and template-piece-list edges. Shared occurrences have the
+/// height of their definition, while even an empty piece list contributes a level.
+fn const_payload_graph_height(
+    payload: &ConstValuePayload,
+    budget: &mut super::const_execution::EagerOrderedPublication,
+    mut child_height: impl FnMut(ConstValueId) -> usize,
+) -> Result<usize, TemplateError> {
+    let ConstValuePayload::Template { template, .. } = payload else {
+        let mut height = 0usize;
+        try_visit_payload_children(payload, |child| {
+            height = height.max(child_height(child).saturating_add(1));
+            Ok::<_, TemplateError>(())
+        })?;
+        return Ok(height);
+    };
+
+    let mut lists = Vec::new();
+    budget.push(&mut lists, (template.pattern().pieces.as_slice(), 1usize))?;
+    let mut height = 0usize;
+    while let Some((pieces, depth)) = lists.pop() {
+        height = height.max(depth);
+        for piece in pieces {
+            budget.step()?;
+            match piece {
+                TemplatePiece::Slot(slot) => {
+                    if let Some(default) = &slot.default {
+                        height = height.max(
+                            depth
+                                .saturating_add(1)
+                                .saturating_add(child_height(default.value)),
+                        );
+                    }
+                }
+                TemplatePiece::Splice(child) => {
+                    height =
+                        height.max(depth.saturating_add(1).saturating_add(child_height(*child)));
+                }
+                TemplatePiece::InsertChild { body }
+                | TemplatePiece::SuppliedGuard { body, .. }
+                | TemplatePiece::Member { body, .. }
+                | TemplatePiece::Group { body, .. } => {
+                    budget.push(&mut lists, (body.as_slice(), depth.saturating_add(1)))?;
+                }
+                TemplatePiece::SlotLoop { source, body, .. } => {
+                    budget.push(&mut lists, (source.as_slice(), depth.saturating_add(1)))?;
+                    budget.push(&mut lists, (body.as_slice(), depth.saturating_add(1)))?;
+                }
+                _ => {}
+            }
+        }
+    }
+    let bytes = lists.capacity() * std::mem::size_of::<(&[TemplatePiece<LocalLeaves>], usize)>();
+    drop(lists);
+    budget.release_scratch(bytes);
+    Ok(height)
+}
+
+/// Check the combined prefix and cached subtree height at every graph occurrence.
+pub(crate) fn check_const_graph_height(
+    initial_depth: usize,
+    height: usize,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    if initial_depth.saturating_add(height) > super::const_execution::MAX_PROJECTION_DEPTH {
+        return Err(TemplateError::Budget(ConstBudgetExhaustion {
+            category: ConstBudgetCategory::Work,
+            unit: ConstBudgetUnit::ProjectionLevels,
+            limit: super::const_execution::MAX_PROJECTION_DEPTH as u64,
+            setting: None,
+            span,
+            span_owner: None,
+            call_chain: Vec::new(),
+        }));
+    }
+    Ok(())
+}
+
 pub(in crate::compiler_frontend::ast) fn try_visit_payload_children<E>(
     payload: &ConstValuePayload,
     mut visitor: impl FnMut(ConstValueId) -> Result<(), E>,
@@ -976,6 +1181,12 @@ pub(in crate::compiler_frontend::ast) fn try_visit_payload_children<E>(
         ConstValuePayload::Collection(values) => {
             for &value in values {
                 visitor(value)?;
+            }
+        }
+        ConstValuePayload::Map(entries) => {
+            for entry in entries {
+                visitor(entry.key)?;
+                visitor(entry.value)?;
             }
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
@@ -989,6 +1200,9 @@ pub(in crate::compiler_frontend::ast) fn try_visit_payload_children<E>(
         }
         ConstValuePayload::Coerced(value) | ConstValuePayload::OptionSome(value) => {
             visitor(*value)?
+        }
+        ConstValuePayload::Template { template, .. } => {
+            try_visit_template_values(&template.pattern().pieces, &mut visitor)?;
         }
         _ => {}
     }
@@ -1022,7 +1236,58 @@ fn validate_payload_children(
     Ok(())
 }
 
-fn remap_payload_children(
+fn try_visit_template_values<E>(
+    pieces: &[TemplatePiece<LocalLeaves>],
+    visitor: &mut impl FnMut(ConstValueId) -> Result<(), E>,
+) -> Result<(), E> {
+    for piece in pieces {
+        match piece {
+            TemplatePiece::Slot(slot) => {
+                if let Some(default) = &slot.default {
+                    visitor(default.value)?;
+                }
+            }
+            TemplatePiece::Splice(value) => visitor(*value)?,
+            TemplatePiece::InsertChild { body }
+            | TemplatePiece::SuppliedGuard { body, .. }
+            | TemplatePiece::Member { body, .. }
+            | TemplatePiece::Group { body, .. } => try_visit_template_values(body, visitor)?,
+            TemplatePiece::SlotLoop { source, body, .. } => {
+                try_visit_template_values(source, visitor)?;
+                try_visit_template_values(body, visitor)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn remap_template_values(
+    pieces: &mut [TemplatePiece<LocalLeaves>],
+    remap: &mut impl FnMut(&mut ConstValueId),
+) {
+    for piece in pieces {
+        match piece {
+            TemplatePiece::Slot(slot) => {
+                if let Some(default) = &mut slot.default {
+                    remap(&mut default.value);
+                }
+            }
+            TemplatePiece::Splice(value) => remap(value),
+            TemplatePiece::InsertChild { body }
+            | TemplatePiece::SuppliedGuard { body, .. }
+            | TemplatePiece::Member { body, .. }
+            | TemplatePiece::Group { body, .. } => remap_template_values(body, remap),
+            TemplatePiece::SlotLoop { source, body, .. } => {
+                remap_template_values(source, remap);
+                remap_template_values(body, remap);
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn remap_payload_children(
     payload: &mut ConstValuePayload,
     mut remap: impl FnMut(&mut ConstValueId),
 ) {
@@ -1030,6 +1295,12 @@ fn remap_payload_children(
         ConstValuePayload::Collection(values) => {
             for value in values {
                 remap(value);
+            }
+        }
+        ConstValuePayload::Map(entries) => {
+            for entry in entries {
+                remap(&mut entry.key);
+                remap(&mut entry.value);
             }
         }
         ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. } => {
@@ -1042,6 +1313,13 @@ fn remap_payload_children(
             remap(end);
         }
         ConstValuePayload::Coerced(value) | ConstValuePayload::OptionSome(value) => remap(value),
+        ConstValuePayload::Template { template, .. } => {
+            let pattern = match template {
+                StoredConstTemplate::Portable { pattern, .. }
+                | StoredConstTemplate::Local { pattern, .. } => pattern,
+            };
+            remap_template_values(&mut pattern.pieces, &mut remap);
+        }
         _ => {}
     }
 }
@@ -1116,6 +1394,7 @@ enum IngestFrame<'a> {
 /// Node data captured before its children run and consumed once they are complete.
 enum IngestPending {
     Collection,
+    Map,
     Record,
     Choice { nominal_path: PathId, tag: u32 },
     Range,
@@ -1192,10 +1471,9 @@ impl IngestDestination<'_, '_> {
                 if provenance.is_subset_of(stored) {
                     return Ok(id);
                 }
-                let bytes = value
-                    .payload
-                    .as_ref()
-                    .map_or(0, super::const_execution::occurrence_payload_bytes);
+                let bytes = value.payload.as_ref().map_or(0, |payload| {
+                    super::const_execution::occurrence_payload_allocation(payload).0
+                });
                 budget.charge_scratch(
                     bytes
                         .saturating_add(stored.owned_allocation_bytes())
@@ -1246,6 +1524,16 @@ fn child_start(results: &[ConstValueId], count: usize) -> Result<usize, ConstVal
         .len()
         .checked_sub(count)
         .ok_or_else(|| ingest_invariant("Constant ingestion lost a child value."))
+}
+
+/// Pair completed children that were visited in key, value order.
+fn drain_map_entries<T>(results: &mut Vec<T>, start: usize) -> Vec<MapEntry<T>> {
+    let mut values = results.drain(start..);
+    let mut entries = Vec::with_capacity(values.len() / 2);
+    while let (Some(key), Some(value)) = (values.next(), values.next()) {
+        entries.push(MapEntry { key, value });
+    }
+    entries
 }
 
 fn pop_child(results: &mut Vec<ConstValueId>) -> Result<ConstValueId, ConstValueStoreError> {
@@ -1725,21 +2013,85 @@ impl ConstValueStore {
     pub(crate) fn instantiate_default(
         &mut self,
         root: ConstValueId,
+        target: Option<(TypeId, &TypeEnvironment)>,
         span: Option<SourceSpan>,
     ) -> Result<ConstValueId, ConstValueStoreError> {
+        let (_, work) = super::const_execution::standalone_template_budget(self, span);
+        let mut budget = super::const_execution::EagerOrderedPublication::new(&work, span);
+        let result = self.instantiate_default_with_budget(root, target, span, &mut budget)?;
+        budget.commit();
+        Ok(result)
+    }
+
+    /// Instantiate within an existing execution attempt when a rewrite owns the application.
+    pub(crate) fn instantiate_default_with_budget(
+        &mut self,
+        root: ConstValueId,
+        target: Option<(TypeId, &TypeEnvironment)>,
+        span: Option<SourceSpan>,
+        budget: &mut super::const_execution::EagerOrderedPublication,
+    ) -> Result<ConstValueId, TemplateError> {
         let value = self
             .value(root)
             .ok_or_else(|| ingest_invariant("Default constant is outside its content owner."))?;
-        if value.shared_allocation.is_none() {
+        if value.shared_allocation.is_none()
+            && matches!(
+                value.payload,
+                Some(
+                    ConstValuePayload::Number(_)
+                        | ConstValuePayload::FixedScalar(_)
+                        | ConstValuePayload::Bool(_)
+                        | ConstValuePayload::Char(_)
+                        | ConstValuePayload::OptionNone
+                )
+            )
+        {
             return Ok(root);
         }
-        let (_, work) = super::const_execution::standalone_template_budget(self, span);
-        let mut budget = super::const_execution::EagerOrderedPublication::new(&work, span);
         let result = self
-            .stage_values_with_budget(&mut budget, |candidate, budget| {
-                candidate.clone_default_graph(root, budget).map(Some)
+            .stage_values_with_budget(budget, |candidate, budget| {
+                candidate
+                    .clone_default_graph(root, target, 0, span, budget)
+                    .map(Some)
             })?
             .ok_or_else(|| ingest_invariant("Default graph has no staged root."))?;
+        Ok(result)
+    }
+
+    /// Compose independent applications of child defaults in one atomic, bounded publication.
+    pub(crate) fn derive_record_default(
+        &mut self,
+        metadata: ConstValueMetadata,
+        children: impl IntoIterator<Item = ConstValueField>,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        let (_, work) = super::const_execution::standalone_template_budget(self, metadata.span);
+        let mut budget = super::const_execution::EagerOrderedPublication::new(&work, metadata.span);
+        let result = self
+            .stage_values_with_budget(&mut budget, |candidate, budget| {
+                let mut fields = Vec::new();
+                for field in children {
+                    let value = candidate.clone_default_graph(
+                        field.value,
+                        None,
+                        1,
+                        metadata.span,
+                        budget,
+                    )?;
+                    budget.push(
+                        &mut fields,
+                        ConstValueField {
+                            name: field.name,
+                            value,
+                        },
+                    )?;
+                }
+                budget.reserve_default_slots(fields.len())?;
+                candidate.reserve_staged_row(budget)?;
+                Ok::<_, TemplateError>(Some(
+                    candidate.insert_value(metadata, ConstValuePayload::Record(fields))?,
+                ))
+            })?
+            .ok_or_else(|| ingest_invariant("Derived default graph has no staged root."))?;
         budget.commit();
         Ok(result)
     }
@@ -1787,63 +2139,6 @@ impl ConstValueStore {
         })
     }
 
-    /// Validate the value named by an allocation definition from a public graph.
-    pub(crate) fn require_owned_allocation(
-        &self,
-        id: ConstValueId,
-    ) -> Result<(), ConstValueStoreError> {
-        let value = self
-            .values
-            .get(id.index())
-            .ok_or_else(|| ingest_invariant("Owned allocation definition is missing."))?;
-        if value.shared_allocation != Some(id) || value.payload.is_none() {
-            return Err(ingest_invariant(
-                "Allocation definition must own a fresh payload.",
-            ));
-        }
-        Ok(())
-    }
-
-    /// Reuse a definition's row only when it already carries exactly this occurrence's metadata.
-    pub(crate) fn insert_imported_allocation_reference(
-        &mut self,
-        definition: ConstValueId,
-        type_id: TypeId,
-        span: Option<SourceSpan>,
-        provenance: SyntheticInterfaceProvenance,
-    ) -> Result<ConstValueId, ConstValueStoreError> {
-        let value = self
-            .value(definition)
-            .filter(|value| {
-                value.shared_allocation == Some(definition)
-                    && value.payload.is_some()
-                    && value.metadata.type_id == type_id
-            })
-            .ok_or_else(|| {
-                ingest_invariant("Imported reference has no same-type allocation definition.")
-            })?;
-        if value.metadata.span == span
-            && value.metadata.synthetic_interface_provenance == provenance
-        {
-            return Ok(definition);
-        }
-        let metadata = ConstValueMetadata {
-            type_id,
-            span,
-            synthetic_interface_provenance: provenance,
-            ..value.metadata
-        };
-        let id = ConstValueId(checked_const_value_index(self.values.len(), 0, span)?);
-        let structural = value.structural;
-        self.push_value(ConstValue {
-            metadata,
-            payload: None,
-            shared_allocation: Some(definition),
-            structural,
-        });
-        Ok(id)
-    }
-
     /// Number of values visible in this store.
     pub(crate) fn value_count(&self) -> usize {
         self.values.len()
@@ -1864,6 +2159,7 @@ impl ConstValueStore {
     ) -> Result<ConstValueId, ConstValueStoreError> {
         let value_kind = match &payload {
             ConstValuePayload::Collection(_)
+            | ConstValuePayload::Map(_)
             | ConstValuePayload::Record(_)
             | ConstValuePayload::Choice { .. }
             | ConstValuePayload::Range { .. }
@@ -1876,7 +2172,6 @@ impl ConstValueStore {
                 type_id,
                 value_mode: ValueMode::ImmutableOwned,
                 span,
-                const_record_state: ConstRecordState::RuntimeValue,
                 contains_regular_division: false,
                 synthetic_interface_provenance: SyntheticInterfaceProvenance::default(),
                 value_kind,
@@ -2029,17 +2324,19 @@ fn const_template_content(
             ConstValueKind::RenderableTemplate,
             provenance,
         ),
-        ConstTemplateValue::Public {
+        ConstTemplateValue::Portable {
             template,
+            sites,
             kind,
             folded,
             provenance,
         } => (
             ConstValuePayload::Template {
                 template: StoredConstTemplate::Portable {
-                    projection: template,
+                    pattern: template,
                     authored_insert: matches!(kind, ConstValueKind::SlotInsertTemplate)
                         .then(|| expression.id()),
+                    sites: Some(sites),
                 },
                 folded,
             },
@@ -2050,13 +2347,16 @@ fn const_template_content(
             output,
             schema,
             kind,
+            pattern,
+            sites,
         } => (
             ConstValuePayload::Template {
                 template: StoredConstTemplate::Local {
                     output,
                     schema,
                     authored: expression.id(),
-                    kind,
+                    pattern,
+                    sites,
                 },
                 folded: None,
             },
@@ -2198,6 +2498,17 @@ impl IngestDestination<'_, '_> {
                 )?;
                 Ok(None)
             }
+            ExpressionOperationView::Map(entries) => {
+                self.queue_children(
+                    work,
+                    IngestFrame::Finish {
+                        expression,
+                        pending: IngestPending::Map,
+                    },
+                    entries.keys_and_values(),
+                )?;
+                Ok(None)
+            }
             ExpressionOperationView::Struct { fields } => {
                 self.queue_children(
                     work,
@@ -2331,6 +2642,14 @@ impl IngestDestination<'_, '_> {
                     ConstValuePayload::Collection(results.drain(start..).collect())
                 }
             }
+            IngestPending::Map => {
+                let ExpressionOperationView::Map(entries) = expression.operation() else {
+                    return Err(ingest_invariant("Map row lost its expression.").into());
+                };
+                let start = child_start(results, entries.len() * 2)?;
+                self.charge(entries.len() * std::mem::size_of::<MapEntry<ConstValueId>>())?;
+                ConstValuePayload::Map(drain_map_entries(results, start))
+            }
             IngestPending::Record => {
                 let ExpressionOperationView::Struct { fields } = expression.operation() else {
                     return Err(ingest_invariant("Record row lost its expression.").into());
@@ -2382,7 +2701,6 @@ impl ConstValueStore {
             type_id,
             value_mode: expression.value_mode(),
             span: expression.span(),
-            const_record_state: expression.classification().const_record_state,
             contains_regular_division: expression.classification().contains_regular_division,
             synthetic_interface_provenance: expression
                 .occurrence_facts()
@@ -2448,11 +2766,6 @@ impl ConstValueStore {
         self.value(id)?.structural.direct
     }
 
-    pub(crate) fn contains_nonportable_template(&self, id: ConstValueId) -> bool {
-        self.value(id)
-            .is_some_and(|value| value.structural.nonportable)
-    }
-
     pub(crate) fn value_for_path(&self, path: &PathId) -> Option<ConstValueId> {
         self.values_by_path.get(path).map(|binding| binding.value)
     }
@@ -2497,15 +2810,14 @@ impl ConstValueStore {
         mut expression: ExpressionView<'_>,
         path_fork: &PathInternerFork,
     ) -> Option<ConstValueId> {
-        let ExpressionOperationView::FieldAccess { base, field } = expression.operation() else {
+        let ExpressionOperationView::FieldAccess { base, field, .. } = expression.operation()
+        else {
             return None;
         };
-        if !base.is_const_record_value() {
-            return None;
-        }
         let mut fields = vec![field];
         expression = base;
-        while let ExpressionOperationView::FieldAccess { base, field } = expression.operation() {
+        while let ExpressionOperationView::FieldAccess { base, field, .. } = expression.operation()
+        {
             fields.push(field);
             expression = base;
         }
@@ -2534,7 +2846,7 @@ impl ConstValueStore {
                 ConstValuePayload::Template {
                     template,
                     folded: Some(_),
-                } => break Cow::Borrowed(&template.portable()?.folded_provenance),
+                } => break Cow::Borrowed(&template.pattern().folded_provenance),
                 ConstValuePayload::Coerced(inner) => selected = *inner,
                 _ => return None,
             }
@@ -2560,20 +2872,27 @@ impl ConstValueStore {
         Some(provenance)
     }
 
-    /// Reads one expression's folded `Bool` value from the authoritative constant graph.
+    /// Reads one expression's folded payload from the authoritative constant graph.
     ///
     /// WHAT: resolves a folded constant and a named constant reference to the same payload row.
-    /// WHY: exit analysis and assertion-message validation both need the one "is this Bool
-    /// expression already decided" fact. Centralising it here keeps literal-only classifiers out
-    /// of consumers and makes a module constant and its literal equivalent behave identically.
-    pub(crate) fn folded_bool_value(&self, expression: ExpressionView<'_>) -> Option<bool> {
+    /// WHY: decided conditions, assertion messages and known map keys must treat a named constant
+    /// and its literal equivalent identically, without literal-only classifiers in consumers.
+    pub(crate) fn folded_payload(
+        &self,
+        expression: ExpressionView<'_>,
+    ) -> Option<&ConstValuePayload> {
         let value_id = match expression.operation() {
             ExpressionOperationView::Constant(id) => id,
             ExpressionOperationView::Reference(path) => self.value_for_path(&path)?,
             _ => return None,
         };
+        self.payload(value_id)
+    }
 
-        match self.payload(value_id) {
+    /// Reads one expression's folded `Bool` value. Exit analysis and assertion-message
+    /// validation share this one "is this Bool expression already decided" fact.
+    pub(crate) fn folded_bool_value(&self, expression: ExpressionView<'_>) -> Option<bool> {
+        match self.folded_payload(expression) {
             Some(ConstValuePayload::Bool(value)) => Some(*value),
             _ => None,
         }
@@ -2633,12 +2952,11 @@ impl ConstValueStore {
     }
 
     /// Descend into each marked allocation once; ordinary row identity is not allocation identity.
-    /// A guard probe stops at the first repeat; materialisation validates the complete scan.
-    fn scan_allocations<const STOP_AT_REPEAT: bool>(
+    fn scan_allocations(
         &self,
         roots: &[ConstValueId],
         allocations: &mut FxHashMap<ConstValueId, AllocationFoldState>,
-    ) -> Result<bool, InfrastructureFailure> {
+    ) -> Result<(), InfrastructureFailure> {
         use std::collections::hash_map::Entry;
 
         let mut pending = Vec::new();
@@ -2669,9 +2987,6 @@ impl ConstValueStore {
                             entry.insert(AllocationFoldState::Once);
                         }
                         Entry::Occupied(mut entry) => {
-                            if STOP_AT_REPEAT {
-                                return Ok(true);
-                            }
                             *entry.get_mut() = AllocationFoldState::Repeated;
                             continue;
                         }
@@ -2689,15 +3004,7 @@ impl ConstValueStore {
                 })?;
             }
         }
-        Ok(false)
-    }
-
-    /// Does runtime materialisation of this root need any shared allocation definitions?
-    pub(crate) fn value_graph_needs_definitions(
-        &self,
-        root: ConstValueId,
-    ) -> Result<bool, InfrastructureFailure> {
-        self.scan_allocations::<true>(std::slice::from_ref(&root), &mut FxHashMap::default())
+        Ok(())
     }
 
     /// Map one value graph through the common postorder visitor.
@@ -2794,15 +3101,16 @@ impl ConstValueStore {
                             }
                             ConstValueVisit::Collection(results.drain(result_start..).collect())
                         }
+                        ConstValuePayload::Map(entries) => {
+                            if results.len().checked_sub(result_start) != Some(entries.len() * 2) {
+                                return Err(fold_stack_error::<E>());
+                            }
+                            ConstValueVisit::Map(drain_map_entries(results, result_start))
+                        }
                         ConstValuePayload::Record(fields) => ConstValueVisit::Record(
                             self.drain_fold_fields::<T, E>(fields, results, result_start)?,
                         ),
-                        ConstValuePayload::Choice {
-                            nominal_path,
-                            tag,
-                            fields,
-                        } => ConstValueVisit::Choice {
-                            nominal_path,
+                        ConstValuePayload::Choice { tag, fields, .. } => ConstValueVisit::Choice {
                             tag: *tag,
                             fields: self.drain_fold_fields::<T, E>(
                                 fields,
@@ -2869,7 +3177,7 @@ impl ConstValueStore {
                     {
                         if graph.allocations.is_none() {
                             let mut allocations = FxHashMap::default();
-                            self.scan_allocations::<false>(graph.roots, &mut allocations)?;
+                            self.scan_allocations(graph.roots, &mut allocations)?;
                             allocations
                                 .retain(|_, state| matches!(state, AllocationFoldState::Repeated));
                             graph.allocations = Some(allocations);
@@ -2933,6 +3241,18 @@ impl ConstValueStore {
                                 result_start,
                             });
                             work.extend(items.iter().rev().copied().map(FoldFrame::Visit));
+                            next = work.pop();
+                            continue;
+                        }
+                        ConstValuePayload::Map(entries) => {
+                            work.push(FoldFrame::Finish {
+                                value,
+                                payload,
+                                result_start,
+                            });
+                            work.extend(entries.iter().rev().flat_map(|entry| {
+                                [FoldFrame::Visit(entry.value), FoldFrame::Visit(entry.key)]
+                            }));
                             next = work.pop();
                             continue;
                         }

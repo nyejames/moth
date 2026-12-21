@@ -4,7 +4,7 @@
 
 use crate::compiler_frontend::compiler_messages::diagnostic_token::DiagnosticToken;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
@@ -108,8 +108,7 @@ pub enum HirCapacityResource {
     PlaceProjections,
 }
 
-/// Which compact AST expression or constant-value buffer could not represent another
-/// source-owned value.
+/// Which AST representation reached its source capacity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AstCapacityResource {
     /// Completed AST semantic expression rows.
@@ -122,6 +121,8 @@ pub enum AstCapacityResource {
     ChoiceTags,
     /// Distances between flat expression grouping markers.
     GroupDistances,
+    /// Cumulative false-edge nesting from ordered decisions.
+    OrderedDecisionDepth,
 }
 
 /// Which store arena or fact slot of the compact diagnostic store could not hold another row.
@@ -155,6 +156,7 @@ pub enum CapacityResource {
     Hir(HirCapacityResource),
     Ast(AstCapacityResource),
     PathNodes,
+    CustomTypeNesting,
     Store(DiagnosticCapacityResource),
 }
 impl From<HirCapacityResource> for CapacityResource {
@@ -257,7 +259,6 @@ pub enum NamingConvention {
     CamelCase,
     LowercaseWithUnderscores,
     UppercaseWithUnderscores,
-    LowercaseOrUppercaseWithUnderscores,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -289,6 +290,7 @@ pub enum BorrowAccessKind {
     Shared,
     Mutable,
     Move,
+    GuardSelection,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -336,6 +338,8 @@ pub enum UnsupportedBackendFeatureReason {
     MatchTerminators,
     ProjectedAssignmentTargets,
     PayloadFreeVariantValues,
+    CustomTypeCopy,
+    CustomTypeEquality,
 }
 
 impl UnsupportedBackendFeatureReason {
@@ -359,7 +363,9 @@ impl UnsupportedBackendFeatureReason {
             Self::NumberValues => "Dec values",
             Self::VariantPayloadValues => "variant payload fields",
             Self::UnaryOperators => "unary operators",
-            Self::NonEmptyCollections => "collection literals other than empty String collections",
+            Self::NonEmptyCollections => {
+                "non-text collection iteration or mutation, or collection literals other than empty String collections"
+            }
             Self::StructRangeVariantPayloadExpressions => {
                 "struct literals, ranges, and variant payload reads"
             }
@@ -369,6 +375,8 @@ impl UnsupportedBackendFeatureReason {
             Self::MatchTerminators => "match control flow",
             Self::ProjectedAssignmentTargets => "projected assignment targets",
             Self::PayloadFreeVariantValues => "payload-free variant values",
+            Self::CustomTypeCopy => "copying Custom Type values",
+            Self::CustomTypeEquality => "comparing Custom Type values for equality",
         }
     }
 }
@@ -667,8 +675,7 @@ pub enum GenericApplicationErrorReason {
 pub enum PublicGenericOwnerKind {
     Function,
     ReceiverMethod,
-    Struct,
-    Choice,
+    Custom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -897,10 +904,39 @@ pub enum InvalidExportRouteReason {
     ExtensionSegment,
 }
 
+/// Retired template directives whose `$name` spelling the lexer rejects.
+///
+/// WHAT: one payload variant per retired `$name`, so the lexer can report the replacement
+///       without a separate diagnostic family per directive.
+/// WHY: `$slot`, `$supplied` and `$in` have keyword replacements, while the child decorators
+///      `$before`, `$after` and `$fresh` were removed in favour of explicit composition and
+///      slot loops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RetiredTemplateDirective {
+    Slot,
+    Supplied,
+    In,
+    Before,
+    After,
+    Fresh,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidTemplateDirectiveReason {
     UnknownDirective,
     MissingArgument,
+    /// A retired directive used its `$name` spelling.
+    RetiredDirective {
+        directive: RetiredTemplateDirective,
+    },
+    /// Piped slot key in a `[from ...]` declaration.
+    PipedSlotKey,
+    /// Piped slot key in an `[in ...]` insert.
+    PipedInsertKey,
+    /// Piped slot key in an `[if from ...]` guard.
+    PipedGuardKey,
+    /// Piped slot key in a `[loop from ...]` slot loop.
+    PipedLoopSlotKey,
     /// Optional helpful detail from the directive's own argument validation,
     /// for example an unsupported language name plus the supported aliases.
     InvalidArgument {
@@ -915,29 +951,23 @@ pub enum InvalidTemplateDirectiveReason {
     InvalidExportRoute {
         reason: InvalidExportRouteReason,
     },
-    /// `$slot` received an invalid target declaration.
+    /// `[from ...]` received an invalid target declaration.
     InvalidSlotTarget,
     /// A text slot default did not receive a completed compile-time string.
     InvalidSlotDefault,
     /// A collection slot default did not receive a completed value of its receiving type.
     InvalidTypedSlotDefault,
-    /// `$supplied` received an invalid target declaration.
+    /// `[if from ...]` received an invalid target declaration.
     InvalidSuppliedTarget,
-    /// `$supplied ... = ...` received a default assignment it does not accept.
+    /// `[if from ... = ...]` received a default assignment it does not accept.
     InvalidSuppliedDefault,
-    /// `$supplied` reached the head boundary without its required `:` body.
+    /// `[if from ...]` reached the head boundary without its required `:` body.
     MissingSuppliedBody,
     MissingDirectiveBody,
-    MissingDecoratorBodyContent,
     MissingFormatterBody,
     MissingEntryFormatterBody,
-    /// `$in` received an invalid slot name declaration.
+    /// `[in ...]` received an invalid slot name declaration.
     InvalidInsertTarget,
-    /// `$before` or `$after` received a value that is not a compile-time
-    /// `String` or constant template wrapper.
-    InvalidChildDecoratorValue,
-    /// The ordered edge requires one compatible, compile-time operand.
-    InvalidOrderedChildDecoratorValue,
     /// A known directive appeared in a context its definition does not allow.
     WrongContext,
     /// The same source modifier was attached twice to one item.
@@ -1014,10 +1044,10 @@ pub enum TemplateHeadConflictReason {
     DuplicateExclusiveDirective,
     /// `$note` discards its body, so nothing else may be rendered in the head.
     DiscardedCommentDirectiveMustBeOnlyMeaningfulItem,
-    /// A slot declaration must be the only meaningful item in its template head.
-    SlotDirectiveMustBeExclusive,
-    /// A `$supplied` guard may only share its template head with a formatter directive.
-    SuppliedDirectiveMustBeExclusive,
+    /// A `[from ...]` slot declaration must be the only meaningful item in its template head.
+    SlotDeclarationMustBeExclusive,
+    /// An `[if from ...]` guard may share its template head only with a preceding formatter.
+    PresenceGuardMustBeExclusive,
 }
 
 /// Which item declared the compatibility rule that rejected the pair.
@@ -1033,6 +1063,8 @@ pub enum TemplateHeadConflictOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TemplateHeadItemKind {
     Directive,
+    /// A structural template keyword such as `from`, `in` or `if from`.
+    Keyword,
     Expression,
     /// A trailing `if`/`loop` template control-flow suffix.
     ControlFlow,
@@ -1047,6 +1079,7 @@ pub enum TemplateHeadItemKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TemplateHeadItemName {
     Directive(StringId),
+    Keyword(StringId),
     Expression,
     ControlFlow,
 }
@@ -1055,6 +1088,7 @@ impl TemplateHeadItemName {
     pub(crate) const fn kind(self) -> TemplateHeadItemKind {
         match self {
             Self::Directive(_) => TemplateHeadItemKind::Directive,
+            Self::Keyword(_) => TemplateHeadItemKind::Keyword,
             Self::Expression => TemplateHeadItemKind::Expression,
             Self::ControlFlow => TemplateHeadItemKind::ControlFlow,
         }
@@ -1071,9 +1105,9 @@ pub struct TemplateHeadConflict {
     pub reason: TemplateHeadConflictReason,
     pub owner: TemplateHeadConflictOwner,
     pub earlier: TemplateHeadItemName,
-    pub earlier_span: SourceSpan,
+    pub earlier_span: SourceSpanCover,
     pub incoming: TemplateHeadItemName,
-    pub incoming_span: SourceSpan,
+    pub incoming_span: SourceSpanCover,
 }
 
 impl TemplateHeadConflict {
@@ -1083,10 +1117,14 @@ impl TemplateHeadConflict {
     /// the family string list holds.
     pub(crate) fn head_item_names(self) -> Vec<StringId> {
         let mut names = Vec::with_capacity(2);
-        if let TemplateHeadItemName::Directive(name) = self.incoming {
+        if let TemplateHeadItemName::Directive(name) | TemplateHeadItemName::Keyword(name) =
+            self.incoming
+        {
             names.push(name);
         }
-        if let TemplateHeadItemName::Directive(name) = self.earlier {
+        if let TemplateHeadItemName::Directive(name) | TemplateHeadItemName::Keyword(name) =
+            self.earlier
+        {
             names.push(name);
         }
         names
@@ -1133,7 +1171,7 @@ pub enum InvalidTemplateStructureReason {
     TemplateMatchStyleControlFlowUnsupported,
     TemplateIfConditionNotConst,
     TemplateIfBranchNotConst,
-    TemplateOptionCaptureConstDeferred,
+    TemplatePatternSubjectNotConst,
     TemplateLoopRangeBoundsNotConst,
     TemplateLoopSourceNotConst,
     TemplateLoopStepNotConst,
@@ -1145,7 +1183,7 @@ pub enum InvalidTemplateStructureReason {
     TemplateConstLoopExpansionLimitExceeded {
         limit: usize,
     },
-    /// A direct top-level `$in name` target is not registered by the active builder.
+    /// A direct top-level `[in name: ...]` target is not registered by the active builder.
     BuilderRootSlotNotRegistered,
     /// A `$md` section marker does not follow the `@#id` grammar.
     InvalidMarkdownSectionMarker,
@@ -1153,7 +1191,7 @@ pub enum InvalidTemplateStructureReason {
     DuplicateMarkdownSectionMarker {
         earlier_span: Option<SourceSpan>,
     },
-    /// An unresolved `$supplied` guard would cross a wrapper that only applies when its
+    /// An unresolved `[if from ...]` guard would cross a wrapper that only applies when its
     /// folded content emits output, so a public const-template projection cannot keep it.
     SuppliedGuardAcrossSkippedWrapper,
     EmptyBody {
@@ -1175,6 +1213,28 @@ pub enum InvalidTemplateStructureReason {
     SpreadRequiresCompletedValue,
     SecondHeadReceiver,
     OpenHeadWrapperRequiresBody,
+    /// A slot loop omitted or left empty its mandatory collection type annotation.
+    SlotLoopMissingCollectionType,
+    /// A slot loop reached its body without binding the current element.
+    SlotLoopMissingItemBinding,
+    /// A slot loop names a map source instead of a growable ordered collection.
+    SlotLoopMapSource,
+    /// A slot loop names a fixed-capacity collection instead of a growable one.
+    SlotLoopFixedCapacitySource,
+    /// A slot loop names a type that is not an ordered collection.
+    SlotLoopSourceNotCollection,
+    /// A slot loop source carried a fallback value.
+    SlotLoopFallbackNotAllowed,
+    /// A slot loop source carried a `by` step.
+    SlotLoopStepNotSupported,
+    /// A slot-loop body performs an operation V1 cannot publish or rebuild.
+    SlotLoopUnsupportedOperation {
+        operation: SlotLoopOperation,
+    },
+    /// A slot loop shares its template head with values, spreads or a receiver.
+    SlotLoopSharedHead,
+    /// A slot loop names `[Char]`, which is `String`, as its source.
+    SlotLoopTextSource,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },
@@ -1190,12 +1250,21 @@ pub enum RedundantTemplateBodyRepair {
     RemoveCollectionColon,
 }
 
+/// The outer operation that would require executable work on a published capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SlotLoopOperation {
+    Field,
+    Call,
+    Arithmetic,
+    Condition,
+    Source,
+    Step,
+    Other,
+}
+
 /// Restriction or evidence failure for a typed ordered construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OrderedConstructionRestriction {
-    Before,
-    After,
-    Fresh,
     Formatter,
     Wrapper,
     RawText,
@@ -1208,8 +1277,7 @@ pub enum OrderedConstructionRestriction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidSignatureMemberReason {
-    ChoicePayloadMutable,
-    ChoicePayloadDefaultValue,
+    MutableField,
     CompileTimeParameterDeferred,
     ThisNotAllowed,
     TraitReceiverMustBeThis,
@@ -1220,7 +1288,7 @@ pub enum InvalidSignatureMemberReason {
     MissingDefaultValue,
     ExpectedParameter,
     CallbackNestingLimit,
-    ExpectedCallbackMemberBoundary,
+    ExpectedHeadMemberBoundary,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1243,32 +1311,22 @@ pub enum InvalidFunctionSignatureReason {
 pub enum InvalidChoiceVariantReason {
     EmptyRecordBody,
     RecursiveDeclaration,
-    ConstructorStyleNotSupported,
-    PayloadShorthandNotSupported,
-    UnexpectedSeparator,
     MissingVariants,
     UnknownVariant,
     UnitVariantWithParentheses,
     UnitVariantAsConstructor,
-    PayloadVariantMissingArguments,
+    FieldOnlyQualifier,
+    MissingVariant,
+    AliasConstructor,
+    UnreceivedVariant,
+    VariantMissingParentheses,
 }
 
-/// Why an authored scope opener or closer violates the physical-line layout contract.
-///
-/// WHAT: names the one structural mistake the diagnostic reports, at its authored token.
-/// WHY: `;` layout failures share one family but need different advice: a nested opener must move
-///      to its own line, a multiline closer must stand alone, trailing code must move down, and a
-///      stacked closer must be removed.
+/// Why an authored scope closer violates the physical-line layout contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidScopeLayoutReason {
-    /// A second semicolon-terminated scope opened on the same physical line as an active one.
-    NestedScopeOpenerOnLine,
-    /// A multiline scope's closer shares its line with authored code other than its opener.
-    MultilineCloserAfterCode,
     /// Authored code follows a scope closer on the same physical line.
     ContentAfterCloser,
-    /// More than one scope closer occupies one physical line.
-    AdditionalCloserOnLine,
 }
 
 /// The authored source construct that was left open at its enclosing boundary.
@@ -1281,20 +1339,13 @@ pub enum InvalidScopeLayoutReason {
 pub enum SourceScopeConstruct {
     /// A named callable implementation opened by `{`.
     FunctionBody,
-    /// An `if` body opened by its header `:`.
     IfBlock,
-    /// A `loop` body opened by its header `:`.
     LoopBlock,
-    /// A `catch` handler opened by its header `:`.
     CatchHandler,
-    /// A match body opened by the `is:` of its header.
     MatchBlock,
-    /// A choice declaration opened by `::`.
-    ChoiceDeclaration,
-    /// A trait declaration opened by its `must:` colon.
+    PlainScope,
+    /// A trait declaration opened by the brace following `=`.
     TraitDeclaration,
-    /// A declared region opened by the line-initial `name:`.
-    DeclaredRegion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1308,7 +1359,6 @@ pub enum ReservedNameOwner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidThisUsageReason {
     NotInReceiverMethod,
-    Reassignment,
     LoopBinding,
     DeclarationBinding,
     DuplicateThis { function_name: StringId },
@@ -1354,11 +1404,18 @@ pub enum InvalidControlFlowStatementReason {
     ContinueOutsideLoop,
     ReturnOutsideFunction,
     ReturnBangOutsideErrorFunction,
-    ExpectedColonAfterCondition,
     ExpectedConditionAfterIf,
     CaseRequiredBeforeElse,
     DuplicateElseArm,
-    ExpectedFatArrow,
+    ExpectedOpeningBraceAfterCondition,
+    ExpectedCaseOrWhenAfterIf,
+    OrderedDecisionMissingElse,
+    ReadinessSelectionAsValue,
+    WhenArmRequiresSubjectlessIf,
+    SiblingNeedsNewLine,
+    ExpectedChannelOffer,
+    ExpectedChannelDispatchCall,
+    ExpectedChannelEndpoint,
     InlineValueIfMultiline,
     InlineValueIfElseThen,
     ValueIfMissingElse,
@@ -1381,12 +1438,10 @@ pub enum InvalidDeclarationReason {
     RecursiveGenericType,
     RecursiveRuntimeStruct { cycle: Vec<StringId> },
     ExternalTypeAlias { type_name: StringId },
-    InvalidGenericParameterName { parameter_name: StringId },
     DuplicateGenericParameter { parameter_name: StringId },
     GenericParameterNameCollision { parameter_name: StringId },
     ReservedGenericParameterName { parameter_name: StringId },
     GenericTraitsUnsupported,
-    InvalidTraitName,
     TraitConformanceMissingTrait,
     TraitConformanceSemicolon,
     TraitIncompatibilityMissingTrait,
@@ -1559,7 +1614,6 @@ pub enum ReceiverCallKind {
 pub enum InvalidReceiverCallReason {
     CalledAsFreeFunction,
     MustUseParentheses,
-    ConstRecordNoRuntimeCalls,
     /// An existing mutable receiver used without the required `~` marker.
     MutableReceiverMissingMarker,
     /// An existing immutable receiver used for a mutable-requiring call without `~`.
@@ -1575,7 +1629,6 @@ pub enum InvalidReceiverCallReason {
     /// `~` authored with no receiver call following it.
     MutableMarkerOnNonReceiverCall,
     AmbiguousGenericBoundMethod,
-    ConstSignatureDependencyUnresolved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1584,6 +1637,8 @@ pub enum InvalidCopyTargetReason {
     FunctionCall,
     NonPlace,
     MutableMarkerNotAllowed,
+    NonCopyableType,
+    GenericCopyNotGuaranteed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1591,7 +1646,7 @@ pub enum InvalidFieldAccessReason {
     ExpectedNameAfterDot,
     FieldNotMethod,
     ChoicePayloadMutation,
-    ChoicePayloadDeferred,
+    ChoicePayloadProjection,
     UnknownExternalMember,
     UnknownMember,
 }
@@ -1603,15 +1658,16 @@ pub enum InvalidMatchPatternReason {
     NegativeLiteralNotNumeric,
     LiteralTypeUnsupported,
     ScrutineeTypeUnsupportedForRelational,
-    UnitVariantHasPayload,
-    PayloadVariantNeedsBindings,
     CaptureBindingMustBeFieldName,
     ExpectedLocalBindingAfterAs,
     AliasMustBeLocalBinding,
     DuplicateCaptureBinding,
-    TooManyCaptureBindings,
-    CaptureBindingNameMismatch,
-    TooFewCaptureBindings,
+    DuplicateSelectedField,
+    CaptureAssignment,
+    CustomCaptureContinuation,
+    UnknownSelectedField,
+    MutableCaptureRequiresPlace,
+    ParenthesisedCapture,
     QualifierDoesNotMatchScrutinee,
     ExpectedVariantNameAfterQualifier,
     MustUseVariantNamesNotLiterals,
@@ -1628,20 +1684,18 @@ pub enum InvalidMatchPatternReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NonExhaustiveMatchReason {
-    MissingElseArm,
-    MissingVariants,
-    GuardedArmsRequireElse,
-    MissingOptionalPatterns,
+    ElseArm,
+    Variants,
+    OptionalPatterns,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InvalidFallibleHandlingReason {
     CatchOutsideBoundary,
     ExpectedCatchBlockOrHandler,
-    ExpectedCatchHandlerOpeningPipe,
     ExpectedCatchHandlerIdentifier,
     ExpectedCatchHandlerClosingPipe,
-    ExpectedCatchHandlerColon,
+    ExpectedCatchHandlerOpeningBrace,
     EmptyCatchHandlerBinding,
     MultipleCatchHandlerBindings,
     FallbackValuesForErrorOnlyResult,
@@ -1752,11 +1806,7 @@ impl InvalidFallibleHandlingReason {
             }
 
             InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler => {
-                "Expected `:` or `|err|:` catch-block syntax after `catch`."
-            }
-
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe => {
-                "Expected `|` to start the catch handler binding."
+                "Use `catch { ... }`, `catch |err| { ... }` or an inline `then` fallback."
             }
 
             InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier => {
@@ -1767,16 +1817,16 @@ impl InvalidFallibleHandlingReason {
                 "Expected `|` after the catch handler identifier."
             }
 
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerColon => {
-                "Expected ':' to start the catch handler scope."
+            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace => {
+                "Expected `{` or `then` after the catch binding."
             }
 
             InvalidFallibleHandlingReason::EmptyCatchHandlerBinding => {
-                "`catch ||:` is invalid. Use `catch:` when the error value is unused."
+                "`catch || { ... }` is invalid. Use `catch { ... }` when the error value is unused."
             }
 
             InvalidFallibleHandlingReason::MultipleCatchHandlerBindings => {
-                "`catch` accepts one optional error binding. Use `catch |err|:`."
+                "`catch` accepts one optional error binding. Use `catch |err| { ... }`."
             }
 
             InvalidFallibleHandlingReason::FallbackValuesForErrorOnlyResult => {
@@ -1888,17 +1938,10 @@ pub enum InvalidTemplateSlotReason {
     InsertTargetsUnknownNamedSlot,
     InsertTargetsUnknownPositionalSlot,
     SlotDefinitionOutsideTemplateBody,
-    /// A `$before`/`$after` value contains the default `$slot`.
-    DefaultSlotInChildDecorator,
-    /// A `$before`/`$after` value contains a positional `$slot n`.
-    PositionalSlotInChildDecorator,
-    /// A `$before`/`$after` value contains an unnamed or positional `$supplied`.
-    UnnamedSuppliedInChildDecorator,
     ArgumentTypeMismatch,
     TextCollectionArgumentMismatch,
     ReceiverOutputMismatch,
     ConflictingReceivingTypes,
-    NonPortableTypedWrapper,
     ImportedInsertNonTextOperand,
 }
 
@@ -1915,9 +1958,6 @@ pub enum CompileTimeEvaluationErrorReason {
     ConstCallRequiresConstantArguments,
     ConstFunctionRuntimeOperation,
     ConstFunctionExecutionUnsupported,
-    ConstCallInConstBodyLocal,
-    ConstCallInConstBodyDirective,
-    ModuleConstantValueBlock,
     ConstWorkLimitExceeded,
     ConstMemoryLimitExceeded,
     ConstHardSafetyLimitExceeded,
@@ -2161,15 +2201,11 @@ pub enum DeferredFeatureReason {
     NamedFeature { feature: StringId },
     CaptureTaggedPattern,
     NegatedMatchPattern,
-    NamedPayloadPatternAssignment,
     NestedPayloadPattern,
-    ChoiceVariantDefaultValue,
     GenericReceiverMethod,
     DeclaredRegion,
-    CheckedBlock,
-    AsyncBlock,
-    RuntimeAnonymousRecord,
     CallbackSlot,
+    Channels,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.
@@ -2243,9 +2279,6 @@ pub enum InvalidExpressionReason {
     MothFileHasNoValue,
     /// A value-position path is missing the explicit file extension the language requires.
     ExtensionlessFileValue,
-    /// A runtime expression used the empty anonymous-record shape, which is not in the initial
-    /// runtime surface.
-    EmptyRuntimeAnonymousRecord,
     /// A record literal field was not written as `name = value`.
     AnonymousRecordFieldNotNamed,
     /// Prefix `not` was written directly after a complete operand.
@@ -2253,6 +2286,10 @@ pub enum InvalidExpressionReason {
     MisplacedSpread,
     SpreadTypo,
     MissingSpreadOperand,
+    /// `from` appeared in an ordinary expression instead of a template head.
+    FromOutsideTemplateHead,
+    /// `in` appeared in an ordinary expression instead of a template head.
+    InOutsideTemplateHead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2272,8 +2309,9 @@ pub enum NamespaceTypeValueMisuseKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidMatchArmReason {
-    SemicolonDelimiter,
-    InvalidArrow,
+    ExpectedArmColon,
+    MixedCaseAndWhen,
+    ArmAfterElse,
     ArmMustStartNewLine,
     ExpectedArmHeader,
     MissingBody,
@@ -2281,13 +2319,9 @@ pub enum InvalidMatchArmReason {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidMatchGuardReason {
-    SideEffectingPrelude,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidLoopHeaderReason {
-    EmptyHeader,
-    MissingColon,
+    MissingOpeningBrace,
+    RemovedInclusiveRangeMarker,
     MissingClosingPipe,
     MalformedBindingPipes,
     MissingSourceBeforeBindings,
@@ -2322,14 +2356,18 @@ pub enum InvalidStatementPositionReason {
     UnexpectedPipe,
     UnexpectedArrow,
     UnexpectedWildcard,
-    AnonymousDeclaredRegion,
     GenericParameterOutsideDeclarationHeader,
     UnexpectedOf,
     UnexpectedScopeCloseInExpression,
     UnexpectedScopeCloseInTemplate,
     UnexpectedScopeCloseAtTopLevel,
+    UnexpectedScopeCloseInBody,
     /// Authored code follows a root page fragment on the same physical line.
     ContentAfterRootFragment,
+    /// `from` appeared in an ordinary statement instead of a template head.
+    FromOutsideTemplateHead,
+    /// `in` appeared in an ordinary statement instead of a template head.
+    InOutsideTemplateHead,
 }
 
 /// WHAT: the exact symbolic construct whose whitespace is wrong.

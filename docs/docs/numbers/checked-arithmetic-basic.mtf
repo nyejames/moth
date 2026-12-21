@@ -10,10 +10,22 @@ zero and non-finite float results, trap. See @../directives/#constraints (Constr
 Narrow same-type operations can fail:
 
 [table:
-    [th: [: Operands] [: Selected result type]]
-    [td: [: I8 + I8] [: I8]]
-    [td: [: U8 + U8] [: U8]]
-    [td: [: F16 + F16] [: F16]]
+    [th:
+        [: Operands]
+        [: Selected result type]
+    ]
+    [td:
+        [: I8 + I8]
+        [: I8]
+    ]
+    [td:
+        [: U8 + U8]
+        [: U8]
+    ]
+    [td:
+        [: F16 + F16]
+        [: F16]
+    ]
 ]
 
 For example, `127 + 1` overflows when both operands and the result use `I8`.

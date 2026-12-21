@@ -2,13 +2,13 @@
 @insert_facade forwarded_empty, forwarded_number, forwarded_markdown
 
 panel #[I32] = [:
-    [$slot 1]
-    [$slot data = [90]]
-    [$supplied quiet:[8]]
-    [$slot 2]
-    [$supplied data:[9]]
-    [$slot data = [91]]
-    [$slot skipped = [92]]
+    [from 1]
+    [from data = [90]]
+    [if from quiet:[8]]
+    [from 2]
+    [if from data:[9]]
+    [from data = [91]]
+    [from skipped = [92]]
 ]
 
 -- The receiver reads the loose positions first/second regardless of the
@@ -18,37 +18,37 @@ mark {trace ~[I32], value I32 -> I32:
     return value
 }
 ordered_trace {run Bool -> String:
-    inserts #= (data = [$in data:[3]], empty = [$in data:])
+    inserts #= (data = [in data:[3]], empty = [in data:])
     trace ~[I32] = []
-    values = [panel, [$in data:[mark(~trace, 1)]], mark(~trace, 2), inserts.data:
-        [$in quiet:[mark(~trace, 99)]]
+    values = [panel, [in data:[mark(~trace, 1)]], mark(~trace, 2), inserts.data:
+        [in quiet:[mark(~trace, 99)]]
         [mark(~trace, 4)]
         [inserts.empty]
-        [$in data:[mark(~trace, 5)]]
-        [$in skipped:[if run:[mark(~trace, 6)]]]
+        [in data:[mark(~trace, 5)]]
+        [in skipped:[if run:[mark(~trace, 6)]]]
     ]
     return [:[loop trace |v|:([v])]/[loop values |v|:([v])]]
 }
 folded_defaults #= [panel:]
-folded_empty #= [panel:[$in data:][$in skipped:[if false:[6]]]]
+folded_empty #= [panel:[in data:][in skipped:[if false:[6]]]]
 
 -- The inner application's presence cannot settle a guard authored in its fill.
-author #[I32] = [:[panel:[$in data:[$supplied quiet:[7]]][$in quiet:]][$slot tail]]
+author #[I32] = [:[panel:[in data:[if from quiet:[7]]][in quiet:]][from tail]]
 folded_author_absent #= [author:]
-folded_author_present #= [author:[$in quiet:]]
+folded_author_present #= [author:[in quiet:]]
 runtime_author {tail I32 -> [I32]:
-    return [author:[$in quiet:][$in tail:[tail]]]
+    return [author:[in quiet:][in tail:[tail]]]
 }
 
-rows #[[I32]] = [:[$slot row][$slot row]]
-folded_rows #= [rows:[$in row:[[1]]]]
-folded_siblings #= [:[rows:[$in row:[[1]]]][rows:[$in row:[[1]]]]]
-folded_iterations #= [loop 0 to 2: [rows:[$in row:[[1]]]]]
+rows #[[I32]] = [:[from row][from row]]
+folded_rows #= [rows:[in row:[[1]]]]
+folded_siblings #= [:[rows:[in row:[[1]]]][rows:[in row:[[1]]]]]
+folded_iterations #= [loop 0 to 2: [rows:[in row:[[1]]]]]
 make_row {value I32 -> [I32]: return [value]}
 runtime_rows {value I32 -> [[I32]]:
-    return [loop 0 to 2: [rows:[$in row:[make_row(value)]]]]
+    return [loop 0 to 2: [rows:[in row:[make_row(value)]]]]
 }
-ReplayRows = |left [I32], same [I32], other [I32]|
+ReplayRows = (left [I32], same [I32], other [I32])
 observe_identity {source [[I32]] -> String:
     left = source.get(0) catch then []
     same = source.get(1) catch then []
@@ -67,38 +67,38 @@ observe_folded #{source [[I32]] -> I32:
 }
 folded_identity #= observe_folded(folded_rows)
 
-cast_guard #[String] = [:[$supplied 1:["yes"]]]
+cast_guard #[String] = [:[if from 1:["yes"]]]
 cast_presence {source Error -> [String]:
     return [cast_guard:[cast source]]
 }
 
-words #[String] = [:[$supplied word:["+"]][$slot word]]
-folded_words #= [words:[$in word:[""]["text"]]]
-stored_blank #= [$in word:]
+words #[String] = [:[if from word:["+"]][from word]]
+folded_words #= [words:[in word:[""]["text"]]]
+stored_blank #= [in word:]
 folded_blank #= [words, stored_blank:]
 runtime_words {word String? -> [String]:
-    return [words:[$in word:[if word is |selected|:[selected]]]]
+    return [words:[in word:[if word is |selected|:[selected]]]]
 }
 
-capture_members #[I32] = [:[$slot state][$slot state][$slot effect]]
+capture_members #[I32] = [:[from state][from state][from effect]]
 change_members {members ~[I32] -> I32:
     ~members.push(9)
     return 8
 }
 before_change {-> [I32]:
     members ~[I32] = [1]
-    return [capture_members:[$in state:[members]][$in effect:[change_members(~members)]]]
+    return [capture_members:[in state:[members]][in effect:[change_members(~members)]]]
 }
 
 -- Slot order must not move the conditional effect past the later read.
-read_first #[I32] = [:[$slot observed][$slot effect]]
+read_first #[I32] = [:[from observed][from effect]]
 bump {value ~I32 -> Bool:
     ~value += 1
     return true
 }
 read_after_effect {-> [I32]:
     value ~= 1
-    return [read_first:[$in effect:[if bump(~value):[9]]][$in observed:[value]]]
+    return [read_first:[in effect:[if bump(~value):[9]]][in observed:[value]]]
 }
 
 change_then_splice {value ~I32 -> [I32]:
@@ -107,29 +107,154 @@ change_then_splice {value ~I32 -> [I32]:
 }
 receiver_read {-> [I32]:
     value ~I32 = 1
-    return [[:[value][$slot]], change_then_splice(~value):]
+    return [[:[value][from]], change_then_splice(~value):]
 }
 inferred_receiver_read {-> [I32]:
     value ~= 1
-    return [[:[value][$slot]], change_then_splice(~value):]
+    return [[:[value][from]], change_then_splice(~value):]
 }
 grouped_receiver_read {-> [I32]:
     value ~= 1
-    return [([:[value][$slot]]), change_then_splice(~value):]
+    return [([:[value][from]]), change_then_splice(~value):]
 }
 conditional_receiver_read {-> [I32]:
     value ~= 1
-    return [[:[value][if true:[$slot]]], change_then_splice(~value):]
+    return [[:[value][if true:[from]]], change_then_splice(~value):]
 }
 wide_receiver_read {-> [U64]:
     value ~= 4294967296
-    return [[:[value][$slot]]:[9]]
+    return [[:[value][from]]:[9]]
+}
+take {v U64 -> U64: return v}
+wide_structural_receiver_read {-> [U64]:
+    value ~= 4294967296
+    output = [[:[value][from]]:[:[:[3]]][:[4]]]
+    observed = take(value)
+    return output
+}
+wide_named_structural_receiver_read {-> [U64]:
+    value ~= 4294967296
+    output = [[:[value][from k]]:[in k:[if true:[:[4294967296]]]]]
+    observed = take(value)
+    return output
+}
+wide_cast_structural_receiver_read {source U8 -> [U64]:
+    value ~= 4294967296
+    output = [[:[value][from]]:[cast source][[3, 4]][[..[8, 9]]][[]]]
+    observed = take(value)
+    return output
+}
+wide_cast_named_structural_read {source U8, tail U8 -> [U64]:
+    value ~= 4294967296
+    output = [[:[value][from 1][from k]], [cast source]:[in k:[if true:[cast tail]]]]
+    observed = take(value)
+    return output
+}
+bool_cast_receiver_read {source String -> [Bool]:
+    counter ~= 1
+    output = [[:[counter > 0][from]]:[[cast source]]]
+    return output
+}
+bool_empty_receiver_read {-> [Bool]:
+    counter ~= 1
+    output = [[:[counter > 0][from = [false]]]:[[]]]
+    return output
+}
+pending_receiver_read {-> [I32]:
+    value ~= 1
+    output = [([:[value][from]]), change_then_splice(~value):[3]]
+    return output
+}
+pending_named_read {-> [I32]:
+    value ~= 1
+    output = [[:[value][from k]]:[in k:[9]]]
+    return output
+}
+pending_empty_read {-> [I32]:
+    value ~= 1
+    output = [[:[value][from]], []:]
+    return output
+}
+pending_loop_read {n I32 -> [I32]:
+    value ~= 1
+    trace ~[I32] = []
+    output = [[:[value][from]], loop 0 to n |i|:[mark(~trace, i)]]
+    return [..output, 8, ..trace]
+}
+pending_loop_forward {-> [I32]:
+    value ~= 1
+    output [I32] = [[[:[value][from]], loop 0 to 2 |i|:[i][from x]]:[in x:[2]]]
+    return output
+}
+pending_loop_guard_forward {
+    -> [I32]
+:
+    value ~= 1
+    output = [[[:[value][if from 1:[7]]], loop 0 to 2:[change_then_splice(~value)][from x]]:[in x:[2]]]
+    return output
+}
+pending_forward {-> [I32]:
+    value ~= 1
+    output = [[[:[value][from k]]:[in k:[from x]]]:[in x:[2]]]
+    return output
+}
+pending_sealed {-> [[I32]]:
+    value ~= 1
+    output = [[[:[value][if from 1:[3]]]:[from x]]:[[[4]]]]
+    return output
+}
+pending_named_empty {-> [I32]:
+    value ~= 1
+    output = [[:[value][from k = [8]]]:[in k:[]]]
+    return output
+}
+pending_guard_read {-> [I32]:
+    value ~= 1
+    output = [[:[value][if from k:[7]]]:[in k:[change_then_splice(~value)]]]
+    return output
+}
+pending_child_forward {
+    -> [I32]
+:
+    value ~= 1
+    output = [[[:[value][from]]:[:[value][from x]]]:[in x:[2]]]
+    return output
+}
+pending_child_forward_known {
+    -> [I32]
+:
+    value ~= 1
+    output [I32] = [[[:[value][from]]:[:[value][from x]]]:[in x:[2]]]
+    return output
+}
+pending_control_positions {
+    -> String
+:
+    value ~= 1
+    by_loop = [[:[value][from 2][from 1]]:[loop 0 to 1:[2]][loop 0 to 1:[3]]]
+    by_if = [[:[value][from 2][from 1]]:[if true:[2]][if true:[3]]]
+    known [I32] = [[:[value][from 2][from 1]]:[loop 0 to 1:[2]][loop 0 to 1:[3]]]
+    return [:[loop by_loop |n|:[n]]/[loop by_if |n|:[n]]/[loop known |n|:[n]]]
+}
+pending_guard_absent {
+    -> [[I32]]
+:
+    value ~= 1
+    output = [[[:[value][if from show:[from 1]]]:[from x]]:[[[4]]]]
+    return output
+}
+pending_guard_present {
+    -> [I32]
+:
+    value ~= 1
+    output = [[[:[value][if from show:[from 1]]]:[from x][in show:[1]]]:[in x:[4]]]
+    return output
 }
 -- A slot in a discarded payload does not turn a closed value into a receiver.
-quiet_member #String = [:[$supplied ready:Y]]
-sealed_members #[String] = [[quiet_member:[$in ready:[$slot inner]]], ([quiet_member:[$in ready:[$slot inner]]]):["tail"]]
-quiet_numbers #[I32] = [:[$supplied ready:[7]]]
-sealed_rows #[[I32]] = [[quiet_numbers:[$in ready:[$slot n]]]:[[8]]]
+quiet_member #String = [:[if from ready:Y]]
+sealed_members #[String] = [[quiet_member:[in ready:[from inner]]], ([quiet_member:[in ready:[from inner]]]):["tail"]]
+quiet_numbers #[I32] = [:[if from ready:[7]]]
+sealed_rows #[[I32]] = [[quiet_numbers:[in ready:[from n]]]:[[8]]]
 
 enable {flag ~Bool -> Bool:
     ~flag = true
@@ -137,21 +262,21 @@ enable {flag ~Bool -> Bool:
 }
 receiver_selection {-> [I32]:
     flag ~= false
-    return [[:[if flag:[2]][$slot]]:[if enable(~flag):[9]]]
+    return [[:[if flag:[2]][from]]:[if enable(~flag):[9]]]
 }
 
-mixed_rows #[[I32]] = [:[$slot row][$slot runtime]]
-stored_row #= [$in row:[if true:[[1]]]]
+mixed_rows #[[I32]] = [:[from row][from runtime]]
+stored_row #= [in row:[if true:[[1]]]]
 mixed_runtime_rows {row [I32] -> [[I32]]:
-    return [mixed_rows:[stored_row][$in runtime:[row]]]
+    return [mixed_rows:[stored_row][in runtime:[row]]]
 }
 
-word_parts #= (empty = [$in word:[""]], full = [$in word:["value"]])
+word_parts #= (empty = [in word:[""]], full = [in word:["value"]])
 projected_words #= [words, word_parts.full:[word_parts.empty]]
 
-forward #[I32] = [$before 0:[$slot][$slot]]
+forward #[I32] = [:[0][from][0][from]]
 note_value {trace ~[I32] -> [I32]:
-    return [[forward:[$supplied active:[mark(~trace, 7)]]]:[$in active:]]
+    return [[forward:[if from active:[mark(~trace, 7)]]]:[in active:]]
 }
 guard_runtime_replay {-> String:
     trace ~[I32] = []
@@ -159,261 +284,355 @@ guard_runtime_replay {-> String:
     return [:[loop trace |v|:([v])]/[loop output |v|:([v])]]
 }
 
-raw_left #= [:[$raw, $supplied mode:[1]]]
-raw_right #= [:[$supplied mode, $raw:[2]]]
-note_guard #= [:[$supplied key:[$note:ignored]][$supplied other:z]]
-text_guards #String = [:[raw_left:[$in mode:]][raw_right:[$in mode:]][$before "<b>", $after "</b>":[note_guard:[$in key:]]]]
+raw_left #= [:[$raw, if from mode:[1]]]
+raw_right #= [:[$raw, if from mode:[2]]]
+note_guard #= [:[if from key:[$note:ignored]][if from other:z]]
+text_guards #String = [:[raw_left:[in mode:]][raw_right:[in mode:]][note_guard:[in key:]]]
 
-loop_words #[String] = [:[$slot word][$slot empty = ["fallback"]][$slot tail]]
-stored_loop #= [$in word:[loop 0 to 1:["body"]]]
-loop_parts #= (head = [$in word:[loop 0 to 1:["head"]]], empty = [$in empty:[loop 0 to 0:["never"]]])
+loop_words #[String] = [:[from word][from empty = ["fallback"]][from tail]]
+stored_loop #= [in word:[loop 0 to 1:["body"]]]
+loop_parts #= (head = [in word:[loop 0 to 1:["head"]]], empty = [in empty:[loop 0 to 0:["never"]]])
 stored_loop_words {tail String -> [String]:
-    return [loop_words, loop_parts.head, loop_parts.empty:[stored_loop][$in tail:[tail]]]
+    return [loop_words, loop_parts.head, loop_parts.empty:[stored_loop][in tail:[tail]]]
 }
 
 note_numbers #[I32] = [:[1][$note:ignored]]
-note_only #[I32] = [:[2][$supplied active:[$note:ignored]]]
-selected_note #[I32] = [note_only:[$in active:]]
+note_only #[I32] = [:[2][if from active:[$note:ignored]]]
+selected_note #[I32] = [note_only:[in active:]]
 
 -- Each sibling addresses the same receiver, including an empty first fill.
-nested_numbers #[I32] = [:[$slot parent = [5]][$supplied parent:[9]][$slot child]]
-nested_text #String = [:[$slot parent = "fallback"][$supplied parent:P][$slot child]]
-nested_saved #= [$in parent:]
-nested_saved_text #String = [$in parent:A]
-nested_explicit #String = [$in parent:[4]]
-nested_projected #= (outer = (part = [$in parent:[4]], extra = [$in child:[8]]))
-nested_projected_text #= (part = [$in parent:], extra = [$in child:C])
+nested_numbers #[I32] = [:[from parent = [5]][if from parent:[9]][from child]]
+nested_text #String = [:[from parent = "fallback"][if from parent:P][from child]]
+nested_saved #= [in parent:]
+nested_saved_text #String = [in parent:A]
+nested_explicit #String = [in parent:[4]]
+nested_projected #= (outer = (part = [in parent:[4]], extra = [in child:[8]]))
+nested_projected_text #= (part = [in parent:], extra = [in child:C])
 number_fills {-> [I32]:
-    return [nested_numbers:[nested_saved][$in child:[8]]]
+    return [nested_numbers:[nested_saved][in child:[8]]]
 }
 number_mixed #[I32] = [nested_numbers, nested_projected.outer.part, nested_projected.outer.extra:]
-number_explicit #[I32] = [nested_numbers:[nested_explicit][$in child:[8]]]
-text_inline #String = [nested_text:[$in parent:][$in child:C]]
-text_saved #String = [nested_text:[nested_saved_text][$in child:C]]
+number_explicit #[I32] = [nested_numbers:[nested_explicit][in child:[8]]]
+text_inline #String = [nested_text:[in parent:][in child:C]]
+text_saved #String = [nested_text:[nested_saved_text][in child:C]]
 text_projected #String = [nested_text, nested_projected_text.part, nested_projected_text.extra:]
-grouped_text_fill #String = [$in child:C]
+grouped_text_fill #String = [in child:C]
 grouped_text_record #= (outer = (part = grouped_text_fill))
-grouped_text_inline #String = [nested_text:[$in parent:][([:[$in child:C]])]]
-grouped_text_saved #String = [nested_text:[$in parent:][([:[grouped_text_fill]])]]
-grouped_text_projected #String = [nested_text, [$in parent:], [:[grouped_text_record.outer.part]]:]
+grouped_text_inline #String = [nested_text:[in parent:][([:[in child:C]])]]
+grouped_text_saved #String = [nested_text:[in parent:][([:[grouped_text_fill]])]]
+grouped_text_projected #String = [nested_text, [in parent:], [:[grouped_text_record.outer.part]]:]
 
-card #= [:<h1>[$slot title]</h1>[$slot note]|[$slot]]
-label #= [:<small>[$slot note]</small>]
-sibling_card #= [card:[$in title:Guide][$in note:Draft]Body]
-inner_card #= [card:[$in title:[label:[$in note:Draft]]]Body]
+card #= [:<h1>[from title]</h1>[from note]|[from]]
+label #= [:<small>[from note]</small>]
+sibling_card #= [card:[in title:Guide][in note:Draft]Body]
+inner_card #= [card:[in title:[label:[in note:Draft]]]Body]
 render_card {note String -> String:
-    return [card:[$in title:[label:[$in note:[note]]]]Body]
+    return [card:[in title:[label:[in note:[note]]]]Body]
 }
-guarded_card #String = [:[$supplied title:P][$slot note = "default"]]
+guarded_card #String = [:[if from title:P][from note = "default"]]
 guarded_inner {note String -> String:
-    return [guarded_card:[$in title:[label:[$in note:[note]]]]]
+    return [guarded_card:[in title:[label:[in note:[note]]]]]
 }
-formatted_card #= [card:[$in title:[label, if true:[$in note, $md:Build **passed**]]]Body]
+formatted_card #= [card:[in title:[label, if true:[in note, $md:Build **passed**]]]Body]
 render_formatted {ok Bool -> String:
-    return [card:[$in title:[label, if ok:[$in note, $md:Build **passed**]]]Body]
+    return [card:[in title:[label, if ok:[in note, $md:Build **passed**]]]Body]
 }
-inner_numbers #[I32] = [:[1][$slot child][3]]
-inner_number_fold #[I32] = [nested_numbers:[$in parent:[inner_numbers:[$in child:[2]]]]]
+inner_numbers #[I32] = [:[1][from child][3]]
+inner_number_fold #[I32] = [nested_numbers:[in parent:[inner_numbers:[in child:[2]]]]]
 inner_number_run {n I32 -> [I32]:
-    return [nested_numbers:[$in parent:[inner_numbers:[$in child:[n]]]]]
+    return [nested_numbers:[in parent:[inner_numbers:[in child:[n]]]]]
 }
 
-quiet_target #[I32] = [:[$slot parent = [5]][$supplied parent:[9]]]
-notes #= [$in parent:[$note:discarded]]
-layouts #= (outer = (part = [$in parent:
+quiet_target #[I32] = [:[from parent = [5]][if from parent:[9]]]
+notes #= [in parent:[$note:discarded]]
+layouts #= (outer = (part = [in parent:
     ]))
 quiet_note #[I32] = [quiet_target:[notes]]
 quiet_layout #[I32] = [quiet_target, layouts.outer.part:]
 
-pair_words #[String] = [:[$slot key][$slot child]]
-annotated_words #String = [$in key:["x"]]
-from_annotation #[String] = [pair_words:[annotated_words][$in child:["z"]]]
-text_presence_wrap #String = [:[$slot key = "fallback"][$supplied key:P]]
+pair_words #[String] = [:[from key][from child]]
+annotated_words #String = [in key:["x"]]
+from_annotation #[String] = [pair_words:[annotated_words][in child:["z"]]]
+text_presence_wrap #String = [:[from key = "fallback"][if from key:P]]
 from_import #String = [text_presence_wrap, empty_member:]
 from_reexport #String = [text_presence_wrap:[forwarded_empty]]
 from_empty_fill #String = [text_presence_wrap, empty_fill:]
-text_number_wrap #String = [$md,:[$slot key]]
+text_number_wrap #String = [$md,:[from key]]
 from_rendered_number #String = [text_number_wrap:[rendered_number]]
 from_forwarded_number #String = [text_number_wrap:[forwarded_number]]
-text_guard_wrap #String = [:[$slot key][$slot live]]
-inferred_stage #String = [text_guard_wrap:[inferred_guard][$in live:]]
-explicit_stage #String = [text_guard_wrap:[explicit_guard][$in live:]]
-inferred_text #String = [inferred_stage:[$in live:]]
-explicit_text #String = [explicit_stage:[$in live:]]
-multiline_inferred_stage #String = [text_guard_wrap:[inferred_multiline][$in live:]]
-multiline_explicit_stage #String = [text_guard_wrap:[explicit_multiline][$in live:]]
-multiline_inferred #String = [multiline_inferred_stage:[$in live:]]
-multiline_explicit #String = [multiline_explicit_stage:[$in live:]]
-plain_text_wrap #String = [:[$slot key]]
-local_markdown_word #String = [$in key, $md:["**word**"]]
+text_guard_wrap #String = [:[from key][from live]]
+inferred_stage #String = [text_guard_wrap:[inferred_guard][in live:]]
+explicit_stage #String = [text_guard_wrap:[explicit_guard][in live:]]
+inferred_text #String = [inferred_stage:[in live:]]
+explicit_text #String = [explicit_stage:[in live:]]
+multiline_inferred_stage #String = [text_guard_wrap:[inferred_multiline][in live:]]
+multiline_explicit_stage #String = [text_guard_wrap:[explicit_multiline][in live:]]
+multiline_inferred #String = [multiline_inferred_stage:[in live:]]
+multiline_explicit #String = [multiline_explicit_stage:[in live:]]
+plain_text_wrap #String = [:[from key]]
+local_markdown_word #String = [in key, $md:["**word**"]]
 markdown_local #String = [plain_text_wrap:[local_markdown_word]]
 markdown_import #String = [plain_text_wrap:[markdown_word]]
 markdown_reexport #String = [plain_text_wrap:[forwarded_markdown]]
-decorated_piece #String = [$in key, $md, $before "{", $after "}":["x"]]
-decorated_fills #= (piece = decorated_piece)
-decorated_head #String = [plain_text_wrap, decorated_fills.piece:]
-decorated_body #String = [plain_text_wrap:[decorated_fills.piece]]
-char_piece #String = [$in key, $before "{", $after "}":["x"]]
+markdown_piece #String = [in key, $md:["{x}"]]
+markdown_fills #= (piece = markdown_piece)
+markdown_head #String = [plain_text_wrap, markdown_fills.piece:]
+markdown_body #String = [plain_text_wrap:[markdown_fills.piece]]
+char_piece #String = [in key:["{x}"]]
 char_fills #= (piece = char_piece)
-char_wrap #[3 Char] = [:[$slot key]]
-decorated_chars #[3 Char] = [char_wrap:[char_fills.piece]]
-shared_fill #= (part = [$in key:[""]])
+char_wrap #[3 Char] = [:[from key]]
+braced_chars #[3 Char] = [char_wrap:[char_fills.piece]]
+shared_fill #= (part = [in key:[""]])
 shared_text #String = [text_presence_wrap:[shared_fill.part]]
 shared_ordered #[String] = [pair_words:[shared_fill.part]]
-named_words #[String] = [:[$slot key]]
-named_head_after #[String] = [named_words:[$in key, "x":["y"]]]
-named_head_before #[String] = [named_words:["x", $in key:["y"]]]
-wide_wrap #[U64] = [:[$slot key]]
-complete_wide #[U64] = [wide_wrap:[[$in key, 4294967296:]]]
-grouped_wide #[U64] = [wide_wrap:[([$in key, 4294967296:])]]
-nested_head_wide #[U64] = [wide_wrap, [:  [:[([$in key, 4294967296:])]]  ]:]
+named_words #[String] = [:[from key]]
+named_head_after #[String] = [named_words:[in key, "x":["y"]]]
+named_head_before #[String] = [named_words:["x", in key:["y"]]]
+wide_wrap #[U64] = [:[from key]]
+complete_wide #[U64] = [wide_wrap:[[in key, 4294967296:]]]
+grouped_wide #[U64] = [wide_wrap:[([in key, 4294967296:])]]
+nested_head_wide #[U64] = [wide_wrap, [:  [:[([in key, 4294967296:])]]  ]:]
 nested_body_wide #[U64] = [wide_wrap:[:
-    [:[([$in key, 4294967296:])]]
+    [:[([in key, 4294967296:])]]
 ]]
-grouped_word #[String] = [named_words:[([$in key, "x":])]]
+grouped_word #[String] = [named_words:[([in key, "x":])]]
 wide_item #U64 = 4294967296
-wide_fill #String = [$in key:[wide_item]]
+wide_fill #String = [in key:[wide_item]]
 wide_carriers #= (inner = (part = wide_fill))
 stored_carrier_head #[U64] = [wide_wrap, [:[wide_fill]]:]
 projected_carrier_body #[U64] = [wide_wrap:[([:[wide_carriers.inner.part]])]]
-wide_nested_wrap #[U64] = [:[$supplied parent:[7]][$slot child]]
-wide_nested_fill #[U64] = [$in child, 4294967296:]
+wide_nested_wrap #[U64] = [:[if from parent:[7]][from child]]
+wide_nested_fill #[U64] = [in child, 4294967296:]
 wide_nested_record #= (part = wide_nested_fill)
-wide_nested_saved #[U64] = [wide_nested_wrap:[$in parent:][wide_nested_fill]]
-wide_nested_projected #[U64] = [wide_nested_wrap:[$in parent:][wide_nested_record.part]]
-wide_nested_head #[U64] = [wide_nested_wrap, [$in parent:], [:[$in child, 4294967296:]]:]
+wide_nested_saved #[U64] = [wide_nested_wrap:[in parent:][wide_nested_fill]]
+wide_nested_projected #[U64] = [wide_nested_wrap:[in parent:][wide_nested_record.part]]
+wide_nested_head #[U64] = [wide_nested_wrap, [in parent:], [:[in child, 4294967296:]]:]
 ordinary_carrier_value #String = "ordinary"
-ordinary_carrier #String = [plain_text_wrap:[$in key:[([:[ordinary_carrier_value]])]]]
+ordinary_carrier #String = [plain_text_wrap:[in key:[([:[ordinary_carrier_value]])]]]
 
 -- The receiver proves the bound on emitted output, not a discarded fill.
-fixed_guard #[1 Char] = [:[$supplied key:['P']]]
-fixed_discard #[1 Char] = [fixed_guard:[$in key:["long"]]]
-fixed_discard_before #[1 Char] = [fixed_guard:[$in key, $before "+":["long"]]]
-fixed_discard_after #[1 Char] = [fixed_guard:[$in key, $after "+":["long"]]]
-fixed_discard_grouped #[1 Char] = [fixed_guard:[([$in key:[['a', 'b']]])]]
-fixed_number_guard #[1 I32] = [:[$supplied key:[7]]]
-fixed_discard_splice #[1 I32] = [fixed_number_guard:[$in key:[[1, 2]]]]
-fixed_replay #[6 Char] = [:[$slot key][$slot key]]
-fixed_piece #String = [$in key:["abc"]]
+fixed_guard #[1 Char] = [:[if from key:['P']]]
+fixed_discard #[1 Char] = [fixed_guard:[in key:["long"]]]
+fixed_discard_grouped #[1 Char] = [fixed_guard:[([in key:[['a', 'b']]])]]
+fixed_number_guard #[1 I32] = [:[if from key:[7]]]
+fixed_discard_splice #[1 I32] = [fixed_number_guard:[in key:[[1, 2]]]]
+fixed_replay #[6 Char] = [:[from key][from key]]
+fixed_piece #String = [in key:["abc"]]
 fixed_replayed #[6 Char] = [fixed_replay:[fixed_piece]]
-fixed_sibling_wrap #[3 I32] = [:[$slot parent][$slot child]]
-fixed_parent #[1 I32] = [$in parent:[1]]
-fixed_siblings #[3 I32] = [fixed_sibling_wrap:[fixed_parent][$in child:[2][3]]]
+fixed_sibling_wrap #[3 I32] = [:[from parent][from child]]
+fixed_parent #[1 I32] = [in parent:[1]]
+fixed_siblings #[3 I32] = [fixed_sibling_wrap:[fixed_parent][in child:[2][3]]]
 
 -- Transparent controls retain numeric members through a String storage annotation.
-fixed_control_wrap #[2 I32] = [:[$slot key]]
-fixed_control_piece #String = [$in key:[if true:[1]]]
+fixed_control_wrap #[2 I32] = [:[from key]]
+fixed_control_piece #String = [in key:[if true:[1]]]
 fixed_control_record #= (part = fixed_control_piece)
 fixed_control_saved #[2 I32] = [fixed_control_wrap:[fixed_control_piece]]
 fixed_control_projected #[2 I32] = [fixed_control_wrap:[fixed_control_record.part]]
 
 -- Notes do not turn an insert-only operand into an ordinary text value.
-note_before_head #[U64] = [wide_wrap, [:[$note:ignored][$in key, 4294967296:]]:]
-note_after_head #[U64] = [wide_wrap, [:[([:[$in key, 4294967296:][$note:ignored]])]]:]
+note_before_head #[U64] = [wide_wrap, [:[$note:ignored][in key, 4294967296:]]:]
+note_after_head #[U64] = [wide_wrap, [:[([:[in key, 4294967296:][$note:ignored]])]]:]
 
 -- Text storage retains typed operands through guards, loops, and value selections.
 wide_by_if #{enabled Bool -> U64:
     return if enabled then 1 else wide_item
 }
 wide_by_match #{choice I32 -> U64:
-    if choice is:
-        0 => return wide_by_if(false)
-        else => return 1
-    ;
+    if choice {
+        case 0: return wide_by_if(false)
+        else: return 1
+    }
 }
 selected_wide #U64 = wide_by_match(0)
-guarded_wide_piece #String = [$in key:[$supplied activate:[wide_item]]]
-guarded_wide_nested #String = [$in key:[if true:[$supplied activate:[loop 0 to 1:[selected_wide]]]]]
+guarded_wide_piece #String = [in key:[if from activate:[wide_item]]]
+guarded_wide_nested #String = [in key:[if true:[if from activate:[loop 0 to 1:[selected_wide]]]]]
 guarded_wide_record #= (part = guarded_wide_nested)
 guard_author #[U64] = [:[wide_wrap:[guarded_wide_piece]]]
 guard_projection_author #[U64] = [:[wide_wrap:[guarded_wide_record.part]]]
-activated_wide #[U64] = [guard_author:[$in activate:]]
-activated_projected #[U64] = [guard_projection_author:[$in activate:]]
+activated_wide #[U64] = [guard_author:[in activate:]]
+activated_projected #[U64] = [guard_projection_author:[in activate:]]
 
 -- A declared row fill keeps its rank through grouped and projected head operands.
 declared_row #[I32] = [3, 4]
-declared_wrap #[[I32]] = [:[$supplied parent:[[7]]][$slot child]]
-declared_part #[[I32]] = [$in child:[declared_row]]
+declared_wrap #[[I32]] = [:[if from parent:[[7]]][from child]]
+declared_part #[[I32]] = [in child:[declared_row]]
 declared_record #= (part = declared_part)
-from_declared_group #[[I32]] = [declared_wrap, [$in parent:], (declared_part):]
-from_declared_carrier #[[I32]] = [declared_wrap, [$in parent:], [:[declared_part]]:]
-from_declared_projection #[[I32]] = [declared_wrap, [$in parent:], [:[declared_record.part]]:]
+from_declared_group #[[I32]] = [declared_wrap, [in parent:], (declared_part):]
+from_declared_carrier #[[I32]] = [declared_wrap, [in parent:], [:[declared_part]]:]
+from_declared_projection #[[I32]] = [declared_wrap, [in parent:], [:[declared_record.part]]:]
 
 -- Effect order, loose positions, and repeated defaults.
-~[:[ordered_trace(false)]|[ordered_trace(true)]]
-~[:[loop folded_defaults |v|:([v])]|[loop folded_empty |v|:([v])]|[loop folded_author_absent |v|:([v])]/[loop folded_author_present |v|:([v])]/[loop runtime_author(3) |v|:([v])]]
+$runtime
+[:[ordered_trace(false)]|[ordered_trace(true)]]
+$runtime
+[:[loop folded_defaults |v|:([v])]|[loop folded_empty |v|:([v])]|[loop folded_author_absent |v|:([v])]/[loop folded_author_present |v|:([v])]/[loop runtime_author(3) |v|:([v])]]
 -- Replay identity within an application, across siblings, and across iterations.
-~[:[folded_identity]|[observe_identity(folded_siblings)]|[observe_identity(folded_iterations)]|[observe_identity(runtime_rows(1))]]
+$runtime
+[:[folded_identity]|[observe_identity(folded_siblings)]|[observe_identity(folded_iterations)]|[observe_identity(runtime_rows(1))]]
 -- Empty or skipped members suppress defaults; later effects cannot change a captured splice.
-~[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
-~[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
-~[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
-~[:[loop sealed_members |member|:([member])]|[loop sealed_rows |row|:([loop row |n|:[n]])]]
+$runtime
+[:[loop folded_words |word|:([word])]|[loop folded_blank |word|:([word])]|[loop runtime_words(none) |word|:([word])]/[loop runtime_words("") |word|:([word])]|[loop before_change() |v|:([v])]]
+$runtime
+[:[loop read_after_effect() |item|:([item])]|[loop receiver_read() |item|:([item])]|[loop receiver_selection() |item|:([item])]]
+$runtime
+[:[loop inferred_receiver_read() |item|:([item])]|[loop grouped_receiver_read() |item|:([item])]|[loop conditional_receiver_read() |item|:([item])]|[loop wide_receiver_read() |item|:([item])]]
+$runtime
+[:[loop wide_structural_receiver_read() |item|:([item])]|[loop wide_named_structural_receiver_read() |item|:([item])]|[loop wide_cast_structural_receiver_read(5) |item|:([item])]|[loop wide_cast_named_structural_read(6, 7) |item|:([item])]|[loop bool_cast_receiver_read("false") |item|:([item])]|[loop bool_empty_receiver_read() |item|:([item])]]
+$runtime
+[:[loop pending_receiver_read() |item|:([item])]|[loop pending_named_read() |item|:([item])]|[loop pending_empty_read() |item|:([item])]]
+$runtime
+[:[loop pending_loop_read(2) |item|:([item])]|[loop pending_loop_read(0) |item|:([item])]|[loop pending_guard_read() |item|:([item])]]
+$runtime
+[:[loop pending_loop_forward() |item|:([item])]|[loop pending_loop_guard_forward() |item|:([item])]|[loop pending_forward() |item|:([item])]|[loop pending_sealed() |row|:([loop row |n|:[n]])]|[loop pending_named_empty() |item|:([item])]]
+$runtime
+[:[loop pending_child_forward() |n|:[n]]/[loop pending_child_forward_known() |n|:[n]]|[pending_control_positions()]|[loop pending_guard_absent() |row|:([loop row |n|:[n]])]|[loop pending_guard_present() |n|:[n]]]
+$runtime
+[:[loop sealed_members |member|:([member])]|[loop sealed_rows |row|:([loop row |n|:[n]])]]
 message Error = cast "ignored"
-~[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]
+$runtime
+[:[loop mixed_runtime_rows([2]) |row|:[loop row |n|:([n])];]|[loop projected_words |word|:([word])]|[guard_runtime_replay()]|[text_guards]|[loop cast_presence(message) |word|:([word])]]
 -- A nested application consumes its own fills, even when the outer key matches.
-~[:[sibling_card]|[inner_card]|[render_card("Draft")]|[guarded_inner("Draft")]]
-~[:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
-~[:[loop inner_number_fold |item|:([item])]|[loop inner_number_run(2) |item|:([item])]]
+$runtime
+[:[sibling_card]|[inner_card]|[render_card("Draft")]|[guarded_inner("Draft")]]
+$runtime
+[:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
+$runtime
+[:[loop inner_number_fold |item|:([item])]|[loop inner_number_run(2) |item|:([item])]]
 -- Loop, note and sibling contributions.
-~[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
-~[:[loop number_fills() |v|:([v])]/[loop number_mixed |v|:([v])]/[loop number_explicit |v|:([v])]|[text_inline]/[text_saved]/[text_projected]|[loop quiet_note |v|:[v]]/[loop quiet_layout |v|:[v]]]
--- Portable text presence, explicit versus inferred guards, and decorated fills.
-~[:[loop from_annotation |v|:([v])]|[from_import]/[from_reexport]/[from_empty_fill]|[from_rendered_number]/[from_forwarded_number]|[inferred_text]/[explicit_text]]
-~[:[multiline_inferred]/[multiline_explicit]|[markdown_local]/[markdown_import]/[markdown_reexport]|[decorated_head]/[decorated_body]/[loop decorated_chars |c|:[c]]|[shared_text]/[loop shared_ordered |v|:([v])]|[loop named_head_after |v|:([v])]/[loop named_head_before |v|:([v])]|[loop complete_wide |v|:[v]]/[loop grouped_wide |v|:[v]]/[loop grouped_word |v|:([v])]]
+$runtime
+[:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
+$runtime
+[:[loop number_fills() |v|:([v])]/[loop number_mixed |v|:([v])]/[loop number_explicit |v|:([v])]|[text_inline]/[text_saved]/[text_projected]|[loop quiet_note |v|:[v]]/[loop quiet_layout |v|:[v]]]
+-- Portable text presence, explicit versus inferred guards, and projected markdown fills.
+$runtime
+[:[loop from_annotation |v|:([v])]|[from_import]/[from_reexport]/[from_empty_fill]|[from_rendered_number]/[from_forwarded_number]|[inferred_text]/[explicit_text]]
+$runtime
+[:[multiline_inferred]/[multiline_explicit]|[markdown_local]/[markdown_import]/[markdown_reexport]|[markdown_head]/[markdown_body]/[loop braced_chars |c|:[c]]|[shared_text]/[loop shared_ordered |v|:([v])]|[loop named_head_after |v|:([v])]/[loop named_head_before |v|:([v])]|[loop complete_wide |v|:[v]]/[loop grouped_wide |v|:[v]]/[loop grouped_word |v|:([v])]]
 -- Complete and grouped carriers, including wide members that cannot default to I32.
-~[:[loop nested_head_wide |v|:[v]]/[loop nested_body_wide |v|:[v]]|[grouped_text_inline]/[grouped_text_saved]/[grouped_text_projected]]
-~[:[loop stored_carrier_head |v|:[v]]/[loop projected_carrier_body |v|:[v]]|[loop wide_nested_saved |v|:([v])]/[loop wide_nested_projected |v|:([v])]/[loop wide_nested_head |v|:([v])]|[ordinary_carrier]]
+$runtime
+[:[loop nested_head_wide |v|:[v]]/[loop nested_body_wide |v|:[v]]|[grouped_text_inline]/[grouped_text_saved]/[grouped_text_projected]]
+$runtime
+[:[loop stored_carrier_head |v|:[v]]/[loop projected_carrier_body |v|:[v]]|[loop wide_nested_saved |v|:([v])]/[loop wide_nested_projected |v|:([v])]/[loop wide_nested_head |v|:([v])]|[ordinary_carrier]]
 -- Bound proof after guard-only discard; declared row heads preserve both ranks.
-~[:[loop fixed_discard |c|:[c]]/[loop fixed_discard_before |c|:[c]]/[loop fixed_discard_after |c|:[c]]|[loop from_declared_group |row|:[loop row |v|:([v])];]/[loop from_declared_carrier |row|:[loop row |v|:([v])];]/[loop from_declared_projection |row|:[loop row |v|:([v])];]]
+$runtime
+[:[loop fixed_discard |c|:[c]]|[loop from_declared_group |row|:[loop row |v|:([v])];]/[loop from_declared_carrier |row|:[loop row |v|:([v])];]/[loop from_declared_projection |row|:[loop row |v|:([v])];]]
 -- Bound proof counts replay and sibling routes, but not discarded literal members.
-~[:[loop fixed_discard_grouped |c|:[c]]/[loop fixed_discard_splice |v|:[v]]|[loop fixed_replayed |c|:[c]]|[loop fixed_siblings |v|:([v])]|[loop fixed_control_saved |v|:[v]]/[loop fixed_control_projected |v|:[v]]]
+$runtime
+[:[loop fixed_discard_grouped |c|:[c]]/[loop fixed_discard_splice |v|:[v]]|[loop fixed_replayed |c|:[c]]|[loop fixed_siblings |v|:([v])]|[loop fixed_control_saved |v|:[v]]/[loop fixed_control_projected |v|:[v]]]
 -- Notes are transparent; selected stored and projected guards keep wide members.
-~[:[loop note_before_head |v|:[v]]/[loop note_after_head |v|:[v]]|[loop activated_wide |v|:[v]]/[loop activated_projected |v|:[v]]]
+$runtime
+[:[loop note_before_head |v|:[v]]/[loop note_after_head |v|:[v]]|[loop activated_wide |v|:[v]]/[loop activated_projected |v|:[v]]]
 
--- A typed decorator owns one direct group and never changes a row's rank.
-edge_tail #[I32] = [8, 9]
-edge_prefix #[I32] = [:[$slot edge = [7]]]
-edge_record #= (prefix = edge_prefix, tail = edge_tail)
-edge_wrap #[I32] = [$before edge_prefix, $after [..edge_tail]:[$slot]]
-edge_projected #[I32] = [$before edge_record.prefix, $after edge_record.tail:[$slot]]
-edge_empty #[I32] = []
-edge_folded #[I32] = [edge_wrap:
-    [1]
-    [loop 2 to 4 |i|:[i]]
-    [if false:[4]]
-    [edge_empty]
-    [$fresh, $before 5:[6]]
-]
-edge_run {flag Bool, limit I32, edge_payload [I32] -> [I32]:
-    return [edge_projected:
-        [$in edge:[0]]
-        [1]
-        [loop 2 to limit |i|:[i]]
-        [if flag:[4]]
-        [edge_payload]
-        [([$fresh, $before 5:[6]])]
-    ]
-}
-edge_scalar #[I32] = [$before 0:[1][2]]
-edge_rows #[[I32]] = [$before [0], $after [[9], [8]]:[[:[1][2]]][[:[3]]]]
-edge_frame #[I32] = [:[$slot]]
-edge_overlay #[I32] = [edge_frame, $after 9:[1][2]]
-edge_runtime_rows {n I32 -> [[I32]]:
-    return [$before [0], $after [[9], [8]]:[[:[n][2]]][[:[3]]]]
-}
-edge_runtime_overlay {n I32 -> [I32]: return [edge_frame, $after 9:[n][2]]}
-edge_words #[String] = [$before "left", $after "right":[$slot]]
-edge_words_folded #[String] = [edge_words:[if false:["skip"]][""]]
-edge_fixed #[11 I32] = [$before 7, $after [8, 9]:[if false:[1]][edge_empty][4][5]]
-~[:[loop edge_folded |n|:([n])]|[loop edge_run(false, 4, edge_empty) |n|:([n])]|[loop edge_scalar |n|:([n])]]
-~[:[loop edge_rows |r|:([loop r |n|:[n]])]|[loop edge_runtime_rows(4) |r|:([loop r |n|:[n]])]|[loop edge_overlay |n|:([n])]/[loop edge_runtime_overlay(4) |n|:([n])]]
-~[:[loop edge_words_folded |part|:([part])]|[loop edge_fixed |value|:([value])]]
-
-chars #[1 Char] = [$before "{", $after "}":[$slot cell]]
-letter #String = [$in cell, $fresh:["x"]]
+chars #[1 Char] = [:[from cell]]
+letter #String = [in cell:["x"]]
 letters #= (cell = letter)
 fit #[1 Char] = [chars:[letters.cell]]
-fit_inline #[1 Char] = [chars:[$in cell, $fresh:["x"]]]
+fit_inline #[1 Char] = [chars:[in cell:["x"]]]
 fit_stored #[1 Char] = [chars:[letter]]
-~[:[loop fit_inline |v|:[v]]/[loop fit_stored |v|:[v]]/[loop fit |v|:[v]]]
+$runtime
+[:[loop fit_inline |v|:[v]]/[loop fit_stored |v|:[v]]/[loop fit |v|:[v]]]
+
+-- A fresh named slot argument evaluates once, then replays through each slot read.
+forward_pair #[I32] = [:[from pair][from pair]]
+forward_identity type T {value T -> T: return value}
+forward_pair_trace {-> String:
+    trace ~[I32] = []
+    other ~= 3
+    output = [forward_pair:[in pair:[[other + mark(~trace, 1), other + mark(~trace, 2)]]]]
+    calls = [forward_pair:[in pair:[forward_pair:[in pair:[forward_identity(other + mark(~trace, 3))]]]]]
+    return [:[loop trace |v|:([v])]/[loop output |v|:([v])]/[loop calls |v|:([v])]]
+}
+$runtime
+[:[forward_pair_trace()]]
+
+-- A pending direct numeric origin reaches an independently typed slot width
+-- before defaulting, under either declaration order.
+direct_peer_read {-> String:
+    value ~= 4294967296
+    other ~= 5
+    output = [[:[value][from]]:[[other, 3]]]
+    observed = take(value)
+    return [:[loop output |item|:([item])]]
+}
+direct_chain_read {-> String:
+    other ~= 5000000001
+    middle = forward_identity(6000000002)
+    value ~= 4294967300
+    first = [[:[middle][from key]]:[in key:[(other)]]]
+    second = [[:[value][from]]:[[..[7], copy middle]]]
+    observed = take(value)
+    return [:[loop first |item|:([item])]/[loop second |item|:([item])]]
+}
+$runtime
+[:[direct_peer_read()]|[direct_chain_read()]]
+
+-- A pending control still exposes the slots in its body.
+bool_control_slots {start I32 -> String:
+    counter ~= 2
+    branch = [[:[if counter > start:[false][from]]]:[true]]
+    control_rows = [[:[loop start to counter:[false][from item]]]:[in item:[true]]]
+    return [:<[loop branch |v|:([v])]>/<[loop control_rows |v|:([v])]>]
+}
+$runtime
+[:[bool_control_slots(0)]|[bool_control_slots(2)]]
+
+-- The empty fill selects the guard. The repeated value is captured even at zero iterations.
+pending_control_trace {start I32 -> String:
+    counter ~= 2
+    trace ~[I32] = []
+    result = [[:[loop start to counter |i|:[i][if from gate:[1]][from item][from item]]]:[in gate:][in item:[mark(~trace, 7)]]]
+    return [:<[loop trace |v|:([v])]>/<[loop result |v|:([v])]>]
+}
+$runtime
+[:[pending_control_trace(0)]|[pending_control_trace(2)]]
+
+-- The open operand receives the whole output. A discarded slot leaves one closed row.
+quiet_row #[U64] = [:[if from ready:[7]]]
+annotated_row_heads {-> String:
+    value ~U64 = 4294967296
+    absent [[U64]] = [[[value]:[from]]:]
+    filled [[U64]] = [[[value]:[from]]:[:[3]]]
+    grouped [[U64]] = [(([[value]:[from k]])):[in k:[[4]]]]
+    spread = [..absent, [..[[value]]:[from]]:[]]
+    small ~U8 = 5
+    closed [[U64]] = [[value:[cast small][quiet_row:[in ready:[from x]]]]:[[8]]]
+    return [:[loop absent |row|:[loop row |v|:([v])];]/[loop filled |row|:[loop row |v|:([v])];]/[loop grouped |row|:[loop row |v|:([v])];]/[loop spread |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
+}
+$runtime
+[:[annotated_row_heads()]]
+
+-- A later fill decides whether the earlier entry belongs to a wrapper or a row.
+forward_word #String = [:[if from show:[from 1]]]
+word_number #I32 = 65
+forwarded_words #[String] = [[:[cast word_number][forward_word:[in show:][from]]]:["B"]]
+closed_words #[String] = [[:["A"][forward_word:[from]]]:["B"]]
+$runtime
+[:[loop forwarded_words |word|:([word])]/[loop closed_words |word|:([word])]]
+conditional_row #[U64] = [:[if from show:[from 1]]]
+projected_heads {small U8 -> String:
+    projected_label String = "A"
+    labelled_projection [String] = [[:["X"][projected_label]["X"][forward_word:[in show:][from]]]:["B"]]
+    value ~U64 = 4294967296
+    forwarded [[U64]] = [[[value]:[conditional_row:[in show:][from x]]]:[in x:[8]]]
+    closed [[U64]] = [[value:[cast small][conditional_row:[from x]]]:[[8]]]
+    return [:[loop labelled_projection |word|:([word])]/[loop forwarded |row|:[loop row |v|:([v])];]/[loop closed |row|:[loop row |v|:([v])];]]
+}
+$runtime
+[:[projected_heads(5)]]
+
+-- A runtime source does not close new slots. Each occurrence replays the
+-- captured value, including when an empty insert selected the forwarding guard.
+relay #String = [:[from]/[from]]
+relay_guard #String = [:[if from show:[from data]]]
+relay_fixed #[4 Char] = [:[from][from]]
+forward_text {n I32 -> String:
+    trace ~[I32] = []
+    repeated = [[relay:[mark(~trace, n)][from k]]:[in k:X]]
+    guarded = [[relay_guard:[in data:z[n][from k]][in show:]]:[in k:Y]]
+    hidden = [relay_guard:[in data:[mark(~trace, n + 1)][from k]]]
+    fixed [4 Char] = [[relay_fixed:[if n > 0:A][from k]]:[in k:B]]
+    return [:[repeated]|[guarded]|[hidden]|[fixed]|[loop trace |item|:([item])]]
+}
+$runtime
+[:[forward_text(3)]]

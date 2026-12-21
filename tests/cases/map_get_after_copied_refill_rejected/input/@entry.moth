@@ -1,5 +1,5 @@
-Pair = |flags [Bool]|
-Two = |left [String = Pair], right [String = Pair]|
+Pair = (flags [Bool])
+Two = (left [String = Pair], right [String = Pair])
 probe {two Two  -> String, Error!:
     copied ~= copy two
     ~copied.left.clear()
@@ -13,4 +13,5 @@ probe {two Two  -> String, Error!:
 shared ~[String = Pair] = [=]
 two ~= Two(shared, shared)
 answer = probe(two) catch then "caught"
-~[:[answer]]
+$runtime
+[:[answer]]

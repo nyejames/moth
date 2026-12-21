@@ -1,8 +1,8 @@
 count_visits #{stride I32  -> I32:
     visits ~= 0
-    loop 4 to 4 by stride:
+    loop 4 to 4 by stride {
         ~visits += 1
-    ;
+    }
     return visits
 }
 

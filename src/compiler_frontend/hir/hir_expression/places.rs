@@ -7,14 +7,11 @@
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValuePayload};
+use crate::compiler_frontend::ast::const_values::store::ConstValuePayload;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    ExpressionOperationView, ExpressionView, PlaceProjectionView, PlaceView,
+    ExpressionView, PlaceProjectionView, PlaceView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
@@ -67,8 +64,17 @@ impl<'a> HirBuilder<'a> {
             };
         for projection in place.projections() {
             match projection {
-                PlaceProjectionView::Field { field, result_type } => {
-                    let field_id = self.resolve_field_id_for_type_or_error(current_type, field)?;
+                PlaceProjectionView::Field {
+                    field,
+                    common_index,
+                    result_type,
+                } => {
+                    let field_id = self.common_field_id_for_selector(
+                        current_type,
+                        common_index,
+                        field,
+                        result_type,
+                    )?;
                     hir_place = hir_place.with_field(
                         field_id,
                         &mut self.module.expressions,
@@ -87,22 +93,18 @@ impl<'a> HirBuilder<'a> {
         Ok((prelude, hir_place))
     }
 
-    // Folded record members use the same constant visitor as every Constant operation.
+    // A folded aggregate follows the same materialisation and projection path as a runtime value.
     pub(crate) fn lower_field_access_expression(
         &mut self,
         base: ExpressionView<'_>,
         field: StringId,
+        common_index: u32,
         result_type_id: FrontendTypeId,
         span: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
-        if let Some(lowered) =
-            self.try_lower_const_record_field_access_expression(base, field, result_type_id, span)?
-        {
-            return Ok(lowered);
-        }
-
         let region = self.current_region_or_error()?;
-        let (prelude, place) = self.lower_expression_to_place(base, field, span)?;
+        let (prelude, place) =
+            self.lower_expression_to_place(base, field, common_index, result_type_id, span)?;
         let ty = self.lower_type_id(result_type_id)?;
 
         Ok(LoweredExpression {
@@ -124,6 +126,8 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         base: ExpressionView<'_>,
         field: StringId,
+        common_index: u32,
+        result_type_id: TypeId,
         span: &Option<SourceSpan>,
     ) -> Result<(Vec<HirStatement>, HirPlace), HirConstructionFailure> {
         let lowered = self.lower_expression(base)?;
@@ -137,7 +141,8 @@ impl<'a> HirBuilder<'a> {
             (place, row.ty)
         };
         if let Some(base_place) = base_place {
-            let field_id = self.resolve_field_id_for_type_or_error(base_type, field)?;
+            let field_id =
+                self.common_field_id_for_selector(base_type, common_index, field, result_type_id)?;
             return Ok((
                 lowered.prelude,
                 base_place.with_field(field_id, &mut self.module.expressions, *span)?,
@@ -159,155 +164,13 @@ impl<'a> HirBuilder<'a> {
         prelude.push(assign_statement);
 
         let root_place = HirPlace::local(temp_local);
-        let field_id = self.resolve_field_id_for_type_or_error(base_type, field)?;
+        let field_id =
+            self.common_field_id_for_selector(base_type, common_index, field, result_type_id)?;
 
         Ok((
             prelude,
             root_place.with_field(field_id, &mut self.module.expressions, *span)?,
         ))
-    }
-
-    fn try_lower_const_record_field_access_expression(
-        &mut self,
-        base: ExpressionView<'_>,
-        field: StringId,
-        result_type_id: FrontendTypeId,
-        span: &Option<SourceSpan>,
-    ) -> Result<Option<LoweredExpression>, HirConstructionFailure> {
-        if let Some(field_value_id) = self.const_record_field_for_expression(base, field)? {
-            let metadata = self
-                .module_const_values
-                .metadata(field_value_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::HirConstruction,
-                        "HIR const-record field points outside the folded-value store",
-                    )
-                })?;
-            if metadata.const_record_state == ConstRecordState::ConstRecord {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "HIR invariant: nested const-record field access still produces a record",
-                )
-                .into());
-            }
-
-            let LoweredExpression { prelude, value } =
-                self.lower_const_store_expression(field_value_id, span)?;
-            let ty = self.lower_type_id(result_type_id)?;
-            let region = self.current_region_or_error()?;
-            let value = self.replace_expression_metadata(value, span, Some(ty), Some(region))?;
-            return Ok(Some(LoweredExpression { prelude, value }));
-        }
-
-        if base.is_const_record_value() {
-            return Err(InfrastructureFailure::hir_transformation("HIR invariant: const-record field access reached HIR without a folded store binding").into());
-        }
-
-        Ok(None)
-    }
-
-    /// Resolve the selected member without materialising its compile-time-only base.
-    fn const_record_field_for_expression(
-        &self,
-        base: ExpressionView<'_>,
-        field: StringId,
-    ) -> Result<Option<ConstValueId>, InfrastructureFailure> {
-        let Some(base_value_id) = self.const_store_value_for_expression(base) else {
-            return Ok(None);
-        };
-        self.const_record_field_for_value(base_value_id, field)
-    }
-
-    fn const_record_field_for_value(
-        &self,
-        base_value_id: ConstValueId,
-        field: StringId,
-    ) -> Result<Option<ConstValueId>, InfrastructureFailure> {
-        let base_metadata = self
-            .module_const_values
-            .metadata(base_value_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    "HIR const-record base points outside the folded-value store",
-                )
-            })?;
-        if base_metadata.const_record_state != ConstRecordState::ConstRecord {
-            return Ok(None);
-        }
-        self.module_const_values
-            .field_value(base_value_id, field, &*self.path_fork)
-            .map(Some)
-            .ok_or_else(|| {
-                InfrastructureFailure::hir_transformation(format!(
-                    "Const record field '{}' was not present during HIR field lowering",
-                    self.string_table.resolve(field)
-                ))
-            })
-    }
-
-    /// Find the one folded value a field chain materialises, if its base is folded.
-    /// For runtime bases, return the underlying expression for the caller to scan.
-    pub(super) fn const_field_chain_materialisation<'expr>(
-        &self,
-        mut expression: ExpressionView<'expr>,
-    ) -> Result<(ExpressionView<'expr>, Option<ConstValueId>), InfrastructureFailure> {
-        use ExpressionOperationView as Operation;
-
-        // Runtime-rooted chains need no field stack or constant-store queries.
-        let mut base_expression = expression;
-        while let Operation::FieldAccess { base, .. } = base_expression.operation() {
-            base_expression = base;
-        }
-        let root = match base_expression.operation() {
-            Operation::Constant(root) => Some(root),
-            Operation::Reference(name) => self.match_guard_constant_binding(name),
-            _ => None,
-        };
-        let Some(mut value) = root else {
-            return Ok((base_expression, None));
-        };
-
-        let mut fields = Vec::new();
-        while let Operation::FieldAccess { base, field } = expression.operation() {
-            fields.push(field);
-            expression = base;
-        }
-        let mut materialised = value;
-        for field in fields.into_iter().rev() {
-            if let Some(selected) = self.const_record_field_for_value(value, field)? {
-                // Lowering skips a selected const-record member's base; projections from a
-                // runtime record, by contrast, still materialise the entire runtime record.
-                materialised = selected;
-                value = selected;
-            } else if let Some(child) =
-                self.module_const_values
-                    .field_value(value, field, &*self.path_fork)
-            {
-                value = child;
-            } else {
-                break;
-            }
-        }
-        Ok((base_expression, Some(materialised)))
-    }
-
-    fn const_store_value_for_expression(
-        &self,
-        expression: ExpressionView<'_>,
-    ) -> Option<ConstValueId> {
-        match expression.operation() {
-            ExpressionOperationView::Constant(id) => Some(id),
-            ExpressionOperationView::Reference(name) => {
-                self.module_const_values.value_for_path(&name)
-            }
-            ExpressionOperationView::FieldAccess { base, field } => {
-                let base_value_id = self.const_store_value_for_expression(base)?;
-                self.module_const_values
-                    .field_value(base_value_id, field, &*self.path_fork)
-            }
-            _ => None,
-        }
     }
 
     pub(super) fn lower_reference_expression(
@@ -356,13 +219,6 @@ impl<'a> HirBuilder<'a> {
             return Ok(None);
         };
 
-        let metadata = self.module_const_values.metadata(value_id).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::HirConstruction,
-                "HIR module constant name index points outside the folded-value store",
-            )
-        })?;
-
         // INVARIANT: helper-only templates are excluded before HIR. A wrapper may retain a
         // public template payload, but its store row also carries the folded string used here.
         if matches!(
@@ -371,16 +227,6 @@ impl<'a> HirBuilder<'a> {
         ) {
             return Err(InfrastructureFailure::hir_transformation(format!(
                     "HIR invariant: non-renderable template constant '{}' reached HIR expression lowering",
-                    self.symbol_name_for_diagnostics(name)
-                )).into());
-        }
-
-        // INVARIANT: const-record runtime use should have been rejected in AST.
-        // If a const record reaches HIR reference lowering, push validation earlier
-        // instead of converting this into a user diagnostic here.
-        if metadata.const_record_state == ConstRecordState::ConstRecord {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: const record '{}' reached HIR reference lowering without field access",
                     self.symbol_name_for_diagnostics(name)
                 )).into());
         }
@@ -465,110 +311,5 @@ impl<'a> HirBuilder<'a> {
         };
 
         Ok(field_id)
-    }
-
-    pub(crate) fn resolve_struct_id_from_nominal_path(
-        &self,
-        nominal_path: &PathId,
-    ) -> Result<StructId, HirConstructionFailure> {
-        let Some(struct_id) = self.structs_by_name.get(nominal_path).copied() else {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "Unresolved struct '{}' during HIR lowering",
-                self.symbol_name_for_diagnostics(nominal_path)
-            ))
-            .into());
-        };
-
-        Ok(struct_id)
-    }
-
-    fn resolve_field_id_for_type_or_error(
-        &mut self,
-        base_type: TypeId,
-        field_name: StringId,
-    ) -> Result<FieldId, HirConstructionFailure> {
-        let struct_id = self.resolve_struct_id_for_type_or_error(base_type)?;
-        let Some(struct_path) = self.side_table.struct_name_path(struct_id) else {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "Struct {:?} is missing a side-table path binding",
-                struct_id
-            ))
-            .into());
-        };
-
-        let field_id =
-            self.fields_by_struct_and_name
-                .iter()
-                .find_map(|(&(owner_id, path), &field_id)| {
-                    (owner_id == struct_id
-                        && self.path_fork.try_parent(path) == Some(struct_path)
-                        && self.path_fork.try_component(path) == Some(field_name))
-                    .then_some(field_id)
-                });
-
-        let Some(field_id) = field_id else {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "Field '{}' is not registered for struct {:?}",
-                self.string_table.resolve(field_name),
-                struct_id
-            ))
-            .into());
-        };
-
-        Ok(field_id)
-    }
-
-    fn resolve_struct_id_for_type_or_error(
-        &mut self,
-        type_id: TypeId,
-    ) -> Result<StructId, HirConstructionFailure> {
-        let generic_base = match self.type_environment.get(type_id) {
-            Some(TypeDefinition::Custom(def)) if def.is_field_only() => {
-                let path = def.path;
-                let Some(struct_id) = self.structs_by_name.get(&path).copied() else {
-                    return Err(InfrastructureFailure::hir_transformation(format!(
-                        "Struct '{}' is not registered in HIR builder",
-                        self.symbol_name_for_diagnostics(&path)
-                    ))
-                    .into());
-                };
-                return Ok(struct_id);
-            }
-            Some(TypeDefinition::GenericInstance(instance))
-                if self
-                    .type_environment
-                    .custom_type_definition(instance.base)
-                    .is_some_and(|definition| definition.is_field_only()) =>
-            {
-                instance.base
-            }
-            _ => {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Field access base does not resolve to a struct value in this HIR phase",
-                )
-                .into());
-            }
-        };
-
-        let Some(nominal_path) = self
-            .type_environment
-            .nominal_path_by_id(generic_base)
-            .copied()
-        else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "Generic struct instance is missing nominal path metadata",
-            )
-            .into());
-        };
-        let Some(TypeIdentityKey::GenericInstance(key)) =
-            self.type_environment.type_id_to_type_identity_key(type_id)
-        else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "Generic struct instance is missing a canonical key during field access lowering",
-            )
-            .into());
-        };
-
-        self.resolve_or_register_generic_struct(&key, &nominal_path, type_id)
     }
 }

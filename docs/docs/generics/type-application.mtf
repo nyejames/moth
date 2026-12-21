@@ -4,14 +4,14 @@ In a type position, it applies arguments in that declared order.
 ### Type application syntax
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
     Box of Item = (value Item)
 
     number_box Box of I32 = Box(42)
     text_box Box of String = Box("hello")
 
-    First = ANY
-    Second = ANY
+    First = {}
+    Second = {}
     Pair of First, Second = (
         first First,
         second Second,
@@ -32,8 +32,8 @@ A generic function can obtain its parameters from arguments. Its return
 slot then supplies an applied type to the constructor in the body.
 
 [codeblock, $code "moth":
-    First = ANY
-    Second = ANY
+    First = {}
+    Second = {}
     Pair of First, Second = (first First, second Second)
 
     make_pair {

@@ -1,15 +1,15 @@
-Link = |items [I32]|
+Link = (items [I32])
 
 pick {again Bool, holder ~Link  -> Link?:
-    if again:
-        if pick(false, ~holder) is none:
+    if again {
+        if pick(false, ~holder) is none {
             return holder
-        ;
-    ;
+        }
+    }
     return none
 }
 
-through {holder ~Link, next [I32], flag Bool  -> Link?:
+forward {holder ~Link, next [I32], flag Bool  -> Link?:
     writer ~= pick(flag, ~holder)?
     ~writer.items = next
     return writer
@@ -17,10 +17,11 @@ through {holder ~Link, next [I32], flag Bool  -> Link?:
 
 run {flag Bool  -> I32:
     holder ~= Link([0])
-    if through(~holder, [2, 3], flag) is |value|:
+    if forward(~holder, [2, 3], flag) is |value| {
         return value.items.length()
-    ;
+    }
     return holder.items.length()
 }
 
-~[:[run(true)] / [run(false)]]
+$runtime
+[:[run(true)] / [run(false)]]

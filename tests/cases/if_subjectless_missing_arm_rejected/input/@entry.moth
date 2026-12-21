@@ -1,0 +1,4 @@
+-- A subjectless `if` must start with an arm, not an ordinary statement.
+if {
+    io.line([: ["ready"]])
+}

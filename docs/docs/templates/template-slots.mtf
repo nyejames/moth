@@ -9,22 +9,23 @@ exactly one value.
 Consider the image wrapper from the HTML package.
 
 [codeblock, $code "moth":
-    img #String = [$html:<img src="[$slot 1]" style="[$slot style]" alt="[$slot]">]
+    img #String = [$html:<img src="[from 1]" style="[from style]" alt="[from]">]
 
     [img, @assets/logo.svg:Moth logo]
 ]
 
 The path is one `String` and fills position 1. The wrapper's body receives
-a `String`, so `$slot 1` contributes the path's characters to `src`. The
+a `String`, so `from 1` contributes the path's characters to `src`. The
 caller supplies `Moth logo` to the default slot inside `alt`. Neither
 argument needs a spread.
 
 The same rule applies to every slot. In a slot receiving `["[T]"]`, a value
 of type `T` contributes one element and a value of type `["[T]"]` contributes
-its elements. A collection can itself be one element.
+its elements. A collection can itself be one element. A slot loop repeats
+markup for each element it receives. See @#slot-loops (Slot loops).
 
 [codeblock, $code "moth":
-    surround #[I32] = [:[0][$slot 1][99]]
+    surround #[I32] = [:[0][from 1][99]]
     numbers = [1, 2, 3]
     result = [surround, numbers:]     -- [0, 1, 2, 3, 99]
 ]
@@ -54,12 +55,12 @@ when both pieces are empty. An empty path still fills the position.
 
 [codeblock, $code "moth":
     card #= [:
-        <h1>[$slot title = "Untitled"]</h1>
-        <section>[$slot]</section>
+        <h1>[from title = "Untitled"]</h1>
+        <section>[from]</section>
     ]
 
     [card:
-        [$in title:Welcome]
+        [in title:Welcome]
         Body content
     ]
 ]
@@ -67,23 +68,23 @@ when both pieces are empty. An empty path still fills the position.
 The declaration and insert forms are:
 
 [codeblock, $code "moth":
-    [$slot]                     -- default slot
-    [$slot = "Fallback"]        -- default slot with a default
-    [$slot name]                -- named slot
-    [$slot name = "Fallback"]   -- named slot with a default
-    [$slot 1]                   -- first positional slot
-    [$slot 1 = "Fallback"]      -- positional slot with a default
-    [$in name:body]             -- contribution to one named slot
+    [from]                     -- default slot
+    [from = "Fallback"]        -- default slot with a default
+    [from name]                -- named slot
+    [from name = "Fallback"]   -- named slot with a default
+    [from 1]                   -- first positional slot
+    [from 1 = "Fallback"]      -- positional slot with a default
+    [in name:body]             -- contribution to one named slot
 ]
 
 Write names and positions as bare tokens. They do not refer to lexical
-bindings. `$slot "title"` and `$slot 0` are invalid. A position is a
-positive whole number. A `$slot` declaration must be the only meaningful item in
+bindings. `from "title"` and `from 0` are invalid. A position is a
+positive whole number. A `from` declaration must be the only meaningful item in
 its head and cannot open a body.
 
-`$in` accepts only a bare named target. Quoted names such as `$in "title"`
-and positional targets are invalid. Each `$in` directive fills one
-named slot and can appear once per head.
+`in` accepts only a bare named target. Quoted names such as `in "title"`
+and positional targets are invalid. Each insert fills one named slot. A head
+can hold only one `in`.
 
 ### Defaults
 
@@ -95,9 +96,9 @@ resource path.
     fallback #= "Draft"
 
     card #= [:
-        <h1>[$slot title = fallback]</h1>
-        icon=[$slot image = @assets/icon.svg]
-        alt=[$slot alt = "Icon"]
+        <h1>[from title = fallback]</h1>
+        icon=[from image = @assets/icon.svg]
+        alt=[from alt = "Icon"]
     ]
 ]
 
@@ -119,14 +120,14 @@ contributions but may fall back independently:
 
 [codeblock, $code "moth":
     card #= [:
-        first=[$slot title = "First fallback"]
-        second=[$slot title = "Second fallback"]
-        body=[$slot = "Body fallback"]
+        first=[from title = "First fallback"]
+        second=[from title = "Second fallback"]
+        body=[from = "Body fallback"]
     ]
 
     unset #= [card:[""]]
     absent #= [card:]
-    chosen #= [card:[$in title:Chosen]]
+    chosen #= [card:[in title:Chosen]]
 ]
 
 Both `title` occurrences show `Chosen` in `chosen`. In `unset` they show their
@@ -144,7 +145,7 @@ open. An ordinary collection cannot hold an open wrapper.
 
 Declare positions with positive integers. The first loose contribution fills
 the lowest declared position. A positional declaration may have a default.
-Only named slots accept `$in`.
+Only named slots accept `in`.
 
 ### Routing rules
 
@@ -166,53 +167,53 @@ Only named slots accept `$in`.
   supplied empty or whitespace text remains a contribution.
 
 [codeblock, $code "moth":
-    plain #= [$html:<button>[$slot][$slot note]</button>]
+    plain #= [$html:<button>[from][from note]</button>]
 
-    [plain: [$in note:] Go]      -- <button> Go</button>
-    [plain:[$in note:] Go]       -- <button> Go</button>
-    [plain: Go[$in note:] ]      -- <button> Go</button>
-    [plain: Go [$in note:]]      -- <button> Go </button>
+    [plain: [in note:] Go]      -- <button> Go</button>
+    [plain:[in note:] Go]       -- <button> Go</button>
+    [plain: Go[in note:] ]      -- <button> Go</button>
+    [plain: Go [in note:]]      -- <button> Go </button>
 ]
 
 A nested insert follows its immediate receiver:
 
 [codeblock, $code "moth":
-    card #= [:<h1>[$slot title]</h1>[$slot note]|[$slot]]
-    label #= [:<small>[$slot note]</small>]
+    card #= [:<h1>[from title]</h1>[from note]|[from]]
+    label #= [:<small>[from note]</small>]
 
-    [card:[$in title:Guide][$in note:Draft]Body]      -- <h1>Guide</h1>Draft|Body
-    [card:[$in title:[label:[$in note:Draft]]]Body]   -- <h1><small>Draft</small></h1>|Body
-    [card:[$in title:Guide[$in note:Draft]]Body]      -- error: nothing in the title payload declares note
+    [card:[in title:Guide][in note:Draft]Body]      -- <h1>Guide</h1>Draft|Body
+    [card:[in title:[label:[in note:Draft]]]Body]   -- <h1><small>Draft</small></h1>|Body
+    [card:[in title:Guide[in note:Draft]]Body]      -- error: nothing in the title payload declares note
 ]
 
 ### Presence guards
 
-`$supplied` tests whether routing supplied a key. It never reads the stored or
+`if from` tests whether routing supplied a key. It never reads the stored or
 rendered value and supplies no type evidence. If a guard is the only use of its key,
 the enclosing construction supplies the receiving type. The directive syntax and head restrictions live on the template
 directives page (see @../template-directives (Template directives)).
 Presence follows these rules:
 
 - a guard is true when at least one contribution routes to its key in the
-  receiving application, including an explicitly empty `$in`
+  receiving application, including an explicitly empty `in`
 - occurrence defaults and fallback text never satisfy a guard
-- a guard alone declares its key, so the receiver accepts matching `$in`
-  contributions without a `$slot` occurrence
+- a guard alone declares its key, so the receiver accepts matching `in`
+  contributions without a `from` occurrence
 - an application with no fill emits nothing for its guards
 - a routed contribution whose runtime `if` branch emits nothing still counts
 - one true guard emits one body, however many contributions arrived
-- a guard inside an `$in` body or loose contribution tests the keys of the
-  application that authors that content, like a `$slot` in the same position
+- a guard inside an `in` body or loose contribution tests the keys of the
+  application that authors that content, like a `from` in the same position
 
-When every consumer of a key is a `$supplied` guard, the compiler validates the
+When every consumer of a key is a `if from` guard, the compiler validates the
 routed payload and skips its evaluation. It still reports a type error,
-const-required violation or missing resource path. A key that also has a `$slot`
+const-required violation or missing resource path. A key that also has a `from`
 occurrence keeps ordinary evaluation and output.
 
 ### Builder root slots
 
 A builder can register named destinations for direct top-level const inserts.
-On an active entry root, a direct const `$in` routes to that builder destination
+On an active entry root, a direct const `in` routes to that builder destination
 rather than to an ordinary template slot. Only a direct root insert routes. A
 nested, stored or aliased insert remains ordinary template composition.
 
@@ -228,10 +229,10 @@ through an immediate parent:
 
 [codeblock, $code "moth":
     card #= [:
-        <h1>[$slot title]</h1>
-        [$slot]
+        <h1>[from title]</h1>
+        [from]
     ]
-    stored_title #= [$in title:Stored title]
+    stored_title #= [in title:Stored title]
     rendered #= [card: [stored_title] Body]
 ]
 
@@ -248,21 +249,25 @@ A stored insert can be used as a direct contribution to the receiving wrapper.
 An ordinary operand or function argument is a value position even inside a
 bracket construction. Complete the composition before using its result there.
 
-A named text insert passes each direct child to the receiver separately.
-The insert's edges wrap the child first. The receiver's edges wrap that result.
-`$fresh` on the insert skips just the receiver's edges for those children.
+Each direct child of a named insert contributes separately. For a slot of
+type `["[T]"]`, a `T` supplies one element. A compatible collection supplies
+all its elements in order, so an empty collection supplies none.
 
 [codeblock, $code "moth":
-    row #String = [$before "{", $after "}":[$slot cell]]
-    pair #String = [$in cell, $before "<", $after ">":["a"]["b"]]
-    result #String = [row:[pair]]
+    cells #String = [loop from cell [String] |text|:{[text]}]
+    pair #= [in cell:["a"]["b"]]
+    grouped #= [in cell:[:["a"]["b"]]]
+    words #[String] = ["a", "b"]
+    listed #[String] = [in cell:[words]]
+
+    separate #String = [cells:[pair]]      -- {a}{b}
+    together #String = [cells:[grouped]]   -- {ab}
+    spliced #String = [cells:[listed]]     -- {a}{b}
 ]
 
-The result is `{<a>}{<b>}`. Adding `$fresh` to `pair` gives `<a><b>`.
-Grouping both children inside `[:["a"]["b"]]` instead gives `{<ab>}`.
-Inline, stored, projected and imported inserts keep the same boundaries.
-Fixed character receivers count the decorated characters. Named inserts into
-non-character ordered slots cannot use these three directives.
+`grouped` builds one string before routing it. The single child in `listed`
+supplies two strings. Inline, stored and projected inserts keep the same
+boundaries. See @#slot-loops (Slot loops).
 
 ### Storage of structural helpers
 
@@ -276,8 +281,8 @@ operations.
 For example:
 
 [codeblock, $code "moth":
-    styles #= (primary = [$in style:red], secondary = [$in style:blue])
-    card #= [:<article style="[$slot style]">[$slot]</article>]
+    styles #= (primary = [in style:red], secondary = [in style:blue])
+    card #= [:<article style="[from style]">[from]</article>]
     page #= [card: [styles.primary] Body]
     colours #[String] = ["red", "blue"]
 
@@ -301,8 +306,8 @@ nonempty.
 
 ### Structural helpers in runtime values @#structural-helpers-in-runtime-values
 
-`$in`, `$slot` and `$supplied` are structural directives. They resolve during
-compilation, even when their content executes at runtime. A standalone `$in`
+`in`, `from` and `if from` are structural forms. They resolve during
+compilation, even when their content executes at runtime. A standalone `in`
 must not escape into a runtime value, including from a function that is never
 called. A `String` return annotation does not make it legal, and a nonconstant
 binding cannot hold one:
@@ -312,14 +317,14 @@ binding cannot hold one:
     style_for {
         colour String -> String
     :
-        return [$in style: [colour]]
+        return [in style: [colour]]
     }
 ]
 
-In this example the diagnostic points at the authored `$in` token.
+In this example the diagnostic points at the authored `in` token.
 
 Return ordinary content instead and place the insert in the receiving
-application. Here a runtime function produces CSS text that a direct `$in style`
+application. Here a runtime function produces CSS text that a direct `in style`
 routes into the slot:
 
 [codeblock, $code "moth":
@@ -329,8 +334,8 @@ routes into the slot:
         return [:color: [colour];]
     }
 
-    card #= [:<article style="[$slot style]">[$slot]</article>]
+    card #= [:<article style="[from style]">[from]</article>]
 
     $runtime
-    [card: [$in style: [style_for("red")]] body]
+    [card: [in style: [style_for("red")]] body]
 ]

@@ -24,5 +24,3 @@ mod store_tests;
 mod subtree_copy_tests;
 mod summary_tests;
 mod view_tests;
-mod wrapper_context_construction_tests;
-mod wrapper_context_fold_tests;

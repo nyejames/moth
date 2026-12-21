@@ -4,17 +4,17 @@ square #{value I32  -> I32:
 }
 
 $export
-Size ::
+Size = (:
     Small,
-    Large | weight I32 |,
-;
+    Large = ( weight I32 ),
+)
 
 $export
 weigh #{size Size  -> I32:
-    if size is:
-        Small => return 1
-        Large(weight) => return weight
-    ;
+    if size {
+        case Small: return 1
+        case Large |weight|: return weight
+    }
 }
 
 $export
@@ -38,4 +38,46 @@ $export
 shared_values #{  -> [I32], [I32]:
     values ~= [1]
     return values, values
+}
+
+-- These private calls disappear when the donor prepares its local constants.
+$export
+prepared_local #{
+    -> I32
+:
+    value #I32 = local_helper()
+    return value
+}
+
+guard #String = [:[if from ready:Y]]
+
+$export
+prepared_template #{
+    -> String
+:
+    value #String = [:P[template_helper()]Z]
+    present #String = [guard:[in ready:[trap(0)]]]
+    return [:[value][present]]
+}
+
+trap #{n I32 -> I32:
+    return 1 // n
+}
+
+local_helper #{
+    -> I32
+:
+    return local_leaf()
+}
+
+local_leaf #{
+    -> I32
+:
+    return 17
+}
+
+template_helper #{
+    -> String
+:
+    return "K"
 }

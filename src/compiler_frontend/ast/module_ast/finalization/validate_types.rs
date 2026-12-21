@@ -404,6 +404,12 @@ fn expand_expression<'a>(
             })?;
         }
         Operation::Reference(_) => {}
+        Operation::PendingDefault(_) => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "pending field default reached completed AST validation",
+            ));
+        }
         Operation::Copy(place) => expand_place(place, context, out)?,
         Operation::FieldAccess { base, .. } => push_expression(base.id(), context, out),
         Operation::NumericUnary { operand, facts } => {
@@ -707,7 +713,15 @@ fn expand_owned_runtime_template_node<'a>(
             expand_template_branch_selector(selector, context, out)
         }
 
-        OwnedRuntimeTemplateNode::Loop { header, .. } => {
+        OwnedRuntimeTemplateNode::Loop {
+            header,
+            slot_source,
+            ..
+        } => {
+            if let Some(slot_source) = slot_source {
+                validate_type_id(slot_source.collection_type, context)?;
+                validate_type_id(slot_source.element_type, context)?;
+            }
             expand_template_loop_header(header, context, out)
         }
         OwnedRuntimeTemplateNode::LoopHead(head) => {
@@ -719,11 +733,9 @@ fn expand_owned_runtime_template_node<'a>(
 
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
-        | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
         | OwnedRuntimeTemplateNode::LoopAggregate(_)
@@ -744,7 +756,7 @@ fn expand_template_branch_selector<'a>(
             push_expression(*condition, context, out);
             Ok(())
         }
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
+        TemplateBranchSelector::Pattern { scrutinee, pattern } => {
             push_expression(*scrutinee, context, out);
             expand_match_pattern(pattern, context, out)
         }
@@ -779,6 +791,9 @@ fn expand_template_loop_header<'a>(
                 push_expression(*step, context, out);
             }
         }
+        TemplateLoopHeader::SlotCollection { bindings } => {
+            expand_loop_bindings(bindings, context, out)?;
+        }
     }
     Ok(())
 }
@@ -805,7 +820,7 @@ fn expand_match_pattern<'a>(
                 }
             }
         }
-        MatchPattern::ChoiceVariant { captures, .. } => {
+        MatchPattern::Custom { captures, .. } => {
             for capture in captures {
                 validate_type_id(capture.type_id, context)?;
             }

@@ -1,0 +1,11 @@
+select_value #{value I32 = make_default() -> I32:
+    return value
+}
+
+make_default #{ -> I32:
+    return select_value()
+}
+
+observed #I32 = select_value()
+$runtime
+[:[observed]]

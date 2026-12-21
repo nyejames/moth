@@ -11,7 +11,8 @@ second = render_fragment()
 other = render_other_fragment()
 same = first is second
 different = first is not other
-~[: [first]
+$runtime
+[: [first]
     [if same:
         same=true
     ]

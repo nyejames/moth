@@ -1,7 +1,6 @@
 //! Generic-parameter validation helpers for AST type resolution.
 
 use crate::compiler_frontend::ast::TopLevelDeclarationTable;
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::type_resolution::TypeResolutionResult;
 use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -11,7 +10,6 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
     GenericParameterList, GenericParameterScope, TypeParameterId,
 };
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId, builtin_type_ids};
-use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::SourceDeclarationTarget;
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
@@ -70,44 +68,9 @@ pub(crate) fn collect_type_parameter_ids_from_type(
             TypeDefinition::Builtin(_)
             | TypeDefinition::Custom(_)
             | TypeDefinition::Function(_)
-            | TypeDefinition::External(_)
-            | TypeDefinition::AnonymousConstRecordMarker,
+            | TypeDefinition::External(_),
         )
         | None => {}
-    }
-}
-
-pub(crate) fn collect_type_parameter_ids_from_declarations(
-    declarations: &[Declaration],
-    canonical_by_local: &FxHashMap<TypeParameterId, GenericParameterId>,
-    type_environment: &TypeEnvironment,
-    used_parameters: &mut FxHashSet<TypeParameterId>,
-) {
-    for declaration in declarations {
-        collect_type_parameter_ids_from_type(
-            declaration.type_id,
-            canonical_by_local,
-            type_environment,
-            used_parameters,
-        );
-    }
-}
-
-pub(crate) fn collect_type_parameter_ids_from_choice_variants(
-    variants: &[ChoiceVariant],
-    canonical_by_local: &FxHashMap<TypeParameterId, GenericParameterId>,
-    type_environment: &TypeEnvironment,
-    used_parameters: &mut FxHashSet<TypeParameterId>,
-) {
-    for variant in variants {
-        if let ChoiceVariantPayload::Record { fields } = &variant.payload {
-            collect_type_parameter_ids_from_declarations(
-                fields,
-                canonical_by_local,
-                type_environment,
-                used_parameters,
-            );
-        }
     }
 }
 
@@ -177,8 +140,7 @@ pub(crate) fn build_generic_parameter_scope(
     .map_err(|failure| {
         let span = failure.parameter_span.or_else(|| {
             let parameter_name = match &failure.reason {
-                InvalidDeclarationReason::InvalidGenericParameterName { parameter_name }
-                | InvalidDeclarationReason::GenericParameterNameCollision { parameter_name }
+                InvalidDeclarationReason::GenericParameterNameCollision { parameter_name }
                 | InvalidDeclarationReason::ReservedGenericParameterName { parameter_name }
                 | InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
                     *parameter_name
@@ -203,10 +165,7 @@ fn path_is_visible_type(
     type_environment: &TypeEnvironment,
 ) -> bool {
     if let Some(kind) = generic_declarations_by_path.get(path) {
-        return matches!(
-            kind,
-            GenericDeclarationKind::Struct | GenericDeclarationKind::Choice
-        );
+        return matches!(kind, GenericDeclarationKind::Custom);
     }
 
     // Nominal identities are registered before any generic-parameter scope is built, so the

@@ -1,3 +1,6 @@
+//! Checks that header preparation validates source config contracts without
+//! exposing their names or initialisers as ordinary module dependencies.
+
 use super::*;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -136,8 +139,19 @@ fn source_config_numeric_defaults_materialise_at_their_declared_scalar() {
 
 #[test]
 fn source_config_contracts_reject_invalid_name_type_and_default_during_preparation() {
+    let errors = expect_header_error(
+        parse_single_file_headers_with_entry(
+            "$config\nBadName #Bool = false\n",
+            "src/@entry.moth",
+            "src/@entry.moth",
+        ),
+        "the declaration category owns casing before config validation",
+    );
+    assert_eq!(
+        errors.diagnostics.views().next().unwrap().descriptor().code,
+        "MOTH-RULE-0021"
+    );
     let cases = [
-        ("$config\nBadName #Bool = false\n", "name"),
         ("$config\nvalue #Decimal = 1\n", "type"),
         ("$config\nvalue #I32 = other + 1\n", "default"),
         ("$config\nvalue #I32 = 1 + 2\n", "default"),
@@ -153,7 +167,6 @@ fn source_config_contracts_reject_invalid_name_type_and_default_during_preparati
             .first()
             .expect("expected source contract diagnostic");
         let expected_reason = match expected_kind {
-            "name" => "invalid_config.config_contract_name_invalid",
             "type" => "invalid_config.config_qualifier_unsupported_type",
             "default" => "invalid_config.config_input_type_mismatch",
             _ => "",
@@ -274,16 +287,16 @@ fn source_config_contracts_reject_comma_termination() {
 }
 
 #[test]
-fn malformed_decorator_wrapper_constant_initializer_reports_eof_delimiter_error() {
+fn malformed_template_constant_initializer_reports_eof_delimiter_error() {
     let result = parse_single_file_headers_with_entry(
-        "broken #= [$before [:<li>]:\n<ul>[$slot]</ul>\n",
+        "broken #= [:\n<ul>[from]</ul>\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
 
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "unterminated decorator wrapper templates should fail instead of hanging"
+        "unterminated templates should fail instead of hanging"
     );
     let errors = expect_header_error(result, "expected parse errors");
 

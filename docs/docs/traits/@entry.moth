@@ -6,13 +6,14 @@
 @conformance-basic content as conformance_basic
 @generic-trait-bounds content as generic_trait_bounds
 @generic-trait-bounds-basic content as generic_trait_bounds_basic
-@trait-incompatibility content as trait_incompatibility
-@trait-incompatibility-basic content as trait_incompatibility_basic
+@conversion-conflicts content as conversion_conflicts
+@conversion-conflicts-basic content as conversion_conflicts_basic
 @core-cast-traits content as core_cast_traits
 @core-cast-traits-basic content as core_cast_traits_basic
 @trait-design-scope content as trait_design_scope
 @trait-design-scope-basic content as trait_design_scope_basic
 @docs_styles navbar,
+    codeblock,
     section,
     language_theme_head,
     doc_level,
@@ -21,9 +22,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Traits"]]
-[$in description:["Static trait contracts, explicit conformance and generic limits in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Traits"]]
+[in description:["Static trait contracts, structural matching and generic limits in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -31,23 +32,66 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Traits
 
-    A trait names a set of methods. A type declares that it provides those
-    methods with `must`. A generic function can then use the trait as a
-    @#generic-trait-bounds (limit) and call those methods on its argument.
-    Moth checks each concrete argument type at compile time.
+    Suppose you want to move a unit or a camera to a new position.
+    The unit has a speed and the camera has a zoom level. Moving either
+    one needs just one field.
 
-    Every eligible generic argument satisfies the builtin trait `ANY`.
-    This is the only trait with universal implicit conformance.
+    [codeblock, $code "moth":
+        Position = (x F64, y F64)
+        Unit = (position Position, speed F64)
+        Camera = (position Position, zoom F64)
 
-    The @#core-cast-traits (core cast traits) use the same mechanism to let
-    `cast` convert a Custom Type to a builtin type.
+        POSITIONED = {
+            position Position,
+        }
+
+        move_to {
+            entity ~POSITIONED, destination Position
+        :
+            ~entity.position = destination
+        }
+
+        origin = Position(0.0, 0.0)
+        unit ~= Unit(origin, 3.0)
+        camera ~= Camera(origin, 1.0)
+        move_to(~unit, Position(2.0, 4.0))
+        move_to(~camera, unit.position)
+    ]
+
+    After the second call, the camera is at the unit's new position.
+    Both types satisfy `POSITIONED` because each has a common field
+    called `position` of exactly type `Position`. This is **structural
+    conformance**. Neither type needs to mention the trait. The `~` on
+    the parameter and at each call grants permission to write.
+
+    ## When should the types agree?
+
+    [codeblock, $code "moth":
+        follow {
+            follower ~POSITIONED, target POSITIONED
+        :
+            ~follower.position = target.position
+        }
+
+        follow(~camera, unit)
+    ]
+
+    Each direct trait input gives `follow` a separate type parameter.
+    To require two values of the same type, declare `Entity = POSITIONED`
+    and write `follower ~Entity, target Entity`. The call above would
+    then fail, since `Camera` and `Unit` are distinct types.
+
+    See @#conformance (Conformance) for builtin methods and generic
+    instances or @#conversion-conflicts (Conversion conflicts) if two
+    methods match a single cast.
+
 ]
 
 [section:
     [doc_level:
-        [$in key:trait-declarations]
-        [$in title:Trait declarations]
-        [$in advanced:[trait_declarations]]
+        [in key:trait-declarations]
+        [in title:Trait declarations]
+        [in advanced:[trait_declarations]]
 
         [trait_declarations_basic]
     ]
@@ -55,9 +99,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:trait-requirements]
-        [$in title:Trait requirements]
-        [$in advanced:[trait_requirements]]
+        [in key:trait-requirements]
+        [in title:Trait requirements]
+        [in advanced:[trait_requirements]]
 
         [trait_requirements_basic]
     ]
@@ -65,9 +109,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:conformance]
-        [$in title:Conformance]
-        [$in advanced:[conformance]]
+        [in key:conformance]
+        [in title:Conformance]
+        [in advanced:[conformance]]
 
         [conformance_basic]
     ]
@@ -75,9 +119,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:generic-trait-bounds]
-        [$in title:Generic trait limits]
-        [$in advanced:[generic_trait_bounds]]
+        [in key:generic-trait-bounds]
+        [in title:Generic trait limits]
+        [in advanced:[generic_trait_bounds]]
 
         [generic_trait_bounds_basic]
     ]
@@ -85,19 +129,19 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:trait-incompatibility]
-        [$in title:Trait incompatibility]
-        [$in advanced:[trait_incompatibility]]
+        [in key:conversion-conflicts]
+        [in title:Conversion conflicts]
+        [in advanced:[conversion_conflicts]]
 
-        [trait_incompatibility_basic]
+        [conversion_conflicts_basic]
     ]
 ]
 
 [section:
     [doc_level:
-        [$in key:core-cast-traits]
-        [$in title:Core cast traits]
-        [$in advanced:[core_cast_traits]]
+        [in key:core-cast-traits]
+        [in title:Core cast traits]
+        [in advanced:[core_cast_traits]]
 
         [core_cast_traits_basic]
     ]
@@ -105,9 +149,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:trait-design-scope]
-        [$in title:Trait design scope]
-        [$in advanced:[trait_design_scope]]
+        [in key:trait-design-scope]
+        [in title:Trait design scope]
+        [in advanced:[trait_design_scope]]
 
         [trait_design_scope_basic]
     ]
@@ -115,9 +159,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../generics/]
-        [$in previous_title:Generics]
-        [$in next_path:../closures/]
-        [$in next_title:Closures]
+        [in previous_path:../generics/]
+        [in previous_title:Generics]
+        [in next_path:../closures/]
+        [in next_title:Closures]
     ]
 ]

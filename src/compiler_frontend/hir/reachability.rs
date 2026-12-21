@@ -1157,9 +1157,6 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     if let Some(value) = arm.pattern.value() {
                         expression_collector.collect(&mut self.direct_facts, value, fallback_span);
                     }
-                    if let Some(guard) = arm.guard {
-                        expression_collector.collect(&mut self.direct_facts, guard, fallback_span);
-                    }
                 }
             }
 
@@ -1322,7 +1319,7 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
             | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::VariantPayloadGet { .. } => {}
+            | HirExpressionKind::OptionPayloadGet { .. } => {}
         }
 
         self.hir.expressions.push_child_values_in_source_order(

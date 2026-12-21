@@ -1,7 +1,7 @@
 -- Explicit casts target compiler-supported builtin types only.
 
-Label = |
+Label = (
     text String,
-|
+)
 
 value Label = cast "hello"

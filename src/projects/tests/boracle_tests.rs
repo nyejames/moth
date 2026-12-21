@@ -545,11 +545,11 @@ fn boracle_source_differential_replays_if_branch() {
 choose {seed Bool  -> I32:
     condition ~= seed
     value ~= 0
-    if condition:
+    if condition {
         ~value = 1
-    else
+    else:
         ~value = 2
-    ;
+    }
     return value
 }
 "#;
@@ -2060,19 +2060,19 @@ fn boracle_source_fallible_paths_keep_success_result_loan_out_of_error_handler()
     let report = solve_source(
         r#"
 load_values {value [I32], fail Bool  -> [I32], Error!:
-    if fail:
+    if fail {
         return! Error("failed")
-    ;
+    }
 
     return value
 }
 
 items ~= [1]
 should_fail ~= false
-loaded = load_values(value = items, fail = should_fail) catch:
+loaded = load_values(value = items, fail = should_fail) catch {
     ~items.push(2)
     then [0]
-;
+}
 observed = loaded
 "#,
     );
@@ -2179,10 +2179,10 @@ observed = loaded
 fn boracle_source_aggregate_field_keeps_stored_alias_live() {
     let output = run_source_dump(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 items ~= [1]
 pair ~= Pair(items, items)
@@ -2203,10 +2203,10 @@ result = alias
 fn boracle_source_aggregate_field_report_keeps_typed_origin_lineage() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 items ~= [1]
 pair ~= Pair(items, items)
@@ -2288,10 +2288,10 @@ result = alias
 fn boracle_source_projected_write_is_not_a_binding_definition() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 shared = pair
@@ -2319,10 +2319,10 @@ result = shared
 fn boracle_source_projected_rebind_separates_old_projection_origin() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 old = pair.first
@@ -2347,10 +2347,10 @@ result = old
 fn boracle_source_projected_alias_through_intermediate_alias_keeps_old_origin() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 view = pair
@@ -2376,10 +2376,10 @@ result = old
 fn boracle_source_distinct_projected_fields_remain_disjoint() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 first = pair.first
@@ -2403,10 +2403,10 @@ result = first
 fn boracle_source_base_alias_protects_fresh_projected_storage() {
     let report = solve_source(
         r#"
-Pair = |
+Pair = (
     first [I32],
     second [I32],
-|
+)
 
 pair ~= Pair([1], [2])
 ~pair.first = [3]
@@ -2558,11 +2558,11 @@ observe {value [I32]  -> [I32]:
 items ~= [1]
 shared = items
 condition = true
-if condition:
+if condition {
     observed = observe(value = shared)
-else
+else:
     ~items.push(2)
-;
+}
 result = 0
 "#,
     );
@@ -2608,13 +2608,13 @@ fn boracle_source_loop_alias_rebind_reaches_a_deterministic_typed_fixpoint() {
     let source = r#"
 items ~= [1]
 counter ~= 0
-loop counter < 2:
+loop counter < 2 {
     old = items
     ~items = [2]
     ~items.push(3)
     result = old
     ~counter = counter + 1
-;
+}
 "#;
     let first = solve_source(source);
     let second = solve_source(source);
@@ -2756,11 +2756,11 @@ fn boracle_source_map_get_keeps_receiver_protected_while_live() {
     let output = run_source_dump(
         r#"
 scores ~[String = I32] = ["Priya" = 10]
-score = scores.get("Priya") catch:
+score = scores.get("Priya") catch {
     then 0
-;
-~scores.set("Linus", 7) catch:
-;
+}
+~scores.set("Linus", 7) catch {
+}
 result = score
 "#,
         BoracleDump::Conflicts,
@@ -2777,11 +2777,11 @@ fn boracle_source_map_get_report_keeps_receiver_loan_live() {
     let report = solve_source(
         r#"
 scores ~[String = I32] = ["Priya" = 10]
-score = scores.get("Priya") catch:
+score = scores.get("Priya") catch {
     then 0
-;
-~scores.set("Linus", 7) catch:
-;
+}
+~scores.set("Linus", 7) catch {
+}
 result = score
 "#,
     );
@@ -2809,9 +2809,9 @@ fn boracle_source_map_remove_is_not_fresh_provenance() {
     let output = run_source_dump(
         r#"
 scores ~[String = I32] = ["Priya" = 10]
-removed = ~scores.remove("Priya") catch:
+removed = ~scores.remove("Priya") catch {
     then 0
-;
+}
 result = removed
 "#,
         BoracleDump::Problem,
@@ -2828,9 +2828,9 @@ fn boracle_source_map_remove_report_is_unknown_not_fresh() {
     let report = solve_source(
         r#"
 scores ~[String = I32] = ["Priya" = 10]
-removed = ~scores.remove("Priya") catch:
+removed = ~scores.remove("Priya") catch {
     then 0
-;
+}
 result = removed
 "#,
     );

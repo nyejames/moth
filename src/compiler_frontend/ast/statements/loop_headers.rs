@@ -41,10 +41,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, token_lexical,
+    calls_data, choices_control_flow, templates, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    InvalidLoopHeaderReason, InvalidLoopOperandReason, LoopOperandKind, ValueReceiverContext,
+    InvalidLoopHeaderReason, InvalidLoopOperandReason, InvalidTemplateStructureReason,
+    LoopOperandKind, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
@@ -52,8 +53,8 @@ use crate::compiler_frontend::datatypes::numeric_operators::range_iteration_doma
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
-    reject_reserved_word_token,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -307,7 +308,6 @@ struct LoopHeaderParser<'a, 'types> {
     type_interner: &'a mut AstTypeInterner<'types>,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
-    warnings: &'a mut Vec<DiagnosticDraft>,
     string_table: &'a mut StringTable,
     path_fork: &'a mut PathInternerFork,
 }
@@ -361,6 +361,43 @@ fn loop_header_error<T>(
     Err(choices_control_flow::invalid_loop_header(reason, span).into())
 }
 
+/// The template parser requires an opening pipe after the slot's collection type.
+/// Parse the suffix with ordinary loop rules so both forms share name checks and
+/// declare the same immutable item and optional `I32` index.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "matches the shared loop-header parser inputs"
+)]
+pub(crate) fn parse_slot_loop_bindings_cursor(
+    token_stream: &AstCursor,
+    header_start: usize,
+    header_end: usize,
+    mut context: ScopeContext,
+    item_type: TypeId,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> LoopHeaderResult<(Box<LoopBindings>, ScopeContext)> {
+    let binding_split =
+        parse_pipe_binding_suffix_cursor(token_stream, header_start, header_end, string_table)?;
+    let mut parser = LoopHeaderParser {
+        scope_context: &mut context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    };
+    let bindings = declare_loop_bindings(
+        binding_split.map(|split| split.bindings),
+        item_type,
+        &mut parser,
+    )?;
+    Ok((Box::new(bindings), context))
+}
+
 /// Parse the sole loop-header grammar directly from its bounded cursor window.
 ///
 /// WHAT: keeps all header reads on the short-lived `AstCursor` view and represents
@@ -368,15 +405,15 @@ fn loop_header_error<T>(
 /// WHY: this is the only loop-header parser and consumes canonical source-token views.
 #[allow(
     clippy::too_many_arguments,
-    reason = "loop header parsing keeps the cursor, scope, warnings and mutable state as separate inputs"
+    reason = "loop header parsing keeps the cursor, scope and mutable state as separate inputs"
 )]
 pub(crate) fn parse_loop_header_cursor(
     token_stream: &mut AstCursor,
+    required_template: Option<SourceSpan>,
     mut context: ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    warnings: &mut Vec<DiagnosticDraft>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> LoopHeaderResult<(ParsedLoopHeader, ScopeContext)> {
@@ -422,24 +459,40 @@ pub(crate) fn parse_loop_header_cursor(
         .set_position(header_start)
         .map_err(ExpressionParseError::from)?;
 
+    let range = first_range_marker(token_stream, header_start, header_end)?.is_some();
     let loop_header = {
         let mut parser = LoopHeaderParser {
             scope_context: &mut context,
             type_interner,
             expression_builder,
             const_values,
-            warnings,
             string_table,
             path_fork,
         };
 
-        if has_top_level_range_marker_cursor(token_stream, header_start, header_end)? {
+        if range {
             parse_range_loop_header_cursor(token_stream, header_start, header_end, &mut parser)
         } else {
             parse_non_range_loop_header_cursor(token_stream, header_start, header_end, &mut parser)
         }
     };
     match loop_header {
+        Err(ExpressionParseError::NonConstantReferenceInConstant(_))
+            if required_template.is_some()
+                && token_stream.current_tag() == TokenTag::SYMBOL
+                && token_stream
+                    .current_string_id_in(string_table)?
+                    .is_some_and(|name| context.is_pending_initializer_local(name)) =>
+        {
+            // An outer numeric binding has no expression in this initializer's domain.
+            // Report the same control site as an unresolved retained loop operand.
+            let reason = if range {
+                InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
+            } else {
+                InvalidTemplateStructureReason::TemplateLoopSourceNotConst
+            };
+            Err(templates::invalid_template_structure(reason, required_template).into())
+        }
         Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
             wait.frames
                 .push(DirectiveFrame::LoopScope(Box::new(context.suspend())));
@@ -769,7 +822,7 @@ fn parse_pipe_binding_suffix_cursor(
                 token_stream,
                 close_pipe_index.saturating_add(1),
                 header_end,
-                TokenTag::BY,
+                |tag| tag == TokenTag::BY,
             )?
         {
             return loop_header_error(
@@ -1038,7 +1091,7 @@ fn parse_range_loop_spec_cursor(
             saved_end = end;
             let omitted = start.is_none().then(|| token_stream.current_span());
             (start, omitted)
-        } else if token_stream.current_tag() == TokenTag::EXCLUSIVE_RANGE {
+        } else if RANGE_MARKERS.contains(&token_stream.current_tag()) {
             (None, Some(token_stream.current_span()))
         } else {
             (
@@ -1054,7 +1107,7 @@ fn parse_range_loop_spec_cursor(
                         value_mode: &ValueMode::ImmutableReference,
                         string_table,
                         path_fork,
-                        stop_tokens: &[TokenTag::EXCLUSIVE_RANGE],
+                        stop_tokens: &RANGE_MARKERS,
                     },
                 ))?),
                 None,
@@ -1069,19 +1122,12 @@ fn parse_range_loop_spec_cursor(
             },
         };
 
+        token_stream.skip_newlines();
         let marker = token_stream.position();
-        let range_marker_span;
+        let range_marker_span = token_stream.current_span();
         let end_kind = match token_stream.current_tag() {
-            TokenTag::EXCLUSIVE_RANGE => {
-                range_marker_span = token_stream.current_span();
-                token_stream.advance();
-                if token_stream.current_tag() == TokenTag::AMPERSAND {
-                    token_stream.advance();
-                    RangeEndKind::Inclusive
-                } else {
-                    RangeEndKind::Exclusive
-                }
-            }
+            TokenTag::EXCLUSIVE_RANGE => RangeEndKind::Exclusive,
+            TokenTag::THROUGH => RangeEndKind::Inclusive,
             TokenTag::EOF if token_stream.position() >= range_end => {
                 return loop_header_error(
                     InvalidLoopHeaderReason::MissingRangeSeparator,
@@ -1096,6 +1142,15 @@ fn parse_range_loop_spec_cursor(
             }
         };
 
+        token_stream.advance();
+        token_stream.skip_newlines();
+        if end_kind == RangeEndKind::Exclusive && token_stream.current_tag() == TokenTag::AMPERSAND
+        {
+            return loop_header_error(
+                InvalidLoopHeaderReason::RemovedInclusiveRangeMarker,
+                Some(token_stream.current_span()),
+            );
+        }
         if token_stream.position() >= range_end || token_stream.current_tag() == TokenTag::EOF {
             // The range marker is the authored point where the missing bound belonged.
             return loop_header_error(
@@ -1107,7 +1162,9 @@ fn parse_range_loop_spec_cursor(
         let end_start = token_stream.position();
         let by_index = match &saved_end {
             Some((by, _)) => Some(*by),
-            None => find_top_level_cursor_token(token_stream, end_start, range_end, TokenTag::BY)?,
+            None => find_top_level_cursor_token(token_stream, end_start, range_end, |tag| {
+                tag == TokenTag::BY
+            })?,
         };
         let end_result = if let Some((by, end)) = saved_end {
             token_stream.set_position(by)?;
@@ -1158,8 +1215,10 @@ fn parse_range_loop_spec_cursor(
         };
 
         let step_operand = if let Some(by) = by_index {
+            token_stream.skip_newlines();
             let by_span = Some(token_stream.current_span());
             token_stream.advance();
+            token_stream.skip_newlines();
             if token_stream.position() >= range_end || token_stream.current_tag() == TokenTag::EOF {
                 return loop_header_error(InvalidLoopHeaderReason::MissingRangeStep, by_span);
             }
@@ -1229,10 +1288,10 @@ fn parse_range_loop_spec_cursor(
         })
     })();
 
-    token_stream
-        .set_position(saved_position)
-        .map_err(ExpressionParseError::from)?;
-    result
+    // Leave an invalid operand under the cursor for the enclosing header's diagnostic.
+    let range = result?;
+    token_stream.set_position(saved_position)?;
+    Ok(range)
 }
 
 /// Keep one parsed range operand as its authored slot, retaining a numeric-dependent fragment.
@@ -2291,18 +2350,14 @@ fn bare_binding_source_is_collection(
         }))
 }
 
-fn has_top_level_range_marker_cursor(
+const RANGE_MARKERS: [TokenTag; 2] = [TokenTag::EXCLUSIVE_RANGE, TokenTag::THROUGH];
+
+fn first_range_marker(
     token_stream: &AstCursor,
-    header_start: usize,
-    header_end: usize,
-) -> Result<bool, InfrastructureFailure> {
-    Ok(find_top_level_cursor_token(
-        token_stream,
-        header_start,
-        header_end,
-        TokenTag::EXCLUSIVE_RANGE,
-    )?
-    .is_some())
+    start: usize,
+    end: usize,
+) -> Result<Option<usize>, InfrastructureFailure> {
+    find_top_level_cursor_token(token_stream, start, end, |tag| RANGE_MARKERS.contains(&tag))
 }
 
 /// Short-lived canonical child over the header window `[start, end)`.
@@ -2349,13 +2404,13 @@ fn find_top_level_cursor_token(
     token_stream: &AstCursor,
     start: usize,
     end: usize,
-    target: TokenTag,
+    predicate: impl Fn(TokenTag) -> bool,
 ) -> Result<Option<usize>, InfrastructureFailure> {
     let mut walk = header_probe_walk(token_stream, start, end)?;
     let mut nesting_depth = NestingDepth::default();
     while !walk.is_at_end() {
         let tag = walk.current_tag();
-        if nesting_depth.is_top_level() && tag == target {
+        if nesting_depth.is_top_level() && predicate(tag) {
             return Ok(Some(walk.position()));
         }
         if tag == TokenTag::TEMPLATE_HEAD && walk.skip_current_bracket()? {
@@ -2417,13 +2472,7 @@ fn validate_range_step_markers(
     let Some(first_by) = by_indices.first().copied() else {
         return Ok(());
     };
-    let first_range_marker = find_top_level_cursor_token(
-        token_stream,
-        range_start,
-        range_end,
-        TokenTag::EXCLUSIVE_RANGE,
-    )?;
-    let Some(first_range_marker) = first_range_marker else {
+    let Some(first_range_marker) = first_range_marker(token_stream, range_start, range_end)? else {
         return Ok(());
     };
     if first_by < first_range_marker {
@@ -2533,7 +2582,7 @@ fn declare_loop_bindings(
 /// Apply the ordinary loop-binding name rules to one authored binding name.
 ///
 /// WHAT: applies keyword-shadow rejection, visible-name redeclaration rejection and the
-///       value-like naming warning to one loop binding name.
+///       value-like naming rule to one loop binding name.
 /// WHY: a concrete loop binding and a retained pending counter are the same authored name in the
 ///      same frame, so both declaration paths must enforce exactly these rules.
 fn validate_loop_binding_name(
@@ -2557,14 +2606,12 @@ fn validate_loop_binding_name(
         return Err(diagnostic.into());
     }
 
-    if let Some(warning) = naming_warning_for_identifier(
+    validate_identifier_naming(
         binding_name.id,
         binding_name.span,
         IdentifierNamingKind::ValueLike,
         parser.string_table,
-    ) {
-        parser.warnings.push(warning);
-    }
+    )?;
 
     Ok(())
 }

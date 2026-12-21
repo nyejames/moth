@@ -20,24 +20,24 @@ above U64 = 9223372036854775808
 max_signed I64 = 9223372036854775807
 min_signed I64 = -9223372036854775808
 
-kept_above U64 = add_above(above, 100) catch:
+kept_above U64 = add_above(above, 100) catch {
     then 0
-;
-kept_huge U64 = add_above(huge, 0) catch:
+}
+kept_huge U64 = add_above(huge, 0) catch {
     then 0
-;
-huge_plus_one U64 = add_above(huge, 1) catch:
+}
+huge_plus_one U64 = add_above(huge, 1) catch {
     then 7
-;
-zero_minus_one U64 = sub_above(0, 1) catch:
+}
+zero_minus_one U64 = sub_above(0, 1) catch {
     then 9
-;
-exact_product U64 = mul_above(1000000000, 18446744073) catch:
+}
+exact_product U64 = mul_above(1000000000, 18446744073) catch {
     then 0
-;
-square_overflow U64 = mul_above(4294967296, 4294967296) catch:
+}
+square_overflow U64 = mul_above(4294967296, 4294967296) catch {
     then 8
-;
+}
 
 above_less {value U64, limit U64  -> Bool:
     return value < limit
@@ -87,15 +87,15 @@ int_to_uint {value I64  -> U64, Error!:
     return cast value
 }
 
-huge_to_int I64 = uint_to_int(huge) catch:
+huge_to_int I64 = uint_to_int(huge) catch {
     then -1
-;
-neg_to_uint U64 = int_to_uint(-7) catch:
+}
+neg_to_uint U64 = int_to_uint(-7) catch {
     then 11
-;
-above_to_int I64 = uint_to_int(above) catch:
+}
+above_to_int I64 = uint_to_int(above) catch {
     then -2
-;
+}
 
 -- Compound failure stores nothing and recovery keeps the entry value.
 accumulate {target ~U64, delta U64  -> U64, Error!:
@@ -104,14 +104,15 @@ accumulate {target ~U64, delta U64  -> U64, Error!:
 }
 
 growing ~U64 = 18446744073709551611
-grown U64 = accumulate(~growing, 5) catch:
+grown U64 = accumulate(~growing, 5) catch {
     then 13
-;
+}
 folded_above #U64 = 9223372036854775808
 folded_above_kept U64 = folded_above + 0
-dynamic_above U64 = add_above(above, 0) catch:
+dynamic_above U64 = add_above(above, 0) catch {
     then 0
-;
+}
 folded_dynamic_agree Bool = folded_above_kept is dynamic_above
 
-~[:uint int64float32 wide=[kept_above]/[kept_huge]/[huge_plus_one]/[zero_minus_one] prod=[exact_product]/[square_overflow] compare=[above_is_less]/[max_below_above]/[above_above_max]/[min_below_zero]/[zero_above_min] converted=[converted_witness]/[explicit_witness]/[folded_eq]/[dynamic_eq]/[explicit_eq] casts=[huge_to_int]/[neg_to_uint]/[above_to_int] compound=[growing]/[grown] agree=[folded_dynamic_agree]]
+$runtime
+[:uint int64float32 wide=[kept_above]/[kept_huge]/[huge_plus_one]/[zero_minus_one] prod=[exact_product]/[square_overflow] compare=[above_is_less]/[max_below_above]/[above_above_max]/[min_below_zero]/[zero_above_min] converted=[converted_witness]/[explicit_witness]/[folded_eq]/[dynamic_eq]/[explicit_eq] casts=[huge_to_int]/[neg_to_uint]/[above_to_int] compound=[growing]/[grown] agree=[folded_dynamic_agree]]

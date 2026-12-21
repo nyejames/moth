@@ -1,0 +1,7 @@
+Cell = (value I32)
+Event = (current Cell : Open = (saved Cell))
+mark {value ~I32 -> Bool: ~value += 1
+    return false }
+cell ~= Cell(1)
+event ~= Event::Open(cell, cell)
+if event is Open |saved| if mark(~event.current.value) { io.line([:[saved.value]]) }

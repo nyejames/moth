@@ -11,4 +11,5 @@ probe {  -> String:
     rendered = consume_u64(origin)
     return [:[first],[second]]
 }
-~[:[probe()]]
+$runtime
+[:[probe()]]

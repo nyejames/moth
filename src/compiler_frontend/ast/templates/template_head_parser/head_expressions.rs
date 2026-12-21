@@ -16,20 +16,24 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, ConstValuePayload};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_rpn::single_operand;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView, OwnedExpr,
 };
+use crate::compiler_frontend::ast::field_access::{RetainedOperandResult, retained_operand_result};
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
+use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateSegmentOrigin, TemplateType};
 use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, ContributionPosition, HeadReceiver, TemplateConstructionContext,
-    collect_tir_slot_layout_with_context, open_receiver_schema, spread_operand_error,
+    ConstructionOutput, ContributionEvidence, ContributionPosition, HeadReceiver, SiteLabel,
+    SlotContributionPart, TemplateConstructionContext, TemplateIrNodeId, TemplateSite,
+    TirSlotSchema, collect_tir_slot_schema, open_receiver_schema, spread_operand_error,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -45,15 +49,13 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::folded_value::{
-    PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
-};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::rc::Rc;
 
 pub(super) struct TemplateHeadExpressionContext<'a> {
     pub(super) context: &'a ScopeContext,
@@ -69,8 +71,66 @@ pub(super) struct TemplateHeadExpressionContext<'a> {
     pub(super) value_mode: ValueMode,
 }
 
+impl TemplateHeadExpressionContext<'_> {
+    // A formatter can run before call completion. Read only an existing character
+    // collection result, never resolve a numeric origin from the text receiver.
+    fn is_text_splice(&self, result: RetainedOperandResult) -> bool {
+        let ty = match result {
+            RetainedOperandResult::Type(ty) => ty,
+            RetainedOperandResult::Shape(shape) => {
+                let state = self.context.numeric_state();
+                match state.shape(shape) {
+                    KnownShape::Concrete { type_id, .. } => type_id,
+                    KnownShape::Collection { element, .. } => {
+                        return matches!(state.shape(element), KnownShape::Concrete { type_id, .. }
+                            if type_id == self.type_environment.builtins().char);
+                    }
+                    _ => return false,
+                }
+            }
+        };
+        self.type_environment.collection_element_type(ty)
+            == Some(self.type_environment.builtins().char)
+    }
+}
+
 /// Typed result shared by head-expression insertion helpers.
 type HeadExpressionResult<T> = Result<T, TemplateError>;
+
+pub(super) fn validate_constant_head_value(
+    expression: ExpressionView<'_>,
+    span: Option<SourceSpan>,
+    context: &ScopeContext,
+    expression_builder: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+) -> HeadExpressionResult<()> {
+    if !context.kind.is_constant_context() {
+        return Ok(());
+    }
+    let source_kind =
+        expression.const_value_kind_with_template_classifier(const_values, &mut |template| {
+            classify_template_from_effective_tir(
+                template,
+                &context.template_ir_store,
+                expression_builder,
+                const_values,
+                Some(context.external_package_registry.as_ref()),
+            )
+        })?;
+    if !source_kind.is_compile_time_value()
+        && !has_deferred_required_call(expression.id(), expression_builder, context)?
+    {
+        return Err(with_source_span(
+            templates::invalid_template_structure(
+                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead,
+                span,
+            ),
+            span,
+        )
+        .into());
+    }
+    Ok(())
+}
 
 fn is_unresolved_constant_placeholder_reference(
     expression: ExpressionView<'_>,
@@ -109,12 +169,10 @@ pub(super) fn try_handle_template_value_in_template_head(
     construction_context: &mut TemplateConstructionContext,
     authored_name: Option<StringId>,
     site: SourceSpanCover,
-    retained_schema: Option<
-        std::rc::Rc<crate::compiler_frontend::ast::templates::tir::TirSlotSchema>,
-    >,
+    retained_schema: Option<Rc<TirSlotSchema>>,
 ) -> HeadExpressionResult<bool> {
     let span = site.anchor;
-    let (template_kind, output, declaration_span, has_insert_contributions) = {
+    let (template_kind, output, declaration, has_insert_contributions) = {
         let store = context.template_ir_store.borrow();
         store
             .get_template(value.tir_reference.root)
@@ -122,7 +180,10 @@ pub(super) fn try_handle_template_value_in_template_head(
                 (
                     template_ir.kind.clone(),
                     template_ir.output,
-                    template_ir.span,
+                    template_ir.declaration_site.unwrap_or(TemplateSite {
+                        span: template_ir.span,
+                        owner: None,
+                    }),
                     template_ir.summary.insert_contribution_count != 0,
                 )
             })
@@ -189,7 +250,7 @@ pub(super) fn try_handle_template_value_in_template_head(
     install_receiver(
         construction_context,
         output,
-        declaration_span,
+        context.template_site_owners.resolve(declaration),
         site,
         schema,
         |construction| {
@@ -204,27 +265,33 @@ pub(super) fn try_handle_template_value_in_template_head(
     Ok(true)
 }
 
-fn install_receiver(
-    construction_context: &mut TemplateConstructionContext,
-    output: ConstructionOutput,
-    declaration_span: Option<SourceSpan>,
+fn check_receiver_site(
+    construction_context: &TemplateConstructionContext,
     site: SourceSpanCover,
-    schema: impl Into<std::rc::Rc<super::super::tir::TirSlotSchema>>,
-    record: impl FnOnce(
-        &mut TemplateConstructionContext,
-    ) -> HeadExpressionResult<super::super::tir::TemplateIrNodeId>,
 ) -> HeadExpressionResult<()> {
-    let span = site.anchor;
     if construction_context.single_expression_child {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
-            span,
+            site.anchor,
         )
         .into());
     }
-    if let Some(first) = construction_context.head_receiver.as_ref() {
-        return Err(first.second_receiver_error(site));
+    if let Some(first) = construction_context.receiver_site() {
+        return Err(HeadReceiver::second_receiver_error(first, site));
     }
+    Ok(())
+}
+
+pub(in crate::compiler_frontend::ast::templates) fn install_receiver(
+    construction_context: &mut TemplateConstructionContext,
+    output: ConstructionOutput,
+    declaration: SiteLabel,
+    site: SourceSpanCover,
+    schema: impl Into<Rc<TirSlotSchema>>,
+    record: impl FnOnce(&mut TemplateConstructionContext) -> HeadExpressionResult<TemplateIrNodeId>,
+) -> HeadExpressionResult<()> {
+    let span = site.anchor;
+    check_receiver_site(construction_context, site)?;
     if construction_context.is_ordered() && !output.is_ordered() {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::OrderedConstruction {
@@ -249,18 +316,18 @@ fn install_receiver(
             _ => caller.is_text() != output.is_text(),
         }
     {
-        return Err(templates::invalid_template_slot(
+        let draft = templates::invalid_template_slot_with_types(
             InvalidTemplateSlotReason::ReceiverOutputMismatch,
             None,
             None,
+            Some(caller.result_type()),
+            Some(output.result_type()),
             span,
         )
-        .with_local_primary_span_end(site.end)
-        .with_local_label_cover(
-            declaration_span.into(),
-            LabelDraftMessage::PreviousDeclaration,
-        )
-        .into());
+        .with_local_primary_span_end(site.end);
+        return Err(declaration
+            .apply(draft, LabelDraftMessage::PreviousDeclaration)
+            .into());
     }
     let node = record(construction_context)?;
     construction_context.head_receiver = Some(HeadReceiver::new(node, schema, site));
@@ -319,7 +386,7 @@ fn retain_template_head_numeric_deferral(
         }
         let output = child.output()?;
         if let Some(schema) = child.intake_schema()? {
-            return install_receiver(head, output, at, site, schema, |head| {
+            return install_receiver(head, output, SiteLabel::local(at), site, schema, |head| {
                 Ok(head.retain_child(child, at, false, TemplateSegmentOrigin::Head))
             });
         }
@@ -330,17 +397,37 @@ fn retain_template_head_numeric_deferral(
                 node,
                 ContributionPosition::Head,
                 at,
-                super::super::tir::ContributionEvidence::Ready(output.result_type()),
+                ContributionEvidence::Ready(output.result_type()),
             );
         }
         return Ok(());
     }
+    let pending = if let Some(template) =
+        super::super::create_template_node::deferred_operand(&deferral.items)
+        && matches!(
+            deferral.suffix,
+            crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix::None
+        )
+        && let Some(schema) = template.receiver_schema()?
+    {
+        if let Some(spread) = spread_span {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SpreadRequiresCompletedValue,
+                deferral.span.or(Some(spread)),
+            )
+            .into());
+        }
+        check_receiver_site(target.construction_context, site)?;
+        Some((template.shape, schema))
+    } else {
+        None
+    };
     let routed_argument = spread_span
         .is_none()
         .then(|| {
             target
                 .construction_context
-                .slot_argument(super::super::tir::SlotContributionPart::Separate)
+                .slot_argument(SlotContributionPart::Separate)
         })
         .flatten();
 
@@ -350,7 +437,14 @@ fn retain_template_head_numeric_deferral(
         ContributionPosition::Head
     };
     let authored_span = spread_span.or(span).or(deferral.span);
-    let evidence = if target.construction_context.output().is_none() {
+    let evidence = if let Some((element_shape, _)) = &pending {
+        Some(ContributionEvidence::Retained {
+            element_shape: *element_shape,
+            exact_type: None,
+            weak: None,
+            needs_replay: true,
+        })
+    } else if target.construction_context.retains_contributions() {
         let evidence = super::super::template_body_parser::retain_contribution_evidence(
             target.context,
             target.type_environment,
@@ -368,6 +462,23 @@ fn retain_template_head_numeric_deferral(
     } else {
         None
     };
+    let head_text = spread_span.is_none()
+        && target.construction_context.text_body_interpolation
+        && target
+            .construction_context
+            .output()
+            .is_some_and(ConstructionOutput::is_text)
+        && single_operand(&deferral.items)
+            .and_then(|item| {
+                retained_operand_result(
+                    item,
+                    target.context,
+                    target.type_environment,
+                    false,
+                    target.expression_builder,
+                )
+            })
+            .is_some_and(|result| target.is_text_splice(result));
     let node = target
         .construction_context
         .record_numeric_expression_intake(
@@ -383,6 +494,19 @@ fn retain_template_head_numeric_deferral(
             spread_span,
             routed_argument,
         )?;
+    if head_text {
+        target.construction_context.mark_head_text_operand(node)?;
+    }
+    if let Some((shape, schema)) = pending {
+        let head = &mut *target.construction_context;
+        head.head_receiver = Some(HeadReceiver::pending(
+            node,
+            schema,
+            shape,
+            head.contributions.len(),
+            site,
+        ));
+    }
     if let Some(evidence) = evidence {
         target
             .construction_context
@@ -419,18 +543,6 @@ pub(super) fn push_template_head_expression(
     let unresolved_constant =
         is_unresolved_constant_placeholder_reference(expression, target.context, target.path_fork);
 
-    let source_kind = expression.const_value_kind_with_template_classifier(
-        target.const_values,
-        &mut |template| {
-            classify_template_from_effective_tir(
-                template,
-                &target.context.template_ir_store,
-                target.expression_builder,
-                target.const_values,
-                Some(target.context.external_package_registry.as_ref()),
-            )
-        },
-    )?;
     if let Some(spread) = spread_span
         && spread_source_needs_application(expression, &target)?
     {
@@ -491,34 +603,31 @@ pub(super) fn push_template_head_expression(
         }
     }
 
-    if target.context.kind.is_constant_context()
-        && !source_kind.is_compile_time_value()
-        && !has_deferred_required_call(expression.id(), target.expression_builder, target.context)?
-        && !unresolved_constant
-    {
-        return Err(with_source_span(
-            templates::invalid_template_structure(
-                InvalidTemplateStructureReason::RuntimeValueInConstTemplateHead,
-                span,
-            ),
+    if !unresolved_constant {
+        validate_constant_head_value(
+            expression,
             span,
-        )
-        .into());
+            target.context,
+            target.expression_builder,
+            target.const_values,
+        )?;
     }
 
-    // Text nodes carry no provenance, so a constant reference that already folded to a
-    // `StringSlice` must stay a dynamic expression when it bears provenance. The dynamic
-    // fold path merges the selected payload's provenance into the template output, while
-    // ordinary provenance-free literals keep the text fast path.
+    let head_text = spread_span.is_none()
+        && text_body_value
+        && output.is_some_and(ConstructionOutput::is_text)
+        && matches!(expression.success_types(), [ty]
+            if target.is_text_splice(RetainedOperandResult::Type(*ty)))
+        && !target
+            .construction_context
+            .store()
+            .is_skipped_inline_fold(expression.id());
+    // Text nodes cannot carry selected-value provenance. Keep such constants
+    // dynamic without changing their inline formatting boundary.
     let plain_text = match expression.operation() {
         ExpressionOperationView::Constant(value)
-            if spread_span.is_none()
-                && text_body_value
-                && output.is_some_and(ConstructionOutput::is_text)
-                && !target
-                    .construction_context
-                    .store()
-                    .is_skipped_inline_fold(expression.id())
+            if head_text
+                && !target.construction_context.retain_body_operand
                 && expression
                     .occurrence_facts()
                     .is_none_or(|facts| facts.provenance.is_empty()) =>
@@ -535,7 +644,7 @@ pub(super) fn push_template_head_expression(
         }
         _ => None,
     };
-    if let Some(text) = plain_text.filter(|_| !target.construction_context.retain_body_operand) {
+    if let Some(text) = plain_text {
         let byte_len = string_table.resolve(text).len();
         target
             .construction_context
@@ -549,7 +658,7 @@ pub(super) fn push_template_head_expression(
             authored_span,
             spread_span.is_some(),
         );
-        if plain_text.is_some() {
+        if head_text {
             target.construction_context.mark_head_text_operand(node)?;
         }
         if output.is_none() && !unresolved_constant {
@@ -569,7 +678,7 @@ pub(super) fn push_template_head_expression(
                     ContributionPosition::Head
                 },
                 authored_span,
-                crate::compiler_frontend::ast::templates::tir::ContributionEvidence::Ready(type_id),
+                ContributionEvidence::Ready(type_id),
             );
         }
     }
@@ -688,7 +797,8 @@ fn spread_source_needs_application(
     };
     Ok(matches!(
         constant.and_then(|value| target.const_values.payload(value)),
-        Some(ConstValuePayload::Template { template, .. }) if template.portable().is_none_or(public_template_needs_application)
+        Some(ConstValuePayload::Template { template, .. })
+            if template.pattern().needs_application()
     ))
 }
 
@@ -702,28 +812,12 @@ pub(super) fn authored_template_needs_application(
         if let Some(schema) = store.completed_slot_schema(reference.root, reference.context) {
             schema.has_any_slots()
         } else {
-            collect_tir_slot_layout_with_context(&store, reference.root, reference.context)?
-                .schema
-                .has_any_slots()
+            collect_tir_slot_schema(&store, reference.root)?.has_any_slots()
         };
     Ok(has_slots
         || store
             .get_template(reference.root)
             .is_some_and(|root| matches!(root.kind, TemplateType::SlotInsert(_))))
-}
-
-pub(super) fn public_template_needs_application(template: &PublicConstTemplate) -> bool {
-    matches!(template.kind, PublicConstTemplateKind::SlotInsert(_))
-        || template.pieces.iter().any(|piece| {
-            matches!(
-                piece,
-                PublicConstTemplatePiece::Slot(_) | PublicConstTemplatePiece::SuppliedGuard { .. }
-            )
-        })
-        || template
-            .conditional_child_wrappers
-            .iter()
-            .any(public_template_needs_application)
 }
 
 fn spread_witness_mismatch(
@@ -782,6 +876,7 @@ pub(super) fn push_template_head_path_expression(
         path_syntax,
         token_stream,
         context,
+        type_interner.environment_mut_for_derived_types(),
         expression_builder,
         const_values,
         &value_mode,

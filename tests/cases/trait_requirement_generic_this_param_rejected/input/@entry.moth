@@ -1,7 +1,7 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-WRAPPER must:
-    wrap |This, values Box of This|
-;
+WRAPPER = {
+    wrap {This, values Box of This}
+}

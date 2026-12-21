@@ -20,13 +20,16 @@ use super::head_parser::parse_directive_operand_expression;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
+use crate::compiler_frontend::ast::directive_wait::{
+    DirectiveFrame, DirectiveWait, WaitRequirement,
+};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, OwnedExpr,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
@@ -43,8 +46,7 @@ type DirectiveArgsResult<T> = Result<T, TemplateError>;
 /// Identifies the boundaries that end a bare directive.
 ///
 /// An operand begins on the directive's line, so a newline also ends the bare form. Balanced
-/// operand values may still continue over later lines once the operand has started. Slot and
-/// decorator targets keep their own trailing-token rules and never reach this lookahead.
+/// operand values may still continue over later lines once the operand has started.
 fn directive_operand_ends_at(tag: TokenTag) -> bool {
     matches!(
         tag,
@@ -187,8 +189,8 @@ pub(super) fn declaration_operand(
         })?;
         reject_extra_directive_operand(name, resources.token_stream)?;
         if context.schedules_required_calls() {
-            let callees = crate::compiler_frontend::ast::const_values::required_calls::required_const_callees(
-                operand.id(), resources.expression_builder, context,
+            let callees = crate::compiler_frontend::ast::const_values::required_calls::required_const_dependencies(
+                operand.id(), resources.expression_builder, context, resources.path_fork,
             )?;
             if callees.is_empty() {
                 return Ok(operand);
@@ -196,7 +198,10 @@ pub(super) fn declaration_operand(
             return Err(ExpressionParseError::DirectiveOperand(Box::new(
                 DirectiveWait {
                     scope: None,
-                    callees,
+                    requirements: callees
+                        .into_iter()
+                        .map(WaitRequirement::dependency)
+                        .collect(),
                     frames: vec![DirectiveFrame::Operand(
                         operand,
                         resources.token_stream.position(),
@@ -206,6 +211,17 @@ pub(super) fn declaration_operand(
         }
         operand
     };
+    // A catch must execute its protected expression and selected handler together.
+    // Rewriting calls separately would execute calls in an unselected handler.
+    if matches!(
+        resources
+            .expression_builder
+            .view_owned(operand)?
+            .operation(),
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(_))
+    ) {
+        return Ok(operand);
+    }
     Ok(
         crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls(
             context,
@@ -219,46 +235,12 @@ pub(super) fn declaration_operand(
     )
 }
 
-/// Rejects a second operand written after a structural directive's own value.
-///
-/// WHAT: the same operand-boundary test that `parse_optional_directive_operand` applies, exposed
-///       for the directives whose operand is parsed by a dedicated entry (`$before`, `$after`,
-///       `$slot` defaults).
-/// WHY: every directive owns exactly one operand, so a second value must report the directive's
-///      own extra-operand diagnostic instead of the expression parser's missing operator.
-pub(super) fn reject_extra_directive_operand(
+/// Report an extra directive operand before expression parsing can mistake it for a missing operator.
+fn reject_extra_directive_operand(
     directive_name: StringId,
     token_stream: &AstCursor,
 ) -> DirectiveArgsResult<()> {
     if directive_operand_ends_at(token_stream.current_tag()) {
-        return Ok(());
-    }
-
-    Err(with_current_token_span(
-        token_stream,
-        templates::invalid_template_directive(
-            Some(directive_name),
-            InvalidTemplateDirectiveReason::UnexpectedArguments,
-            None,
-        ),
-    )
-    .into())
-}
-
-/// Rejects the removed call shape `$name(...)` when the attached `(` is already the current token.
-///
-/// WHAT: the same `(`-attachment test `parse_optional_directive_operand` applies before an
-///       operand, for directives that advance past their own name first.
-/// WHY: a directive never owns a parenthesised argument list, and a whitespace-separated value
-///      may still be a legitimate grouped operand.
-pub(super) fn reject_attached_call_parenthesis(
-    directive_name: StringId,
-    token_stream: &AstCursor,
-) -> DirectiveArgsResult<()> {
-    let attached = token_stream
-        .token_ref_at_offset(0)
-        .is_some_and(|token| token.shape().open_parenthesis_is_attached());
-    if token_stream.current_tag() != TokenTag::OPEN_PARENTHESIS || !attached {
         return Ok(());
     }
 

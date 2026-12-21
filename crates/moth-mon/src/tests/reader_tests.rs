@@ -1,3 +1,6 @@
+//! Checks schema-driven MON decoding, including how nested failures retain
+//! their input paths and spans and where the reader charges resource limits.
+
 use super::*;
 use crate::{Field, Limits, Schema, SchemaType, Variant};
 
@@ -115,7 +118,7 @@ fn preserves_parser_paths_and_charges_exact_numbers_before_copying() {
             element: Box::new(SchemaType::String),
         },
     )]);
-    let collection_error = decode_document(r#"values = {"\u{D800}"}"#, &collection_schema)
+    let collection_error = decode_document(r#"values = ["\u{D800}"]"#, &collection_schema)
         .expect_err("invalid collection Unicode must fail");
     assert_eq!(collection_error.code, MonErrorCode::InvalidCharacter);
     assert_eq!(
@@ -130,14 +133,14 @@ fn preserves_parser_paths_and_charges_exact_numbers_before_copying() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let map_error = decode_document(r#"scores = {"x" ="#, &map_schema)
+    let map_error = decode_document(r#"scores = ["x" ="#, &map_schema)
         .expect_err("truncated map value must fail");
     assert_eq!(map_error.code, MonErrorCode::UnexpectedEnd);
     assert_eq!(
         map_error.path,
         vec![PathSegment::Field("scores".into()), PathSegment::Index(0)]
     );
-    let map_tail_error = decode_document(r#"scores = {"x" = 1, "y""#, &map_schema)
+    let map_tail_error = decode_document(r#"scores = ["x" = 1, "y""#, &map_schema)
         .expect_err("truncated map entry must fail");
     assert_eq!(map_tail_error.code, MonErrorCode::UnexpectedEnd);
     assert_eq!(
@@ -146,8 +149,9 @@ fn preserves_parser_paths_and_charges_exact_numbers_before_copying() {
     );
     let choice_schema = schema(vec![Field::required(
         "choice",
-        SchemaType::Choice {
-            name: "Widget".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Widget".into()),
             variants: vec![Variant::payload(
                 "Text",
                 vec![Field::required("value", SchemaType::String)],
@@ -198,8 +202,9 @@ fn preserves_parser_paths_and_charges_exact_numbers_before_copying() {
     // Preparation needs 11 bytes for the schema names; the variant name alone exceeds that.
     let variant_schema = Schema::record(vec![Field::required(
         "v",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![Variant::unit("Ready")],
         },
     )])
@@ -287,8 +292,9 @@ fn decodes_defaults_containers_choices_and_comments() {
     let data_schema = schema(vec![
         Field::with_default(
             "layout",
-            SchemaType::Struct {
-                name: "Layout".into(),
+            SchemaType::Custom {
+                variants: vec![],
+                name: Some("Layout".into()),
                 fields: vec![
                     Field::required("width", SchemaType::I32),
                     Field::with_default("height", SchemaType::I32, Value::I32(720)),
@@ -311,8 +317,9 @@ fn decodes_defaults_containers_choices_and_comments() {
         ),
         Field::required(
             "theme",
-            SchemaType::Choice {
-                name: "Theme".into(),
+            SchemaType::Custom {
+                fields: vec![],
+                name: Some("Theme".into()),
                 variants: vec![
                     Variant::unit("Light"),
                     Variant::payload("Custom", vec![Field::required("name", SchemaType::String)]),
@@ -322,7 +329,7 @@ fn decodes_defaults_containers_choices_and_comments() {
         Field::required("note", SchemaType::Optional(Box::new(SchemaType::String))),
     ]);
     let value = decode_document(
-        "-- save data\nitems = {1, 2,}, scores = {\"Priya\" = 10, \"Rob\" = 12},\n\
+        "-- save data\nitems = [1, 2,], scores = [\"Priya\" = 10, \"Rob\" = 12],\n\
              theme = ::Custom(name = \"Gold\"), note = none,",
         &data_schema,
     )
@@ -425,7 +432,7 @@ fn rejects_numeric_categories_and_container_kind_changes() {
         },
     )]);
     assert_eq!(
-        decode_document("value = {}", &map_schema).unwrap_err().code,
+        decode_document("value = []", &map_schema).unwrap_err().code,
         MonErrorCode::MapKind
     );
 
@@ -436,18 +443,29 @@ fn rejects_numeric_categories_and_container_kind_changes() {
         },
     )]);
     assert_eq!(
-        decode_document("value = {=}", &collection_schema)
+        decode_document("value = [=]", &collection_schema)
             .unwrap_err()
             .code,
         MonErrorCode::MapKind
     );
+    for (source, schema) in [
+        ("value = {1}", &collection_schema),
+        (r#"value = {"key" = 1}"#, &map_schema),
+    ] {
+        let error = decode_document(source, schema).unwrap_err();
+        assert_eq!(error.code, MonErrorCode::UnexpectedToken);
+        let opener = source.find('{').unwrap();
+        assert_eq!(error.span, Some(Span::new(opener, opener + 1)));
+    }
 }
+
 #[test]
 fn accepts_horizontal_whitespace_before_constructor_payloads_but_not_around_separator() {
     let struct_schema = schema(vec![Field::required(
         "size",
-        SchemaType::Struct {
-            name: "Size".into(),
+        SchemaType::Custom {
+            variants: vec![],
+            name: Some("Size".into()),
             fields: vec![
                 Field::required("width", SchemaType::I32),
                 Field::required("height", SchemaType::I32),
@@ -478,8 +496,9 @@ fn accepts_horizontal_whitespace_before_constructor_payloads_but_not_around_sepa
 
     let choice_schema = schema(vec![Field::required(
         "theme",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![
                 Variant::unit("Light"),
                 Variant::payload("Custom", vec![Field::required("name", SchemaType::String)]),
@@ -544,7 +563,7 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
         },
     )]);
     assert_eq!(
-        decode_document("counts = {1 = 10, 2 = 20}", &int_key_schema),
+        decode_document("counts = [1 = 10, 2 = 20]", &int_key_schema),
         Ok(Value::Record(vec![(
             "counts".into(),
             Value::Map(vec![
@@ -553,7 +572,7 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
             ]),
         )]))
     );
-    let duplicate = decode_document("counts = {1 = 10, 1 = 20}", &int_key_schema)
+    let duplicate = decode_document("counts = [1 = 10, 1 = 20]", &int_key_schema)
         .expect_err("duplicate int keys must fail");
     assert_eq!(duplicate.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(duplicate.span, Some(Span::new(18, 19)));
@@ -565,7 +584,7 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
         ]
     );
 
-    let repeated = decode_document("counts = {1 = 10, 2 = 20, 1 = 30}", &int_key_schema)
+    let repeated = decode_document("counts = [1 = 10, 2 = 20, 1 = 30]", &int_key_schema)
         .expect_err("the first repeated key must fail even after distinct keys");
     assert_eq!(repeated.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(repeated.path.last(), Some(&PathSegment::MapKey("1".into())));
@@ -575,8 +594,9 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
 fn routes_qualified_struct_arguments_and_preserves_nested_map_paths() {
     let struct_schema = schema(vec![Field::required(
         "size",
-        SchemaType::Struct {
-            name: "Size".into(),
+        SchemaType::Custom {
+            variants: vec![],
+            name: Some("Size".into()),
             fields: vec![
                 Field::required("width", SchemaType::I32),
                 Field::required("height", SchemaType::I32),
@@ -612,7 +632,7 @@ fn routes_qualified_struct_arguments_and_preserves_nested_map_paths() {
             )],
         },
     )]);
-    let error = decode_document(r#"outer = (scores = {"x" = 1, "x" = 2})"#, &nested_schema)
+    let error = decode_document(r#"outer = (scores = ["x" = 1, "x" = 2])"#, &nested_schema)
         .expect_err("duplicate nested map key must fail");
     assert_eq!(error.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(
@@ -624,7 +644,7 @@ fn routes_qualified_struct_arguments_and_preserves_nested_map_paths() {
         ]
     );
 
-    let value_error = decode_document(r#"outer = (scores = {"x" = "bad"})"#, &nested_schema)
+    let value_error = decode_document(r#"outer = (scores = ["x" = "bad"])"#, &nested_schema)
         .expect_err("map value type mismatch must fail");
     assert_eq!(value_error.code, MonErrorCode::TypeMismatch);
     assert_eq!(
@@ -646,7 +666,7 @@ fn rejects_duplicate_keys_and_invalid_unicode_at_their_spans() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let duplicate = decode_document(r#"scores = {"x" = 1, "x" = 2}"#, &map_schema)
+    let duplicate = decode_document(r#"scores = ["x" = 1, "x" = 2]"#, &map_schema)
         .expect_err("duplicate map keys must fail");
     assert_eq!(duplicate.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(duplicate.span, Some(Span::new(19, 22)));
@@ -829,8 +849,9 @@ fn enforces_decoder_budgets_and_schema_eligibility() {
 
     let mut choice_default_schema = Schema::record(vec![Field::with_default(
         "theme",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![Variant::payload(
                 "V",
                 vec![Field::required("p", SchemaType::String)],
@@ -911,8 +932,9 @@ fn rejects_expressions_in_nested_literal_contexts() {
     )]);
     let choice_schema = schema(vec![Field::required(
         "theme",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![Variant::payload(
                 "Payload",
                 vec![Field::required("value", SchemaType::I32)],
@@ -938,9 +960,9 @@ fn rejects_expressions_in_nested_literal_contexts() {
             (
                 "collection",
                 &collection_schema,
-                format!("items = {{0, {expression}}}"),
+                format!("items = [0, {expression}]"),
             ),
-            ("map", &map_schema, format!("lookup = {{0 = {expression}}}")),
+            ("map", &map_schema, format!("lookup = [0 = {expression}]")),
             (
                 "choice payload",
                 &choice_schema,
@@ -965,7 +987,7 @@ fn duplicate_map_keys_compare_decoded_string_and_integer_values() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let escaped_duplicate = decode_document(r#"values = {"x" = 1, "\u{78}" = 2}"#, &string_schema)
+    let escaped_duplicate = decode_document(r#"values = ["x" = 1, "\u{78}" = 2]"#, &string_schema)
         .expect_err("different escapes decode to the same string key");
     assert_eq!(escaped_duplicate.code, MonErrorCode::DuplicateMapKey);
 
@@ -976,17 +998,124 @@ fn duplicate_map_keys_compare_decoded_string_and_integer_values() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let separated_duplicate = decode_document("values = {1000 = 1, 1_000 = 2}", &integer_schema)
+    let separated_duplicate = decode_document("values = [1000 = 1, 1_000 = 2]", &integer_schema)
         .expect_err("numeric separators do not change the decoded integer key");
     assert_eq!(separated_duplicate.code, MonErrorCode::DuplicateMapKey);
+}
+
+#[test]
+fn custom_variants_complete_common_and_active_payload_fields() {
+    let custom = schema(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![
+                Field::required("id", SchemaType::I32),
+                Field::with_default("enabled", SchemaType::Bool, Value::Bool(true)),
+            ],
+            variants: vec![
+                Variant::unit("Ready"),
+                Variant::payload(
+                    "Data",
+                    vec![
+                        Field::required(
+                            "items",
+                            SchemaType::Collection {
+                                element: Box::new(SchemaType::I32),
+                            },
+                        ),
+                        Field::with_default("count", SchemaType::I32, Value::I32(7)),
+                    ],
+                ),
+            ],
+        },
+    )]);
+    assert_eq!(
+        decode_document("event = ::Data(4, items = [])", &custom),
+        Ok(Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: "Data".into(),
+                fields: vec![
+                    ("id".into(), Value::I32(4)),
+                    ("enabled".into(), Value::Bool(true)),
+                    ("items".into(), Value::Collection(vec![])),
+                    ("count".into(), Value::I32(7)),
+                ],
+            },
+        )]))
+    );
+    assert_eq!(
+        decode_document("event = ::Data(4, false, [8])", &custom),
+        Ok(Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: "Data".into(),
+                fields: vec![
+                    ("id".into(), Value::I32(4)),
+                    ("enabled".into(), Value::Bool(false)),
+                    ("items".into(), Value::Collection(vec![Value::I32(8)])),
+                    ("count".into(), Value::I32(7)),
+                ],
+            }
+        )]))
+    );
+    assert_eq!(
+        decode_document("event = ::Ready(4)", &custom),
+        Ok(Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: "Ready".into(),
+                fields: vec![
+                    ("id".into(), Value::I32(4)),
+                    ("enabled".into(), Value::Bool(true)),
+                ],
+            },
+        )]))
+    );
+    for (source, code) in [
+        (
+            "event = ::Data(4, false, [8], items = [])",
+            MonErrorCode::DuplicateArgument,
+        ),
+        ("event = Other::Ready(4)", MonErrorCode::QualifierMismatch),
+        ("event = ::Ready", MonErrorCode::Arity),
+        (
+            "event = ::Data(4, enabled = true, id = 5)",
+            MonErrorCode::DuplicateArgument,
+        ),
+        ("event = ::Data(id = 4, [])", MonErrorCode::ArgumentOrder),
+        ("event = ::Data(4, items = [=])", MonErrorCode::MapKind),
+        ("event = ::Data(4)", MonErrorCode::Arity),
+    ] {
+        let error = decode_document(source, &custom).expect_err("invalid constructor");
+        assert_eq!(error.code, code, "{source}");
+        if matches!(
+            source,
+            "event = ::Data(4)" | "event = ::Data(4, false, [8], items = [])"
+        ) {
+            assert_eq!(
+                error.path,
+                vec![
+                    PathSegment::Field("event".into()),
+                    PathSegment::Variant("Data".into()),
+                    PathSegment::Field("items".into()),
+                ]
+            );
+        }
+    }
 }
 
 #[test]
 fn choice_schema_rejections_cover_nominality_and_payload_routing() {
     let choice_schema = schema(vec![Field::required(
         "theme",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![
                 Variant::unit("Ready"),
                 Variant::payload("Text", vec![Field::required("value", SchemaType::String)]),
@@ -1029,7 +1158,7 @@ fn wide_unique_map_decodes_in_insertion_order() {
         .map(|value| format!("{value} = {value}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let source = format!("values = {{{entries}}}");
+    let source = format!("values = [{entries}]");
     let decoded = decode_document(&source, &schema).expect("wide unique map decodes");
     let Value::Record(fields) = decoded else {
         panic!("document root is a record");
@@ -1077,7 +1206,7 @@ fn rejects_bare_names_as_map_keys() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let error = decode_document("scores = {player = 10}", &schema)
+    let error = decode_document("scores = [player = 10]", &schema)
         .expect_err("bare names cannot become implicit map-key strings");
     assert_eq!(error.code, MonErrorCode::InvalidMapKey);
     assert_eq!(error.span, Some(Span::new(10, 16)));
@@ -1291,7 +1420,7 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
         },
     )]);
     assert_eq!(
-        decode_document("values = {0 = 1, 255 = 2}", &byte_key_schema),
+        decode_document("values = [0 = 1, 255 = 2]", &byte_key_schema),
         Ok(Value::Record(vec![(
             "values".into(),
             Value::Map(vec![
@@ -1300,7 +1429,7 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
             ]),
         )]))
     );
-    let duplicate = decode_document("values = {7 = 1, 7 = 2}", &byte_key_schema)
+    let duplicate = decode_document("values = [7 = 1, 7 = 2]", &byte_key_schema)
         .expect_err("duplicate Byte keys fail");
     assert_eq!(duplicate.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(
@@ -1311,7 +1440,7 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
         ]
     );
     assert_eq!(
-        decode_document("values = {256 = 1}", &byte_key_schema)
+        decode_document("values = [256 = 1]", &byte_key_schema)
             .unwrap_err()
             .code,
         MonErrorCode::NumericRange
@@ -1325,14 +1454,14 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
         },
     )]);
     assert_eq!(
-        decode_document("values = {18446744073709551615 = 255}", &u64_key_schema),
+        decode_document("values = [18446744073709551615 = 255]", &u64_key_schema),
         Ok(Value::Record(vec![(
             "values".into(),
             Value::Map(vec![(Value::U64(u64::MAX), Value::Byte(255))]),
         )]))
     );
     let repeated = decode_document(
-        "values = {18446744073709551615 = 1, 18446744073709551615 = 2}",
+        "values = [18446744073709551615 = 1, 18446744073709551615 = 2]",
         &u64_key_schema,
     )
     .expect_err("the same U64 key is a duplicate");
@@ -1346,10 +1475,10 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
 #[test]
 fn homogeneous_map_keys_reject_mismatched_decoded_literals() {
     for (key_type, source) in [
-        (SchemaType::String, "values = {1 = 10}"),
-        (SchemaType::Bool, "values = {1 = 10}"),
-        (SchemaType::Char, r#"values = {"a" = 10}"#),
-        (SchemaType::I32, "values = {true = 10}"),
+        (SchemaType::String, "values = [1 = 10]"),
+        (SchemaType::Bool, "values = [1 = 10]"),
+        (SchemaType::Char, r#"values = ["a" = 10]"#),
+        (SchemaType::I32, "values = [true = 10]"),
     ] {
         let schema = schema(vec![Field::required(
             "values",
@@ -1459,7 +1588,7 @@ fn explicit_width_numerics_keep_the_existing_budgets() {
     .prepare()
     .expect("key budget schema prepares");
     assert_eq!(
-        decode_document("v = {18446744073709551615 = 1}", &key_limited)
+        decode_document("v = [18446744073709551615 = 1]", &key_limited)
             .unwrap_err()
             .code,
         MonErrorCode::DecodedBudget
@@ -1483,7 +1612,26 @@ fn reserved_name_error(source: &str, name: &str, path: Vec<PathSegment>, schema:
 fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     let scalar_schema = schema(vec![Field::required("value", SchemaType::I32)]);
     let reserved_names = [
-        "if", "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none",
+        "if",
+        "__LoOp",
+        "from",
+        "__FrOm",
+        "in",
+        "_In",
+        "into",
+        "_INTO",
+        "case",
+        "_CASE",
+        "when",
+        "_When",
+        "through",
+        "__THROUGH",
+        "_U64",
+        "dec01",
+        "dec257",
+        "true",
+        "false",
+        "none",
     ];
 
     for name in reserved_names {
@@ -1498,8 +1646,9 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
 
     let struct_schema = schema(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            variants: vec![],
+            name: Some("Box".into()),
             fields: vec![Field::required("inner", SchemaType::I32)],
         },
     )]);
@@ -1515,8 +1664,9 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
 
     let choice_schema = schema(vec![Field::required(
         "value",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![Variant::unit("Ready")],
         },
     )]);
@@ -1553,16 +1703,19 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     ]);
     assert_eq!(
         decode_document(
-            r#"text = "if", lookup = {"true" = 1, "if" = 2}"#,
+            r#"text = "case when through into", lookup = ["when" = 1, "true" = 2]"#,
             &data_schema
         ),
         Ok(Value::Record(vec![
-            ("text".into(), Value::String("if".into())),
+            (
+                "text".into(),
+                Value::String("case when through into".into())
+            ),
             (
                 "lookup".into(),
                 Value::Map(vec![
-                    (Value::String("true".into()), Value::I32(1)),
-                    (Value::String("if".into()), Value::I32(2)),
+                    (Value::String("when".into()), Value::I32(1)),
+                    (Value::String("true".into()), Value::I32(2)),
                 ]),
             ),
         ]))
@@ -1572,16 +1725,24 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
         Field::required("DecBox", SchemaType::I32),
         Field::required("configuration", SchemaType::I32),
         Field::required("_configuration", SchemaType::I32),
+        Field::required("select", SchemaType::I32),
+        Field::required("async", SchemaType::I32),
+        Field::required("yield", SchemaType::I32),
+        Field::with_default("checked", SchemaType::I32, Value::I32(7)),
     ]);
     assert_eq!(
         decode_document(
-            "DecBox = 1, configuration = 2, _configuration = 3",
+            "DecBox = 1, configuration = 2, _configuration = 3, select = 4, async = 5, yield = 6",
             &ordinary_schema
         ),
         Ok(Value::Record(vec![
             ("DecBox".into(), Value::I32(1)),
             ("configuration".into(), Value::I32(2)),
             ("_configuration".into(), Value::I32(3)),
+            ("select".into(), Value::I32(4)),
+            ("async".into(), Value::I32(5)),
+            ("yield".into(), Value::I32(6)),
+            ("checked".into(), Value::I32(7)),
         ]))
     );
 }
@@ -1632,8 +1793,9 @@ fn named_entries_reject_a_line_break_before_equals_and_accept_other_layout() {
 
     let payload_schema = schema(vec![Field::required(
         "box",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            variants: vec![],
+            name: Some("Box".into()),
             fields: vec![Field::required("inner", SchemaType::I32)],
         },
     )]);
@@ -1725,19 +1887,19 @@ fn equals_spacing_errors_report_missing_sides_at_equals() {
     )]);
     let map_cases = [
         (
-            "items = {\"a\"= 1}",
+            "items = [\"a\"= 1]",
             1,
             "before",
             vec![PathSegment::Field("items".into())],
         ),
         (
-            "items = {\"a\" =1}",
+            "items = [\"a\" =1]",
             1,
             "after",
             vec![PathSegment::Field("items".into())],
         ),
         (
-            "items = {\"a\" = 1, \"b\"=2}",
+            "items = [\"a\" = 1, \"b\"=2]",
             2,
             "before and after",
             vec![PathSegment::Field("items".into()), PathSegment::Index(1)],
@@ -1772,8 +1934,9 @@ fn equals_spacing_errors_report_missing_sides_at_equals() {
 fn constructor_payload_heads_only_accept_horizontal_whitespace() {
     let nominal_schema = schema(vec![Field::required(
         "box",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            variants: vec![],
+            name: Some("Box".into()),
             fields: vec![Field::required("inner", SchemaType::I32)],
         },
     )]);
@@ -1808,8 +1971,9 @@ fn constructor_payload_heads_only_accept_horizontal_whitespace() {
 
     let choice_schema = schema(vec![Field::required(
         "status",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            fields: vec![],
+            name: Some("Theme".into()),
             variants: vec![
                 Variant::unit("Ready"),
                 Variant::payload("Pair", vec![Field::required("inner", SchemaType::I32)]),

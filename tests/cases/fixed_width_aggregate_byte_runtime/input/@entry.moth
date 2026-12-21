@@ -1,21 +1,21 @@
-Ledger = |
+Ledger = (
     balance I64,
-|
+)
 
-Reading ::
+Reading = (:
     Empty,
-    Sample | value I16 |,
-;
+    Sample = ( value I16 ),
+)
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 read_amount {item Reading  -> I16:
-    if item is:
-        Sample(value) => return value
-        Empty => return 0
-    ;
+    if item {
+        case Sample |value|: return value
+        case Empty: return 0
+    }
 }
 
 make_byte_values {raw Byte, other Byte  -> [Byte], U8:
@@ -61,4 +61,5 @@ collection_first_text String = cast collection_first
 other_u8 U8 = cast other_byte
 other_byte_text String = cast other_u8
 
-~[:fixed aggregate runtime struct=[balance_text] copy=[balance_text]/[copied_text] options-equal=[options_equal] choice=[choice_text] generic=[boxed_text] map-value=[map_text] byte=[byte_text]/[other_byte_text] byte-collection=[collection_first_text] equal=[byte_equal] greater=[byte_greater]]
+$runtime
+[:fixed aggregate runtime struct=[balance_text] copy=[balance_text]/[copied_text] options-equal=[options_equal] choice=[choice_text] generic=[boxed_text] map-value=[map_text] byte=[byte_text]/[other_byte_text] byte-collection=[collection_first_text] equal=[byte_equal] greater=[byte_greater]]

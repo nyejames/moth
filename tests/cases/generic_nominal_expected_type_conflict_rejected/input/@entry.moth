@@ -1,6 +1,6 @@
-Pair type T = |
+Pair type T = (
     left T,
     right T,
-|
+)
 
 bad Pair of I32 = Pair("two", 1)

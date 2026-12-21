@@ -1,4 +1,4 @@
-Widget = |value I32|
+Widget = (value I32)
 
 configure {this Widget, on_ready {prepare {value I32 = 1}}, on_close {-> !}: }
 

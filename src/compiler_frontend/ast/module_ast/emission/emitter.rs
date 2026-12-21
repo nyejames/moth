@@ -31,8 +31,10 @@ use crate::compiler_frontend::ast::generic_functions::{
     with_generic_instantiation_context,
 };
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
-use crate::compiler_frontend::ast::module_ast::environment::AstModuleEnvironment;
 use crate::compiler_frontend::ast::module_ast::environment::TopLevelDeclarationTable;
+use crate::compiler_frontend::ast::module_ast::environment::{
+    AstModuleEnvironment, PreparedConstFunctionBodies,
+};
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableContract, EnclosingCallableOwner, ScopeContext,
 };
@@ -67,11 +69,11 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity,
     GenericSubstitutionDiagnostic, InvalidTemplateStructureReason, PreparedFailure,
 };
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::module_compilation::AstRecoveryPolicy;
 use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SUPPLIED_DIRECTIVE_NAME, SourceConstraintSet, SourceDirectiveKind,
-    SourceOperandFoldResources, constraint_directive_spans, fold_source_directive_operand,
-    source_constraints_from_annotations,
+    ConstraintDirectiveSpans, SourceConstraintSet, SourceDirectiveKind, SourceOperandFoldResources,
+    constraint_directive_spans, fold_source_directive_operand, source_constraints_from_annotations,
 };
 use std::sync::Arc;
 
@@ -251,7 +253,7 @@ fn count_root_scope_arena_consumers(headers: &[Header]) -> usize {
             matches!(
                 header.kind,
                 HeaderKind::Function { .. }
-                    | HeaderKind::StartFunction
+                    | HeaderKind::StartFunction { .. }
                     | HeaderKind::ConstTemplate { .. }
             )
         })
@@ -356,9 +358,7 @@ pub(in crate::compiler_frontend::ast) struct AstEmitter<'context, 'services, 'en
     generic_function_instances_by_key:
         FxHashMap<GenericFunctionInstanceKey, GenericFunctionInstance>,
     validated_generic_template_bodies: Vec<AstNode>,
-    const_function_bodies: Vec<AstNode>,
-    /// Const declarations already prepared in Stage 3 dependency order.
-    prepared_const_function_paths: FxHashSet<PathId>,
+    const_function_bodies: PreparedConstFunctionBodies,
     generic_call_site_identity_handle: Option<FrozenIdentityHandle>,
     doc_fragments: Rc<RefCell<Vec<AstDocFragment>>>,
     source_constraint_boundaries: Rc<RefCell<Vec<AstConstraintBoundary>>>,
@@ -378,13 +378,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let warnings = DiagnosticBag::from_diagnostics(std::mem::take(&mut lookups.warnings));
         let prepared_const_function_bodies =
             std::mem::take(&mut lookups.prepared_const_function_bodies);
-        let prepared_const_function_paths = prepared_const_function_bodies
-            .iter()
-            .filter_map(|node| match &node.kind {
-                NodeKind::Function(path, _, _) => Some(*path),
-                _ => None,
-            })
-            .collect();
         Self {
             context,
             path_fork,
@@ -399,7 +392,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             generic_function_instances_by_key: FxHashMap::default(),
             validated_generic_template_bodies: Vec::new(),
             const_function_bodies: prepared_const_function_bodies,
-            prepared_const_function_paths,
             generic_call_site_identity_handle: None,
             doc_fragments: Rc::new(RefCell::new(Vec::new())),
             source_constraint_boundaries: Rc::new(RefCell::new(Vec::new())),
@@ -448,7 +440,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             generic_instance_count: self.generic_function_instances_by_key.len(),
             deferred_generic_requests,
             validated_generic_template_bodies: self.validated_generic_template_bodies,
-            const_function_bodies: self.const_function_bodies,
+            const_function_bodies: self.const_function_bodies.nodes,
             doc_fragments: std::mem::take(&mut self.doc_fragments.borrow_mut()),
             constraint_boundaries: std::mem::take(
                 &mut self.source_constraint_boundaries.borrow_mut(),
@@ -750,16 +742,15 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     // These producers run shared semantic work of their own. Optional discovery
                     // ends before them so their fail-fast boundaries are unchanged.
                     HeaderKind::Function { .. }
-                    | HeaderKind::StartFunction
+                    | HeaderKind::StartFunction { .. }
                     | HeaderKind::ConstTemplate { .. } => {
                         return Err(self.capture_recovered_failure(recovery, string_table));
                     }
 
                     // Headers with no remaining AST body work are passed over without resolving
                     // their source scope or visibility.
-                    HeaderKind::Struct { .. }
+                    HeaderKind::Custom { .. }
                     | HeaderKind::Constant { .. }
-                    | HeaderKind::Choice { .. }
                     | HeaderKind::TypeAlias { .. }
                     | HeaderKind::Trait { .. }
                     | HeaderKind::TraitConformance { .. }
@@ -849,7 +840,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     }
                 }
 
-                HeaderKind::StartFunction => {
+                HeaderKind::StartFunction { .. } => {
                     self.emit_start(
                         header,
                         visibility,
@@ -863,18 +854,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     }
                 }
 
-                HeaderKind::Struct {
-                    generic_parameters, ..
+                HeaderKind::Custom {
+                    generic_parameters,
+                    members,
                 } => {
-                    if !generic_parameters.is_empty() {
+                    if !generic_parameters.is_empty() || !members.variants.is_empty() {
                         continue;
                     }
 
                     self.emit_struct(header)?;
                 }
 
-                // Constants and choices are fully handled during environment construction.
-                HeaderKind::Constant { .. } | HeaderKind::Choice { .. } => {}
+                // Constants are fully handled during environment construction.
+                HeaderKind::Constant { .. } => {}
                 HeaderKind::ConstTemplate { .. } => {
                     let template_path = header.declaration_path;
                     let template_source = self
@@ -973,7 +965,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             generic_instance_count: self.generic_function_instances_by_key.len(),
             deferred_generic_requests,
             validated_generic_template_bodies: self.validated_generic_template_bodies,
-            const_function_bodies: self.const_function_bodies,
+            const_function_bodies: self.const_function_bodies.nodes,
             doc_fragments: std::mem::take(&mut self.doc_fragments.borrow_mut()),
             constraint_boundaries: std::mem::take(
                 &mut self.source_constraint_boundaries.borrow_mut(),
@@ -1515,8 +1507,12 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         let is_const = resolved_signature.evaluation == CallableEvaluation::Const;
         if is_const
             && self
-                .prepared_const_function_paths
-                .contains(&header.declaration_path)
+                .const_function_bodies
+                .local_prepared_const_body_index(
+                    header.declaration_path,
+                    &self.environment.lookups.const_function_executables,
+                )
+                .is_some()
         {
             return Ok(());
         }
@@ -1633,7 +1629,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             // A body whose early preparation needed contracts that resolve after the constant
             // walk is parsed here with the complete environment and still never enters runtime
             // output.
-            self.const_function_bodies.push(node);
+            self.const_function_bodies.nodes.push(node);
             increment_ast_counter(AstCounter::ConstFunctionBodiesPrepared);
         } else {
             self.ast.push(node);
@@ -1723,6 +1719,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             .canonical_owner_for_header(&header)
             .map_err(|error| self.error_messages(error, string_table))?;
         let start_scope = context.scope;
+        let HeaderKind::StartFunction { runs } = header.kind else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "entry emission received a non-start header"
+            );
+        };
+        let mut runs = runs.into_iter();
         let mut body_cursor = match header.token_sequence {
             Some(sequence) => AstCursor::from_source_sequence(&start_source, sequence),
             None => AstCursor::from_source_tokens(&start_source, header.tokens),
@@ -1732,6 +1735,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
+        body_cursor.set_entry_runs(&mut runs);
         let mut body_warnings = DiagnosticBag::new();
         let body_result = function_body_to_ast(
             &mut body_cursor,
@@ -1831,7 +1835,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut type_interner,
             &mut self.context.expression_builder,
             &mut self.context.const_values,
-            vec![],
             if self.context.builder_root_slots.is_some() {
                 TemplatePosition::BuilderRoot
             } else {
@@ -1880,23 +1883,27 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         if matches!(root_kind, TemplateType::Comment) {
             let diagnostic = templates::note_outside_template_body(
                 string_table.intern("note"),
-                template.body_only_directive_span.or(template.span),
+                template
+                    .body_only_directive_span
+                    .map_or(template.span, |cover| cover.anchor),
             );
             return Err(self.diagnostic_messages(diagnostic, string_table));
         }
 
-        // A `$supplied` guard is a child of a template body. A direct source fragment is not a
+        // A `if from` guard is a child of a template body. A direct source fragment is not a
         // body, so reject it before preparation can fold the guard's selected content as an
         // ordinary root template.
         if matches!(root_kind, TemplateType::Supplied(_)) {
-            let diagnostic = templates::supplied_outside_template_body(
-                string_table.intern(SUPPLIED_DIRECTIVE_NAME),
-                template.body_only_directive_span.or(template.span),
+            let diagnostic = templates::presence_guard_outside_template_body(
+                string_table.intern(PRESENCE_GUARD_SPELLING),
+                template
+                    .body_only_directive_span
+                    .unwrap_or_else(|| template.span.into()),
             );
             return Err(self.diagnostic_messages(diagnostic, string_table));
         }
 
-        // A direct active-root `[$in name: ...]` is a builder contribution, not an escaped
+        // A direct active-root `[in name: ...]` is a builder contribution, not an escaped
         // template-composition helper. Recognise only this exact shallow shape before the
         // ordinary helper rejection below; nested and stored helpers keep their existing paths.
         if let Some(schema) = self.context.builder_root_slots {

@@ -1,12 +1,12 @@
 list #= [:
     <ol>
-        [$slot]
+        [from]
     </ol>
-    <footer>[$slot summary]</footer>
+    <footer>[from summary]</footer>
 ]
 
-row #= [:<li data-copy="[$slot 1]">[$slot]</li>]
-slot_probe #= [$raw:<span>[$slot 1]|[$slot]|</span>]
+row #= [:<li data-copy="[from 1]">[from]</li>]
+slot_probe #= [$raw:<span>[from 1]|[from]|</span>]
 
 items = ["one", "two"]
 
@@ -16,7 +16,7 @@ rendered = [list:
         [slot_probe, item:[$raw: 	 ]]
     ]
 
-    [$in summary: done]
+    [in summary: done]
 ]
 
 io.line(rendered)

@@ -13,7 +13,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 
-/// Parsed trait declaration shell: `TRAIT must: requirements ;`
+/// Parsed trait declaration shell: `TRAIT = { requirements }`
 #[derive(Clone, Debug)]
 pub struct TraitDeclarationSyntax {
     pub name: StringId,

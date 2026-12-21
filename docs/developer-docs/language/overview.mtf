@@ -18,10 +18,15 @@ observable semantics for their topics.
 - `docs/docs/progress/@entry.moth` owns current implementation and backend
   support.
 
+Sections 10-12 and 22 of `docs/unified-bracket-construction-design.md` record
+the structural template design behind the `from` and `in` grammar, slot loops
+and their cross-module contracts. The focused template and template directive
+references below own that grammar as current syntax.
+
 The accepted post-cutover changes in
 `docs/constraint-and-structured-comments-design.md` supersede the affected
-source forms when their respective migrations land. Until then, the focused
-references below govern the coordinated cutover. The later mathematical proof
+source forms when their respective migrations land. The focused references below
+govern each feature until its cutover. The later mathematical proof
 research in `docs/verified-constraints-proposal.md` is pending design and
 is not a source-language authority.
 
@@ -124,7 +129,7 @@ materialisation.
 
 - `docs/docs/templates/template-basics.mtf`
 - `docs/docs/templates/template-slots.mtf`
-- `docs/docs/templates/child-wrappers.mtf`
+- `docs/docs/templates/slot-loops.mtf`
 - `docs/docs/templates/template-control-flow.mtf`
 - `docs/docs/templates/markdown-formatting.mtf`
 
@@ -132,7 +137,7 @@ materialisation.
 
 - `docs/docs/template-directives/template-directives.mtf`
 - `docs/docs/template-directives/slots.mtf`
-- `docs/docs/template-directives/child-wrapping.mtf`
+- `docs/docs/template-directives/slot-loops.mtf`
 - `docs/docs/template-directives/formatters.mtf`
 
 ### Directives
@@ -182,9 +187,9 @@ project-structure references. Root file roles are fixed at `@mod.moth`,
 - `docs/docs/generics/generic-instances.mtf`
 - `docs/docs/generics/generic-limits.mtf`
 
-Generic declarations bind one named limit with `=`. The generic references
-own file privacy, parameter identity and application. Traits owns the exact
-builtin `ANY` and the boundary between universal and explicit conformance.
+The generic references own file-private names, empty limits (`Item = {}`),
+direct trait input slots, parameter identity and application. Traits owns
+structural matching, forwarding and conversion conflicts.
 
 ### Traits
 
@@ -192,7 +197,7 @@ builtin `ANY` and the boundary between universal and explicit conformance.
 - `docs/docs/traits/trait-requirements.mtf`
 - `docs/docs/traits/conformance.mtf`
 - `docs/docs/traits/generic-trait-bounds.mtf`
-- `docs/docs/traits/trait-incompatibility.mtf`
+- `docs/docs/traits/conversion-conflicts.mtf`
 - `docs/docs/traits/core-cast-traits.mtf`
 - `docs/docs/traits/trait-design-scope.mtf`
 

@@ -4,6 +4,7 @@
 //! and issuing type environment. No fixture repairs semantic types after publication.
 
 use crate::compiler_frontend::ast::Ast;
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, DeclarationValue, MultiBindTarget, MultiBindTargetKind, NodeKind,
 };
@@ -18,7 +19,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ConstructorField, ExprId,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, FallibleExpressionHandling, FallibleHandling,
+    FallibleExpressionHandling, FallibleHandling,
 };
 use crate::compiler_frontend::ast::expressions::failure_classification::selected_function_failure_facts;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
@@ -28,7 +29,6 @@ use crate::compiler_frontend::datatypes::definitions::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::module::HirModule;
@@ -83,13 +83,7 @@ pub(crate) fn const_record_reference_expr(
     value_mode: ValueMode,
 ) -> ExprId {
     builder
-        .reference_with_type_id(
-            name,
-            type_id,
-            span,
-            value_mode,
-            ConstRecordState::ConstRecord,
-        )
+        .reference_with_type_id(name, type_id, span, value_mode)
         .expect("fixture reference fits expression store")
         .id()
 }
@@ -290,7 +284,7 @@ pub(crate) fn option_none_expr(
 pub(crate) fn choice_type_id(
     type_environment: &mut TypeEnvironment,
     path: PathId,
-    variants: &[crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant],
+    variants: &[crate::compiler_frontend::ast::ast_nodes::ChoiceVariant],
 ) -> TypeId {
     let variant_definitions = variants
         .iter()
@@ -299,10 +293,10 @@ pub(crate) fn choice_type_id(
             name: variant.id,
             tag,
             payload: match &variant.payload {
-                crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Unit => {
+                crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload::Unit => {
                     Box::new([])
                 }
-                crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Record {
+                crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload::Record {
                     fields,
                 } => {
                     let field_definitions = fields

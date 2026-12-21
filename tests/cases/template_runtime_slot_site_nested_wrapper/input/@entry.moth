@@ -1,9 +1,9 @@
 nested #= [:
     <section>
         [:
-            <article>[$slot body]</article>
+            <article>[from body]</article>
         ]
-        [$slot]
+        [from]
     </section>
 ]
 
@@ -11,7 +11,7 @@ show = true
 label = "runtime"
 
 rendered = [nested:
-    [$in body:
+    [in body:
         [if show:
             nested [label]
         ]

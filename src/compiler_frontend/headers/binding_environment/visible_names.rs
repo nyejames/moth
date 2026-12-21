@@ -10,13 +10,11 @@
 use crate::compiler_frontend::builtins::casts::traits::for_each_core_cast_trait_name;
 use crate::compiler_frontend::compiler_messages::ReservedNameOwner;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::NamespaceRecordSource;
 use crate::compiler_frontend::headers::binding_environment::diagnostics;
-use crate::compiler_frontend::headers::dependency_clause_syntax::DependencyAlias;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -234,37 +232,4 @@ fn is_same_target(a: &VisibleNameBinding, b: &VisibleNameBinding) -> bool {
         ) => a_src == b_src,
         _ => false,
     }
-}
-
-/// Generate a case-convention warning when an alias uses different leading case than the symbol.
-///
-/// WHY: Moth naming conventions use leading case to distinguish types from values.
-/// An alias that changes leading case is allowed but warned because it misleads readers.
-pub(crate) fn check_alias_case_warning(
-    alias: &DependencyAlias,
-    string_table: &StringTable,
-    symbol_name: StringId,
-) -> Option<DiagnosticDraft> {
-    let alias_str = string_table.resolve(alias.name);
-    let symbol_str = string_table.resolve(symbol_name);
-
-    let a = alias_str.chars().next()?;
-    let s = symbol_str.chars().next()?;
-
-    if !a.is_alphabetic() || !s.is_alphabetic() {
-        return None;
-    }
-
-    let alias_upper = a.is_uppercase();
-    let symbol_upper = s.is_uppercase();
-    if alias_upper == symbol_upper {
-        return None;
-    }
-    let span = Some(alias.span);
-
-    Some(imports::dependency_alias_case_mismatch(
-        alias.name,
-        symbol_name,
-        span,
-    ))
 }

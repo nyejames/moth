@@ -20,8 +20,8 @@
 use super::evidence_projection::{EvidenceProjectionContext, project_reusable_evidence};
 use super::export_projection::{DirectExportSeed, DirectExportSeedParts};
 use super::model::{
-    PublicAliasSemantics, PublicChoiceSemantics, PublicConstantSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicInterfaceDraft, PublicStructSemantics,
+    PublicAliasSemantics, PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationRecord,
+    PublicDeclarationSemantics, PublicFieldTypeSlot, PublicInterfaceDraft,
 };
 use super::receiver_projection::{
     CallableSeed, CallableSeedKind, CallableSeedLookup, ReceiverProjectionContext,
@@ -31,21 +31,30 @@ use super::receiver_projection::{
 use super::trait_projection::DirectTraitProjection;
 use super::type_projection::{
     RootIndex, TransientGenericParameterOriginResolver, TransientNominalOriginResolver,
-    project_alias_target, project_choice_parts, project_constant_type_identity,
-    project_defaults_provenance, project_free_function_semantics, project_struct_parts,
+    project_alias_target, project_constant_type_identity, project_custom_type,
+    project_defaults_provenance, project_free_function_semantics,
 };
 use crate::compiler_frontend::ast::AstPublicInterfaceProjectionInput;
+use crate::compiler_frontend::ast::const_values::store::ConstValuePayload;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
-use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalTypeIdentity, CanonicalTypeProjectionContext,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, PublicTemplateSites, TemplateOutput, TemplatePiece,
+};
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
-    convert_const_value_to_folded_value_with_provenance,
+    convert_const_value_to_folded_value_with_sites,
 };
 use crate::compiler_frontend::hir::functions::FunctionOriginSeed;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -210,6 +219,8 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
         let nominal_resolver = TransientNominalOriginResolver::new(
             type_environment,
             public_source_nominal_type_origins,
+            string_table,
+            path_fork,
         );
 
         // Build the transient generic-parameter origin resolver from the resolved roots and
@@ -332,8 +343,19 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
                 string_table,
                 path_fork,
             })?;
+        // Each surface names only the nominals its own bindings export.
+        let surface_type_origins = export_seed
+            .export_bindings()
+            .iter()
+            .filter_map(|binding| match binding.origin() {
+                OriginDeclarationId::Type(origin) => Some(origin.clone()),
+                _ => None,
+            })
+            .collect::<FxHashSet<_>>();
         let type_context = DeclarationTypeProjectionContext {
             type_projection_context: &type_projection_context,
+            public_source_nominal_type_origins,
+            surface_type_origins: &surface_type_origins,
             public_source_trait_origins,
             type_environment,
             string_table,
@@ -427,6 +449,9 @@ pub(super) struct FoldedValueJoinContext<'a> {
 /// the type environment and related inputs shared by per-binding projection helpers.
 struct DeclarationTypeProjectionContext<'a> {
     type_projection_context: &'a CanonicalTypeProjectionContext<'a>,
+    public_source_nominal_type_origins: &'a FxHashMap<PathId, OriginTypeId>,
+    /// Nominal origins the projected surface exports.
+    surface_type_origins: &'a FxHashSet<OriginTypeId>,
     public_source_trait_origins:
         &'a FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTraitId>,
     type_environment: &'a TypeEnvironment,
@@ -461,7 +486,7 @@ struct DeclarationRecordProjectionState<'a, 'b> {
 /// record is produced at the first binding's deterministic position and every binding is
 /// preserved separately in the draft. Receiver methods are grouped by receiver origin and
 /// attached to their owning struct or choice record. Direct trait bindings project their final
-/// [`PublicTraitSemantics`]. A struct/choice category mismatch against the resolved root is
+/// [`PublicTraitSemantics`]. A declaration category mismatch against the resolved root is
 /// rejected rather than silently dropped. Leftover roots, trait roots and receiver methods are
 /// unmatched facts that must not leak: this function reports them after the loop.
 ///
@@ -546,33 +571,28 @@ fn project_declaration_records<'a>(
                 });
             }
             OriginDeclarationId::Type(type_origin) => match type_origin.category() {
-                OriginTypeCategory::Struct => {
+                OriginTypeCategory::Custom => {
                     let root = root_index.take_for_binding(binding)?;
-                    let crate::compiler_frontend::ast::ResolvedPublicTypeRootKind::Struct {
+                    let crate::compiler_frontend::ast::ResolvedPublicTypeRootKind::Custom {
                         type_id,
-                        fields,
                     } = &root.kind
                     else {
                         return Err(super::type_projection::origin_category_mismatch_error(
-                            "struct", binding,
+                            "custom", binding,
                         )
                         .into());
                     };
+                    let fields = root_table.fields_for(&root.path);
+                    let variants = root_table.variants_for(&root.path);
+                    let defaults = fields.iter().map(|field| field.value.default()).chain(
+                        variants
+                            .iter()
+                            .flat_map(|variant| variant.fields())
+                            .map(|field| field.value.default()),
+                    );
                     let field_default_provenance = project_defaults_provenance(
-                        fields.iter().map(|field| field.value.default()),
+                        defaults,
                         type_context.folded_value_context.const_values,
-                    )?;
-                    let (generic_parameters, projected_fields) = project_struct_parts(
-                        type_origin.clone(),
-                        *type_id,
-                        fields,
-                        type_context.type_environment,
-                        type_context.type_projection_context,
-                        &root_table.trait_source_facts,
-                        type_context.public_source_trait_origins,
-                        type_context.string_table,
-                        type_context.path_fork,
-                        type_context.folded_value_context,
                     )?;
                     let (receiver_methods, receiver_default_provenance) =
                         receiver_methods_for_origin(
@@ -580,53 +600,24 @@ fn project_declaration_records<'a>(
                             state.receiver_seeds_by_receiver,
                             state.receiver_method_signatures,
                         )?;
-                    let synthetic_interface_provenance =
-                        field_default_provenance.union(&receiver_default_provenance);
-                    declarations.push(PublicDeclarationRecord {
-                        origin: binding.origin().clone(),
-                        synthetic_interface_provenance,
-                        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
-                            generic_parameters,
-                            fields: projected_fields,
-                            receiver_methods,
-                        }),
-                    });
-                }
-                OriginTypeCategory::Choice => {
-                    let root = root_index.take_for_binding(binding)?;
-                    let crate::compiler_frontend::ast::ResolvedPublicTypeRootKind::Choice {
-                        type_id,
-                    } = &root.kind
-                    else {
-                        return Err(super::type_projection::origin_category_mismatch_error(
-                            "choice", binding,
-                        )
-                        .into());
-                    };
-                    let (generic_parameters, variants) = project_choice_parts(
+                    let custom = project_custom_type(
                         type_origin.clone(),
                         *type_id,
+                        fields,
+                        variants,
                         type_context.type_environment,
                         type_context.type_projection_context,
                         &root_table.trait_source_facts,
                         type_context.public_source_trait_origins,
                         type_context.string_table,
-                        type_context.path_fork,
+                        type_context.folded_value_context,
+                        receiver_methods,
                     )?;
-                    let (receiver_methods, synthetic_interface_provenance) =
-                        receiver_methods_for_origin(
-                            type_origin,
-                            state.receiver_seeds_by_receiver,
-                            state.receiver_method_signatures,
-                        )?;
                     declarations.push(PublicDeclarationRecord {
                         origin: binding.origin().clone(),
-                        synthetic_interface_provenance,
-                        semantics: PublicDeclarationSemantics::Choice(PublicChoiceSemantics {
-                            generic_parameters,
-                            variants,
-                            receiver_methods,
-                        }),
+                        synthetic_interface_provenance: field_default_provenance
+                            .union(&receiver_default_provenance),
+                        semantics: PublicDeclarationSemantics::Custom(custom),
                     });
                 }
                 OriginTypeCategory::TransparentAlias => {
@@ -666,22 +657,31 @@ fn project_declaration_records<'a>(
                     )
                     .into());
                 };
+                validate_public_slot_types(root.path, type_context)?;
                 let type_identity = project_constant_type_identity(
                     *type_id,
                     type_context.type_environment,
                     type_context.type_projection_context,
                 )?;
-                let (folded_value, synthetic_interface_provenance) = fold_constant_value(
-                    root.path,
-                    state.consumed_const_values,
-                    state.folded_value_context,
+                project_literal_types(
+                    &type_identity,
+                    type_context,
+                    &mut seen_origins,
+                    &mut declarations,
                 )?;
+                let (folded_value, synthetic_interface_provenance, template_sites) =
+                    fold_constant_value(
+                        root.path,
+                        state.consumed_const_values,
+                        state.folded_value_context,
+                    )?;
                 declarations.push(PublicDeclarationRecord {
                     origin: binding.origin().clone(),
                     synthetic_interface_provenance,
                     semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
                         type_identity,
                         folded_value,
+                        template_sites,
                     }),
                 });
             }
@@ -693,6 +693,88 @@ fn project_declaration_records<'a>(
                     semantics: PublicDeclarationSemantics::Trait(semantics),
                 });
             }
+        }
+    }
+
+    // Inline declarations have no export binding, but their canonical records must accompany
+    // their public owner so closure can follow member identities without inventing names.
+    let mut pending: Vec<PathId> = root_table
+        .roots
+        .iter()
+        .filter_map(|root| {
+            matches!(
+                root.kind,
+                crate::compiler_frontend::ast::ResolvedPublicTypeRootKind::Custom { .. }
+            )
+            .then_some(root.path)
+        })
+        .collect();
+    let mut seen_paths = FxHashSet::default();
+    while let Some(parent_path) = pending.pop() {
+        if !seen_paths.insert(parent_path) {
+            continue;
+        }
+        let members = root_table.fields_for(&parent_path).iter().chain(
+            root_table
+                .variants_for(&parent_path)
+                .iter()
+                .flat_map(|variant| variant.fields()),
+        );
+        for member in members {
+            let Some(nominal_id) = type_context
+                .type_environment
+                .nominal_id_for_path(&member.id)
+            else {
+                continue;
+            };
+            let origin = type_context
+                .type_projection_context
+                .nominal_origins()
+                .resolve_nominal_origin(nominal_id)?;
+            let declaration_origin = OriginDeclarationId::Type(origin.clone());
+            if !seen_origins.insert(declaration_origin.clone()) {
+                continue;
+            }
+            let type_id = type_context
+                .type_environment
+                .type_id_for_nominal_id(nominal_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "public type projection: hidden nominal has no type identity",
+                    )
+                })?;
+            let fields = root_table.fields_for(&member.id);
+            let variants = root_table.variants_for(&member.id);
+            let defaults = fields.iter().map(|field| field.value.default()).chain(
+                variants
+                    .iter()
+                    .flat_map(|variant| variant.fields())
+                    .map(|field| field.value.default()),
+            );
+            let synthetic_interface_provenance = project_defaults_provenance(
+                defaults,
+                type_context.folded_value_context.const_values,
+            )?;
+            let custom = project_custom_type(
+                origin,
+                type_id,
+                fields,
+                variants,
+                type_context.type_environment,
+                type_context.type_projection_context,
+                &root_table.trait_source_facts,
+                type_context.public_source_trait_origins,
+                type_context.string_table,
+                type_context.folded_value_context,
+                Vec::new(),
+            )?;
+            declarations.push(PublicDeclarationRecord {
+                origin: declaration_origin,
+                synthetic_interface_provenance,
+                semantics: PublicDeclarationSemantics::Custom(custom),
+            });
+            pending.push(member.id);
         }
     }
 
@@ -801,6 +883,233 @@ fn receiver_methods_for_origin(
     Ok((methods, provenance))
 }
 
+/// Reject a public wrapper whose slot types name a type outside the public surface.
+///
+/// WHAT: checks each receiver of the constant's published pattern, then every slot-loop source
+/// the pattern retains, against the nominals the projected surface exports, as AST
+/// nameability judges each exporting root. A receiver reports its slot. A source bound by an
+/// earlier application reports the declaration. Either site keeps its donor owner, so an
+/// imported wrapper reports in its declaring source.
+/// WHY: a slot-loop source type belongs to the caller contract even when the constant's own
+/// type never mentions it, so it follows the parameter rule instead of reaching projection as
+/// an unresolvable nominal. Only slot-loop sources hold elements a text pattern cannot render,
+/// so they are the only pattern types the constant's own type does not already cover.
+fn validate_public_slot_types(
+    defining_path: PathId,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Result<(), PublicInterfaceDraftBuildFailure> {
+    let const_values = context.folded_value_context.const_values;
+    let Some(ConstValuePayload::Template { template, .. }) = const_values
+        .value_for_path(&defining_path)
+        .and_then(|value_id| const_values.payload(value_id))
+    else {
+        return Ok(());
+    };
+    let pattern = template.pattern();
+    let sites = template.sites();
+    let receiver = pattern
+        .receivers
+        .iter()
+        .enumerate()
+        .find_map(|(index, receiver)| {
+            private_output_type(&receiver.output, context).map(|type_id| {
+                let site = sites
+                    .and_then(|sites| sites.receivers.get(index))
+                    .and_then(|site| site.span.map(|span| (span, site.owner.as_ref())));
+                (type_id, site)
+            })
+        });
+    let Some((type_id, site)) =
+        receiver.or_else(|| private_pattern_source_type(pattern, context).map(|id| (id, None)))
+    else {
+        return Ok(());
+    };
+    let (span, owner) = match site {
+        Some((span, owner)) => (Some(span), owner),
+        None => (
+            sites.and_then(|sites| sites.declaration),
+            sites.and_then(|sites| sites.owner.as_ref()),
+        ),
+    };
+    let exported_name = context.path_fork.component(defining_path).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "Public constant root had no source-path name.",
+        )
+    })?;
+    let mut diagnostic =
+        generics_traits_api::private_type_in_exported_api(exported_name, type_id, span);
+    if let Some(owner) = owner {
+        diagnostic.attach_frozen_identity_handle_if_missing(owner.clone());
+    }
+    Err(diagnostic.into())
+}
+
+fn private_output_type(
+    output: &TemplateOutput<TypeId>,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Option<TypeId> {
+    match *output {
+        TemplateOutput::FixedText(type_id)
+        | TemplateOutput::Ordered {
+            collection: type_id,
+            ..
+        } if !type_is_publicly_nameable(type_id, context) => Some(type_id),
+        _ => None,
+    }
+}
+
+fn private_pattern_source_type(
+    pattern: &ConstTemplatePattern<LocalLeaves>,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Option<TypeId> {
+    private_piece_source_type(&pattern.pieces, context)
+}
+
+fn private_piece_source_type(
+    pieces: &[TemplatePiece<LocalLeaves>],
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Option<TypeId> {
+    pieces.iter().find_map(|piece| match piece {
+        TemplatePiece::SlotLoop {
+            output,
+            source,
+            body,
+            ..
+        } => private_output_type(output, context)
+            .or_else(|| private_piece_source_type(source, context))
+            .or_else(|| private_piece_source_type(body, context)),
+        TemplatePiece::InsertChild { body }
+        | TemplatePiece::SuppliedGuard { body, .. }
+        | TemplatePiece::Member { body, .. }
+        | TemplatePiece::Group { body, .. } => private_piece_source_type(body, context),
+        TemplatePiece::Slot(_)
+        | TemplatePiece::Text(_)
+        | TemplatePiece::Provenance(_)
+        | TemplatePiece::Splice(_)
+        | TemplatePiece::LoopItem { .. }
+        | TemplatePiece::LoopIndex { .. } => None,
+    })
+}
+
+fn type_is_publicly_nameable(
+    type_id: TypeId,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> bool {
+    let nominal_is_public = |path: &PathId| {
+        context
+            .public_source_nominal_type_origins
+            .get(path)
+            .is_some_and(|origin| context.surface_type_origins.contains(origin))
+    };
+    match context.type_environment.get(type_id) {
+        Some(TypeDefinition::Custom(definition)) => {
+            context.type_environment.is_const_site_type(type_id)
+                || nominal_is_public(&definition.path)
+        }
+        Some(TypeDefinition::Constructed(definition)) => definition
+            .arguments
+            .iter()
+            .all(|argument| type_is_publicly_nameable(*argument, context)),
+        Some(TypeDefinition::GenericInstance(definition)) => {
+            context
+                .type_environment
+                .nominal_path_by_id(definition.base)
+                .is_some_and(nominal_is_public)
+                && definition
+                    .arguments
+                    .iter()
+                    .all(|argument| type_is_publicly_nameable(*argument, context))
+        }
+        Some(TypeDefinition::Function(definition)) => {
+            definition
+                .parameters
+                .iter()
+                .all(|parameter| type_is_publicly_nameable(parameter.type_id, context))
+                && definition.return_contract.ordinary().is_none_or(|returns| {
+                    returns
+                        .success()
+                        .iter()
+                        .all(|return_type| type_is_publicly_nameable(*return_type, context))
+                        && returns
+                            .error()
+                            .is_none_or(|error_type| type_is_publicly_nameable(error_type, context))
+                })
+        }
+        Some(
+            TypeDefinition::Builtin(..)
+            | TypeDefinition::External(..)
+            | TypeDefinition::GenericParameter(..),
+        ) => true,
+        None => false,
+    }
+}
+
+/// A folded literal has a nominal definition but no export binding. Follow the type rather
+/// than the value so even unpopulated containers preserve their declared element identity.
+fn project_literal_types(
+    root: &CanonicalTypeIdentity,
+    context: &DeclarationTypeProjectionContext<'_>,
+    seen: &mut FxHashSet<OriginDeclarationId>,
+    declarations: &mut Vec<PublicDeclarationRecord>,
+) -> Result<(), InfrastructureFailure> {
+    let mut pending = Vec::new();
+    let mut enqueue = |identity: &CanonicalTypeIdentity, pending: &mut Vec<OriginTypeId>| {
+        identity.visit(&mut |ty| {
+            if let CanonicalTypeIdentity::SourceNominal(origin) = ty
+                && origin.const_site().is_some()
+                && seen.insert(OriginDeclarationId::Type(origin.clone()))
+            {
+                pending.push(origin.clone());
+            }
+        });
+    };
+    enqueue(root, &mut pending);
+    let types = context.type_environment;
+    while let Some(origin) = pending.pop() {
+        let members = types
+            .type_id_for_canonical_identity(&CanonicalTypeIdentity::SourceNominal(origin.clone()))
+            .and_then(|ty| types.fields_for(ty))
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "public literal has no registered field definitions",
+                )
+            })?;
+        let mut fields = Vec::with_capacity(members.len());
+        for member in members {
+            let component = context.path_fork.component(member.name).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "public literal field has no name",
+                )
+            })?;
+            let type_identity = project_constant_type_identity(
+                member.type_id,
+                types,
+                context.type_projection_context,
+            )?;
+            enqueue(&type_identity, &mut pending);
+            fields.push(PublicFieldTypeSlot {
+                name: context.string_table.resolve(component).to_owned(),
+                type_identity,
+                folded_default: None,
+            });
+        }
+        declarations.push(PublicDeclarationRecord {
+            origin: OriginDeclarationId::Type(origin),
+            synthetic_interface_provenance: SyntheticInterfaceProvenance::empty(),
+            semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                generic_parameters: Vec::new(),
+                fields,
+                variants: Vec::new(),
+                receiver_methods: Vec::new(),
+            }),
+        });
+    }
+    Ok(())
+}
+
 /// Fold one public constant root's value by exact defining path and collect its value provenance.
 ///
 /// WHAT: looks up the root's defining `PathId` in the module-local store, marks that defining
@@ -814,7 +1123,14 @@ fn fold_constant_value(
     defining_path: PathId,
     consumed_const_values: &mut FxHashSet<PathId>,
     context: &FoldedValueJoinContext,
-) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
+) -> Result<
+    (
+        PublicFoldedValue,
+        SyntheticInterfaceProvenance,
+        Vec<PublicTemplateSites>,
+    ),
+    InfrastructureFailure,
+> {
     let Some(value_id) = context.const_values.value_for_path(&defining_path) else {
         let mut scratch = Vec::new();
         let defining_path = context.path_fork.render_portable(
@@ -860,7 +1176,7 @@ fn fold_constant_value(
         ));
     }
 
-    convert_const_value_to_folded_value_with_provenance(
+    convert_const_value_to_folded_value_with_sites(
         context.const_values,
         value_id,
         context.folded_value_projection_context,

@@ -1,5 +1,5 @@
-Leaf = |items [I32]|
-Pair = |left Leaf, right Leaf|
+Leaf = (items [I32])
+Pair = (left Leaf, right Leaf)
 
 probe {pr ~Pair  -> String:
     ~pr.left = Leaf([2])

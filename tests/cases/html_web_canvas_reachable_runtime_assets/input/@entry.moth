@@ -2,8 +2,8 @@
 @builder/web/canvas as drawing_api
 
 [canvas:
-  [$in id:game_canvas]
-  [$in style:
+  [in id:game_canvas]
+  [in style:
     width: 320px;
     height: 180px;
   ]
@@ -17,8 +17,8 @@ draw {  -> String, Error!:
     return "canvas_context_ready"
 }
 
-status = draw() catch:
+status = draw() catch {
     then "canvas_context_unavailable"
-;
+}
 
 io.line([: [status]])

@@ -107,15 +107,10 @@ pub(super) fn resolve_comparison_operator_type(
                 _ => invalid_comparison_types(lhs, rhs, op, span),
             };
         }
-        // Variant-bearing custom types support structural equality when every payload field
-        // supports it.
-        if type_environment
-            .custom_type_for(lhs)
-            .is_some_and(CustomTypeDefinition::has_variants)
-        {
+        if type_environment.custom_type_for(lhs).is_some() {
             return match op {
                 Operator::Equality | Operator::NotEqual => {
-                    validate_choice_equality_support(lhs, rhs, span, type_environment, path_fork)?;
+                    validate_custom_equality_support(lhs, rhs, span, type_environment, path_fork)?;
                     Ok(builtins.bool)
                 }
                 _ => invalid_comparison_types(lhs, rhs, op, span),
@@ -162,43 +157,37 @@ pub(super) fn resolve_comparison_operator_type(
     invalid_comparison_types(lhs, rhs, op, span)
 }
 
-/// Validates that every payload field in a choice type supports runtime equality.
+/// A Custom Type must support equality on every declared field.
 ///
-/// Returns `Ok(())` when the choice can participate in equality comparisons,
+/// Returns `Ok(())` when the type can participate in equality comparisons,
 /// or an error pointing to the first unsupported field.
-fn validate_choice_equality_support(
+fn validate_custom_equality_support(
     lhs_type_id: TypeId,
     rhs_type_id: TypeId,
     span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionTypingError> {
-    let Some(variants) = type_environment.variants_for(lhs_type_id) else {
-        return Ok(());
-    };
-
-    for variant in variants {
-        for field in variant.payload.iter() {
-            if !type_environment.supports_runtime_equality(field.type_id) {
-                let Some(field_name_id) = path_fork.component(field.name) else {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Field definition has empty path in choice payload equality check",
-                    )
-                    .into());
-                };
-
-                return Err(types_borrows_targets::incompatible_choice_comparison(
-                    IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
-                        field_name: field_name_id,
-                        field_type: field.type_id,
-                    },
-                    lhs_type_id,
-                    rhs_type_id,
-                    span,
+    for field in type_environment.all_custom_fields(lhs_type_id) {
+        if !type_environment.supports_runtime_equality(field.type_id) {
+            let Some(field_name_id) = path_fork.component(field.name) else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Custom Type field has no name in equality check",
                 )
                 .into());
-            }
+            };
+
+            return Err(types_borrows_targets::incompatible_choice_comparison(
+                IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
+                    field_name: field_name_id,
+                    field_type: field.type_id,
+                },
+                lhs_type_id,
+                rhs_type_id,
+                span,
+            )
+            .into());
         }
     }
 

@@ -1,6 +1,6 @@
-@types ACTIVE as LOCAL_ACTIVE
+@types 活 as 動
 
-Slot type T = |value T?|
+Slot type T = (value T?)
 
 read_u64 {value U64  -> U64:
     return value
@@ -8,5 +8,5 @@ read_u64 {value U64  -> U64:
 
 capture_binding {  -> U64:
     slot = Slot(1)
-    return if slot.value is |LOCAL_ACTIVE| then read_u64(LOCAL_ACTIVE) else 0
+    return if slot.value is |動| then read_u64(動) else 0
 }

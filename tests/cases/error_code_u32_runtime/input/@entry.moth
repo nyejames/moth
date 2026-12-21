@@ -12,9 +12,9 @@
 @foreign_throw.js throw_foreign
 @core/time timestamp_from_unix_milliseconds, to_iso_string
 
-CodeBox = |
-    code ~U32,
-|
+CodeBox = (
+    code U32,
+)
 
 fill_zero {box ~CodeBox :
     ~box.code = 0
@@ -67,11 +67,11 @@ middle_error {carried U32  -> String, Error!:
 
 preserved_code ~U32 = 0
 preserved_message ~= "untouched"
-recovered_text = middle_error(max_code) catch |preserved_err|:
+recovered_text = middle_error(max_code) catch |preserved_err| {
     ~preserved_code = copy preserved_err.code
     ~preserved_message = copy preserved_err.message
     then "outer fallback"
-;
+}
 
 -- String -> Error recovers with code 0; Error -> String recovers the message.
 from_text Error = cast "text converted failure"
@@ -88,10 +88,10 @@ core_probe {  -> I32, Error!:
 }
 
 core_parse_code ~U32 = 0
-core_probe_value = core_probe() catch |core_err|:
+core_probe_value = core_probe() catch |core_err| {
     ~core_parse_code = copy core_err.code
     then 0
-;
+}
 core_code_plus_one = core_parse_code + 1
 
 -- Backend-generated cast code observed through a U32 addition.
@@ -100,10 +100,10 @@ cast_probe {value F64  -> I32, Error!:
 }
 
 backend_cast_code ~U32 = 0
-cast_probe_value = cast_probe(3.4028234663852886e38) catch |backend_err|:
+cast_probe_value = cast_probe(3.4028234663852886e38) catch |backend_err| {
     ~backend_cast_code = copy backend_err.code
     then 0
-;
+}
 backend_code_plus_one = backend_cast_code + 1
 
 -- Foreign error codes reach recovery as genuine U32 values for both the
@@ -111,21 +111,21 @@ backend_code_plus_one = backend_cast_code + 1
 -- carrier directly because those boundaries cannot take a code + 1.
 foreign_i32_code ~U32 = 0
 foreign_i32_message ~= "unset"
-foreign_i32_text = wide_i32_code() catch |i32_err|:
+foreign_i32_text = wide_i32_code() catch |i32_err| {
     ~foreign_i32_code = copy i32_err.code
     ~foreign_i32_message = copy i32_err.message
     then "recovered i32 boundary"
-;
+}
 foreign_i32_direct = foreign_i32_code is 2147483648
 foreign_i32_recorded = code_is_i32_boundary(foreign_i32_code)
 
 foreign_max_code ~U32 = 0
 foreign_max_message ~= "unset"
-foreign_max_text = wide_u32_max_code() catch |max_err|:
+foreign_max_text = wide_u32_max_code() catch |max_err| {
     ~foreign_max_code = copy max_err.code
     ~foreign_max_message = copy max_err.message
     then "recovered u32 max"
-;
+}
 foreign_max_direct = foreign_max_code is 4294967295
 foreign_max_recorded = code_is_u32_max(foreign_max_code)
 
@@ -140,41 +140,42 @@ foreign_throw_probe {mode String  -> String, Error!:
 }
 foreign_throw_error_message ~= "unset"
 foreign_throw_error_code ~U32 = 0
-foreign_throw_error_row = throw_foreign("error") catch |thrown_error|:
+foreign_throw_error_row = throw_foreign("error") catch |thrown_error| {
     ~foreign_throw_error_message = copy thrown_error.message
     ~foreign_throw_error_code = copy thrown_error.code
     then "caught"
-;
+}
 foreign_throw_text_message ~= "unset"
 foreign_throw_text_code ~U32 = 0
-foreign_throw_text_row = throw_foreign("text") catch |thrown_text|:
+foreign_throw_text_row = throw_foreign("text") catch |thrown_text| {
     ~foreign_throw_text_message = copy thrown_text.message
     ~foreign_throw_text_code = copy thrown_text.code
     then "caught"
-;
+}
 foreign_throw_null_message ~= "unset"
 foreign_throw_null_code ~U32 = 0
-foreign_throw_null_row = throw_foreign("null") catch |thrown_null|:
+foreign_throw_null_row = throw_foreign("null") catch |thrown_null| {
     ~foreign_throw_null_message = copy thrown_null.message
     ~foreign_throw_null_code = copy thrown_null.code
     then "caught"
-;
+}
 foreign_throw_undefined_message ~= "unset"
 foreign_throw_undefined_code ~U32 = 0
-foreign_throw_undefined_row = throw_foreign("undefined") catch |thrown_undefined|:
+foreign_throw_undefined_row = throw_foreign("undefined") catch |thrown_undefined| {
     ~foreign_throw_undefined_message = copy thrown_undefined.message
     ~foreign_throw_undefined_code = copy thrown_undefined.code
     then "caught"
-;
+}
 
 -- The ! postfix propagates the recovered foreign Error through an ordinary
 -- Error! function; the outer catch still observes the same message and code.
 foreign_throw_propagated_message ~= "unset"
 foreign_throw_propagated_code ~U32 = 0
-foreign_throw_propagated_row = foreign_throw_probe("undefined") catch |propagated_throw|:
+foreign_throw_propagated_row = foreign_throw_probe("undefined") catch |propagated_throw| {
     ~foreign_throw_propagated_message = copy propagated_throw.message
     ~foreign_throw_propagated_code = copy propagated_throw.code
     then "caught"
-;
+}
 
-~[:error code u32 dynamic zero=[zero_code] wide=[wide_code] max=[max_code] zero-recorded=[zero_recorded] zero-echoed=[zero_echoed] wide-equality=[wide_equality] max-equality=[max_equality] wide-recorded=[wide_recorded_equality] max-recorded=[max_recorded_equality] named=[named_code] positional=[positional_code] defaulted=[default_code] named-message=[named_message] positional-message=[positional_message] preserved-code=[preserved_code] preserved-message=[preserved_message] recovered=[recovered_text] text-code=[from_text_code]/[text_code_plus_one] text-message=[from_text_message] text-back=[text_back] core=[core_parse_code]/[core_code_plus_one] cast=[backend_cast_code]/[backend_code_plus_one] foreign-i32=[foreign_i32_code]/[foreign_i32_direct]/[foreign_i32_recorded]/[foreign_i32_text]/[foreign_i32_message] foreign-max=[foreign_max_code]/[foreign_max_direct]/[foreign_max_recorded]/[foreign_max_text]/[foreign_max_message] foreign-throw-error=[foreign_throw_error_message]/[foreign_throw_error_code] foreign-throw-text=[foreign_throw_text_message]/[foreign_throw_text_code] foreign-throw-null=[foreign_throw_null_message]/[foreign_throw_null_code] foreign-throw-undefined=[foreign_throw_undefined_message]/[foreign_throw_undefined_code] foreign-throw-propagated=[foreign_throw_propagated_message]/[foreign_throw_propagated_code]]
+$runtime
+[:error code u32 dynamic zero=[zero_code] wide=[wide_code] max=[max_code] zero-recorded=[zero_recorded] zero-echoed=[zero_echoed] wide-equality=[wide_equality] max-equality=[max_equality] wide-recorded=[wide_recorded_equality] max-recorded=[max_recorded_equality] named=[named_code] positional=[positional_code] defaulted=[default_code] named-message=[named_message] positional-message=[positional_message] preserved-code=[preserved_code] preserved-message=[preserved_message] recovered=[recovered_text] text-code=[from_text_code]/[text_code_plus_one] text-message=[from_text_message] text-back=[text_back] core=[core_parse_code]/[core_code_plus_one] cast=[backend_cast_code]/[backend_code_plus_one] foreign-i32=[foreign_i32_code]/[foreign_i32_direct]/[foreign_i32_recorded]/[foreign_i32_text]/[foreign_i32_message] foreign-max=[foreign_max_code]/[foreign_max_direct]/[foreign_max_recorded]/[foreign_max_text]/[foreign_max_message] foreign-throw-error=[foreign_throw_error_message]/[foreign_throw_error_code] foreign-throw-text=[foreign_throw_text_message]/[foreign_throw_text_code] foreign-throw-null=[foreign_throw_null_message]/[foreign_throw_null_code] foreign-throw-undefined=[foreign_throw_undefined_message]/[foreign_throw_undefined_code] foreign-throw-propagated=[foreign_throw_propagated_message]/[foreign_throw_propagated_code]]

@@ -72,9 +72,6 @@ const TOKEN_CLASS_WORD_OPERATOR: u16 = 1 << 5;
 const TOKEN_CLASS_LITERAL: u16 = 1 << 6;
 const TOKEN_CLASS_BUILTIN_TYPE: u16 = 1 << 7;
 const TOKEN_CLASS_DELIMITER: u16 = 1 << 8;
-/// A token whose grammar requires expression input after it: operators, assignments and member
-/// access. This is narrower than `CONTINUES_EXPRESSION`, which owns newline continuation only.
-const TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND: u16 = 1 << 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TokenSchema {
@@ -206,14 +203,6 @@ macro_rules! token_schema {
                     && self.schema().is_some_and(|schema| schema.precedence.is_some())
             }
 
-            /// Whether this token cannot end an expression because its grammar requires input
-            /// after it.
-            pub(crate) fn requires_following_operand(self) -> bool {
-                self.schema().is_some_and(|schema| {
-                    schema.has_class(TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND)
-                })
-            }
-
             pub(crate) fn can_end_expression(self) -> bool {
                 self.schema().is_some_and(|schema| {
                     schema.has_class(TOKEN_CLASS_CAN_END_EXPRESSION)
@@ -310,7 +299,7 @@ macro_rules! token_schema {
             ///
             /// WHAT: the schema-owned fact behind `TokenStats::operators`. It preserves the exact
             ///      established operator set, including expression-continuing punctuation (`->`),
-            ///      word operators, postfix markers (`!`, `?`), `copy`, channels, `&`, and `=>`.
+            ///      word operators, postfix markers (`!`, `?`), `copy` and channel operators.
             /// WHY: capacity seeds must read one taxonomy authority instead of a second
             ///      hand-maintained operator table.
             pub(crate) fn is_stats_operator(self) -> bool {
@@ -345,8 +334,6 @@ macro_rules! token_schema {
                         | Self::COPY
                         | Self::CHANNEL_SEND
                         | Self::CHANNEL_RECEIVE
-                        | Self::AMPERSAND
-                        | Self::FAT_ARROW
                 )
             }
 
@@ -361,7 +348,8 @@ macro_rules! token_schema {
 
 const TOKEN_NUMERIC_FLAGS: u16 = 0b11;
 const TOKEN_DOUBLE_COLON_LEFT_ATTACHED: u16 = 1 << 0;
-const TOKEN_DOUBLE_COLON_RIGHT_ATTACHED: u16 = 1 << 1;
+/// The next authored token starts immediately after this token.
+const TOKEN_RIGHT_ATTACHED: u16 = 1 << 1;
 /// `(` immediately follows the preceding token with no whitespace between them.
 ///
 /// WHY: a directive operand and a call share this token, and only adjacency distinguishes
@@ -378,21 +366,13 @@ const TOKEN_STYLE_DIRECTIVE_ATTACHED: u16 = 1 << 0;
 /// line. Comments produce no token, and a whitespace run is one NEWLINE token, so the run's
 /// authored shape is the only token-level blank-line fact.
 const TOKEN_NEWLINE_BLANK_LINE: u16 = 1 << 0;
-/// This token's authored span, or the authored text it owns, crosses a physical line break.
-///
-/// WHY: quoted strings, raw strings and template-body text may span physical lines inside one
-/// token. A discarded template body is skipped entirely, so its closing `]` token owns the line
-/// breaks the lexer consumed while discarding it. Scope layout asks whether two tokens share a
-/// physical line; hiding either shape would make a multiline construct look inline. The lexer is
-/// the only owner of both facts.
-const TOKEN_CONTAINS_LINE_BREAK: u16 = 1 << 0;
 const TOKEN_DOUBLE_COLON_ADJACENCY_FLAGS: u16 =
-    TOKEN_DOUBLE_COLON_LEFT_ATTACHED | TOKEN_DOUBLE_COLON_RIGHT_ATTACHED;
+    TOKEN_DOUBLE_COLON_LEFT_ATTACHED | TOKEN_RIGHT_ATTACHED;
 
 token_schema! {
     (ModuleStart, MODULE_START, 1, "module start", Static, 0, 0, None),
     (Eof, EOF, 2, "end of file", Static, 0, TOKEN_CLASS_DELIMITER, None),
-    (Hash, HASH, 4, "`#`", Static, 0, 0, None),
+    (Hash, HASH, 4, "`#`", Static, TOKEN_RIGHT_ATTACHED, 0, None),
     (Arrow, ARROW, 6, "`->`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, None),
     (
         Symbol(_),
@@ -420,7 +400,7 @@ token_schema! {
         9,
         "string literal",
         StringLiteral,
-        TOKEN_CONTAINS_LINE_BREAK,
+        0,
         TOKEN_CLASS_LITERAL | TOKEN_CLASS_CAN_END_EXPRESSION | TOKEN_CLASS_OPERAND_START,
         None
     ),
@@ -451,7 +431,7 @@ token_schema! {
         13,
         "raw string literal",
         RawStringLiteral,
-        TOKEN_CONTAINS_LINE_BREAK,
+        0,
         TOKEN_CLASS_LITERAL | TOKEN_CLASS_CAN_END_EXPRESSION,
         None
     ),
@@ -535,7 +515,7 @@ token_schema! {
         TOKEN_CLASS_DELIMITER | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
-    (Dot, DOT, 22, "`.`", Static, 0, TOKEN_CLASS_DELIMITER | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND, None),
+    (Dot, DOT, 22, "`.`", Static, 0, TOKEN_CLASS_DELIMITER, None),
     (
         Colon,
         COLON,
@@ -563,9 +543,7 @@ token_schema! {
         "`=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -628,7 +606,7 @@ token_schema! {
         35,
         "`~`",
         Static,
-        0,
+        TOKEN_RIGHT_ATTACHED,
         TOKEN_CLASS_OPERAND_START,
         None
     ),
@@ -712,20 +690,12 @@ token_schema! {
         TOKEN_CLASS_CAN_END_EXPRESSION,
         None
     ),
-    (Negative, NEGATIVE, 47, "unary `-`", Static, 0, TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND, Some(6)),
-    (Exponent, EXPONENT, 48, "`^`", Static, 0, TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND, Some(5)),
-    (Multiply, MULTIPLY, 49, "`*`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
-        Some(4)),
-    (Divide, DIVIDE, 50, "`/`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
-        Some(4)),
-    (Modulus, MODULUS, 51, "`%`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
-        Some(4)),
-    (IntDivide, INT_DIVIDE, 52, "`//`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
-        Some(4)),
+    (Negative, NEGATIVE, 47, "unary `-`", Static, 0, 0, Some(6)),
+    (Exponent, EXPONENT, 48, "`^`", Static, 0, 0, Some(5)),
+    (Multiply, MULTIPLY, 49, "`*`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, Some(4)),
+    (Divide, DIVIDE, 50, "`/`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, Some(4)),
+    (Modulus, MODULUS, 51, "`%`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, Some(4)),
+    (IntDivide, INT_DIVIDE, 52, "`//`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, Some(4)),
     (
         ExponentAssign,
         EXPONENT_ASSIGN,
@@ -733,9 +703,7 @@ token_schema! {
         "`^=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -745,9 +713,7 @@ token_schema! {
         "`*=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -757,9 +723,7 @@ token_schema! {
         "`/=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -769,9 +733,7 @@ token_schema! {
         "`%=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -781,9 +743,7 @@ token_schema! {
         "`//=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -793,7 +753,7 @@ token_schema! {
         "`+`",
         Static,
         0,
-        TOKEN_CLASS_CONTINUES_EXPRESSION | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(3)
     ),
     (
@@ -803,7 +763,7 @@ token_schema! {
         "`-`",
         Static,
         0,
-        TOKEN_CLASS_CONTINUES_EXPRESSION | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(3)
     ),
     (
@@ -813,9 +773,7 @@ token_schema! {
         "`+=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -825,9 +783,7 @@ token_schema! {
         "`-=`",
         Static,
         0,
-        TOKEN_CLASS_ASSIGNMENT
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_ASSIGNMENT | TOKEN_CLASS_CONTINUES_EXPRESSION,
         None
     ),
     (
@@ -837,7 +793,7 @@ token_schema! {
         "`not`",
         Static,
         0,
-        TOKEN_CLASS_WORD_OPERATOR | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_WORD_OPERATOR,
         Some(6)
     ),
     (
@@ -847,9 +803,7 @@ token_schema! {
         "`is`",
         Static,
         0,
-        TOKEN_CLASS_WORD_OPERATOR
-            | TOKEN_CLASS_CONTINUES_EXPRESSION
-            | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_WORD_OPERATOR | TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(2)
     ),
     (
@@ -859,7 +813,7 @@ token_schema! {
         "`<`",
         Static,
         0,
-        TOKEN_CLASS_CONTINUES_EXPRESSION | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(2)
     ),
     (
@@ -869,7 +823,7 @@ token_schema! {
         "`<=`",
         Static,
         0,
-        TOKEN_CLASS_CONTINUES_EXPRESSION | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(2)
     ),
     (
@@ -879,7 +833,7 @@ token_schema! {
         "`>`",
         Static,
         0,
-        TOKEN_CLASS_CONTINUES_EXPRESSION | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(2)
     ),
     (
@@ -889,7 +843,7 @@ token_schema! {
         "`>=`",
         Static,
         0,
-        TOKEN_CLASS_CONTINUES_EXPRESSION | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
         Some(2)
     ),
     (
@@ -899,10 +853,10 @@ token_schema! {
         "`and`",
         Static,
         0,
-        TOKEN_CLASS_WORD_OPERATOR | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_WORD_OPERATOR,
         Some(1)
     ),
-    (Or, OR, 69, "`or`", Static, 0, TOKEN_CLASS_WORD_OPERATOR | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND, Some(0)),
+    (Or, OR, 69, "`or`", Static, 0, TOKEN_CLASS_WORD_OPERATOR, Some(0)),
     (If, IF, 70, "`if`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Else, ELSE, 71, "`else`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Return, RETURN, 72, "`return`", Static, 0, TOKEN_CLASS_KEYWORD, None),
@@ -918,8 +872,8 @@ token_schema! {
     ),
     (Catch, CATCH, 74, "`catch`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Then, THEN, 75, "`then`", Static, 0, TOKEN_CLASS_KEYWORD, None),
-    (Checked, CHECKED, 76, "`checked`", Static, 0, TOKEN_CLASS_KEYWORD, None),
-    (Async, ASYNC, 77, "`async`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (Case, CASE, 110, "`case`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (When, WHEN, 111, "`when`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (
         Cast,
         CAST,
@@ -927,12 +881,15 @@ token_schema! {
         "`cast`",
         Static,
         0,
-        TOKEN_CLASS_KEYWORD | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_KEYWORD,
         None
     ),
     (Assert, ASSERT, 80, "`assert`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Loop, LOOP, 81, "`loop`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (By, BY, 82, "`by`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (From, FROM, 108, "`from`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (In, IN, 109, "`in`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    (Into, INTO, 113, "`into`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Break, BREAK, 83, "`break`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (
         Continue,
@@ -954,17 +911,8 @@ token_schema! {
         TOKEN_CLASS_KEYWORD,
         Some(6)
     ),
+    (Through, THROUGH, 112, "`through`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (Ampersand, AMPERSAND, 86, "`&`", Static, 0, 0, None),
-    (
-        FatArrow,
-        FAT_ARROW,
-        87,
-        "`=>`",
-        Static,
-        0,
-        TOKEN_CLASS_DELIMITER,
-        None
-    ),
     (Wildcard, WILDCARD, 88, "`_`", Static, 0, 0, None),
     (
         Copy,
@@ -973,7 +921,7 @@ token_schema! {
         "`copy`",
         Static,
         0,
-        TOKEN_CLASS_KEYWORD | TOKEN_CLASS_OPERAND_START | TOKEN_CLASS_REQUIRES_FOLLOWING_OPERAND,
+        TOKEN_CLASS_KEYWORD | TOKEN_CLASS_OPERAND_START,
         None
     ),
     (
@@ -982,7 +930,7 @@ token_schema! {
         90,
         "`]`",
         Static,
-        TOKEN_CONTAINS_LINE_BREAK,
+        0,
         TOKEN_CLASS_DELIMITER | TOKEN_CLASS_CAN_END_EXPRESSION,
         None
     ),
@@ -1176,7 +1124,7 @@ impl TokenShape {
             TokenDescriptorPayload::StyleDirective => flags & !TOKEN_STYLE_DIRECTIVE_ATTACHED == 0,
             TokenDescriptorPayload::Symbol
             | TokenDescriptorPayload::StringLiteral
-            | TokenDescriptorPayload::RawStringLiteral => flags & !TOKEN_CONTAINS_LINE_BREAK == 0,
+            | TokenDescriptorPayload::RawStringLiteral => flags == 0,
         }
     }
 
@@ -1215,9 +1163,6 @@ impl TokenShape {
         let payload = self.tag.descriptor().payload();
         let allowed_flags = match payload {
             TokenDescriptorPayload::StyleDirective => TOKEN_STYLE_DIRECTIVE_ATTACHED,
-            TokenDescriptorPayload::StringLiteral | TokenDescriptorPayload::RawStringLiteral => {
-                TOKEN_CONTAINS_LINE_BREAK
-            }
             _ => 0,
         };
         if matches!(
@@ -1271,9 +1216,7 @@ impl TokenShape {
         if qualifier_attached {
             flags |= TOKEN_DOUBLE_COLON_LEFT_ATTACHED;
         }
-        if variant_attached {
-            flags |= TOKEN_DOUBLE_COLON_RIGHT_ATTACHED;
-        }
+        flags |= Self::right_attached_flags(variant_attached);
         flags
     }
 
@@ -1282,7 +1225,16 @@ impl TokenShape {
     }
 
     pub(crate) fn double_colon_variant_attached(self) -> bool {
-        self.tag == TokenTag::DOUBLE_COLON && self.flags & TOKEN_DOUBLE_COLON_RIGHT_ATTACHED != 0
+        self.tag == TokenTag::DOUBLE_COLON && self.flags & TOKEN_RIGHT_ATTACHED != 0
+    }
+
+    pub(crate) const fn right_attached_flags(attached: bool) -> u16 {
+        if attached { TOKEN_RIGHT_ATTACHED } else { 0 }
+    }
+
+    pub(crate) fn binding_marker_is_attached(self) -> bool {
+        matches!(self.tag, TokenTag::HASH | TokenTag::MUTABLE)
+            && self.flags & TOKEN_RIGHT_ATTACHED != 0
     }
 
     pub(crate) const fn open_parenthesis_attached_flags(attached: bool) -> u16 {
@@ -1321,29 +1273,6 @@ impl TokenShape {
     /// Whether this line-break token's whitespace run contains a blank physical line.
     pub(crate) fn newline_has_blank_line(self) -> bool {
         self.tag == TokenTag::NEWLINE && self.flags & TOKEN_NEWLINE_BLANK_LINE != 0
-    }
-
-    pub(crate) const fn line_break_flags(contains_line_break: bool) -> u16 {
-        if contains_line_break {
-            TOKEN_CONTAINS_LINE_BREAK
-        } else {
-            0
-        }
-    }
-
-    /// Whether this token's authored span, or the text it owns, contains a physical line break.
-    ///
-    /// Quoted strings, raw strings and template-body text carry it on their own literal token.
-    /// A discarded template body carries it on the closing `]` that the lexer emits in its place.
-    /// Only those tags reserve the flag bit for this meaning; other tags use the same bit for
-    /// their own per-tag flags.
-    pub(crate) fn contains_line_break(self) -> bool {
-        matches!(
-            self.tag,
-            TokenTag::STRING_SLICE_LITERAL
-                | TokenTag::RAW_STRING_LITERAL
-                | TokenTag::TEMPLATE_CLOSE
-        ) && self.flags & TOKEN_CONTAINS_LINE_BREAK != 0
     }
 
     pub(crate) const fn data(self) -> u32 {

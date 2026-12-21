@@ -50,7 +50,9 @@ use crate::compiler_frontend::headers::module_symbols::{
 };
 use crate::compiler_frontend::headers::parse_file_headers::FileRole;
 use crate::compiler_frontend::headers::parse_file_headers::HeaderPreparationFailure;
-use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
+use crate::compiler_frontend::headers::qualified_references::{
+    HeaderExpressionDemand, QualifiedReferenceOccurrence,
+};
 use crate::compiler_frontend::headers::types::{
     DependencyBindingSyntax, DependencySelection, DependencySelectionRange, HeaderExportMode,
     RetainedDependencyClause,
@@ -64,10 +66,10 @@ use crate::compiler_frontend::public_call_summary::{
 };
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, ProviderDependencyKind, PublicAliasSemantics, PublicBindingExport,
-    PublicCallableReturnContract, PublicConstantSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicEvidenceOwnership, PublicEvidenceRecord,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicStructSemantics, PublicTraitSemantics, SourceProviderDependency,
+    PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicEvidenceOwnership,
+    PublicEvidenceRecord, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitSemantics, SourceProviderDependency,
     SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
@@ -159,7 +161,15 @@ fn add_selection(
         .selection_range()
         .map_or(selection_store.len(), |range| range.start as usize);
     let local_alias = local_alias.map(|alias| DependencyAlias {
-        span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+        span: SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(
+                (source_name.len() + 4) as u32,
+                alias.len() as u32,
+                &mut ExtendedSpanBuilder::new(),
+            )
+            .expect("selection alias fits inline"),
+        ),
         name: string_table.intern(alias),
     });
     selection_store.push(DependencySelection {
@@ -707,6 +717,73 @@ fn source_selection_binding_rejects_keyword_shadow_names_before_source_validatio
 }
 
 #[test]
+fn source_selection_alias_uses_resolved_category_and_alias_span() {
+    for (source, alias, category, valid) in [
+        ("Widget", "widget", "type", false),
+        ("Widget", "Renamed", "type", true),
+        ("DISPLAY", "Display", "trait", false),
+        ("DISPLAY", "SHOW_TEXT", "trait", true),
+        ("value", "Value", "value", false),
+        ("value", "other_value", "value", true),
+    ] {
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let source_file = intern_path(&["src", "@entry.moth"], &mut strings, &mut paths);
+        let symbol_path = intern_path(&["helper", source], &mut strings, &mut paths);
+        let mut clause = test_dependency(intern_path(&["helper"], &mut strings, &mut paths));
+        let mut selections = Vec::new();
+        add_selection(
+            &mut clause,
+            &mut selections,
+            source,
+            Some(alias),
+            &mut strings,
+        );
+        let alias_span = selections[0].local_alias().unwrap().span;
+        let mut symbols = ModuleSymbols::empty();
+        symbols.module_file_paths.insert(source_file);
+        symbols
+            .dependency_bindable_source_symbol_paths
+            .insert(symbol_path);
+        match category {
+            "type" => {
+                symbols.nominal_type_paths.insert(symbol_path);
+            }
+            "trait" => {
+                symbols.trait_paths.insert(symbol_path);
+            }
+            _ => {}
+        }
+        symbols
+            .file_dependency_clauses_by_source
+            .insert(source_file, vec![clause]);
+        symbols
+            .dependency_selections_by_source
+            .insert(source_file, selections);
+        let result = prepare_binding_environment(BindingEnvironmentInput {
+            module_symbols: &symbols,
+            external_package_registry: &ExternalPackageRegistry::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
+            source_provider_dependencies: &Default::default(),
+            source_files: &SourceDatabase::empty(),
+            string_table: &mut strings,
+            path_fork: &mut paths,
+        });
+        if valid {
+            assert!(
+                result.is_ok(),
+                "{source} as {alias} should bind: {result:?}"
+            );
+        } else {
+            let diagnostics = failure_diagnostics(result.expect_err("wrong-case alias must fail"));
+            let diagnostic = diagnostics.first().expect("naming diagnostic");
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0021");
+            assert_eq!(primary_span(diagnostic), Some(alias_span));
+        }
+    }
+}
+
+#[test]
 fn provider_declaration_selection_rejects_keyword_shadow_names_before_provider_registration() {
     let cases = [
         ("config", None),
@@ -1187,7 +1264,6 @@ fn source_receiver_methods_remain_absent_from_namespace_records() {
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
 
@@ -1434,7 +1510,6 @@ fn module_root_namespace_uses_prepared_root_file_identity() {
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
 
@@ -1836,7 +1911,6 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
 
@@ -1855,11 +1929,143 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
 }
 
 #[test]
+fn retained_traits_from_one_module_keep_separate_facade_witnesses() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let mut selections = Vec::new();
+    let mut clauses = Vec::new();
+    let mut providers = Vec::new();
+    for (index, (facade, marker, name)) in [
+        ("small", "first", "READ_SMALL"),
+        ("large", "second", "READ_HEAVY"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut provider = constant_provider(facade, &[marker]);
+        // The two facades re-export different traits declared in the same module.
+        let record = trait_provider("common", name).declarations.pop().unwrap();
+        provider.export_bindings.push(ExportBinding::new(
+            provider.module_origin.clone(),
+            PublicExportRoute::ROOT,
+            name.to_owned(),
+            record.origin.clone(),
+        ));
+        provider.declarations.push(record);
+        let mut clause = test_dependency(intern_path(&[facade], &mut strings, &mut paths));
+        clause.dependency.dependency_shell_id =
+            DependencyShellId::new(SourceId::from_index(0), index as u32);
+        let span = SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(20 * index as u32, 5, &mut spans).unwrap(),
+        );
+        clause.dependency.span = span;
+        add_selection(&mut clause, &mut selections, marker, None, &mut strings);
+        selections.last_mut().unwrap().source_span = span;
+        clauses.push(clause);
+        providers.push((provider, span));
+    }
+    let dependencies = SourceProviderDependencySet::new(
+        providers
+            .iter()
+            .zip(&clauses)
+            .map(|((interface, _), clause)| SourceProviderDependency {
+                kind: ProviderDependencyKind::Authored {
+                    shell: clause.dependency.dependency_shell_id,
+                    route: PublicExportRoute::ROOT,
+                },
+                interface,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut symbols = single_file_module_symbols(clauses, selections, &mut strings, &mut paths);
+    let env = bind_environment(&dependencies, &mut symbols, &mut strings, &mut paths).unwrap();
+    for (provider, span) in &providers {
+        let origin = &provider.declarations.last().unwrap().origin;
+        assert_eq!(env.imported_trait_spans.get(origin), Some(span));
+    }
+}
+
+#[test]
+fn provider_selection_names_follow_resolved_declaration_categories() {
+    for (provider, source, alias, valid) in [
+        (
+            constant_provider("provider", &["value"]),
+            "value",
+            "Value",
+            false,
+        ),
+        (
+            constant_provider("provider", &["value"]),
+            "value",
+            "other_value",
+            true,
+        ),
+        (alias_provider("provider", "Thing"), "Thing", "thing", false),
+        (
+            alias_provider("provider", "Thing"),
+            "Thing",
+            "OtherThing",
+            true,
+        ),
+        (
+            trait_provider("provider", "DISPLAY"),
+            "DISPLAY",
+            "Display",
+            false,
+        ),
+        (
+            trait_provider("provider", "DISPLAY"),
+            "DISPLAY",
+            "OTHER_DISPLAY",
+            true,
+        ),
+    ] {
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let mut clause = test_dependency(intern_path(&["provider"], &mut strings, &mut paths));
+        let mut selections = Vec::new();
+        add_selection(
+            &mut clause,
+            &mut selections,
+            source,
+            Some(alias),
+            &mut strings,
+        );
+        let span = selections[0].local_alias().unwrap().span;
+        let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+            kind: ProviderDependencyKind::Authored {
+                shell: clause.dependency.dependency_shell_id,
+                route: PublicExportRoute::ROOT,
+            },
+            interface: &provider,
+        }])
+        .expect("provider dependency should resolve");
+        let mut symbols =
+            single_file_module_symbols(vec![clause], selections, &mut strings, &mut paths);
+        let result = bind_environment(&dependencies, &mut symbols, &mut strings, &mut paths);
+        if valid {
+            assert!(
+                result.is_ok(),
+                "{source} as {alias} should bind: {result:?}"
+            );
+        } else {
+            let diagnostics = failure_diagnostics(result.expect_err("wrong-case alias must fail"));
+            let diagnostic = diagnostics.first().expect("naming diagnostic");
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0021");
+            assert_eq!(primary_span(diagnostic), Some(span));
+        }
+    }
+}
+
+#[test]
 fn provider_semantics_bind_once_across_many_shells() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let names = (0..10)
-        .map(|index| format!("CONST_{index}"))
+        .map(|index| format!("const_{index}"))
         .collect::<Vec<_>>();
     let name_refs = names.iter().map(String::as_str).collect::<Vec<_>>();
     let provider = constant_provider("provider", &name_refs);
@@ -1948,7 +2154,7 @@ fn provider_semantics_bind_once_across_many_shells() {
 fn reversed_selection_order_keeps_one_provider_surface_identity() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let provider = constant_provider("provider", &["FIRST", "SECOND"]);
+    let provider = constant_provider("provider", &["first", "second"]);
     let mut dependency_selections = Vec::new();
 
     let mut forward = test_dependency(intern_path(
@@ -1960,14 +2166,14 @@ fn reversed_selection_order_keeps_one_provider_surface_identity() {
     add_selection(
         &mut forward,
         &mut dependency_selections,
-        "FIRST",
+        "first",
         None,
         &mut string_table,
     );
     add_selection(
         &mut forward,
         &mut dependency_selections,
-        "SECOND",
+        "second",
         None,
         &mut string_table,
     );
@@ -1981,14 +2187,14 @@ fn reversed_selection_order_keeps_one_provider_surface_identity() {
     add_selection(
         &mut reverse,
         &mut dependency_selections,
-        "SECOND",
+        "second",
         None,
         &mut string_table,
     );
     add_selection(
         &mut reverse,
         &mut dependency_selections,
-        "FIRST",
+        "first",
         None,
         &mut string_table,
     );
@@ -2052,14 +2258,14 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     );
     let alpha_value = OriginDeclarationId::Constant(OriginConstantId::new(
         alpha_origin.clone(),
-        "VALUE".to_owned(),
+        "value".to_owned(),
     ));
     let first_provider = PublicSemanticInterface {
         module_origin: alpha_origin.clone(),
         export_bindings: vec![ExportBinding::new(
             alpha_origin.clone(),
             PublicExportRoute::ROOT,
-            "VALUE".to_owned(),
+            "value".to_owned(),
             alpha_value.clone(),
         )],
         export_diagnostic_provenance: Vec::new(),
@@ -2072,6 +2278,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "alpha".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2089,14 +2296,14 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     );
     let beta_value = OriginDeclarationId::Constant(OriginConstantId::new(
         beta_origin.clone(),
-        "VALUE".to_owned(),
+        "value".to_owned(),
     ));
     let mut second_provider = PublicSemanticInterface {
         module_origin: beta_origin.clone(),
         export_bindings: vec![ExportBinding::new(
             beta_origin.clone(),
             PublicExportRoute::ROOT,
-            "VALUE".to_owned(),
+            "value".to_owned(),
             beta_value.clone(),
         )],
         export_diagnostic_provenance: Vec::new(),
@@ -2107,6 +2314,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2143,7 +2351,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     add_selection(
         &mut alpha_dependency,
         &mut dependency_selections,
-        "VALUE",
+        "value",
         None,
         &mut string_table,
     );
@@ -2154,7 +2362,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     add_selection(
         &mut beta_dependency,
         &mut dependency_selections,
-        "VALUE",
+        "value",
         None,
         &mut string_table,
     );
@@ -2231,6 +2439,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     (*name).to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         });
     }
@@ -2328,7 +2537,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
     let box_origin = OriginTypeId::new(
         module_origin.clone(),
         "Box".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let method_origin = OriginFunctionId::new_receiver(
         module_origin.clone(),
@@ -2348,9 +2557,10 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
         declarations: vec![PublicDeclarationRecord {
             origin: OriginDeclarationId::Type(box_origin),
             synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                 generic_parameters: Vec::new(),
                 fields: Vec::new(),
+                variants: Vec::new(),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
                     evaluation: CallableEvaluation::Runtime,
                     method_origin: method_origin.clone(),
@@ -2538,7 +2748,6 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
         path_fork: &mut path_fork,
         string_table: &mut string_table,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2611,7 +2820,6 @@ fn provider_selection_namespace_prefers_source_name_over_facade_alias() {
         string_table: &mut string_table,
         environment: Default::default(),
         path_fork: &mut path_fork,
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2679,7 +2887,6 @@ fn provider_selection_public_namespace_member_joins_binding_surface() {
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2744,7 +2951,6 @@ fn provider_selection_namespace_binding_prefers_source_name_over_facade_alias() 
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2800,7 +3006,6 @@ fn provider_selection_public_namespace_member_rejects_missing_shell() {
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2865,7 +3070,6 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2899,7 +3103,7 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
 fn namespace_and_direct_selection_share_provider_semantics() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let provider = constant_provider("provider", &["CONST_0", "CONST_1"]);
+    let provider = constant_provider("provider", &["const_0", "const_1"]);
 
     let mut dependency_selections = Vec::new();
     let mut direct_selection = test_dependency(intern_path(
@@ -2912,7 +3116,7 @@ fn namespace_and_direct_selection_share_provider_semantics() {
     add_selection(
         &mut direct_selection,
         &mut dependency_selections,
-        "CONST_0",
+        "const_0",
         None,
         &mut string_table,
     );
@@ -3119,7 +3323,7 @@ fn qualified_occurrence(
         dependency: clause_dependency,
         selected: string_table.intern(selected),
         selected_span: SourceSpan::new(SourceId::from_index(0), LocalSpan::source_start()),
-        const_required: true,
+        demand: HeaderExpressionDemand::Required,
     }
 }
 
@@ -3654,6 +3858,7 @@ fn differing_provider_declarations_with_one_origin_fail_as_infrastructure_failur
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
             type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("first".to_owned())),
+            template_sites: Vec::new(),
         }),
     };
     let mut second = first.clone();

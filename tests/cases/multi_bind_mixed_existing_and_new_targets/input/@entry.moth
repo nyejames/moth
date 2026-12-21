@@ -21,7 +21,7 @@ description_pair {  -> String, I32:
 }
 
 set_pair {items ~[I32]  -> I32, I32:
-    ~items.set(0, 9) catch: return 1, 2;
+    ~items.set(0, 9) catch { return 1, 2 }
     return 3, 4
 }
 

@@ -13,6 +13,7 @@ use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TestSourceTokensBuilder, TokenIndex, TokenRange, TokenTag,
 };
+use crate::compiler_frontend::utilities::token_scan::classify_ast_bracket;
 
 fn build_bool_owner(
     values: &[bool],
@@ -196,6 +197,44 @@ fn canonical_subcursor_window_bounds_contiguous_reads() {
         .set_limit(3)
         .expect("parent limit should fit the canonical range");
     assert!(parent.subcursor_window(1, 4).is_err());
+}
+
+#[test]
+fn hidden_bracket_closer_bounds_head_lookahead_without_becoming_a_cursor_target() {
+    let source = SourceId::COMPILATION_ROOT;
+    let mut builder = TestSourceTokensBuilder::new(source);
+    for tag in [
+        TokenTag::TEMPLATE_HEAD,
+        TokenTag::TEMPLATE_CLOSE,
+        TokenTag::ASSIGN,
+    ] {
+        builder.push_static(tag, LocalSpan::source_start()).unwrap();
+    }
+    let mut owner = builder.finish_unfrozen().unwrap();
+    let tokens = Arc::get_mut(&mut owner).unwrap();
+    let sequence = tokens
+        .try_register_token_sequence(&[
+            TokenRange::from_raw(source, 0, 1).unwrap(),
+            TokenRange::from_raw(source, 2, 3).unwrap(),
+        ])
+        .unwrap();
+    tokens.freeze_numeric_literals();
+
+    let mut clipped = AstCursor::from_source_sequence(&owner, sequence).unwrap();
+    let head = classify_ast_bracket(&clipped);
+    assert!(
+        head.direct_assignment.is_none(),
+        "the assignment belongs to the next segment"
+    );
+    assert!(!head.is_empty);
+    assert!(!clipped.skip_current_bracket().unwrap());
+    assert_eq!(clipped.position(), 0);
+
+    let mut whole =
+        AstCursor::from_source_tokens(&owner, TokenRange::from_raw(source, 0, 3).unwrap()).unwrap();
+    assert!(classify_ast_bracket(&whole).is_empty);
+    assert!(whole.skip_current_bracket().unwrap());
+    assert_eq!(whole.current().unwrap().tag(), TokenTag::ASSIGN);
 }
 
 #[test]

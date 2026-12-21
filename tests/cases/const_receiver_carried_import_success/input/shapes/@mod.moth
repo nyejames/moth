@@ -1,8 +1,8 @@
 $export
-Parcel = |size I32|
+Parcel = (size I32)
 
 $export
-Status :: Ready, Waiting;
+Status = (: Ready, Waiting)
 
 bump #{value I32  -> I32:
     return value + 1
@@ -17,10 +17,10 @@ bounds #{this Parcel, extra I32 = 2  -> I32, I32:
 }
 
 rank #{this Status  -> I32:
-    if this is:
-        Ready => return 3
-        Waiting => return 8
-    ;
+    if this {
+        case Ready: return 3
+        case Waiting: return 8
+    }
 }
 
 $export

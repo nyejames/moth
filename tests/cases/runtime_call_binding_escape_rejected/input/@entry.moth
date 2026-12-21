@@ -9,4 +9,5 @@ second ~= 1
 seed(~first, ~second)
 observed = second
 ~first = 9
-~[:seen=[observed] first=[first]]
+$runtime
+[:seen=[observed] first=[first]]

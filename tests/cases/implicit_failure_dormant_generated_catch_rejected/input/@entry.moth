@@ -5,18 +5,19 @@ identity type T {value T  -> T:
 }
 
 helper {value I32  -> I32:
-    same = identity(value) is identity(value) catch:
+    same = identity(value) is identity(value) catch {
         doubled = value * 2
         then doubled is 0
-    ;
+    }
     return value
 }
 
 inspect {value I32  -> I32:
-    if chosen:
+    if chosen {
         return helper(value) catch then 0
-    ;
+    }
     return value
 }
 
-~[:[inspect(3)]]
+$runtime
+[:[inspect(3)]]

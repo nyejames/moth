@@ -9,4 +9,5 @@ marker {  -> I32:
 
 slot ~= 2
 ~slot = outer(~slot, marker())
-~[:[slot]]
+$runtime
+[:[slot]]

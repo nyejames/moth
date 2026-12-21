@@ -9,4 +9,4 @@ code = "MOTH-SYNTAX-0028"
 reason = "invalid_match_arm.expression_body_in_statement_match"
 path = "input/@entry.moth"
 line = 7
-column = 14
+column = 17

@@ -1,0 +1,4 @@
+project #= (
+    name = "widgets",
+    version = "2027.1",
+)

@@ -1,6 +1,6 @@
-Note = |
+Note = (
     text String,
-|
+)
 
 to_string {this Note  -> String:
     return [:neighbour([this.text])]

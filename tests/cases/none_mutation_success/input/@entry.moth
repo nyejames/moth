@@ -5,6 +5,6 @@
 name ~String? = none
 ~name = none
 
-if name is none:
+if name is none {
     io.line("none-mutation=absent")
-;
+}

@@ -10,12 +10,8 @@ use super::nominal_blueprints::{
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::semantic_closure::{StableLocalAlias, StableLocalConstant};
 use super::visibility::StableFileVisibility;
-use crate::compiler_frontend::ast::const_values::store::{
-    ConstValueId, ConstValueStore, ConstValueStoreError,
-};
-use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::{
-    FoldedValueMaterialiser, materialize_folded_value,
-};
+use crate::compiler_frontend::ast::const_values::store::{ConstValueStore, ConstValueStoreError};
+use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::FoldedValueMaterialiser;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     FileValueResolutionServices, Stage0ResolutionFacts,
 };
@@ -24,8 +20,6 @@ use crate::compiler_frontend::canonical_type_identity::{
     GenericDeclarationOrigin, NominalOriginResolver,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CapacityResource;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -82,7 +76,7 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) local_declarations: Box<[PathId]>,
     /// Template-local call paths paired with dense const rows in the same declaring context.
-    pub(super) const_receiver_rows: Box<[(PathId, usize)]>,
+    pub(super) const_callable_rows: Box<[(PathId, usize)]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
@@ -102,6 +96,8 @@ pub(crate) struct ConstFunctionArtefact {
     pub(crate) origin: Option<OriginFunctionId>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
+    /// Donor body preparation order, independent of the path-sorted publication index.
+    pub(super) preparation_order: usize,
     /// Whether parameter zero supplies the nominal receiver when this signature is materialised.
     pub(super) has_receiver: bool,
     pub(super) body: StableBodySyntax,
@@ -161,7 +157,7 @@ impl GenericTemplateArtefact {
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
         }
-        for (path, _) in &mut self.const_receiver_rows {
+        for (path, _) in &mut self.const_callable_rows {
             *path = remap.get(*path);
         }
         for path in &mut self.local_declarations {
@@ -431,10 +427,6 @@ impl<N: MaterialisationNominalSource> FoldedValueMaterialiser
 {
     const IMPORT_STAGE: CompilerStage = CompilerStage::GenericMaterialisation;
 
-    fn field_path_exhausted(span: Option<SourceSpan>) -> ConstValueStoreError {
-        token_lexical::compiler_capacity_exceeded(CapacityResource::PathNodes, span).into()
-    }
-
     fn intern_resource_origin(
         &mut self,
         origin: &crate::compiler_frontend::paths::resource_identity::StableResourceOriginId,
@@ -485,25 +477,8 @@ pub(super) struct GeneratedValueMaterialisationServices<'a> {
         &'a Rc<RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>>,
     pub(super) module_resources: Rc<RefCell<ModuleResourceTable>>,
     pub(super) const_values: &'a mut ConstValueStore,
-}
-
-/// Rebuild a generated default or provider-private constant using the ordinary folded decoder.
-pub(super) fn import_canonical_folded_value(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    folded: &PublicFoldedValue,
-    expected_type_id: TypeId,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    materialize_folded_value(
-        materialiser,
-        folded,
-        expected_type_id,
-        const_values,
-        string_table,
-        span,
-    )
+    pub(super) budget_span: Option<SourceSpan>,
+    pub(super) budget_owner: Option<FrozenIdentityHandle>,
 }
 
 pub(super) fn const_store_error_into_prepared_failure(
@@ -539,6 +514,7 @@ pub(super) fn generated_file_value_resolution_services(
         module_resources,
         qualified_reference_targets,
         module_origin,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle,
     })

@@ -3,8 +3,8 @@
 -- therefore cannot fail on it and needs no error slot.
 $export
 first_value {n I32  -> I32:
-    loop 0 to n |value, index|:
+    loop 0 to n |value, index| {
         return index
-    ;
+    }
     return 0
 }

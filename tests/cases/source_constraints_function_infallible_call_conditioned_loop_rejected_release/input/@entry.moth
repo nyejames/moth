@@ -4,10 +4,11 @@ always_false {  -> Bool:
 
 $infallible
 probe {flag Bool  -> I32:
-    loop always_false():
+    loop always_false() {
         assert(flag)
-    ;
+    }
     return 0
 }
 
-~[: [probe(false)]]
+$runtime
+[: [probe(false)]]

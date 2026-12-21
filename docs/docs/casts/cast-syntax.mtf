@@ -33,9 +33,6 @@ inferred failure route or a compatible builtin `Error!` slot. A custom `E!`
 does not automatically receive implicit built-in failure. Postfix `!` remains
 available for ordinary fallible calls, not casts.
 
-The removed `cast!` spelling diagnoses. Use plain `cast` and the ordinary
-failure route instead.
-
 `catch` protects operand evaluation and the conversion. It can handle a
 fallible cast and other actual compatible failures in the selected expression.
 An infallible cast can also qualify for an authored safety catch; this
@@ -58,11 +55,6 @@ The cast target must come from its immediate concrete receiver, such as:
 An unresolved generic parameter is not a target. A generic field supplies a
 target only after its expected result fixes the parameter. Generic inference
 does not look through a cast.
-
-A typed entry in a `$before` or `$after` operand can receive its target
-from the collection type established independently by the body. A bracketed
-entry in a text prefix or suffix receives `Char`. Plain text interpolation
-still supplies no cast target.
 
 These positions do not supply a cast target:
 

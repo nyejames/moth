@@ -1,8 +1,8 @@
--- A payload routed only to a `$supplied` key is never evaluated; an equivalent
--- payload consumed by `[$slot]` is. `probe` traps when called, so the discarded
+-- A payload routed only to an `[if from]` key is never evaluated; an equivalent
+-- payload consumed by `[from]` is. `probe` traps when called, so the discarded
 -- payload must never reach it.
-quiet #= [$html:<i[$supplied tick:[" tick"]]>[$slot]</i>]
-loud #= [$html:<i>[$slot tick]</i>]
+quiet #= [$html:<i[if from tick:[" tick"]]>[from]</i>]
+loud #= [$html:<i>[from tick]</i>]
 
 probe {condition Bool  -> String:
     assert(condition)
@@ -13,8 +13,17 @@ divide #{n I32  -> I32:
     return 6 // n
 }
 
-fixed #[2 Char] = [:[$supplied tick:Y]]
-fixed_result #[2 Char] = [fixed:[$in tick:[loop 0 to divide(0):X]]]
+fixed #[2 Char] = [:[if from tick:Y]]
+fixed_result #[2 Char] = [fixed:[in tick:[loop 0 to divide(0):X]]]
 fixed_text #String = [:[fixed_result]]
 
-~[:unused=[quiet:[$in tick:[probe(false)][divide(0)]]seen]|used=[loud:[$in tick:[probe(true)]]]|fixed=[fixed_text]]
+-- Only the selected children receive markup. The middle sibling stays bare.
+row #String = [:<li[if from mark: data-mark]>[from]</li>]
+group #String = [:[if from tick:[row:[in mark:]first]][from][row:third]]
+middle = "middle"
+
+$runtime
+[:unused=[quiet:[in tick:[probe(false)][divide(0)]]seen]|used=[loud:[in tick:[probe(true)]]]|fixed=[fixed_text]]
+
+$runtime
+[:[group:[in tick:[probe(false)]][middle]]|[group:[middle]]]

@@ -84,40 +84,6 @@ impl fmt::Display for TemplateIrNodeId {
 }
 
 // -------------------------
-//  Template Wrapper Set ID
-// -------------------------
-
-/// Stable index for a wrapper set in `TemplateIrStore::wrapper_sets`.
-///
-/// WHAT: identifies a reusable set of `$before`/`$after` wrapper templates.
-/// WHY: keeping wrapper ownership behind an ID avoids storing wrapper vectors
-/// directly on `TemplateIr` and gives later phases a stable handle for
-/// deduplicating identical wrapper combinations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct TemplateWrapperSetId(u32);
-
-impl TemplateWrapperSetId {
-    /// Creates a new ID from a raw index.
-    pub(crate) fn new(index: usize) -> Self {
-        Self(
-            u32::try_from(index)
-                .expect("template wrapper set index exceeds u32::MAX; this is a compiler bug"),
-        )
-    }
-
-    /// Returns the raw index for store lookups.
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-impl fmt::Display for TemplateWrapperSetId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TemplateWrapperSetId({})", self.0)
-    }
-}
-
-// -------------------------
 //  Template Slot Plan ID
 // -------------------------
 
@@ -185,44 +151,6 @@ impl SlotOccurrenceId {
 impl fmt::Display for SlotOccurrenceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "SlotOccurrenceId({})", self.0)
-    }
-}
-
-// -------------------------
-//  Child-Template Occurrence ID
-// -------------------------
-
-/// Document-order occurrence identifier for a `ChildTemplate` node.
-///
-/// WHAT: a per-store counter assigns one `ChildTemplateOccurrenceId` to each
-/// `ChildTemplate` node in the order it is emitted during TIR construction.
-/// WHY: wrapper overlays need a stable key that identifies which child-template
-/// occurrence a wrapper context applies to, without relying on traversal order
-/// or node-vector positions.
-///
-/// IDs are preserved across derived roots because TIR nodes are store-owned
-/// and shared by node ID: a derived root that reuses an existing node keeps
-/// the occurrence ID already embedded in that node without re-allocation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ChildTemplateOccurrenceId(u32);
-
-impl ChildTemplateOccurrenceId {
-    /// Creates a new ID from a raw counter value.
-    pub(crate) fn new(index: usize) -> Self {
-        Self(
-            u32::try_from(index)
-                .expect("child-template occurrence index exceeds u32::MAX; this is a compiler bug"),
-        )
-    }
-
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-impl fmt::Display for ChildTemplateOccurrenceId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ChildTemplateOccurrenceId({})", self.0)
     }
 }
 

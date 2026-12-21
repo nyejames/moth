@@ -418,10 +418,6 @@ fn diagnosed_header_failure_keeps_source_identity_and_extended_span_owner() {
         }
     };
 
-    assert!(
-        error.warnings.as_slice().is_empty(),
-        "a dangling `$export` should not emit preparation warnings"
-    );
     let diagnostic_bag = diagnostic_view_for_test(error.diagnostic);
     let diagnostic = diagnostic_bag
         .first()

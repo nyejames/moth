@@ -2,8 +2,8 @@
 @template-directives-basic content as template_directives_basic
 @slots content as slots
 @slots-basic content as slots_basic
-@child-wrapping content as child_wrapping
-@child-wrapping-basic content as child_wrapping_basic
+@slot-loops content as slot_loops
+@slot-loops-basic content as slot_loops_basic
 @formatters content as formatters
 @formatters-basic content as formatters_basic
 @docs_styles navbar,
@@ -15,9 +15,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Template directives"]]
-[$in description:["A reference to all Moth template directives, with examples of slots, child wrappers, comments and text formatting."]]
-[$in head:[language_theme_head]]
+[in title:["Template directives"]]
+[in description:["A reference to all Moth template directives, with examples of slots, slot loops, comments and text formatting."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -27,56 +27,56 @@ listed = sync_navigation(sidebar_id)!
 
     A template directive changes how one bracket construction builds its result.
     Write its name in the head, before the colon. A slot can collect contributions
-    from a caller, a wrapper can repeat markup around children and a formatter
-    can turn authored text into HTML.
+    from a caller, a slot loop can repeat markup for each supplied value and a
+    formatter can turn authored text into HTML.
 
-    - @#directive-heads (Head syntax and comments) covers commas, operands and `$note`.
-    - @#slot-directives (Slots and inserts) covers `$slot`, `$in` and `$supplied`.
-    - @#child-wrapping (Wrapping direct children) covers `$before`, `$after` and `$fresh`.
+    - @#directive-heads (Head syntax and comments) covers commas, operands and line comments.
+    - @#slot-directives (Slots and inserts) covers `from`, `in` and `if from`.
+    - @#slot-loops (Slot loops) covers `loop from` and its body limits.
     - @#text-formatters (Text formatters) covers `$raw`, `$md`, `$html`, `$escape_html`, `$css` and `$code`.
 ]
 
 [section:
     [doc_level:
-        [$in key:directive-heads]
-        [$in title:Head syntax and comments]
-        [$in advanced:[template_directives]]
+        [in key:directive-heads]
+        [in title:Head syntax and comments]
+        [in advanced:[template_directives]]
         [template_directives_basic]
     ]
 ]
 
 [section:
     [doc_level:
-        [$in key:slot-directives]
-        [$in title:Slots and inserts]
-        [$in advanced:[slots]]
+        [in key:slot-directives]
+        [in title:Slots and inserts]
+        [in advanced:[slots]]
         [slots_basic]
     ]
 ]
 
 [section:
     [doc_level:
-        [$in key:child-wrapping]
-        [$in title:Wrapping direct children]
-        [$in advanced:[child_wrapping]]
-        [child_wrapping_basic]
+        [in key:slot-loops]
+        [in title:Slot loops]
+        [in advanced:[slot_loops]]
+        [slot_loops_basic]
     ]
 ]
 
 [section:
     [doc_level:
-        [$in key:text-formatters]
-        [$in title:Text formatters]
-        [$in advanced:[formatters]]
+        [in key:text-formatters]
+        [in title:Text formatters]
+        [in advanced:[formatters]]
         [formatters_basic]
     ]
 ]
 
 [section:
     [doc_pager:
-        [$in previous_path:../templates/]
-        [$in previous_title:Templates]
-        [$in next_path:../constants/]
-        [$in next_title:Constants and compile-time behaviour]
+        [in previous_path:../templates/]
+        [in previous_title:Templates]
+        [in next_path:../constants/]
+        [in next_title:Constants and compile-time behaviour]
     ]
 ]

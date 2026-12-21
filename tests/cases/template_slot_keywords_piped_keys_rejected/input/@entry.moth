@@ -1,0 +1,3 @@
+-- Each subdirectory is a separate entry. Slot keys are bare names; pipes belong only
+-- to the trailing bindings of a slot loop.
+[:<h1>Rejected</h1>]

@@ -15,28 +15,32 @@ use super::{
 };
 use crate::compiler_frontend::ast::ast_nodes::MultiBindTargetKind;
 use crate::compiler_frontend::ast::const_eval::{
-    FoldRequirement, const_cast_policy, registered_external_const_eval_op,
+    ConstantFoldError, FoldRequirement, const_cast_policy, registered_external_const_eval_op,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::visit_call_dependencies;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
-use crate::compiler_frontend::ast::templates::tir::{TirView, walk_tir_view_expression_payloads};
+use crate::compiler_frontend::ast::templates::tir::{
+    TemplatePreparationMode, TemplatePreparationOutcome, TirView,
+    prepare_tir_view_with_source_scope_and_bindings, walk_tir_view_expression_payloads,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, types_borrows_targets,
+    choices_control_flow, templates, types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, DiagnosticPlace, InvalidMutableAccessReason,
 };
+use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// One operation-level answer for declaration eligibility.
@@ -71,6 +75,7 @@ pub(crate) fn classify_const_expression(
         }
         ExpressionOperationView::Constant(_)
         | ExpressionOperationView::Reference(_)
+        | ExpressionOperationView::PendingDefault(_)
         | ExpressionOperationView::Copy(_)
         | ExpressionOperationView::FieldAccess { .. }
         | ExpressionOperationView::NumericUnary { .. }
@@ -125,7 +130,7 @@ fn collect_local_binding_roots(instructions: &[ConstInstruction], roots: &mut Fx
             ConstInstructionKind::Match { arms, default, .. } => {
                 for arm in arms.iter() {
                     match &arm.pattern {
-                        MatchPattern::ChoiceVariant { captures, .. } => {
+                        MatchPattern::Custom { captures, .. } => {
                             roots.extend(captures.iter().map(|capture| capture.binding_path));
                         }
                         MatchPattern::OptionPresentCapture { binding_path, .. } => {
@@ -189,6 +194,13 @@ fn collect_receiver_roots(receiver: &ValueReceiver, roots: &mut FxHashSet<PathId
     }
 }
 
+/// A declaration may construct folded map data without granting map operations to const bodies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConstBodyKind {
+    Function,
+    Initializer,
+}
+
 /// Validate every typed expression in a const body and every expression-owned catch handler.
 ///
 /// WHAT: checks typed operations and body-local references, including effective TIR sites.
@@ -196,10 +208,11 @@ fn collect_receiver_roots(receiver: &ValueReceiver, roots: &mut FxHashSet<PathId
 /// WHY: expression handlers are prepared here, then executed only when their operation fails.
 ///      Declaration preparation must still prove the whole authored body is representable, or an
 ///      uncalled const function can carry unsupported statements that only fail after a call.
-pub(crate) fn validate_const_body_expressions(
+pub(super) fn validate_const_body_expressions(
     executable: &mut ConstFunctionExecutable,
     expressions: &AstExpressionBuilder,
     references: ConstBodyReferenceScope<'_>,
+    kind: ConstBodyKind,
 ) -> Result<(), ConstBodyPreparationError> {
     let mut local_roots: FxHashSet<PathId> = executable
         .parameters
@@ -208,16 +221,18 @@ pub(crate) fn validate_const_body_expressions(
         .collect();
     collect_local_binding_roots(&executable.instructions, &mut local_roots);
     let mut handler_bodies = FxHashMap::default();
-    let mut roots = VecDeque::new();
-    let mut tir_roots = VecDeque::new();
-    collect_instruction_expression_roots(&executable.instructions, expressions, &mut roots)?;
+    let mut roots = Vec::new();
+    collect_instruction_expression_roots(&executable.instructions, expressions, &mut |id| {
+        roots.push((id, false))
+    })?;
+    roots.reverse();
     let mut visited = FxHashSet::default();
     let mut seen_callees = FxHashSet::default();
-    while let Some((root, in_tir)) = roots
-        .pop_front()
-        .map(|root| (root, false))
-        .or_else(|| tir_roots.pop_front().map(|root| (root, true)))
-    {
+    let mut seen_dependencies = FxHashSet::default();
+    let scheduling = references.scope.has_active_declaration_schedule();
+    let mut initializer_bound_paths = Vec::new();
+    while let Some((root, in_tir)) = roots.pop() {
+        let children = roots.len();
         if !visited.insert((root, in_tir)) {
             continue;
         }
@@ -234,6 +249,8 @@ pub(crate) fn validate_const_body_expressions(
         })?;
         if let ConstExpressionSafety::Unsupported(operation) =
             classify_const_expression(view.operation())
+            && !(kind == ConstBodyKind::Initializer
+                && matches!(view.operation(), ExpressionOperationView::Map(_)))
         {
             return Err(ConstBodyPreparationError::Unsupported(ConstBodyRejection {
                 operation,
@@ -241,8 +258,19 @@ pub(crate) fn validate_const_body_expressions(
             }));
         }
         if let Some(call) = view.operation().source_const_call() {
-            if seen_callees.insert(call.path) {
+            // The provider closure keeps distinct callable identities. The temporary
+            // scheduler edges also include each actually omitted parameter.
+            if kind != ConstBodyKind::Initializer && seen_callees.insert(call.path) {
                 executable.callees.push(call.path);
+            }
+            if scheduling {
+                let _ =
+                    visit_call_dependencies(call, view.span(), Some(references.scope), |edge| {
+                        if seen_dependencies.insert(edge.path) {
+                            executable.pending_dependencies.push(edge);
+                        }
+                        std::ops::ControlFlow::Continue(())
+                    });
             }
         } else if matches!(view.operation(), ExpressionOperationView::Call(_))
             && registered_external_const_eval_op(
@@ -255,6 +283,24 @@ pub(crate) fn validate_const_body_expressions(
                 operation: "runtime call",
                 span: view.span(),
             }));
+        }
+        let referenced_path = match view.operation() {
+            ExpressionOperationView::PendingDefault(path) => Some(path),
+            ExpressionOperationView::Reference(path) => Some(path),
+            ExpressionOperationView::Copy(place) => Some(place.metadata().root),
+            _ => None,
+        };
+        if let Some(path) = referenced_path
+            && !local_roots.contains(&path)
+            && let Some(owner) = references
+                .scope
+                .pending_value_owner(path, references.path_fork)
+            && seen_dependencies.insert(owner)
+        {
+            executable.pending_dependencies.push(RequiredDependency {
+                path: owner,
+                site: view.span(),
+            });
         }
         if let ExpressionOperationView::Cast { facts, .. } = view.operation()
             && let Err(diagnostic) =
@@ -275,12 +321,54 @@ pub(crate) fn validate_const_body_expressions(
             let reference = template.tir_reference;
             let tir_view = TirView::new(&store, reference.root, reference.phase, reference.context)
                 .map_err(|error| ConstBodyPreparationError::Infrastructure(error.into()))?;
+            if kind == ConstBodyKind::Initializer && !in_tir {
+                // Nested template values are prepared by their enclosing TIR with its lexical
+                // loop and capture bindings. Only an independent value starts at frame roots.
+                if initializer_bound_paths.len() != local_roots.len() {
+                    // Catch handler bindings join the roots when its owning expression is read.
+                    initializer_bound_paths.clear();
+                    initializer_bound_paths.extend(local_roots.iter().copied());
+                }
+                let preparation = prepare_tir_view_with_source_scope_and_bindings(
+                    &tir_view,
+                    expressions,
+                    references.constants,
+                    TemplatePreparationMode::ConstRequired,
+                    references.scope,
+                    &initializer_bound_paths,
+                    None,
+                )
+                .map_err(|error| match ConstantFoldError::from(error) {
+                    ConstantFoldError::Diagnostic(diagnostic)
+                    | ConstantFoldError::NumericFailure(diagnostic) => {
+                        ConstBodyPreparationError::Diagnostic(diagnostic)
+                    }
+                    ConstantFoldError::Budget(exhaustion) => {
+                        ConstBodyPreparationError::Diagnostic(exhaustion.into_diagnostic())
+                    }
+                    ConstantFoldError::Infrastructure(error) => {
+                        ConstBodyPreparationError::Infrastructure(error)
+                    }
+                })?;
+                if let Some(helper) = preparation.stored_template_kind() {
+                    return Err(ConstBodyPreparationError::Diagnostic(
+                        templates::invalid_template_structure(helper.escape_reason(), view.span()),
+                    ));
+                }
+                if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable) {
+                    return Err(ConstBodyPreparationError::Unsupported(ConstBodyRejection {
+                        operation: labels::RUNTIME_TEMPLATE,
+                        span: view.span(),
+                    }));
+                }
+            }
             walk_tir_view_expression_payloads(&tir_view, expressions, &mut |site| {
-                tir_roots.push_back(site.id());
+                roots.push((site.id(), true));
                 Ok(())
             })
             .map_err(|error| ConstBodyPreparationError::Infrastructure(error.into()))?;
         }
+        view.visit_children(|child| roots.push((child.id(), in_tir)));
         if let ExpressionOperationView::ValueBlock(ValueBlock::Catch(block)) = view.operation()
             && let FallibleHandling::Handler { error, body } = &block.handler
         {
@@ -292,11 +380,13 @@ pub(crate) fn validate_const_body_expressions(
                 .map_err(ConstBodyPreparationError::Unsupported)?;
             collect_local_binding_roots(&instructions, &mut local_roots);
             handler_bodies.insert(root, Rc::clone(&instructions));
-            let queue = if in_tir { &mut tir_roots } else { &mut roots };
-            collect_instruction_expression_roots(&instructions, expressions, queue)?;
+            collect_instruction_expression_roots(&instructions, expressions, &mut |id| {
+                roots.push((id, in_tir))
+            })?;
         }
-        let queue = if in_tir { &mut tir_roots } else { &mut roots };
-        view.visit_children(|child| queue.push_back(child.id()));
+        // Exhaust this expression before a later statement can claim a repeated
+        // omission site. A catch's source operand precedes its handler.
+        roots[children..].reverse();
     }
     executable.handler_bodies = Rc::new(handler_bodies);
     Ok(())
@@ -313,12 +403,28 @@ fn unsupported_root_reference(
     local_roots: &FxHashSet<PathId>,
     references: &ConstBodyReferenceScope<'_>,
 ) -> Option<&'static str> {
+    if let ExpressionOperationView::PendingDefault(path) = view.operation() {
+        return (references
+            .scope
+            .pending_value_owner(path, references.path_fork)
+            .is_none()
+            && references
+                .scope
+                .published_field_default(path, references.path_fork)
+                .is_none())
+        .then_some(labels::CONTENT_REFERENCE);
+    }
     let root = match view.operation() {
         ExpressionOperationView::Reference(path) => path,
         ExpressionOperationView::Copy(place) => place.metadata().root,
         _ => return None,
     };
-    if local_roots.contains(&root) {
+    if local_roots.contains(&root)
+        || references
+            .scope
+            .pending_value_owner(root, references.path_fork)
+            .is_some()
+    {
         return None;
     }
     references
@@ -331,7 +437,7 @@ fn unsupported_root_reference(
 fn collect_instruction_expression_roots(
     instructions: &[ConstInstruction],
     expressions: &AstExpressionBuilder,
-    roots: &mut VecDeque<ExprId>,
+    roots: &mut impl FnMut(ExprId),
 ) -> Result<(), ConstBodyPreparationError> {
     for instruction in instructions {
         match &instruction.kind {
@@ -363,15 +469,15 @@ fn collect_instruction_expression_roots(
                         ),
                     ));
                 }
-                roots.push_back(*expression);
+                roots(*expression);
             }
             ConstInstructionKind::MultiBind { expression, .. }
-            | ConstInstructionKind::Eval(expression) => roots.push_back(*expression),
+            | ConstInstructionKind::Eval(expression) => roots(*expression),
             ConstInstructionKind::Assign { place, expression } => {
-                roots.push_back(*expression);
+                roots(*expression);
                 expressions
                     .store()
-                    .visit_place_index_expressions(*place, &mut |index| roots.push_back(index))
+                    .visit_place_index_expressions(*place, &mut *roots)
                     .map_err(|error| ConstBodyPreparationError::Infrastructure(error.into()))?;
             }
             ConstInstructionKind::If {
@@ -379,7 +485,7 @@ fn collect_instruction_expression_roots(
                 then_body,
                 else_body,
             } => {
-                roots.push_back(*condition);
+                roots(*condition);
                 collect_instruction_expression_roots(then_body, expressions, roots)?;
                 collect_instruction_expression_roots(else_body, expressions, roots)?;
             }
@@ -388,11 +494,12 @@ fn collect_instruction_expression_roots(
                 arms,
                 default,
             } => {
-                roots.push_back(*scrutinee);
+                roots(*scrutinee);
                 for arm in arms.iter() {
-                    arm.pattern
-                        .visit_expression_ids(&mut |id| roots.push_back(id));
-                    roots.extend(arm.guard);
+                    arm.pattern.visit_expression_ids(&mut *roots);
+                    if let Some(guard) = arm.guard {
+                        roots(guard);
+                    }
                     collect_instruction_expression_roots(&arm.body, expressions, roots)?;
                 }
                 if let Some(default) = default {
@@ -400,38 +507,48 @@ fn collect_instruction_expression_roots(
                 }
             }
             ConstInstructionKind::While { condition, body } => {
-                roots.push_back(*condition);
+                roots(*condition);
                 collect_instruction_expression_roots(body, expressions, roots)?;
             }
             ConstInstructionKind::Range { range, body, .. } => {
-                roots.push_back(range.start);
-                roots.push_back(range.end);
+                roots(range.start);
+                roots(range.end);
                 if let Some(step) = range.step {
-                    roots.push_back(step);
+                    roots(step);
                 }
                 collect_instruction_expression_roots(body, expressions, roots)?;
             }
-            ConstInstructionKind::Collection { iterable, body, .. } => {
-                roots.push_back(*iterable);
+            ConstInstructionKind::Collection {
+                iterable,
+                step,
+                body,
+                ..
+            } => {
+                roots(*iterable);
+                if let Some(step) = step {
+                    roots(*step);
+                }
                 collect_instruction_expression_roots(body, expressions, roots)?;
             }
             ConstInstructionKind::Return(values)
             | ConstInstructionKind::Recover(values)
             | ConstInstructionKind::Then(values) => {
-                roots.extend(values.iter().copied());
+                for &value in values.iter() {
+                    roots(value);
+                }
             }
             ConstInstructionKind::ValueBlock { body, receiver } => {
                 if let ValueReceiver::Assignment(place) = receiver.as_ref() {
                     expressions
                         .store()
-                        .visit_place_index_expressions(*place, &mut |index| roots.push_back(index))
+                        .visit_place_index_expressions(*place, &mut *roots)
                         .map_err(|error| ConstBodyPreparationError::Infrastructure(error.into()))?;
                 }
                 collect_instruction_expression_roots(body, expressions, roots)?;
             }
             ConstInstructionKind::Assert { condition, message } => {
-                roots.push_back(*condition);
-                roots.push_back(*message);
+                roots(*condition);
+                roots(*message);
             }
             ConstInstructionKind::BindValue { .. }
             | ConstInstructionKind::Break

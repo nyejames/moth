@@ -1,0 +1,35 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''|
+<td style="">0=</td>|<td style="">0=</td>
+<td style="">0=Priya</td><td style="">1=24</td>|<td style="">0=Priya</td><td style="">1=24</td>
+<td style="">0=ab</td>|<td style="">0=ab</td>
+<td style="">0=spliced</td><td style="">1=value</td>|<td style="">0=spliced</td><td style="">1=value</td>
+<td style="x;">0=a</td><td style="x;">1=b</td>|<td style="x;">0=a</td><td style="x;">1=b</td>
+<td style="">0=named</td><td style="">1=cell</td>|<td style="">0=named</td><td style="">1=cell</td>
+<td style="">0=spliced</td><td style="">1=value</td>|<td style="">0=spliced</td><td style="">1=value</td>
+<section style="z;"><td style="z;">0=a</td><td style="z;">1=b</td></section>|<section style="z;"><td style="z;">0=a</td><td style="z;">1=b</td></section>
+<section style=""></section>|<section style=""></section>
+|
+<i>a</i><i>b</i>|<i>a</i><i>b</i>
+<td style="">0=f</td><td style="">1=g</td>|<td style="">0=f</td><td style="">1=g</td>
+<li style="b;">bound</li><li style="b;">cells</li>|<li style="b;">bound</li><li style="b;">cells</li>
+<a>L1</a><a>L2</a><hr><b>R1</b>|<a>L1</a><a>L2</a><hr><b>R1</b>
+<hr><b>R1</b>|<hr><b>R1</b>
+|
+<td style="">0=p</td><td style="">1=q</td>|<td style="">0=p</td><td style="">1=q</td>
+x0y0;x0q1;z1y0;z1q1;|x0y0;x0q1;z1y0;z1q1;
+xa|xa|xb|xb
+<li style="">bound</li><li style="">cells</li>|<li style="">z</li>|
+<k><li style="">bound</li><li style="">cells</li>|<k><li style="">z</li>|<k>
+4,5,/1,2,3,/2,1,|4,5,/1,2,3,/2,1,
+<td style="">0=spliced</td><td style="">1=value</td>|<td style="">0=spliced</td><td style="">1=value</td>
+x0y0;x0q1;z1y0;z1q1;|x0y0;x0q1;z1y0;z1q1;
+7,2,|7,2,
+1,2,3,|1,2,3,
+2,1,|2,1,
+<td style="s">0=a</td><td style="s">1=b</td>|<td style="s">0=a</td><td style="s">1=b</td>|||3|3
+<td style="">0=a</td><td style="">1=b</td>|<td style="">0=a</td><td style="">1=b</td>/|/|'''

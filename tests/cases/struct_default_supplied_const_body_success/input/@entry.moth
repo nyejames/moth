@@ -5,11 +5,35 @@ choose #{  -> I32:
     return trio.y
 }
 
-Trio = |x I32, y I32 = observed, z I32|
+Trio = (x I32, y I32 = observed, z I32)
 fallback = Trio(1, z = 3)
 
-Editor = |value I32 = origin|
-read_editor #{item Editor -> I32: return item.value}
-origin #= read_editor(Editor(42))
+Editor = (value I32 = origin, extra I32 = 1)
+read_editor #{item Editor -> I32: return item.value + item.extra}
+origin #= read_editor(Editor(41))
+assert(Editor().value is 42)
 
-~[:supplied=[observed] default=[fallback.y] editor=[origin]]
+CyclicBreaker = (value I32 = supply_default())
+supply_default #{ -> I32: return CyclicBreaker(5).value}
+broken_cycle #= CyclicBreaker()
+assert(broken_cycle.value is 5)
+
+first_count #{ -> I32: return 4}
+Response = (: Ready = (first I32 = first_count(), second I32 = later_count()))
+make_response #{ -> Response: return Response::Ready()}
+receive_response #{value Response = Response::Ready() -> Response: return value}
+later_count #{ -> I32: return 6}
+first_default #= Response::Ready()
+second_default #= Response::Ready()
+from_body #= make_response()
+from_parameter #= receive_response()
+supplied_response #= Response::Ready(first = 8, second = 9)
+
+assert(first_default is Response::Ready(first = 4, second = 6))
+assert(second_default is Response::Ready(first = 4, second = 6))
+assert(from_body is Response::Ready(first = 4, second = 6))
+assert(from_parameter is Response::Ready(first = 4, second = 6))
+assert(supplied_response is Response::Ready(first = 8, second = 9))
+
+$runtime
+[:supplied=[observed] default=[fallback.y] editor=[origin]]

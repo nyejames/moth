@@ -488,7 +488,7 @@ pub(super) fn record_executed_retention(
                 retained.extend(
                     dependencies
                         .iter()
-                        .flat_map(|dependency| dependency.entries.as_slice())
+                        .flat_map(|dependency| dependency.entries())
                         .filter_map(|&source| entry_local(source)),
                 );
             }

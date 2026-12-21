@@ -1,10 +1,10 @@
-Swatch = |
+Swatch = (
     label String = "red",
-|
+)
 
-Palette = |
+Palette = (
     primary Swatch = Swatch(),
-|
+)
 
 palette #= Palette()
 

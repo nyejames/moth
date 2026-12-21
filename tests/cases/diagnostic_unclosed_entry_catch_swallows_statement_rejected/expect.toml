@@ -1,14 +1,13 @@
 entry = "."
 
-# An unclosed statement `catch` handler is rejected rather than silently taking the statements
-# after it into the handler scope, where the hidden binding would resolve. The report names the
-# handler on its colon and points at end of file for the missing `;`.
+# An unclosed catch must not absorb the following use of its handler-local binding.
+# The diagnostic points at the end of the file and labels the opening brace.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0042"]
-message_contains = ["This `catch` block is never closed. Add `;` on its own line after its body."]
+message_contains = ["This `catch` block is never closed. Add `}` after its body."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0042"
@@ -21,4 +20,4 @@ column = 21
 occurrence = 1
 path = "input/@entry.moth"
 line = 2
-column = 24
+column = 25

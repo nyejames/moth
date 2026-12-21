@@ -1,16 +1,17 @@
 render_literal {  -> String:
     items [4 I32] = [1, 2]
-    value = items.get(1) catch:
+    value = items.get(1) catch {
         then 0
-    ;
+    }
     return [:fixed_collection_literal_success value=[value]]
 }
 
-~[:[render_literal()]]
+$runtime
+[:[render_literal()]]
 
 capacity #I32 = 4
-repeater #= [:[$slot]•[$slot]]
-BufferBox = |label [2 Char]|
+repeater #= [:[from]•[from]]
+BufferBox = (label [2 Char])
 
 take_label {label [2 Char] -> I32: return label.length()}
 update {value ~I32 -> I32:
@@ -55,4 +56,5 @@ collect {
 }
 
 prefix [3 I32] = [1, 2]
-~[:[collect(prefix, '🙂')]]
+$runtime
+[:[collect(prefix, '🙂')]]

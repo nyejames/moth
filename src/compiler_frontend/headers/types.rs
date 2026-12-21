@@ -8,14 +8,12 @@
 use crate::compiler_frontend::arena::{HeaderStats, TokenStats};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::{DependencyClauseKind, DiagnosticBag};
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::build_config_contract::SourceBuildConfigContract;
-use crate::compiler_frontend::declaration_syntax::choice::{
-    ChoiceVariantPayloadSyntax, ChoiceVariantSyntax,
-};
+use crate::compiler_frontend::declaration_syntax::custom_type::CustomTypeSyntax;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, PendingSignatureDefault,
@@ -36,7 +34,8 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
-    PublicExportRouteOperand, SourceDirectiveAnnotation, StyleDirectiveRegistry,
+    PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveAnnotation, SourceDirectiveOperand,
+    StyleDirectiveRegistry,
 };
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
@@ -285,13 +284,9 @@ pub enum HeaderKind {
     Constant {
         declaration: DeclarationSyntax,
     },
-    Struct {
+    Custom {
         generic_parameters: GenericParameterList,
-        fields: Vec<SignatureMemberSyntax>,
-    },
-    Choice {
-        generic_parameters: GenericParameterList,
-        variants: Vec<ChoiceVariantSyntax>,
+        members: CustomTypeSyntax,
     },
     TypeAlias {
         target: ParsedTypeRef,
@@ -308,9 +303,11 @@ pub enum HeaderKind {
     /// non-trivial top-level executable code are rejected as a rule error; an API-only or reached
     /// foreign root discards its root body before this output is assembled.
     /// Start functions are build-system-only; they are not dependency-bindable or callable from modules.
-    StartFunction,
+    StartFunction {
+        runs: Vec<PreparedEntryRun>,
+    },
 
-    /// Trait declaration: `TRAIT must: requirements ;`
+    /// Trait declaration: `TRAIT = { requirements }`
     ///
     /// WHAT: parse-only shell for a trait declaration discovered at the header stage.
     /// WHY: trait declarations are top-level declarations that participate in normal
@@ -347,12 +344,10 @@ impl HeaderKind {
     ) -> Result<(), E> {
         match self {
             Self::Function { signature, .. } => visit(&signature.parameters)?,
-            Self::Struct { fields, .. } => visit(fields)?,
-            Self::Choice { variants, .. } => {
-                for variant in variants {
-                    if let ChoiceVariantPayloadSyntax::Record { fields } = &variant.payload {
-                        visit(fields)?;
-                    }
+            Self::Custom { members, .. } => {
+                visit(&members.fields)?;
+                for variant in &members.variants {
+                    visit(&variant.fields)?;
                 }
             }
             Self::Trait { declaration } => {
@@ -363,7 +358,7 @@ impl HeaderKind {
             Self::Constant { .. }
             | Self::TypeAlias { .. }
             | Self::ConstTemplate { .. }
-            | Self::StartFunction
+            | Self::StartFunction { .. }
             | Self::TraitConformance { .. }
             | Self::TraitIncompatibility { .. } => {}
         }
@@ -376,12 +371,10 @@ impl HeaderKind {
     ) -> Result<(), E> {
         match self {
             Self::Function { signature, .. } => visit(&mut signature.parameters)?,
-            Self::Struct { fields, .. } => visit(fields)?,
-            Self::Choice { variants, .. } => {
-                for variant in variants {
-                    if let ChoiceVariantPayloadSyntax::Record { fields } = &mut variant.payload {
-                        visit(fields)?;
-                    }
+            Self::Custom { members, .. } => {
+                visit(&mut members.fields)?;
+                for variant in &mut members.variants {
+                    visit(&mut variant.fields)?;
                 }
             }
             Self::Trait { declaration } => {
@@ -392,7 +385,7 @@ impl HeaderKind {
             Self::Constant { .. }
             | Self::TypeAlias { .. }
             | Self::ConstTemplate { .. }
-            | Self::StartFunction
+            | Self::StartFunction { .. }
             | Self::TraitConformance { .. }
             | Self::TraitIncompatibility { .. } => {}
         }
@@ -477,6 +470,21 @@ pub enum LocalDeclarationOrderingHintOrigin {
     ContentSource,
 }
 
+/// A required declaration or default and the authored occurrence that demands it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RequiredDependency {
+    pub path: PathId,
+    pub site: Option<SourceSpan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OrderingFact {
+    TypeValue,
+    ConstBody,
+    ParameterDefault(PathId),
+    FieldDefault(PathId),
+}
+
 /// A conservative declaration-shell ordering fact retained before provider binding.
 ///
 /// WHAT: one referenced path captured from a declaration shell's type surface, constant
@@ -495,8 +503,9 @@ pub struct LocalDeclarationOrderingHint {
     origin: LocalDeclarationOrderingHintOrigin,
     /// The authored occurrence's path-row handle for content-source hints.
     occurrence: Option<PathSyntaxId>,
-    /// The exact authored span for a content-source occurrence.
+    /// The exact authored span of the occurrence, when available.
     occurrence_span: Option<SourceSpan>,
+    fact: OrderingFact,
 }
 
 impl LocalDeclarationOrderingHint {
@@ -507,6 +516,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::SourceOwned,
             occurrence: None,
             occurrence_span: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -517,6 +527,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::ProviderSpelling,
             occurrence: None,
             occurrence_span: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -527,6 +538,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::QualifiedTypeSpelling,
             occurrence: None,
             occurrence_span: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -537,6 +549,7 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::ContentSource,
             occurrence: Some(occurrence),
             occurrence_span: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
@@ -552,12 +565,28 @@ impl LocalDeclarationOrderingHint {
             origin: LocalDeclarationOrderingHintOrigin::QualifiedReference,
             occurrence: None,
             occurrence_span: None,
+            fact: OrderingFact::TypeValue,
         }
     }
 
-    /// Attach the exact authored span for a content-source or qualified-reference occurrence.
+    /// Attach the exact authored span of a reference occurrence.
     pub fn with_occurrence_span(mut self, span: SourceSpan) -> Self {
         self.occurrence_span = Some(span);
+        self
+    }
+
+    pub(crate) fn with_fact(mut self, fact: OrderingFact) -> Self {
+        self.fact = fact;
+        self
+    }
+
+    pub(crate) fn fact(&self) -> OrderingFact {
+        self.fact
+    }
+
+    pub(crate) fn with_path(mut self, path: PathId) -> Self {
+        self.path = path;
+        self.origin = LocalDeclarationOrderingHintOrigin::SourceOwned;
         self
     }
 
@@ -566,7 +595,7 @@ impl LocalDeclarationOrderingHint {
         self.occurrence
     }
 
-    /// The exact authored span for a content-source occurrence.
+    /// The exact authored span of a reference occurrence.
     pub fn occurrence_span(&self) -> Option<SourceSpan> {
         self.occurrence_span
     }
@@ -585,6 +614,11 @@ impl LocalDeclarationOrderingHint {
     /// Remap the complete path identity after its path fork merges.
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.path = remap.get(self.path);
+        self.fact = match self.fact {
+            OrderingFact::ParameterDefault(slot) => OrderingFact::ParameterDefault(remap.get(slot)),
+            OrderingFact::FieldDefault(slot) => OrderingFact::FieldDefault(remap.get(slot)),
+            fact => fact,
+        };
     }
 
     fn validate_required_source_prefix(
@@ -622,6 +656,15 @@ impl LocalDeclarationOrderingHint {
         Ok(Self {
             path,
             origin: self.origin,
+            fact: match self.fact {
+                OrderingFact::ParameterDefault(slot) => OrderingFact::ParameterDefault(
+                    rebind_required_path(slot, provisional_source_file, logical_path, path_fork)?,
+                ),
+                OrderingFact::FieldDefault(slot) => OrderingFact::FieldDefault(
+                    rebind_required_path(slot, provisional_source_file, logical_path, path_fork)?,
+                ),
+                fact => fact,
+            },
             occurrence: self.occurrence,
             occurrence_span: self
                 .occurrence_span
@@ -827,12 +870,11 @@ impl HeaderKind {
     pub fn is_authored_public_export_declaration(&self) -> bool {
         match self {
             HeaderKind::Function { .. }
-            | HeaderKind::Struct { .. }
-            | HeaderKind::Choice { .. }
+            | HeaderKind::Custom { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::Trait { .. } => true,
             HeaderKind::Constant { declaration } => declaration.config_contract.is_none(),
-            HeaderKind::StartFunction
+            HeaderKind::StartFunction { .. }
             | HeaderKind::ConstTemplate { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => false,
@@ -860,24 +902,12 @@ impl HeaderKind {
                 declaration.remap_string_ids(remap);
             }
 
-            HeaderKind::Struct {
+            HeaderKind::Custom {
                 generic_parameters,
-                fields,
+                members,
             } => {
                 generic_parameters.remap_string_ids(remap);
-                for field in fields {
-                    field.remap_string_ids(remap);
-                }
-            }
-
-            HeaderKind::Choice {
-                generic_parameters,
-                variants,
-            } => {
-                generic_parameters.remap_string_ids(remap);
-                for variant in variants {
-                    variant.remap_string_ids(remap);
-                }
+                members.remap_string_ids(remap);
             }
 
             HeaderKind::TypeAlias { target } => {
@@ -892,7 +922,13 @@ impl HeaderKind {
                 }
             }
 
-            HeaderKind::StartFunction => {}
+            HeaderKind::StartFunction { runs } => {
+                for run in runs {
+                    for annotation in &mut run.annotations {
+                        annotation.remap_string_ids(remap);
+                    }
+                }
+            }
 
             HeaderKind::Trait { declaration } => {
                 declaration.remap_string_ids(remap);
@@ -912,21 +948,12 @@ impl HeaderKind {
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         match self {
             HeaderKind::Function { signature, .. } => signature.remap_path_ids(remap),
-            HeaderKind::Struct { fields, .. } => {
-                for field in fields {
-                    field.remap_path_ids(remap);
-                }
-            }
-            HeaderKind::Choice { variants, .. } => {
-                for variant in variants {
-                    variant.remap_path_ids(remap);
-                }
-            }
+            HeaderKind::Custom { members, .. } => members.remap_path_ids(remap),
             HeaderKind::Trait { declaration } => declaration.remap_path_ids(remap),
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => {}
         }
@@ -941,18 +968,8 @@ impl HeaderKind {
             HeaderKind::Function { signature, .. } => {
                 signature.validate_required_source_prefixes(provisional_source_file, path_fork)
             }
-            HeaderKind::Struct { fields, .. } => {
-                for field in fields {
-                    field.validate_required_source_prefix(provisional_source_file, path_fork)?;
-                }
-                Ok(())
-            }
-            HeaderKind::Choice { variants, .. } => {
-                for variant in variants {
-                    variant
-                        .validate_required_source_prefixes(provisional_source_file, path_fork)?;
-                }
-                Ok(())
+            HeaderKind::Custom { members, .. } => {
+                members.validate_required_source_prefixes(provisional_source_file, path_fork)
             }
             HeaderKind::Trait { declaration } => {
                 declaration.validate_required_source_prefixes(provisional_source_file, path_fork)
@@ -960,7 +977,7 @@ impl HeaderKind {
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => Ok(()),
         }
@@ -993,36 +1010,18 @@ impl HeaderKind {
                 rebind_declaration_source_identity(declaration, file_id);
             }
 
-            HeaderKind::Struct {
+            HeaderKind::Custom {
                 generic_parameters,
-                fields,
+                members,
             } => {
                 generic_parameters.rebind_source_identity(file_id);
-                for field in fields {
-                    rebind_signature_member_source_identity(
-                        field,
-                        file_id,
-                        provisional_source_file,
-                        logical_path,
-                        path_fork,
-                    )?;
-                }
-            }
-
-            HeaderKind::Choice {
-                generic_parameters,
-                variants,
-            } => {
-                generic_parameters.rebind_source_identity(file_id);
-                for variant in variants {
-                    rebind_choice_variant_source_identity(
-                        variant,
-                        file_id,
-                        provisional_source_file,
-                        logical_path,
-                        path_fork,
-                    )?;
-                }
+                rebind_custom_type_source_identity(
+                    members,
+                    file_id,
+                    provisional_source_file,
+                    logical_path,
+                    path_fork,
+                )?;
             }
 
             HeaderKind::TypeAlias { target } => {
@@ -1035,7 +1034,14 @@ impl HeaderKind {
                 }
             }
 
-            HeaderKind::StartFunction => {}
+            HeaderKind::StartFunction { runs } => {
+                for run in runs {
+                    run.range = run.range.rebind_source(file_id);
+                    for annotation in &mut run.annotations {
+                        annotation.rebind_source_identity(file_id);
+                    }
+                }
+            }
 
             HeaderKind::Trait { declaration } => {
                 rebind_trait_declaration_source_identity(
@@ -1144,6 +1150,15 @@ fn rebind_signature_member_source_identity(
         SignatureMemberKind::DeclaredType(annotation) => {
             rebind_parsed_type_ref_source_identity(annotation, file_id)
         }
+        SignatureMemberKind::Inline(members) => {
+            rebind_custom_type_source_identity(
+                members,
+                file_id,
+                provisional_source_file,
+                logical_path,
+                path_fork,
+            )?;
+        }
         SignatureMemberKind::Callback(callback) => {
             callback.opening = SourceSpan::new(file_id, callback.opening.local());
             callback.closing = SourceSpan::new(file_id, callback.closing.local());
@@ -1227,19 +1242,25 @@ fn rebind_trait_declaration_source_identity(
     Ok(())
 }
 
-fn rebind_choice_variant_source_identity(
-    variant: &mut ChoiceVariantSyntax,
+fn rebind_custom_type_source_identity(
+    members: &mut CustomTypeSyntax,
     file_id: SourceId,
     provisional_source_file: PathId,
     logical_path: PathId,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), InfrastructureFailure> {
-    rebind_source_span(&mut variant.span, file_id);
-    if let crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Record {
-        fields,
-    } = &mut variant.payload
-    {
-        for field in fields {
+    for field in &mut members.fields {
+        rebind_signature_member_source_identity(
+            field,
+            file_id,
+            provisional_source_file,
+            logical_path,
+            path_fork,
+        )?;
+    }
+    for variant in &mut members.variants {
+        rebind_source_span(&mut variant.span, file_id);
+        for field in &mut variant.fields {
             rebind_signature_member_source_identity(
                 field,
                 file_id,
@@ -1275,7 +1296,7 @@ impl Header {
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
         self.kind.remap_string_ids(remap);
         for annotation in &mut self.source_directives {
-            annotation.name_id = remap.get(annotation.name_id);
+            annotation.remap_string_ids(remap);
         }
         if let Some(payload) = &mut self.synthetic_content_payload {
             payload.remap_string_ids(remap);
@@ -1360,8 +1381,7 @@ impl Header {
             self.name_span = Some(SourceSpan::new(file_id, name_span.local()));
         }
         for annotation in &mut self.source_directives {
-            annotation.span = SourceSpan::new(file_id, annotation.span.local());
-            annotation.operand.rebind_source_identity(file_id);
+            annotation.rebind_source_identity(file_id);
         }
         self.export_mode.rebind_source_identity(file_id);
         self.declaration_path = rebind_required_path(
@@ -1832,11 +1852,6 @@ pub struct FileFrontendPrepareOutput {
     /// reports one of these names as a non-constant reference instead of an unknown name, and
     /// labels its declaration through the retained span.
     pub start_body_binding_spans: FxHashMap<StringId, SourceSpan>,
-    /// Warnings emitted while parsing this file.
-    ///
-    /// WHY: per-file preparation must be self-contained; warnings are merged into the caller's
-    /// warning vector in deterministic file iteration order before module-wide aggregation.
-    pub warnings: DiagnosticBag,
 }
 
 /// Lifecycle owner for one prepared source file's path syntax.
@@ -1906,26 +1921,24 @@ pub(crate) struct SourcePreparationDelta {
     pub(crate) result: Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure>,
 }
 
-/// A diagnosed file preparation result and warnings emitted before rejection.
+/// A diagnosed file preparation result.
 ///
 /// Its source's live span builder belongs to the enclosing preparation owner.
 #[derive(Debug)]
 pub struct FileFrontendPrepareError {
-    pub warnings: DiagnosticBag,
     pub diagnostic: DiagnosticDraft,
 }
 impl FileFrontendPrepareError {
     /// Remap every complete-path identity owned by this failed per-file output.
     ///
-    /// Failed preparation keeps the same local path domain as successful output: warnings and the
-    /// primary diagnostic may carry token, dependency, or place paths. The path fork must therefore
+    /// Failed preparation keeps the same local path domain as successful output: the primary
+    /// diagnostic may carry token, dependency, or place paths. The path fork must therefore
     /// be merged after strings and before the failure leaves the module-local preparation boundary.
     pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         if remap.is_identity() {
             return;
         }
 
-        self.warnings.remap_path_ids(remap);
         self.diagnostic.remap_path_ids(remap);
     }
 }
@@ -1946,17 +1959,11 @@ pub enum FileFrontendPrepareFailure {
 impl FileFrontendPrepareFailure {
     /// Convert one header-parser failure into the per-file preparation lane.
     ///
-    /// WHAT: attaches the warnings already accumulated for this file to a header-stage source
-    ///       diagnostic and leaves infrastructure failures unchanged.
-    /// WHY: header parsing and Moth template preparation end at the same boundary and must not
-    ///      repeat the two-lane conversion.
-    pub(crate) fn from_header_parse(failure: HeaderParseFailure, warnings: DiagnosticBag) -> Self {
+    /// Header parsing and Moth template preparation share the same two failure lanes.
+    pub(crate) fn from_header_parse(failure: HeaderParseFailure) -> Self {
         match failure {
             HeaderParseFailure::Diagnostic(diagnostic) => {
-                Self::Diagnosed(FileFrontendPrepareError {
-                    warnings,
-                    diagnostic,
-                })
+                Self::Diagnosed(FileFrontendPrepareError { diagnostic })
             }
             HeaderParseFailure::Infrastructure(error) => Self::Infrastructure(error),
         }
@@ -1964,22 +1971,19 @@ impl FileFrontendPrepareFailure {
 
     pub(crate) fn from_tokenization(failure: TokenizeFailure) -> Self {
         match failure {
-            TokenizeFailure::Diagnosed(diagnostic) => Self::Diagnosed(FileFrontendPrepareError {
-                warnings: DiagnosticBag::new(),
-                diagnostic,
-            }),
+            TokenizeFailure::Diagnosed(diagnostic) => {
+                Self::Diagnosed(FileFrontendPrepareError { diagnostic })
+            }
             TokenizeFailure::Infrastructure(error) => Self::Infrastructure(error),
         }
     }
 }
 
-/// Header-parser local error lane before file-level warnings are attached.
+/// Header-parser local error lane.
 ///
 /// WHAT: allows item parsers to return source diagnostics or compiler-state failures without
 ///       prematurely converting either one into the other.
-/// WHY: the file parser is the only owner that can attach accumulated warnings to a diagnosed
-///      source failure. It must forward malformed retained state unchanged to the frontend
-///      boundary.
+/// WHY: malformed retained state must reach the frontend boundary unchanged.
 #[derive(Debug)]
 pub(crate) enum HeaderParseFailure {
     Diagnostic(DiagnosticDraft),
@@ -2037,7 +2041,6 @@ impl FileFrontendPrepareOutput {
             const_template_count: 0,
             runtime_fragment_count: 0,
             start_body_binding_spans: Default::default(),
-            warnings: DiagnosticBag::new(),
         }
     }
 }
@@ -2045,7 +2048,7 @@ impl FileFrontendPrepareOutput {
 impl FileFrontendPrepareOutput {
     /// Remap every interned string owned by this per-file output into the merged global string table.
     ///
-    /// WHAT: remaps dependency target extensions, headers, const fragments, and warnings.
+    /// WHAT: remaps dependency target extensions, headers and const fragments.
     /// WHY: per-file frontend preparation uses local string tables; merging them into the module
     ///      table requires shifting every `StringId` in retained syntax. Complete-path
     ///      identities (`source_file`, dependency paths, token file identities, path rows)
@@ -2101,8 +2104,6 @@ impl FileFrontendPrepareOutput {
             }
             self.start_body_binding_spans = remapped_names;
         }
-
-        self.warnings.remap_string_ids(remap);
 
         Ok(())
     }
@@ -2235,11 +2236,7 @@ impl FileFrontendPrepareOutput {
                 path_fork,
             )?;
         }
-        for warning in self.warnings.iter_mut() {
-            warning.rebind_source_ids(&mut |_| Ok(final_file_id))?;
-        }
-        // Runtime-root binding spans were authored in this file, so their source identity
-        // follows the prepared file through the same rebinding boundary as warnings.
+        // Runtime-root binding spans were authored in this file and follow its source identity.
         for span in self.start_body_binding_spans.values_mut() {
             if span.source() == provisional_file_id {
                 *span = SourceSpan::new(final_file_id, span.local());
@@ -2690,23 +2687,12 @@ fn validate_header_kind(
         HeaderKind::Constant { declaration } => {
             validate_declaration_syntax(declaration, file_id, source_tokens)?;
         }
-        HeaderKind::Struct {
+        HeaderKind::Custom {
             generic_parameters,
-            fields,
+            members,
         } => {
             validate_generic_parameters(generic_parameters, file_id)?;
-            for field in fields {
-                validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
-            }
-        }
-        HeaderKind::Choice {
-            generic_parameters,
-            variants,
-        } => {
-            validate_generic_parameters(generic_parameters, file_id)?;
-            for variant in variants {
-                validate_choice_variant(variant, file_id, source_file, path_fork, source_tokens)?;
-            }
+            validate_custom_type(members, file_id, source_file, path_fork, source_tokens)?;
         }
         HeaderKind::TypeAlias { target } => {
             validate_parsed_type_ref(target, file_id)?;
@@ -2716,7 +2702,28 @@ fn validate_header_kind(
                 validate_source_span(reference.span, file_id, "const-template control reference")?;
             }
         }
-        HeaderKind::StartFunction => {}
+        HeaderKind::StartFunction { runs } => {
+            for run in runs {
+                validate_source_range(
+                    Some(run.range),
+                    source_tokens,
+                    file_id,
+                    "entry directive run",
+                )?;
+                for annotation in &run.annotations {
+                    validate_source_span(Some(annotation.span), file_id, "entry directive")?;
+                    validate_source_range(
+                        annotation.operand.expression_range(),
+                        source_tokens,
+                        file_id,
+                        "entry directive operand",
+                    )?;
+                    if let SourceDirectiveOperand::RegionLabel { span, .. } = annotation.operand {
+                        validate_source_span(Some(span), file_id, "entry region label")?;
+                    }
+                }
+            }
+        }
         HeaderKind::Trait { declaration } => {
             // Trait name/reference fields currently retain source-local spans without an owning
             // SourceId. Their nested signatures carry the source-qualified spans that can be
@@ -2797,6 +2804,9 @@ fn validate_signature_member(
         SignatureMemberKind::DeclaredType(annotation) => {
             validate_parsed_type_ref(annotation, file_id)?
         }
+        SignatureMemberKind::Inline(members) => {
+            validate_custom_type(members, file_id, source_file, path_fork, source_tokens)?;
+        }
         SignatureMemberKind::Callback(callback) => {
             validate_source_span(Some(callback.opening), file_id, "callback opening brace")?;
             validate_source_span(Some(callback.closing), file_id, "callback closing brace")?;
@@ -2842,22 +2852,20 @@ fn validate_signature_member(
     }
 }
 
-fn validate_choice_variant(
-    variant: &ChoiceVariantSyntax,
+fn validate_custom_type(
+    members: &CustomTypeSyntax,
     file_id: SourceId,
     source_file: PathId,
     path_fork: &PathInternerFork,
     source_tokens: Option<&SourceTokens>,
 ) -> Result<(), InfrastructureFailure> {
-    validate_source_span(variant.span, file_id, "choice variant")?;
-    match &variant.payload {
-        crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Unit => {}
-        crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Record {
-            fields,
-        } => {
-            for field in fields.iter() {
-                validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
-            }
+    for field in &members.fields {
+        validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
+    }
+    for variant in &members.variants {
+        validate_source_span(variant.span, file_id, "custom variant")?;
+        for field in &variant.fields {
+            validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
         }
     }
     Ok(())
@@ -2992,19 +3000,14 @@ impl FileFrontendPrepareError {
     /// Remap every interned string owned by this failed per-file output into the merged global
     /// string table.
     ///
-    /// WHAT: remaps warnings and the primary diagnostic.
-    /// WHY: per-file frontend preparation uses local string tables. Even failed files may have
-    ///      emitted warnings before the error, and those strings must resolve through the global
-    ///      table. The source identity and span-builder ownership are source-local and do not
-    ///      participate in string-ID remapping.
+    /// Per-file frontend preparation uses local string tables. The diagnostic's strings must
+    /// resolve through the global table; source identity and span ownership remain source-local.
     // Called when merging per-file frontend outputs into the module-wide compilation.
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
         // Keep failed-file diagnostics on the same identity fast path as successful outputs.
         if remap.is_identity() {
             return;
         }
-
-        self.warnings.remap_string_ids(remap);
 
         self.diagnostic.remap_string_ids(remap);
     }
@@ -3044,7 +3047,6 @@ pub(super) struct HeaderParseContext<'a> {
 
 // Shared per-header builder inputs that stay stable while one declaration is classified.
 pub(super) struct HeaderBuildContext<'a> {
-    pub warnings: &'a mut DiagnosticBag,
     pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
     pub source_file: PathId,
     pub file_dependency_clauses: &'a [RetainedDependencyClause],

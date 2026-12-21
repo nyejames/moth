@@ -1,0 +1,4 @@
+ranked #[String = Bool] = ["Priya" = true]
+reached = ranked
+$runtime
+[:hashmap folded constant]

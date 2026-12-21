@@ -1,13 +1,14 @@
--- A runtime child application owns its `tone` decorator. Passing that
+-- A runtime child application declares its own `tone` slot. Passing that
 -- application into `rows` cannot add `tone` to the outer receiver's schema.
--- The outer `$in tone` must be rejected as an unknown immediate target.
+-- The outer `in tone` must be rejected as an unknown immediate target.
 
 identity {value String  -> String:
     return value
 }
 
-inner #String = [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
+inner #String = [$html:<b style="[from tone]">[from]</b>]
 
-rows #= [:$html:<div>[$slot child]</div>[$slot]]
+rows #String = [$html:<div>[from child]</div>[from]]
 
-~[rows:[$in child:[inner:[$in tone:inner-red][:[identity("body")]]]][$in tone:[identity("outer-red")]][:outer-body]]
+$runtime
+[rows:[in child:[inner:[in tone:inner-red][:[identity("body")]]]][in tone:[identity("outer-red")]][:outer-body]]

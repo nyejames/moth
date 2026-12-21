@@ -1,4 +1,4 @@
-Pair type A, B = |first A, second B|
+Pair type A, B = (first A, second B)
 
 -- Duplicate children share one shape at every level, rather than forming a tree.
 -- Keep runtime depth at 16: concrete type materialisation still expands outside
@@ -26,4 +26,5 @@ read_leaf {  -> U64:
 }
 
 leaf = read_leaf()
-~[:shared_pair=[leaf]]
+$runtime
+[:shared_pair=[leaf]]

@@ -3,4 +3,5 @@ probe {row [I32] -> I32:
     return pairs.length()
 }
 
-~[:[probe([4])]]
+$runtime
+[:[probe([4])]]

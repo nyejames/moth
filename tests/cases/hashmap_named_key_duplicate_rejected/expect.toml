@@ -1,0 +1,104 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0033", "MOTH-SYNTAX-0033", "MOTH-SYNTAX-0033", "MOTH-SYNTAX-0033", "MOTH-SYNTAX-0033", "MOTH-SYNTAX-0033", "MOTH-SYNTAX-0033"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 1
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/local_keys/@mod.moth"
+line = 9
+column = 27
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/local_keys/@mod.moth"
+line = 9
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 2
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/local_keys/@mod.moth"
+line = 14
+column = 45
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/local_keys/@mod.moth"
+line = 14
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 3
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/local_keys/@mod.moth"
+line = 19
+column = 25
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/local_keys/@mod.moth"
+line = 19
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 4
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/local_keys/@mod.moth"
+line = 24
+column = 27
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/local_keys/@mod.moth"
+line = 24
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 5
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/routed/@mod.moth"
+line = 9
+column = 25
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/routed/@mod.moth"
+line = 9
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 6
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/routed/@mod.moth"
+line = 14
+column = 48
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/routed/@mod.moth"
+line = 14
+column = 30
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0033"
+occurrence = 7
+reason = "invalid_map_literal.duplicate_known_key"
+path = "input/routed/@mod.moth"
+line = 19
+column = 48
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/routed/@mod.moth"
+line = 19
+column = 30

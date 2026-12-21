@@ -69,25 +69,25 @@ recover_here {divisor I32 -> String:
 
 return_ordinary {divisor I32 -> I32:
     counters ~I32 = 0
-    values [I32] = [source_once(~counters).length(), 12 // divisor] catch: return counters + 6;
+    values [I32] = [source_once(~counters).length(), 12 // divisor] catch { return counters + 6 }
     return values.length()
 }
 
 return_spread {divisor I32 -> I32:
     counters ~I32 = 0
-    values [I32] = [..source_once(~counters), 12 // divisor] catch: return counters + 6;
+    values [I32] = [..source_once(~counters), 12 // divisor] catch { return counters + 6 }
     return values.length()
 }
 
 return_colon {divisor I32 -> I32:
     counters ~I32 = 0
-    values [I32] = [:[source_once(~counters).length()][12 // divisor]] catch: return counters + 6;
+    values [I32] = [:[source_once(~counters).length()][12 // divisor]] catch { return counters + 6 }
     return values.length()
 }
 
 return_text {index I32 -> String:
     choices [I32] = [1]
-    picked String = ([:[choices.get(index)]]) catch: return "fallback";
+    picked String = ([:[choices.get(index)]]) catch { return "fallback" }
     return picked
 }
 
@@ -130,4 +130,5 @@ row_seed [I32] = [8, 9]
 row_tail [[I32]] = [[10]]
 rows = prepend(row_seed, row_tail)
 wrapped = rows.get(0) catch then []
-~[:const=[render(joined)] observed=[render(observed)] nav=[example] | [observe_runtime(first, second, right)] | generic=[text]/[generic_page]/[render(wrapped)] | failure=[recovered] kept=[render(kept)] calls=[effects] | local=[recover_here(0)] return=[return_ordinary(0)]/[return_spread(0)]/[return_colon(0)]/[return_text(9)] controls=[recover_controls(9)] guard=[render(recover_step(0))]/[render(recover_step(2))] cast=[render(cast_member(7))] argument=[recover_argument_step(0)]/[recover_argument_step(2)]]
+$runtime
+[:const=[render(joined)] observed=[render(observed)] nav=[example] | [observe_runtime(first, second, right)] | generic=[text]/[generic_page]/[render(wrapped)] | failure=[recovered] kept=[render(kept)] calls=[effects] | local=[recover_here(0)] return=[return_ordinary(0)]/[return_spread(0)]/[return_colon(0)]/[return_text(9)] controls=[recover_controls(9)] guard=[render(recover_step(0))]/[render(recover_step(2))] cast=[render(cast_member(7))] argument=[recover_argument_step(0)]/[recover_argument_step(2)]]

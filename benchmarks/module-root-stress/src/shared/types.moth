@@ -1,6 +1,6 @@
-Status :: Active, Inactive, Pending;
+Status = (: Active, Inactive, Pending)
 
-CardData = |
+CardData = (
     label String,
     content String,
-|
+)

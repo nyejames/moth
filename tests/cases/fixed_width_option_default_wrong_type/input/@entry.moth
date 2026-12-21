@@ -6,4 +6,5 @@ hidden { :
     x = 1
 }
 
-~[:unreachable]
+$runtime
+[:unreachable]

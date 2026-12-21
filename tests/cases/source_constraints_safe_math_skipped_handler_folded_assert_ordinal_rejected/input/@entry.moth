@@ -7,14 +7,15 @@ always_false {  -> Bool:
 
 $safe_math
 skipped_assert_guard {limit I32  -> I32:
-    result I32 = 10 // 2 catch |error|:
+    result I32 = 10 // 2 catch |error| {
         $fast_math
-        loop 0 to limit |value, ordinal|:
+        loop 0 to limit |value, ordinal| {
             assert(always_false())
-        ;
+        }
         return 0
-    ;
+    }
     return result
 }
 
-~[: [skipped_assert_guard(2)]]
+$runtime
+[: [skipped_assert_guard(2)]]

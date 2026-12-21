@@ -1,7 +1,7 @@
 $export
-Helper = |
+Helper = (
     label String,
-|
+)
 
 $export
 make_helper {label String  -> Helper:

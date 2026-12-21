@@ -10,6 +10,7 @@ use super::super::state::layout::FunctionLayout;
 use super::super::state::roots::RootSet;
 use super::super::state::{
     BorrowState, Coverage, DependencySet, ValueAlt, ValueKind, remap_dependencies,
+    remap_dependency_cells,
 };
 use super::super::types::{OptionalTransferStatus, ValueAccessClassification, ValueBorrowFact};
 use super::access::overlap::{AccessFootprint, PlaceUse};
@@ -63,8 +64,9 @@ impl Carrier {
                 (cell, deps)
             }
         };
-        *cell = cell.remap(wrapper, &allocation);
-        remap_dependencies(deps, allocation);
+        *cell = cell.remap(&wrapper, &allocation);
+        remap_dependencies(deps, &allocation);
+        remap_dependency_cells(deps, |cell| cell.remap(&wrapper, |id| id));
     }
 }
 

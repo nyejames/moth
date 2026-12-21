@@ -1,4 +1,4 @@
-Point = |x I32|
+Point = (x I32)
 
 size #I32 = Point(2).length([])
 

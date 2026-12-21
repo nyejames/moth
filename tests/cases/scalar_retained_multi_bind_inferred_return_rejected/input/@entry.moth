@@ -3,12 +3,13 @@
 -- return of the binding is rejected.
 
 widen {base U8, ready Bool  -> U64:
-    total, label = if ready:
+    total, label = if ready {
         then base + 1, "ready"
-    else
+    else:
         then base + 2, "waiting"
-    ;
+    }
     return total
 }
 
-~[:[widen(1, true)]]
+$runtime
+[:[widen(1, true)]]

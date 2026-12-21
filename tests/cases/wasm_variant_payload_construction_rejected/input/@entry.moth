@@ -1,7 +1,7 @@
-Shape ::
-    Circle | label String |,
+Shape = (:
+    Circle = ( label String ),
     Square,
-;
-
+)
 shape = Shape::Circle("ok")
-~[:variant_payload made]
+$runtime
+[:variant_payload made]

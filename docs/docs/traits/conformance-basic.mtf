@@ -1,8 +1,5 @@
-Use `must` to declare that a type satisfies a trait you define.
-Matching methods alone are insufficient. Moth supplies `ANY` automatically
-for every eligible type, so `Label must ANY` is invalid.
-
-### Method plus conformance
+A type meets a trait when its available members match the requirements.
+The type's author does not have to know about the trait.
 
 [codeblock, $code "moth":
     DISPLAY_TEXT = {
@@ -18,16 +15,38 @@ for every eligible type, so `Label must ANY` is invalid.
     :
         return this.text
     }
-
-    Label must DISPLAY_TEXT
 ]
 
-`Label must DISPLAY_TEXT` is the explicit promise. Without it, the compiler does not treat `Label` as `DISPLAY_TEXT`.
+`Label` satisfies `DISPLAY_TEXT`. A consumer can ask for that trait even
+in another package. A method returning `String?` would fail the check
+because the consumer needs a `String`.
 
-### Shape must match exactly
+Two types can satisfy the same trait and still represent different things.
+Use separate Custom Types for world and screen positions when a function
+must accept only one of them.
 
-The method must have the same receiver mutability, parameter types, return type and return channel. Parameter names do not matter.
+### Using a builtin method
 
-### Only same-file nominal types
+[codeblock, $code "moth":
+    SIZED = {
+        length {This -> I32},
+    }
 
-You can conform named Custom Types and aligned generic constructors declared in the same file. You cannot conform builtins, imported types or types from another file.
+    has_items {
+        value SIZED -> Bool
+    :
+        return value.length() > 0
+    }
+
+    letters = has_items("Moth")
+    scores [String = I32] = [=]
+    entries = has_items(scores)
+]
+
+Both calls work because strings and maps expose the same public
+`length()` signature. The first returns `true` and the second returns
+`false`. A field named `length` wouldn't satisfy this method requirement.
+
+Moth checks generic types one application at a time. If a trait requires
+`value String`, a box that stores a `String` can qualify even when the
+same box type applied to `I32` doesn't.

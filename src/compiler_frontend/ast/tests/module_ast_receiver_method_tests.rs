@@ -8,11 +8,9 @@
 use super::environment::TopLevelDeclarationTable;
 use super::scope_context::{ContextKind, ScopeContext};
 use super::*;
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
-use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
-use crate::compiler_frontend::ast::type_resolution::validate_no_recursive_runtime_structs;
+use crate::compiler_frontend::ast::type_resolution::validate_no_recursive_custom_types;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
     InvalidReceiverDeclarationCode, InvalidReceiverDeclarationView,
@@ -22,7 +20,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::{
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::datatypes::{BuiltinScalarReceiver, ReceiverKey, builtin_type_ids};
@@ -37,7 +37,6 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
@@ -63,6 +62,7 @@ fn empty_receiver_entry(
         function_path,
         receiver,
         source_file,
+        declaration_span: None,
         receiver_mutable: false,
         evaluation: CallableEvaluation::Runtime,
         imported_origin: None,
@@ -418,7 +418,7 @@ fn visible_receiver_methods_compare_declaration_origins_not_alias_paths() {
     let receiver_origin = OriginTypeId::new(
         module_origin.clone(),
         "Shape".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let first_origin = OriginFunctionId::new_receiver(
         module_origin.clone(),
@@ -516,35 +516,32 @@ fn recursive_runtime_struct_cycles_are_rejected() {
         variants: Box::new([]),
     });
 
-    let mut struct_fields = FxHashMap::default();
-    struct_fields.insert(
-        struct_a,
-        vec![Declaration {
-            id: struct_a_field_b,
+    type_environment.update_nominal_members(
+        struct_a_type,
+        Box::new([FieldDefinition {
+            name: struct_a_field_b,
             type_id: struct_b_type,
-            type_syntax: None,
-            value_mode: ValueMode::ImmutableOwned,
-            value: DeclarationValue::Absent,
-            binding_span: None,
-            config_contract: None,
-        }],
+            span: None,
+        }]),
+        Box::new([]),
     );
-    struct_fields.insert(
-        struct_b,
-        vec![Declaration {
-            id: struct_b_field_a,
-            type_id: struct_a_type,
-            type_syntax: None,
-            value_mode: ValueMode::ImmutableOwned,
-            value: DeclarationValue::Absent,
-            binding_span: None,
-            config_contract: None,
-        }],
+    type_environment.update_nominal_members(
+        struct_b_type,
+        Box::new([]),
+        Box::new([CustomVariantDefinition {
+            tag: 0,
+            name: string_table.intern("Back"),
+            span: None,
+            payload: Box::new([FieldDefinition {
+                name: struct_b_field_a,
+                type_id: struct_a_type,
+                span: None,
+            }]),
+        }]),
     );
 
-    let diagnostic =
-        validate_no_recursive_runtime_structs(&struct_fields, &type_environment, &path_fork)
-            .expect_err("recursive runtime struct cycles should be rejected");
+    let diagnostic = validate_no_recursive_custom_types(&type_environment, &path_fork)
+        .expect_err("recursive runtime struct cycles should be rejected");
 
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), Some(&type_environment));
     let diagnostic = compact
@@ -575,25 +572,15 @@ fn non_recursive_runtime_structs_are_allowed() {
     type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_a,
-        fields: Box::new([]),
+        fields: Box::new([FieldDefinition {
+            name: field_ax,
+            type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+            span: None,
+        }]),
         generic_parameters: None,
         variants: Box::new([]),
     });
 
-    let mut struct_fields = FxHashMap::default();
-    struct_fields.insert(
-        struct_a,
-        vec![Declaration {
-            id: field_ax,
-            type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
-            type_syntax: None,
-            value_mode: ValueMode::ImmutableOwned,
-            value: DeclarationValue::Absent,
-            binding_span: None,
-            config_contract: None,
-        }],
-    );
-
-    validate_no_recursive_runtime_structs(&struct_fields, &type_environment, &path_fork)
+    validate_no_recursive_custom_types(&type_environment, &path_fork)
         .expect("non-recursive runtime structs should pass validation");
 }

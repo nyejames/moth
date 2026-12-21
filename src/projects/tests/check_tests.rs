@@ -191,15 +191,16 @@ fn warning_capacity_failure_marks_check_completion_as_failed() {
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"hello\" => ~result = \"one\"
-    \"hello\" => ~result = \"two\"
-    \"hello\" => ~result = \"three\"
-    \"hello\" => ~result = \"four\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"hello\": ~result = \"one\"
+    case \"hello\": ~result = \"two\"
+    case \"hello\": ~result = \"three\"
+    case \"hello\": ~result = \"four\"
+    else: ~result = \"other\"
+}
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 ";
     let (_temporary, root) = write_page_project("warning_capacity_failure", warning_source);
     let (messages, _) = execute_check_messages_with_record_limit(
@@ -276,7 +277,7 @@ fn check_rejects_unselected_runtime_template_as_non_root_source() {
     )
     .expect("should write config file");
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write page source");
-    fs::write(source_root.join("helper.moth"), "~[\"hello\"]\n")
+    fs::write(source_root.join("helper.moth"), "$runtime\n[\"hello\"]\n")
         .expect("should write non-root source");
 
     let outcome = execute_check(
@@ -289,7 +290,8 @@ fn check_rejects_unselected_runtime_template_as_non_root_source() {
     assert!(
         diagnostic_reports(&outcome.messages)
             .iter_severity(DiagnosticSeverity::Error)
-            .any(|(_, view)| view.descriptor().code == "MOTH-RULE-0023")
+            .any(|(_, view)| view.reason_key()
+                == Some("invalid_template_directive.directive_not_allowed_here"))
     );
 }
 
@@ -616,7 +618,7 @@ fn check_rejects_a_foreign_target_reached_from_a_nested_template() {
 ///       `moth check` must reproduce the same canonical page.
 #[test]
 fn check_only_provider_discovery_does_not_change_the_canonical_artefact() {
-    let (_temp, root) = write_page_project("check_only_artefact", "~[:entry-only]\n");
+    let (_temp, root) = write_page_project("check_only_artefact", "$runtime\n[:entry-only]\n");
     fs::write(
         root.join("@config.moth"),
         "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
@@ -937,7 +939,7 @@ fn check_retains_source_package_warning() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nrun {  -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return 1\n}\n",
+        "$export\nrun {  -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return 1\n}\n",
     )
     .expect("should write warning package root");
 
@@ -976,11 +978,11 @@ fn check_retains_source_package_warning() {
 fn check_freezes_project_local_generic_warning_identity() {
     let source = "\
 choose_generic type T {value T  -> I32:
-    if \"one\" is:
-        \"one\" => return 1
-        \"one\" => return 1
-        else => return 1
-    ;
+    if \"one\" {
+        case \"one\": return 1
+        case \"one\": return 1
+        else: return 1
+    }
     return 1
 }
 
@@ -1209,15 +1211,16 @@ fn check_and_build_frontends_produce_identical_diagnostics_and_check_writes_no_a
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"hello\" => ~result = \"one\"
-    \"hello\" => ~result = \"two\"
-    \"hello\" => ~result = \"three\"
-    \"hello\" => ~result = \"four\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"hello\": ~result = \"one\"
+    case \"hello\": ~result = \"two\"
+    case \"hello\": ~result = \"three\"
+    case \"hello\": ~result = \"four\"
+    else: ~result = \"other\"
+}
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 ";
     let (_warning_temp, warning_root) =
         write_page_project("check_build_parity_warning", warning_source);
@@ -1756,11 +1759,11 @@ fn check_source_on_budgeted_thread(source: String) -> (Vec<String>, usize) {
 fn nested_conditional_source(depth: usize) -> String {
     let mut source = String::from("nested {seed I32  -> I32:\n");
     for level in 1..=depth {
-        source.push_str(&format!("{}if seed > 0:\n", "    ".repeat(level)));
+        source.push_str(&format!("{}if seed > 0 {{\n", "    ".repeat(level)));
     }
     source.push_str(&format!("{}return seed\n", "    ".repeat(depth + 1)));
     for level in (1..=depth).rev() {
-        source.push_str(&format!("{};\n", "    ".repeat(level)));
+        source.push_str(&format!("{}}}\n", "    ".repeat(level)));
     }
     source.push_str("    return seed\n}\n\nio.line([:[nested(1)]])\n");
     source
@@ -2015,13 +2018,13 @@ fn diagnostic_stop_metadata_preserves_failure_lanes() {
 warn {  -> I32:
     value ~= \"hello\"
     result ~= \"unset\"
-    if value is:
-        \"hello\" => ~result = \"one\"
-        \"hello\" => ~result = \"two\"
-        \"hello\" => ~result = \"three\"
-        \"hello\" => ~result = \"four\"
-        else => ~result = \"other\"
-    ;
+    if value {
+        case \"hello\": ~result = \"one\"
+        case \"hello\": ~result = \"two\"
+        case \"hello\": ~result = \"three\"
+        case \"hello\": ~result = \"four\"
+        else: ~result = \"other\"
+    }
     return 0
 }
 first {  -> I32:
@@ -2117,13 +2120,13 @@ third {  -> I32:
 warn {  -> I32:
     value ~= \"hello\"
     result ~= \"unset\"
-    if value is:
-        \"hello\" => ~result = \"one\"
-        \"hello\" => ~result = \"two\"
-        \"hello\" => ~result = \"three\"
-        \"hello\" => ~result = \"four\"
-        else => ~result = \"other\"
-    ;
+    if value {
+        case \"hello\": ~result = \"one\"
+        case \"hello\": ~result = \"two\"
+        case \"hello\": ~result = \"three\"
+        case \"hello\": ~result = \"four\"
+        else: ~result = \"other\"
+    }
     return 0
 }
 ";
@@ -2176,10 +2179,10 @@ fn eager_check_only_preparation_stops_at_stage0_before_the_project_cutoff() {
     .expect("should write two-limit config");
     fs::write(
         source_root.join("orphan_a.moth"),
-        "Error #= 1\nCASTABLE_TO_I8 #= 2\n",
+        "Error as I32\nCASTABLE_TO_I8 = {}\n",
     )
     .expect("should write first orphan source");
-    fs::write(source_root.join("orphan_b.moth"), "Error #= 3\n")
+    fs::write(source_root.join("orphan_b.moth"), "Error as I32\n")
         .expect("should write second orphan source");
 
     let mut presented = None;
@@ -2228,7 +2231,7 @@ fn eager_check_only_preparation_stops_at_stage0_before_the_project_cutoff() {
         position.start.line, 0,
         "the module allowance retains the earliest declaration in the first orphan"
     );
-    assert_eq!(position.line, "Error #= 1");
+    assert_eq!(position.line, "Error as I32");
 
     assert!(
         report

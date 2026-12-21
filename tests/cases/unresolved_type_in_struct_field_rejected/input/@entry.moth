@@ -1,9 +1,9 @@
 -- Unresolved type names in struct field annotations must produce a user-visible
 -- diagnostic rather than silently falling back to builtin `none`.
 
-Bad = |
+Bad = (
     field UnknownType,
-|
+)
 
 bad #= Bad(1)
 

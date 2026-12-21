@@ -1,6 +1,6 @@
-Point = |
+Point = (
     x I32,
-|
+)
 
 bad {a I32, this Point  -> I32:
     return a

@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::RedundantTemplateBodyRepair;
+use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
 };
@@ -22,12 +23,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     UnexpectedTokenShape, UnexpectedTokenView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
-use crate::compiler_frontend::compiler_messages::diagnostics::test_support::CompactDiagnosticBagForTest;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
+    CompactDiagnosticBagForTest, compact_bag_for_test, encode_draft_span_covers_for_test,
+};
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::parse_support::{
-    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
-    ast_first_error_rendered_message, parse_single_file_ast, parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+    ast_error_primary_span, ast_first_error_rendered_message, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use std::sync::Arc;
@@ -35,8 +39,8 @@ use std::sync::Arc;
 #[test]
 fn head_router_rejects_arguments_in_the_authored_lane() {
     let declarations = concat!(
-        "img #= [:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\n",
-        "inner #= [:<p>[$slot]</p>]\n",
+        "img #= [:<img src=\"[from 1]\" alt=\"[from]\">]\n",
+        "inner #= [:<p>[from]</p>]\n",
         "logo #= \"logo.png\"\n",
         "base #= \"cdn/\"\n",
         "file #= \"logo.png\"\n",
@@ -91,7 +95,7 @@ fn head_router_rejects_arguments_in_the_authored_lane() {
 
 #[test]
 fn non_text_slot_diagnoses_incompatible_use_at_both_sites() {
-    let source = "typed_slots #[I32] = [:[0][$slot 1]]\nresult = [typed_slots, \"wrong\":]\n";
+    let source = "typed_slots #[I32] = [:[0][from 1]]\nresult = [typed_slots, \"wrong\":]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -110,20 +114,20 @@ fn non_text_slot_diagnoses_incompatible_use_at_both_sites() {
 
 #[test]
 fn ordered_guard_only_payloads_validate_against_the_named_declaration() {
-    let declaration = "wrap #[I32] = [:[$supplied ready:[7]]]\n";
+    let declaration = "wrap #[I32] = [:[if from ready:[7]]]\n";
     for application in [
-        "result #= [wrap:[$in ready:[true]]]\n",
-        "result #= [wrap:[$in ready:[loop 0 to 0:[true]]]]\n",
-        "run {bad Bool -> [I32]: return [wrap:[$in ready:[loop 0 to 1:[bad]]]]}\n",
-        "result #= [wrap:[$in ready:[[true]]]]\n",
-        "stored #= [$in ready:[if false:[true]]]\nresult #= [wrap:[stored]]\n",
-        "run {bad Bool -> [I32]: return [wrap, [$in ready:[bad]]:]}\n",
-        "stored #= (fill = [$in ready:[true]])\nrun {-> [I32]: return [wrap:[stored.fill]]}\n",
-        "result #= [wrap:[$in ready:wrong]]\n",
-        "stored #= [$in ready:wrong]\nresult #= [wrap:[stored]]\n",
-        "stored #= (fill = [$in ready:wrong])\nresult #= [wrap, stored.fill:]\n",
-        "stored #= [$in ready:[$supplied live, $html:X]]\nresult #= [wrap:[stored]]\n",
-        "stored #= (fill = [$in ready:[$raw, $supplied live:X]])\nresult #= [wrap, stored.fill:]\n",
+        "result #= [wrap:[in ready:[true]]]\n",
+        "result #= [wrap:[in ready:[loop 0 to 0:[true]]]]\n",
+        "run {bad Bool -> [I32]: return [wrap:[in ready:[loop 0 to 1:[bad]]]]}\n",
+        "result #= [wrap:[in ready:[[true]]]]\n",
+        "stored #= [in ready:[if false:[true]]]\nresult #= [wrap:[stored]]\n",
+        "run {bad Bool -> [I32]: return [wrap, [in ready:[bad]]:]}\n",
+        "stored #= (fill = [in ready:[true]])\nrun {-> [I32]: return [wrap:[stored.fill]]}\n",
+        "result #= [wrap:[in ready:wrong]]\n",
+        "stored #= [in ready:wrong]\nresult #= [wrap:[stored]]\n",
+        "stored #= (fill = [in ready:wrong])\nresult #= [wrap, stored.fill:]\n",
+        "stored #= [in ready:[$html, if from live:X]]\nresult #= [wrap:[stored]]\n",
+        "stored #= (fill = [in ready:[$raw, if from live:X]])\nresult #= [wrap, stored.fill:]\n",
     ] {
         let source = format!("{declaration}{application}");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -150,8 +154,8 @@ fn ordered_guard_only_payloads_validate_against_the_named_declaration() {
 fn named_fill_preserves_an_inner_call_argument_mismatch() {
     let source = concat!(
         "takes {items [String] -> I32: return items.length()}\n",
-        "wrap #[I32] = [:[$supplied key:[7]]]\n",
-        "result = [wrap:[$in key:[takes([\"x\", true])]]]\n",
+        "wrap #[I32] = [:[if from key:[7]]]\n",
+        "result = [wrap:[in key:[takes([\"x\", true])]]]\n",
     );
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
@@ -164,14 +168,14 @@ fn named_fill_preserves_an_inner_call_argument_mismatch() {
 
 #[test]
 fn guard_only_routing_validates_insert_placement_in_inactive_controls() {
-    let declarations = "wrap #[I32] = [:[$supplied key:[7]]]\nmissing #I32? = none\n";
+    let declarations = "wrap #[I32] = [:[if from key:[7]]]\nmissing #I32? = none\n";
     for control in [
         "if true",
         "if false",
         "loop 0 to 0",
         "if missing is |present|",
     ] {
-        let fill = format!("[$in key:[{control}:[$in nonexistent:[8]]]]");
+        let fill = format!("[in key:[{control}:[in nonexistent:[8]]]]");
         for application in [
             format!("result #= [wrap:{fill}]\n"),
             format!("result {{-> [I32]: return [wrap:{fill}]}}\n"),
@@ -191,8 +195,8 @@ fn guard_only_routing_validates_insert_placement_in_inactive_controls() {
 fn a_control_cannot_lend_a_grandparent_target_to_a_contextual_cast() {
     for control in ["if true", "loop 0 to 1"] {
         let source = format!(
-            "wrap #[I64] = [:[$supplied parent:[7]][$slot child]]\n\
-             run {{n I32 -> [I64]: return [wrap:[$in parent:[{control}:[$in child:[cast n]]]]]}}\n"
+            "wrap #[I64] = [:[if from parent:[7]][from child]]\n\
+             run {{n I32 -> [I64]: return [wrap:[in parent:[{control}:[in child:[cast n]]]]]}}\n"
         );
         assert_ast_diagnostic(
             &parse_single_file_ast_diagnostic(&source),
@@ -205,9 +209,9 @@ fn a_control_cannot_lend_a_grandparent_target_to_a_contextual_cast() {
 #[test]
 fn guard_only_routing_rejects_grouped_escaped_inserts() {
     for (result_type, body) in [("[I32]", "[4]"), ("String", "word")] {
-        let definition = format!("wrap #{result_type} = [:[$supplied key:[7]]]\n");
+        let definition = format!("wrap #{result_type} = [:[if from key:[7]]]\n");
         for control in ["if false", "loop 0 to 0 |i|"] {
-            let fill = format!("[$in key:[{control}:[([:{body}[$in missing:[8]]])]]]");
+            let fill = format!("[in key:[{control}:[([:{body}[in missing:[8]]])]]]");
             for (binding, application) in [
                 (format!("saved #{result_type} = {fill}"), "wrap:[saved]"),
                 (format!("saved #= (part = {fill})"), "wrap, saved.part:"),
@@ -229,10 +233,10 @@ fn guard_only_routing_rejects_grouped_inserts_under_deferred_controls() {
     for (result_type, body) in [("[I32]", "[4]"), ("String", "word")] {
         for control in ["if n < 0", "loop 0 to n |i|"] {
             let source = format!(
-                "wrap #{result_type} = [:[$supplied key:[7]][$slot child]]\n\
+                "wrap #{result_type} = [:[if from key:[7]][from child]]\n\
                  probe {{-> {result_type}:\n\
                  n = 0\n\
-                 return [wrap:[$in key:[{control}:[([:{body}[$in child:[8]]])]]]]\n\
+                 return [wrap:[in key:[{control}:[([:{body}[in child:[8]]])]]]]\n\
                  }}\n"
             );
             assert_ast_diagnostic(
@@ -248,37 +252,37 @@ fn guard_only_routing_rejects_grouped_inserts_under_deferred_controls() {
 fn ordered_named_helpers_keep_their_immediate_target_and_placement_rules() {
     for (source, code, reason) in [
         (
-            "wrap #[I32] = [:[$slot valid]]\nresult #= [wrap:[$in missing:[1]]]\n",
+            "wrap #[I32] = [:[from valid]]\nresult #= [wrap:[in missing:[1]]]\n",
             "MOTH-RULE-0052",
             "invalid_template_slot.insert_targets_unknown_named_slot",
         ),
         (
-            "wrap #[I32] = [:[$slot child]]\nresult #= [wrap:[$in missing:[$in child:[8]]]]\n",
+            "wrap #[I32] = [:[from child]]\nresult #= [wrap:[in missing:[in child:[8]]]]\n",
             "MOTH-RULE-0052",
             "invalid_template_slot.insert_targets_unknown_named_slot",
         ),
         (
-            "wrap #[I32] = [:[$supplied key:[7]]]\nfill #= [$in key:[$in missing:[8]]]\nresult #= [wrap, fill:]\n",
+            "wrap #[I32] = [:[if from key:[7]]]\nfill #= [in key:[in missing:[8]]]\nresult #= [wrap, fill:]\n",
             "MOTH-RULE-0052",
             "invalid_template_slot.insert_targets_unknown_named_slot",
         ),
         (
-            "outer #[I32] = [:[$slot outer_key][$slot]]\ninner #[I32] = [:[$slot inner_key]]\nresult #= [outer:[inner:[$in outer_key:[1]]]]\n",
+            "outer #[I32] = [:[from outer_key][from]]\ninner #[I32] = [:[from inner_key]]\nresult #= [outer:[inner:[in outer_key:[1]]]]\n",
             "MOTH-RULE-0052",
             "invalid_template_slot.insert_targets_unknown_named_slot",
         ),
         (
-            "result #[I32] = [$supplied remaining:[1]]\n",
+            "result #[I32] = [if from remaining:[1]]\n",
             "MOTH-SYNTAX-0021",
             "invalid_template_directive.wrong_context",
         ),
         (
-            "run {-> [I32]: return [$in key:[1]]}\n",
+            "run {-> [I32]: return [in key:[1]]}\n",
             "MOTH-SYNTAX-0022",
             "invalid_template_structure.helper_outside_wrapper_slot",
         ),
         (
-            "stored #= (part = [$in a:[1]], other = 2)\nitems #= [:[stored]]\n",
+            "stored #= (part = [in a:[1]], other = 2)\nitems #= [:[stored]]\n",
             "MOTH-SYNTAX-0022",
             "invalid_template_structure.helper_outside_wrapper_slot",
         ),
@@ -293,10 +297,11 @@ fn ordered_named_helpers_keep_their_immediate_target_and_placement_rules() {
 
 #[test]
 fn typed_receiver_compatibility_precedes_slot_composition() {
-    let definition = "wrap #[I32] = [:[$slot = [7]]]\n";
-    for application in [
-        "result #[Bool] = [wrap:]\n",
-        "make {v I32 -> [String]: return [wrap, v:]}\n",
+    let definition = "wrap #[I32] = [:[from = [7]]]\n";
+    for (application, expected) in [
+        ("result #[Bool] = [wrap:]\n", "[Bool]"),
+        ("make {v I32 -> [String]: return [wrap, v:]}\n", "[String]"),
+        ("result #String = [wrap:]\n", "String"),
     ] {
         let source = format!("{definition}{application}");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -304,6 +309,11 @@ fn typed_receiver_compatibility_precedes_slot_composition() {
             &failure,
             "MOTH-RULE-0052",
             Some("invalid_template_slot.receiver_output_mismatch"),
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(
+            message.contains(&format!("Expected `{expected}`, found `[I32]`.")),
+            "{message}"
         );
         assert_eq!(
             ast_error_primary_span(diagnostic),
@@ -318,7 +328,7 @@ fn typed_receiver_compatibility_precedes_slot_composition() {
 
 #[test]
 fn routed_loop_mismatch_identifies_its_selected_slot() {
-    let definition = "wrap #[I32] = [:[$slot 1][$slot 2]]\n";
+    let definition = "wrap #[I32] = [:[from 1][from 2]]\n";
     for application in [
         "result #= [wrap, 1:[loop 0 to 2 |i|:[true]]]\n",
         "make {n I32 -> [I32]: return [wrap, 1:[loop 0 to n |i|:[true]]]}\n",
@@ -346,7 +356,7 @@ fn routed_loop_mismatch_identifies_its_selected_slot() {
 
 #[test]
 fn routed_control_preserves_selector_type_errors() {
-    let definition = "wrap #[I32] = [:[$slot 1]]\n";
+    let definition = "wrap #[I32] = [:[from 1]]\n";
     for application in [
         "result #= [wrap:[if 42:[7]]]\n",
         "make {-> [I32]: return [wrap:[if 42:[7]]]}\n",
@@ -364,7 +374,7 @@ fn routed_control_preserves_selector_type_errors() {
 
 #[test]
 fn raw_routed_body_mismatch_identifies_the_selected_slot() {
-    let definition = "wrap #[I32] = [:[$slot 1][$slot 2]]\n";
+    let definition = "wrap #[I32] = [:[from 1][from 2]]\n";
     for body in [
         "raw",
         "[if flag:raw]",
@@ -396,7 +406,7 @@ fn raw_routed_body_mismatch_identifies_the_selected_slot() {
 #[test]
 fn slot_argument_collection_reports_the_slot_and_spread_repair() {
     let source = concat!(
-        "img #= [:<img src=\"[$slot 1]\" alt=\"[$slot]\">]\n",
+        "img #= [:<img src=\"[from 1]\" alt=\"[from]\">]\n",
         "base #= \"cdn/\"\n",
         "file #= \"logo.png\"\n",
         "result = [img, [base, file]:Alt]\n",
@@ -419,12 +429,8 @@ fn slot_argument_collection_reports_the_slot_and_spread_repair() {
 }
 
 #[test]
-fn slots_and_child_decorators_are_not_output_evidence() {
-    for source in [
-        "wrap #= [:[$slot]]\n",
-        "wrap #= [:[$slot = [7]]]\n",
-        "wrap #= [$before \"x\", $after \"y\":[$slot]]\n",
-    ] {
+fn slots_are_not_output_evidence() {
+    for source in ["wrap #= [:[from]]\n", "wrap #= [:[from = [7]]]\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
             &failure,
@@ -464,7 +470,6 @@ fn parse_template_diagnostic(source: &str) -> (CompactDiagnosticBagForTest, Exte
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -515,7 +520,6 @@ fn parse_template_diagnostic_with_replaced_body_token(
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -565,7 +569,7 @@ fn unexpected_template_body_token_retains_exact_primary_span() {
 
 #[test]
 fn slot_definition_with_body_is_rejected() {
-    let (diagnostic, _) = parse_template_diagnostic("[$slot: body]");
+    let (diagnostic, _) = parse_template_diagnostic("[from: body]");
 
     assert_invalid_template_structure(&diagnostic, InvalidTemplateStructureReason::SlotInHead);
     assert_span_is_meaningful(&diagnostic);
@@ -573,7 +577,7 @@ fn slot_definition_with_body_is_rejected() {
 
 /// Asserts the compact directive diagnostic, its stable code, and the exact
 /// authored byte range its primary span covers.
-fn assert_supplied_directive_diagnostic(
+fn assert_presence_guard_diagnostic(
     source: &str,
     expected_reason: InvalidTemplateDirectiveCode,
     expected_span_text: &str,
@@ -612,93 +616,171 @@ fn assert_supplied_directive_diagnostic(
 }
 
 #[test]
-fn supplied_directive_rejects_a_quoted_key() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied \"title\": body]]",
+fn presence_guard_rejects_a_quoted_key() {
+    assert_presence_guard_diagnostic(
+        "[:[if from \"title\": body]]",
         InvalidTemplateDirectiveCode::InvalidSuppliedTarget,
         "\"title\"",
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_zero_position() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied 0: body]]",
+fn presence_guard_rejects_a_zero_position() {
+    assert_presence_guard_diagnostic(
+        "[:[if from 0: body]]",
         InvalidTemplateDirectiveCode::InvalidSuppliedTarget,
         "0",
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_fractional_position() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied 1.5: body]]",
+fn presence_guard_rejects_a_fractional_position() {
+    assert_presence_guard_diagnostic(
+        "[:[if from 1.5: body]]",
         InvalidTemplateDirectiveCode::InvalidSuppliedTarget,
         "1.5",
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_slot_default_assignment() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied title = \"x\": body]]",
+fn presence_guard_rejects_a_slot_default_assignment() {
+    assert_presence_guard_diagnostic(
+        "[:[if from title = \"x\": body]]",
         InvalidTemplateDirectiveCode::InvalidSuppliedDefault,
         "=",
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_missing_body() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied title]]",
+fn presence_guard_rejects_a_missing_body() {
+    assert_presence_guard_diagnostic(
+        "[:[if from title]]",
         InvalidTemplateDirectiveCode::MissingSuppliedBody,
         "]",
     );
 }
 
 #[test]
-fn supplied_directive_rejects_the_parenthesised_form() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied(title): body]]",
+fn presence_guard_rejects_the_parenthesised_form() {
+    assert_presence_guard_diagnostic(
+        "[:[if from(title): body]]",
         InvalidTemplateDirectiveCode::UnexpectedArguments,
         "(",
     );
 }
 
 #[test]
-fn supplied_directive_rejects_an_extra_operand() {
-    assert_supplied_directive_diagnostic(
-        "[:[$supplied title \"x\": body]]",
+fn presence_guard_rejects_an_extra_operand() {
+    assert_presence_guard_diagnostic(
+        "[:[if from title \"x\": body]]",
         InvalidTemplateDirectiveCode::UnexpectedArguments,
         "\"x\"",
     );
 }
 
+/// Parses one template source and returns its first diagnostic draft before compaction.
+fn template_source_diagnostic_draft(source: &str) -> DiagnosticDraft {
+    let mut expression_builder = AstExpressionBuilder::new().unwrap();
+    let mut const_values = ConstValueStore::default();
+    let mut string_table = StringTable::new();
+    let mut span_builder = ExtendedSpanBuilder::new();
+    let mut path_fork = PathInternerFork::empty();
+    let file_tokens =
+        template_tokens_from_source(source, &mut string_table, &mut span_builder, &mut path_fork);
+    let source_path = file_tokens.source_path;
+    let canonical_owner = file_tokens.canonical_owner();
+    let canonical_range = canonical_owner
+        .full_range()
+        .expect("test token stream must expose canonical source range");
+    let mut token_stream = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
+        .expect("test token stream must expose an AST cursor");
+    token_stream
+        .set_position(file_tokens.opener_index)
+        .expect("template opener position must remain in the canonical range");
+    let context = new_constant_context(source_path, &path_fork);
+    match Template::new(
+        &mut token_stream,
+        source_path,
+        &context,
+        &mut expression_builder,
+        &mut const_values,
+        &mut string_table,
+        &mut path_fork,
+    ) {
+        Err(TemplateError::Diagnostic(draft)) => draft,
+        Err(error) => panic!("expected a template source diagnostic, got {error:?}"),
+        Ok(_) => panic!("template source should fail to parse"),
+    }
+}
+
 #[test]
-fn supplied_directive_is_rejected_in_a_slot_default_expression() {
-    let (start, end) = assert_supplied_directive_diagnostic(
-        "[:[$slot x = [$supplied title: hi]]]",
+fn presence_guard_span_covers_both_keywords_across_long_layout() {
+    // More layout than an inline span can encode separates `if` from `from`, so the guard's
+    // diagnostic span has to keep both endpoints until the source owner can encode them.
+    let layout = " ".repeat(2048);
+    for (source, code, reason_key) in [
+        (
+            format!("[:[from x = [if{layout}from title: hi]]]"),
+            "MOTH-SYNTAX-0021",
+            "invalid_template_directive.wrong_context",
+        ),
+        (
+            format!("[in x, if{layout}from title: x]"),
+            "MOTH-SYNTAX-0022",
+            "invalid_template_structure.incompatible_head_item",
+        ),
+    ] {
+        let mut draft = template_source_diagnostic_draft(&source);
+        let mut span_builder = ExtendedSpanBuilder::new();
+        encode_draft_span_covers_for_test(&mut draft, &mut span_builder);
+        let primary_span = draft
+            .primary_span()
+            .expect("guard diagnostic should retain its primary span");
+        let range = primary_span.resolve_with(span_builder.resolver_for(primary_span.source()));
+        let if_start = source.find("if").expect("fixture guard");
+        let from_end =
+            if_start + source[if_start..].find("from").expect("fixture guard") + "from".len();
+        assert_eq!(
+            (range.start() as usize, range.end() as usize),
+            (if_start, from_end),
+            "{reason_key}"
+        );
+        let diagnostic = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let view = diagnostic
+            .first()
+            .expect("guard diagnostic should compact to one record");
+        assert_eq!(view.descriptor().code, code, "{reason_key}");
+        assert_eq!(view.reason_key(), Some(reason_key), "{source}");
+    }
+}
+
+#[test]
+fn presence_guard_is_rejected_in_a_slot_default_expression() {
+    let (start, end) = assert_presence_guard_diagnostic(
+        "[:[from x = [if from title: hi]]]",
         InvalidTemplateDirectiveCode::WrongContext,
-        "$supplied",
+        "if from",
     );
     assert_eq!(
         (start, end),
-        (14, 23),
-        "slot-default placement should point at the $supplied directive"
+        (13, 20),
+        "slot-default placement should cover the `if from` keywords"
     );
 }
 
 #[test]
-fn supplied_directive_is_rejected_in_a_child_decorator_value() {
-    let (start, end) = assert_supplied_directive_diagnostic(
-        "[:[$before [$supplied title: hi]: body]]",
+fn presence_guard_is_rejected_in_a_directive_operand_expression() {
+    let source = "[:[$code [if from title: hi]: body]]";
+    let (start, end) = assert_presence_guard_diagnostic(
+        source,
         InvalidTemplateDirectiveCode::WrongContext,
-        "$supplied",
+        "if from",
     );
+    let expected_start = source.find("if from").expect("fixture guard") as u32;
     assert_eq!(
         (start, end),
-        (12, 21),
-        "child-decorator placement should point at the $supplied directive"
+        (expected_start, expected_start + "if from".len() as u32),
+        "directive-operand placement should cover the `if from` keywords"
     );
 }
 
@@ -747,19 +829,11 @@ fn bodyless_formatters_and_helpers_point_at_the_closing_bracket() {
             InvalidTemplateDirectiveCode::MissingFormatterBody,
         ),
         (
-            "[$in title]",
-            InvalidTemplateDirectiveCode::MissingDirectiveBody,
-        ),
-        (
-            "[$before \"x\"]",
-            InvalidTemplateDirectiveCode::MissingDirectiveBody,
-        ),
-        (
-            "[$after \"x\"]",
+            "[in title]",
             InvalidTemplateDirectiveCode::MissingDirectiveBody,
         ),
     ] {
-        assert_supplied_directive_diagnostic(source, reason, "]");
+        assert_presence_guard_diagnostic(source, reason, "]");
     }
 }
 
@@ -792,12 +866,6 @@ fn empty_bodies_point_at_the_colon() {
         ("[$css:]", empty_body),
         ("[$md:\n]", empty_body),
         (
-            r#"["head", $before "x":]"#,
-            InvalidTemplateStructureReason::RedundantEmptyBody {
-                repair: RedundantTemplateBodyRepair::SupplyContent,
-            },
-        ),
-        (
             r#"["head", $md:]"#,
             InvalidTemplateStructureReason::RedundantEmptyBody {
                 repair: RedundantTemplateBodyRepair::SupplyContent,
@@ -829,20 +897,14 @@ fn bodyless_directives_offer_an_empty_value_or_explicit_colon() {
         ("[$html]", "\"\"", "[\"\"]"),
         ("[$code \"moth\"]", "\"\"", "[\"\"]"),
         ("[$css]", "\"\"", "[\"\"]"),
-        ("[$in title]", "[$in title:]", "[$in title:]"),
-        (
-            "[$supplied title]",
-            "[$supplied title:]",
-            "[$supplied title:]",
-        ),
-        ("[$before x]", "[$before x:]", "[$before x:]"),
-        ("[$after x]", "[$after x:]", "[$after x:]"),
+        ("[in title]", "[in title:]", "[in title:]"),
+        ("[if from title]", "[if from title:]", "[if from title:]"),
     ] {
         let source = |child| {
-            if template.starts_with("[$supplied") {
-                format!("card #String = [:[$slot title]{child}]\ntext = [card:[$in title:]]\n")
-            } else if template.starts_with("[$in") {
-                format!("card #String = [:[$slot title]]\ntext = [card:{child}]\n")
+            if template.starts_with("[if from") {
+                format!("card #String = [:[from title]{child}]\ntext = [card:[in title:]]\n")
+            } else if template.starts_with("[in") {
+                format!("card #String = [:[from title]]\ntext = [card:{child}]\n")
             } else {
                 format!("x #= \"wrapper text\"\ntext String = [:{child}]\n")
             }
@@ -867,24 +929,6 @@ fn empty_body_repairs_render_valid_text_at_the_same_boundary() {
             r#"[.."head", $md:body]"#,
             "head<p>body</p>",
         ),
-        (
-            r#"[$md, $before "x"]"#,
-            "supply body content",
-            r#"[$md, $before "x":body]"#,
-            "<p>body</p>",
-        ),
-        (
-            r#"[.."head", $before "x"]"#,
-            "supply body content",
-            r#"[.."head", $before "x":body]"#,
-            "headbody",
-        ),
-        (
-            r#"[.."head", $after "x"]"#,
-            "supply body content",
-            r#"[.."head", $after "x":body]"#,
-            "headbody",
-        ),
     ] {
         let source = format!("text = {template}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -896,7 +940,7 @@ fn empty_body_repairs_render_valid_text_at_the_same_boundary() {
 
 #[test]
 fn empty_entry_body_repair_preserves_the_fragment_receiver() {
-    for prefix in ["", "~"] {
+    for prefix in ["", "$runtime\n"] {
         let failure = parse_single_file_ast_diagnostic(&format!("{prefix}[:\n]\n"));
         assert_ast_diagnostic(
             &failure,
@@ -905,8 +949,8 @@ fn empty_entry_body_repair_preserves_the_fragment_receiver() {
         );
         let message = ast_first_error_rendered_message(&failure);
         assert!(message.contains("`[:[\"\"]]`"));
-        if prefix == "~" {
-            assert!(message.contains("keeping any `~` prefix"));
+        if prefix == "$runtime\n" {
+            assert!(message.contains("keeping any preceding `$runtime` directive"));
         }
         parse_single_file_ast(&format!("{prefix}[:[\"\"]]\n"));
     }
@@ -914,7 +958,7 @@ fn empty_entry_body_repair_preserves_the_fragment_receiver() {
 
 #[test]
 fn empty_body_uses_immutable_binding_initializer_evidence() {
-    let wrapper = "card #= [:<p>[$slot = \"default\"]</p>]\n";
+    let wrapper = "card #= [:<p>[from = \"default\"]</p>]\n";
     parse_single_file_ast(&format!(
         "{wrapper}show {{ -> String:\n    alias #= card\n    return [alias:]\n}}\n"
     ));
@@ -933,7 +977,7 @@ fn settled_receiver_heads_keep_their_base_defaults() {
     use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
 
     let (ast, _, strings) = parse_single_file_ast(concat!(
-        "card #= [:<p>[$slot = \"default\"]</p>]\n",
+        "card #= [:<p>[from = \"default\"]</p>]\n",
         "pattern #= (card = card)\n",
         "text #= [:[card:]]\n",
         "conditional #= [card, if true:]\n",
@@ -952,8 +996,8 @@ fn settled_receiver_heads_keep_their_base_defaults() {
 #[test]
 fn structural_templates_cannot_escape_at_storage_positions() {
     let declarations = concat!(
-        "card #= [:<p>[$slot = \"default\"]</p>]\n",
-        "insert #= [$in title:Draft]\n",
+        "card #= [:<p>[from = \"default\"]</p>]\n",
+        "insert #= [in title:Draft]\n",
         "holder #= (wrapper = card, helper = insert)\n",
         "take {value String:}\n",
     );
@@ -968,7 +1012,6 @@ fn structural_templates_cannot_escape_at_storage_positions() {
         ("wrong = copy card", "card", false),
         ("take(card)", "card", false),
         ("text String = [:[card]]", "card", false),
-        ("text String = [$fresh, card]", "card", false),
         ("return card", "card", false),
         ("return holder.wrapper", "wrapper", false),
         ("return copy holder.wrapper", "wrapper", false),
@@ -988,7 +1031,7 @@ fn structural_templates_cannot_escape_at_storage_positions() {
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0022", Some(reason));
         let index = declarations.matches(name).count();
         let message = ast_first_error_rendered_message(&failure);
-        let repair = if insert { "`$in name:" } else { "`[card:]`" };
+        let repair = if insert { "`[in name:" } else { "`[card:]`" };
         assert!(message.contains(repair), "{body}: {message}");
         assert_eq!(
             ast_error_primary_span(diagnostic),
@@ -1001,13 +1044,13 @@ fn structural_templates_cannot_escape_at_storage_positions() {
 #[test]
 fn open_template_rejection_precedes_default_and_const_return_type_checks() {
     for (source, token) in [
-        ("card #= [:<p>[$slot]</p>]\nf {value I32 = card:}\n", "card"),
+        ("card #= [:<p>[from]</p>]\nf {value I32 = card:}\n", "card"),
         (
-            "card #= [:<p>[$slot]</p>]\nf #{ -> I32: return card }\n",
+            "card #= [:<p>[from]</p>]\nf #{ -> I32: return card }\n",
             "card",
         ),
         (
-            "p #= [:<p>[$slot]</p>]\nf {name String -> String:\n    open = [p:[name][$slot next]]\n    return [open:[$in next:Tail]]\n}\n",
+            "p #= [:<p>[from]</p>]\nf {name String -> String:\n    open = [p:[name][from next]]\n    return [open:[in next:Tail]]\n}\n",
             "[",
         ),
     ] {
@@ -1031,20 +1074,23 @@ fn open_template_rejection_precedes_default_and_const_return_type_checks() {
 
 #[test]
 fn standalone_insert_is_rejected_in_dormant_and_instantiated_generics() {
-    for call in ["", "result = render(1, \"text\")\n"] {
-        let source = format!(
-            "render type T {{value T, text String -> String:\n    return [$in style:[text]]\n}}\n{call}"
-        );
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0022",
-            Some("invalid_template_structure.helper_outside_wrapper_slot"),
-        );
-        assert_eq!(
-            ast_error_primary_span(diagnostic),
-            Some(LayoutSite::first("$in").span_in(&source))
-        );
+    for payload in ["fixed", "[text]"] {
+        for call in ["", "result = render(1, \"text\")\n"] {
+            let source = format!(
+                "render type T {{value T, text String -> String:\n    return [in style:{payload}]\n}}\n{call}"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.helper_outside_wrapper_slot"),
+            );
+            // `String` contains `in` twice before the insert keyword.
+            assert_eq!(
+                ast_error_primary_span(diagnostic),
+                Some(LayoutSite::nth("in", 2).span_in(&source))
+            );
+        }
     }
 }
 
@@ -1075,21 +1121,21 @@ fn known_scalar_references_do_not_make_empty_body_structural() {
 #[test]
 fn runtime_string_call_is_not_an_empty_body_receiver() {
     let declaration = "f { -> String: return \"x\" }\n";
-    let failure = parse_single_file_ast_diagnostic(&format!("{declaration}~[:[f():]]\n"));
+    let failure = parse_single_file_ast_diagnostic(&format!("{declaration}$runtime\n[:[f():]]\n"));
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
         Some("invalid_template_structure.redundant_empty_body"),
     );
     assert!(ast_first_error_rendered_message(&failure).contains("`[f()]`"));
-    parse_single_file_ast(&format!("{declaration}~[:[f()]]\n"));
+    parse_single_file_ast(&format!("{declaration}$runtime\n[:[f()]]\n"));
 }
 
 #[test]
 fn redundant_entry_body_repair_keeps_the_string_fragment() {
     for (declaration, marker) in [
         ("f #{ -> String: return \"x\" }\n", ""),
-        ("f { -> String: return \"x\" }\n", "~"),
+        ("f { -> String: return \"x\" }\n", "$runtime\n"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&format!("{declaration}{marker}[f():]\n"));
         assert_ast_diagnostic(
@@ -1099,7 +1145,7 @@ fn redundant_entry_body_repair_keeps_the_string_fragment() {
         );
         let message = ast_first_error_rendered_message(&failure);
         assert!(message.contains("`[:[f()]]`"));
-        assert!(message.contains("Keep any `~` prefix"));
+        assert!(message.contains("Keep any preceding `$runtime` directive"));
         parse_single_file_ast(&format!("{declaration}{marker}[:[f()]]\n"));
     }
 }
@@ -1107,10 +1153,10 @@ fn redundant_entry_body_repair_keeps_the_string_fragment() {
 #[test]
 fn entry_helper_placement_precedes_bodyless_directive_repair() {
     for (marker, head, advice) in [
-        ("", "[$supplied title]", "inside the template body"),
-        ("~", "[$supplied title]", "inside the template body"),
-        ("~", "[$in title]", "into a template body"),
-        ("", "[$in title]", "into a template body"),
+        ("", "[if from title]", "inside the template body"),
+        ("$runtime\n", "[if from title]", "inside the template body"),
+        ("$runtime\n", "[in title]", "into a template body"),
+        ("", "[in title]", "into a template body"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&format!("{marker}{head}\n"));
         assert_ast_diagnostic(
@@ -1121,20 +1167,20 @@ fn entry_helper_placement_precedes_bodyless_directive_repair() {
         assert!(ast_first_error_rendered_message(&failure).contains(advice));
     }
     parse_single_file_ast(concat!(
-        "card #String = [:[$supplied title:Shown][$slot title]]\n",
-        "[card:[$in title:Text]]\n",
-        "~[card:[$in title:Text]]\n",
+        "card #String = [:[if from title:Shown][from title]]\n",
+        "[card:[in title:Text]]\n",
+        "$runtime\n[card:[in title:Text]]\n",
     ));
 }
 
 #[test]
 fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
-    for (marker, repaired) in [("", "[:[\"\"]]"), ("~", "~[:[\"\"]]")] {
+    for (marker, repaired) in [("", "[:[\"\"]]"), ("$runtime\n", "$runtime\n[:[\"\"]]")] {
         let failure = parse_single_file_ast_diagnostic(&format!("{marker}[$md]\n"));
         assert!(ast_first_error_rendered_message(&failure).contains("`[:[\"\"]]`"));
         parse_single_file_ast(&format!("{repaired}\n"));
     }
-    let failure = parse_single_file_ast_diagnostic("~[:[\"a\" = 1]]\n");
+    let failure = parse_single_file_ast_diagnostic("$runtime\n[:[\"a\" = 1]]\n");
     let message = ast_first_error_rendered_message(&failure);
     assert!(
         message.contains("Build the map outside the text body"),
@@ -1142,19 +1188,17 @@ fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
     );
     parse_single_file_ast(concat!(
         "items = [\"a\" = 1]\n",
-        "item = items.get(\"a\") catch:\nthen 0\n;\n",
-        "~[:[item]]\n",
+        "item = items.get(\"a\") catch {\nthen 0\n}\n",
+        "$runtime\n[:[item]]\n",
     ));
 }
 
 #[test]
 fn applied_fixed_character_children_keep_their_own_capacity() {
-    let frame = "frame #[3 Char] = [:[$slot]]\n";
-    let forwarded = "mix #String = [:[$slot 1]/[frame:[$slot 2 = \"q\"]]/[$slot 3]]\n";
-    let decorator = "deco #[2 Char] = [:<[$slot tone]>]\n";
-    let four_character_decorator = "deco #[4 Char] = [:<[$slot tone]>]\n";
-    let before = "outer #String = [$before deco:[$slot]]\n";
-    let nested_after = "outer #String = [:[ $after deco:[$slot]]]\n";
+    let frame = "frame #[3 Char] = [:[from]]\n";
+    let forwarded = "mix #String = [:[from 1]/[frame:[from 2 = \"q\"]]/[from 3]]\n";
+    let two_character_outer = "outer #[2 Char] = [:<[from tone]>]\n";
+    let four_character_outer = "outer #[4 Char] = [:<[from tone]>]\n";
     for (source, capacity) in [
         (format!("{frame}mix #String = [:[frame:1234]]\n"), 3),
         (format!("{frame}out #[6 Char] = [:[frame:1234]]\n"), 3),
@@ -1173,12 +1217,12 @@ fn applied_fixed_character_children_keep_their_own_capacity() {
             3,
         ),
         (
-            format!("{decorator}{before}val #String = [outer:[$in tone:p][:x]]\n"),
+            format!("{two_character_outer}val #String = [outer:[in tone:p]]\n"),
             2,
         ),
         (
             format!(
-                "{four_character_decorator}{nested_after}run {{text [3 Char] -> String: return [outer:[$in tone:[text]][:hi]]}}\n"
+                "{four_character_outer}run {{text [3 Char] -> String: return [outer:[in tone:[text]]]}}\n"
             ),
             4,
         ),
@@ -1200,10 +1244,10 @@ fn applied_fixed_character_children_keep_their_own_capacity() {
 #[test]
 fn fixed_ordered_relay_children_keep_their_own_capacity() {
     let wrappers = concat!(
-        "frame #[3 I32] = [:[0][$slot][9]]\n",
-        "relay #[[3 I32]] = [:[frame:[$slot]]]\n",
+        "frame #[3 I32] = [:[0][from][9]]\n",
+        "relay #[[3 I32]] = [:[frame:[from]]]\n",
     );
-    let decorated = "outer #[3 Char] = [$after \"<>\":[$slot]]\n";
+    let decorated = "outer #[3 Char] = [:[from]<>]\n";
     for source in [
         format!("{wrappers}ans #= [relay:[[1, 2]]]\n"),
         format!("{wrappers}make {{a I32, b I32 -> [[3 I32]]: return [relay:[[a, b]]]}}\n"),
@@ -1227,8 +1271,8 @@ fn fixed_ordered_relay_children_keep_their_own_capacity() {
 #[test]
 fn escaped_typed_insert_reports_the_insert_diagnostic() {
     let helper = concat!(
-        "frame #[8 Char] = [:<[$slot]>]\n",
-        "fill #String = [$in named:[frame:[$slot tone = \"q\"]]]\n",
+        "frame #[8 Char] = [:<[from]>]\n",
+        "fill #String = [in named:[frame:[from tone = \"q\"]]]\n",
     );
     for suffix in [
         "wrapped = [fill]\n",
@@ -1243,12 +1287,176 @@ fn escaped_typed_insert_reports_the_insert_diagnostic() {
     }
 }
 
+/// Builds a compact diagnostic for a lexer-rejected template source and keeps its span builder.
+fn parse_lex_diagnostic(
+    source: &str,
+) -> (
+    CompactDiagnosticBagForTest,
+    StringTable,
+    ExtendedSpanBuilder,
+) {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut span_builder = ExtendedSpanBuilder::new();
+    let style_directives = frontend_test_style_directives();
+    let source_path = path_fork
+        .try_intern_portable_path("test.moth", &mut string_table)
+        .expect("test path fits");
+    let failure = match tokenize(
+        source,
+        source_path,
+        TokenizerEntryMode::SourceFile,
+        &style_directives,
+        &mut string_table,
+        &mut path_fork,
+        SourceId::COMPILATION_ROOT,
+        &mut span_builder,
+    ) {
+        Ok(_) => panic!("template source should fail lexical validation: {source}"),
+        Err(TokenizeFailure::Diagnosed(draft)) => {
+            compact_bag_for_test(DiagnosticBag::from(draft), None)
+        }
+        Err(TokenizeFailure::Infrastructure(error)) => {
+            panic!("retired-directive fixture encountered infrastructure failure: {error:?}")
+        }
+    };
+    (failure, string_table, span_builder)
+}
+
+#[test]
+fn structural_slot_repairs_name_the_missing_operand_or_invalid_loop_key() {
+    for (source, site, reason, repair) in [
+        (
+            "[in:x]",
+            LayoutSite::nth(":", 1),
+            "missing_argument",
+            "bare slot name",
+        ),
+        (
+            "[in]",
+            LayoutSite::first("]"),
+            "missing_argument",
+            "bare slot name",
+        ),
+        (
+            "[from =]",
+            LayoutSite::first("]"),
+            "missing_argument",
+            "compile-time default after `=`",
+        ),
+        (
+            "[from title =]",
+            LayoutSite::first("]"),
+            "missing_argument",
+            "compile-time default after `=`",
+        ),
+        (
+            "[loop from 0 [I32] |a|:[a]]",
+            LayoutSite::first("0"),
+            "invalid_slot_target",
+            "loop from 1 [I32]",
+        ),
+        (
+            "[loop from \"rows\" [I32] |a|:[a]]",
+            LayoutSite::first("\"rows\""),
+            "invalid_slot_target",
+            "loop from 1 [I32]",
+        ),
+    ] {
+        let source = format!("w #String = [:{source}]");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some(&format!("invalid_template_directive.{reason}")),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(&source)),
+            "{source}"
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains(repair), "{source}: {message}");
+    }
+}
+
+#[test]
+fn slot_loop_repair_prepares_values_in_an_ordinary_loop_before_routing() {
+    let (ast, _, strings) = parse_single_file_ast(concat!(
+        "Product = (price I32)\n",
+        "cells #String = [loop from [String] |item|:<li>[item]</li>]\n",
+        "price_cells {products [Product] -> String:\n",
+        "    prices [String] = [loop products |product|:[:[product.price] GBP]]\n",
+        "    return [cells:[prices]]\n",
+        "}\n",
+        "labels #[String] = [\"2 GBP\", \"3 GBP\"]\n",
+        "[:[cells:[labels]][loop labels:!]]\n",
+    ));
+    let ConstStringValue::Text(value) = ast.const_top_level_fragments[0].value else {
+        panic!("expected the price list to fold to text");
+    };
+    assert_eq!(strings.resolve(value), "<li>2 GBP</li><li>3 GBP</li>!!");
+}
+
+#[test]
+fn retired_child_decorator_directives_report_at_their_authored_span() {
+    for (directive, expected_reason, message) in [
+        (
+            "$before",
+            InvalidTemplateDirectiveCode::RetiredBeforeDirective,
+            "Retired directive `$before`. Child decorators were removed.",
+        ),
+        (
+            "$after",
+            InvalidTemplateDirectiveCode::RetiredAfterDirective,
+            "Retired directive `$after`. Child decorators were removed.",
+        ),
+        (
+            "$fresh",
+            InvalidTemplateDirectiveCode::RetiredFreshDirective,
+            "Retired directive `$fresh`. Child decorators were removed",
+        ),
+    ] {
+        let source = format!("[:[{directive} \"x\": body]]");
+        let (diagnostic, string_table, span_builder) = parse_lex_diagnostic(&source);
+        let view = diagnostic
+            .first()
+            .expect("retired directive diagnostic should compact to one record");
+        assert_eq!(view.descriptor().code, "MOTH-SYNTAX-0021");
+        let facts = view
+            .family_view::<InvalidTemplateDirectiveView>()
+            .expect("retired directive should retain typed directive facts");
+        assert_eq!(facts.reason, expected_reason, "{source}");
+        let SiteRef::Local(primary_span) = view.primary_site() else {
+            panic!("retired directive should retain its authored local span");
+        };
+        let range =
+            primary_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
+        assert_eq!(
+            &source[range.start() as usize..range.end() as usize],
+            directive
+        );
+        let rendered =
+            terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+        assert!(rendered.contains(message), "{source}: {rendered}");
+        if directive != "$fresh" {
+            assert_eq!(rendered.split('|').count(), 5);
+            assert!(rendered.contains("`loop from`"), "{rendered}");
+            assert!(!rendered.contains("/item/"), "{rendered}");
+            let guidance =
+                terminal::format_guidance_view(view, DiagnosticRenderContext::new(&string_table));
+            assert!(guidance.iter().any(|line| line.contains("|item|")));
+        }
+    }
+}
+
 #[test]
 fn guard_only_fixed_text_checks_the_operand_before_discarding_it() {
-    let declaration = "frame #[8 Char] = [:[$supplied:yes]]\n";
+    let declaration = "frame #[8 Char] = [:[if from:yes]]\n";
     for source in [
-        format!("{declaration}xs #[I32] = [1, 2]\n~[:[frame:[xs]]]\n"),
-        format!("{declaration}xs #[I32] = [1, 2]\n~[:[frame, xs:]]\n"),
+        format!("{declaration}xs #[I32] = [1, 2]\n$runtime\n[:[frame:[xs]]]\n"),
+        format!("{declaration}xs #[I32] = [1, 2]\n$runtime\n[:[frame, xs:]]\n"),
         format!("{declaration}run {{xs [I32] -> [8 Char]: return [frame:[xs]]}}\n"),
     ] {
         let failure = parse_single_file_ast_diagnostic(&source);

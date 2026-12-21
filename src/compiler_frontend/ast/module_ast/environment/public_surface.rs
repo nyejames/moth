@@ -14,13 +14,14 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_messages::InvalidTraitIncompatibilityReason;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    generics_traits_api, templates,
-};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeConstructor, TypeId};
+use crate::compiler_frontend::headers::binding_environment::SourceDeclarationTarget;
+use crate::compiler_frontend::headers::module_symbols::PublicExportTarget;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
+use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -95,51 +96,30 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         )?;
                     }
 
-                    HeaderKind::Struct { .. } => {
-                        let Some(fields) = self
-                            .resolved_struct_fields_by_path
-                            .get(&header.declaration_path)
-                        else {
-                            continue;
-                        };
-
-                        for field in fields {
-                            self.validate_public_type_id(
-                                exported_name,
-                                field.type_id,
-                                &public_root_file,
-                                field.binding_span,
-                                trait_environment,
-                            )?;
-                        }
-                    }
-
-                    HeaderKind::Choice { .. } => {
-                        let Some(variants) = self
-                            .choice_variant_shells_by_path
-                            .get(&header.declaration_path)
-                        else {
-                            continue;
-                        };
-
-                        for variant in variants {
-                            let crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload::Record {
-                                fields,
-                            } = &variant.payload
-                            else {
-                                continue;
-                            };
-
-                            for field in fields {
-                                self.validate_public_type_id(
-                                    exported_name,
-                                    field.type_id,
-                                    &public_root_file,
-                                    field.binding_span,
-                                    trait_environment,
-                                )?;
-                            }
-                        }
+                    HeaderKind::Custom { members, .. } => {
+                        members.visit_definitions(
+                            header.declaration_path,
+                            None,
+                            &mut |path, _, _| {
+                                for field in self.custom_fields(&path) {
+                                    // A declaration-owned inline field is public through its owner;
+                                    // check the nested member types, not its unnameable path.
+                                    if self.type_environment.nominal_path(field.type_id)
+                                        == Some(&field.id)
+                                    {
+                                        continue;
+                                    }
+                                    self.validate_public_type_id(
+                                        exported_name,
+                                        field.type_id,
+                                        &public_root_file,
+                                        field.binding_span,
+                                        trait_environment,
+                                    )?;
+                                }
+                                Ok::<_, ExpressionParseError>(())
+                            },
+                        )?;
                     }
 
                     HeaderKind::TypeAlias { .. } => {
@@ -166,15 +146,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             continue;
                         };
 
-                        let constants = &self.context.const_values;
-                        if constants
-                            .value_for_path(&header.declaration_path)
-                            .is_some_and(|value| constants.contains_nonportable_template(value))
-                        {
-                            return Err(
-                                templates::nonportable_typed_wrapper(declaration.span).into()
-                            );
-                        }
                         self.validate_public_type_id(
                             exported_name,
                             resolved_declaration.type_id,
@@ -187,7 +158,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     HeaderKind::Trait { .. } => {}
 
                     HeaderKind::ConstTemplate { .. }
-                    | HeaderKind::StartFunction
+                    | HeaderKind::StartFunction { .. }
                     | HeaderKind::TraitConformance { .. }
                     | HeaderKind::TraitIncompatibility { .. } => {}
                 }
@@ -273,15 +244,26 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return true;
         }
 
+        if self.exported_provider_alias_matches(type_id, public_root_file) {
+            return true;
+        }
+
         match self.type_environment.get(type_id) {
             Some(TypeDefinition::Builtin(..))
             | Some(TypeDefinition::External(..))
-            | Some(TypeDefinition::GenericParameter(..))
-            // The compile-time-only anonymous const-record marker is public folded-value
-            // vocabulary, not a source-private nominal.
-            | Some(TypeDefinition::AnonymousConstRecordMarker) => true,
+            | Some(TypeDefinition::GenericParameter(..)) => true,
 
             Some(TypeDefinition::Custom(definition)) => {
+                if self.type_environment.is_const_site_type(type_id) {
+                    return definition.fields.iter().all(|field| {
+                        self.public_type_id_is_nameable(
+                            field.type_id,
+                            public_root_file,
+                            _trait_environment,
+                            visited_types,
+                        )
+                    });
+                }
                 self.source_path_is_public_from_root_file(&definition.path, public_root_file)
             }
 
@@ -380,6 +362,56 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
     }
 
+    /// A transparent alias names precisely its resolved target, not every instance of its base.
+    fn exported_provider_alias_matches(&self, type_id: TypeId, public_root_file: &PathId) -> bool {
+        let export_root_file = if self
+            .module_symbols
+            .module_root_public_exports
+            .contains_key(public_root_file)
+        {
+            Some(*public_root_file)
+        } else {
+            self.module_symbols
+                .file_module_membership
+                .get(public_root_file)
+                .and_then(|module_root| {
+                    self.module_symbols
+                        .module_root_boundaries
+                        .iter()
+                        .find(|boundary| &boundary.module_root == module_root)
+                        .map(|boundary| boundary.root_file)
+                })
+        };
+        let Some(root) = export_root_file else {
+            return false;
+        };
+        let Some(entries) = self.module_symbols.module_root_public_exports.get(&root) else {
+            return false;
+        };
+        let Some(visibility) = self
+            .binding_environment
+            .file_visibility_by_source
+            .get(&root)
+        else {
+            return false;
+        };
+        entries.iter().any(|entry| {
+            if !matches!(entry.target, PublicExportTarget::ProviderSelection { .. }) {
+                return false;
+            }
+            let target = visibility
+                .visible_type_alias_names
+                .get(&entry.export_name)
+                .or_else(|| visibility.visible_source_names.get(&entry.export_name));
+            let Some(SourceDeclarationTarget::Imported { local_path, .. }) = target else {
+                return false;
+            };
+            self.resolved_type_aliases_by_path
+                .get(local_path)
+                .is_some_and(|alias| alias.target_type_id == type_id)
+        })
+    }
+
     pub(in crate::compiler_frontend::ast) fn source_path_is_public_from_root_file(
         &self,
         path: &PathId,
@@ -431,9 +463,44 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .module_symbols
                 .module_root_public_exports
                 .get(&export_root_file)
-            && entries
-                .iter()
-                .any(|entry| entry.target.is_source_path(path))
+            && entries.iter().any(|entry| {
+                if entry.target.is_source_path(path) {
+                    return true;
+                }
+                if !matches!(entry.target, PublicExportTarget::ProviderSelection { .. }) {
+                    return false;
+                }
+
+                // Provider selections carry stable origins, not source paths. Join the
+                // exporting root's bound name to its projected local nominal identity.
+                let Some(visibility) = self
+                    .binding_environment
+                    .file_visibility_by_source
+                    .get(&export_root_file)
+                else {
+                    return false;
+                };
+                let target = visibility
+                    .visible_source_names
+                    .get(&entry.export_name)
+                    .or_else(|| visibility.visible_type_alias_names.get(&entry.export_name));
+                let Some(SourceDeclarationTarget::Imported { origin, local_path }) = target else {
+                    return false;
+                };
+                // An alias to a concrete instance must not publish the base constructor.
+                if self.resolved_type_aliases_by_path.contains_key(local_path) {
+                    return false;
+                }
+                let type_id = match origin {
+                    OriginDeclarationId::Type(origin) => {
+                        self.imported_type_ids_by_origin.get(origin).copied()
+                    }
+                    _ => None,
+                };
+                type_id.is_some_and(|type_id| {
+                    self.type_environment.nominal_path(type_id) == Some(path)
+                })
+            })
         {
             return true;
         }

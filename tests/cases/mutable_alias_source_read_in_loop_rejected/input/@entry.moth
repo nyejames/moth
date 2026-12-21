@@ -6,11 +6,11 @@ probe {  -> I32:
     child ~= parent
     flag ~= true
     n ~= 0
-    loop flag:
+    loop flag {
         ~n = parent.length()
         ~child.push(2)
         ~flag = false
-    ;
+    }
     return n
 }
 

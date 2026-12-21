@@ -4,7 +4,8 @@
 
 card = Card("Benchmark", card_body)
 
-~[:
+$runtime
+[:
     <p>[tagline]</p>
     [render_page(card)]
 ]

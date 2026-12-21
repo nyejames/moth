@@ -1,0 +1,2 @@
+$export
+img #= [:<img src="[from 1]" alt="[from]">]

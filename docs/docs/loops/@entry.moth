@@ -15,9 +15,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Loops"]]
-[$in description:["Conditional, collection and range loops with break and continue in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Loops"]]
+[in description:["Conditional, collection and range loops with break and continue in Moth."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -37,9 +37,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:conditional-loops]
-        [$in title:Conditional loops]
-        [$in advanced:[conditional_loops]]
+        [in key:conditional-loops]
+        [in title:Conditional loops]
+        [in advanced:[conditional_loops]]
 
         [conditional_loops_basic]
     ]
@@ -47,9 +47,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:collection-loops]
-        [$in title:Collection loops]
-        [$in advanced:[collection_loops]]
+        [in key:collection-loops]
+        [in title:Collection loops]
+        [in advanced:[collection_loops]]
 
         [collection_loops_basic]
     ]
@@ -57,9 +57,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:range-loops]
-        [$in title:Range loops]
-        [$in advanced:[range_loops]]
+        [in key:range-loops]
+        [in title:Range loops]
+        [in advanced:[range_loops]]
 
         [range_loops_basic]
     ]
@@ -67,9 +67,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:loop-control]
-        [$in title:Loop control]
-        [$in advanced:[loop_control]]
+        [in key:loop-control]
+        [in title:Loop control]
+        [in advanced:[loop_control]]
 
         [loop_control_basic]
     ]
@@ -77,9 +77,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../branching/]
-        [$in previous_title:Branching]
-        [$in next_path:../custom-types/]
-        [$in next_title:Custom Types]
+        [in previous_path:../branching/]
+        [in previous_title:Branching]
+        [in next_path:../custom-types/]
+        [in next_title:Custom Types]
     ]
 ]

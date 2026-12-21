@@ -4,9 +4,9 @@
 
 probe {  -> String:
     rows ~= [[1]]
-    element = (copy rows).get(0) catch:
+    element = (copy rows).get(0) catch {
         then [0]
-    ;
+    }
     ~rows.push([2])
     return [:copied_receiver element=[element.length()] rows=[rows.length()]]
 }

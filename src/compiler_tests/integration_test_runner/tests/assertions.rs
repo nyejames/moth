@@ -24,14 +24,15 @@ use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationR
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, imports, names_declarations, token_lexical,
+    choices_control_flow, names_declarations, templates, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidAssignmentTargetReason, InvalidOutputFolderReason,
+    DiagnosticBag, HtmlTemplateWarning, InvalidAssignmentTargetReason, InvalidOutputFolderReason,
+    MalformedTemplateReason,
 };
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceId, SourceSpan,
@@ -643,14 +644,15 @@ fn exact_warning_expectation(codes: &[&str]) -> WarningExpectation {
 
 fn warning_build_result(codes: &[&str]) -> (BuildResult, Option<DiagnosticReportSet>) {
     let result = build_result_with_index_html(VALID_HTML);
-    let mut string_table = StringTable::new();
-    let alias = string_table.intern("Alias");
-    let symbol = string_table.intern("symbol");
+    let string_table = StringTable::new();
     let warnings = codes
         .iter()
         .map(|code| match *code {
             "MOTH-RULE-0022" => choices_control_flow::unreachable_match_arm(None),
-            "MOTH-IMPORT-0003" => imports::dependency_alias_case_mismatch(alias, symbol, None),
+            "MOTH-SYNTAX-0005" => templates::malformed_template(
+                MalformedTemplateReason::Html(HtmlTemplateWarning::ScriptTag),
+                None,
+            ),
             other => panic!("test warning code is not constructed: {other}"),
         })
         .collect();
@@ -673,7 +675,7 @@ fn warning_build_result(codes: &[&str]) -> (BuildResult, Option<DiagnosticReport
 #[test]
 fn exact_warning_codes_match_success_warnings_independent_of_order() {
     let expectation = SuccessExpectation {
-        warnings: exact_warning_expectation(&["MOTH-IMPORT-0003", "MOTH-RULE-0022"]),
+        warnings: exact_warning_expectation(&["MOTH-SYNTAX-0005", "MOTH-RULE-0022"]),
         success_contract: None,
         artifact_assertions: Vec::new(),
         golden: GoldenExpectation::default(),
@@ -681,7 +683,7 @@ fn exact_warning_codes_match_success_warnings_independent_of_order() {
         artifacts_must_not_exist: Vec::new(),
     };
     let case = success_test_case(BackendId::Html, expectation.clone());
-    let (build_result, warnings) = warning_build_result(&["MOTH-RULE-0022", "MOTH-IMPORT-0003"]);
+    let (build_result, warnings) = warning_build_result(&["MOTH-RULE-0022", "MOTH-SYNTAX-0005"]);
     let result = validate_success_result(&case, build_result, warnings, &expectation);
 
     assert!(result.passed, "{:?}", result.failure_reason);
@@ -698,7 +700,7 @@ fn exact_warning_codes_report_missing_and_unexpected_codes() {
         artifacts_must_not_exist: Vec::new(),
     };
     let case = success_test_case(BackendId::Html, expectation.clone());
-    let (build_result, warnings) = warning_build_result(&["MOTH-IMPORT-0003"]);
+    let (build_result, warnings) = warning_build_result(&["MOTH-SYNTAX-0005"]);
     let result = validate_success_result(&case, build_result, warnings, &expectation);
     let reason = result
         .failure_reason

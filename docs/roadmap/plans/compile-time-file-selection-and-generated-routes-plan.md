@@ -4,7 +4,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Queued | None | Coordinated syntax, Custom Type values, bracket receivers and post-cutover const preparation | Verify capabilities in Phase 0 |
+| Queued | None | Qualified syntax, Custom Type values, typed entry destinations and const preparation | Verify capabilities in Phase 0 |
 
 **Sequence** Preserve the delivered exact package selection contract. Establish file selection and output planning in ordinary modules before extending visibility to scoped resource roots. The roadmap preserves the position of constrained closures. Routing itself needs no callback, runtime filesystem, Wasm aggregate lowering or request-time router.
 
@@ -19,14 +19,14 @@ Use `blog/@entry.moth` with two ordinary articles at `blog/posts/hello-world.mtf
 
 posts #= @posts/*.mtf::File(Content)
 
-[$in title:Blog]
+[in title:Blog]
 [$md:# My blog]
 
 [$html, loop posts |post|:
     <a href="[@::(post.metadata.stem)]">[post.metadata.stem]</a>
 ]
 
-[$in routes, loop posts |post|:
+[in routes, loop posts |post|:
     [if post.content is |article|:
         [Route::Page(
             path = post.metadata.stem,
@@ -36,7 +36,7 @@ posts #= @posts/*.mtf::File(Content)
     ]
 ]
 
-[$in routes:
+[in routes:
     [Route::File(path = "feed.xml", content = "<feed/>")]
 ]
 ```
@@ -46,7 +46,7 @@ With default URL settings the index links to `/blog/hello-world/` and `/blog/sec
 Any finite constant input works. With `years #= [2024, 2025]` and `render_archive #{year I32 -> String: return [:Archive [year]]}` the following contribution creates two archive pages. The `path` field supplies the target of `cast`.
 
 ```moth
-[$in routes, loop years |year|:
+[in routes, loop years |year|:
     [Route::Page(
         path = cast year,
         title = [:Archive for [year]],
@@ -135,7 +135,7 @@ Route = (
 
 The HTML builder registers `routes` as a const receiver of `[Route]`. Resolve the official exported identity. Source still imports names explicitly. No implicit prelude expansion or structural lookalikes. The compiler composes the declared type. Only the builder interprets its variants.
 
-- Only direct top-level `$in routes` in a selected directory entry contributes. Stored or nested inserts retain ordinary semantics. Helpers can return values. Imported entries stay dormant. Reject `$runtime` on named inserts and route contributions in synthetic single-file mode. Facades publish no pages.
+- Only direct top-level `in routes` in a selected directory entry contributes. Stored or nested inserts retain ordinary semantics. Helpers can return values. Imported entries stay dormant. Reject `$runtime` on named inserts and route contributions in synthetic single-file mode. Facades publish no pages.
 - Apply normal typed body rules. `[one_route]` contributes an element and `[many_routes]` contributes a compatible sequence. Head spread uses `..`. Ignore layout whitespace. Reject literal text or incompatible formatters. Concatenate in source and iteration order. Empty results add nothing. Other root destinations keep their text contracts.
 - Keep one directory page per actual entry, even with only route contributions. Compile the entry once and run its start at most once on its own page. Children inherit global document settings only. No inherited slots, body, startup, JS, Wasm, synthetic entry or per-child compilation.
 - Each `path` must be one concrete, non-empty portable child component. Use the same component validation for definitions, literal links and computed keys. Reject unresolved anchors, absolute paths, separators, dot segments, controls, query/fragment delimiters, percent escapes, device names and invalid portable spellings. Never trim, slugify, lowercase or suffix a key to repair it.
@@ -218,9 +218,8 @@ Paths below are relative to `src/compiler_frontend/` or `src/build_system/create
 - [ ] At review, trace where a second builder would supply another exported nominal sequence and read its ordered occurrences. Keep route interpretation and URL policy in HTML. Deliver only `[Route]` here. Public SDK registration and reads follow separately.
 
 - [ ] Add `html_generated_route_values` using the years example, an empty loop, a prebuilt sequence and repeated inserts interleaved with ordinary fragments. Test a renamed import, re-export and helper result. Reject text, incompatible payloads, a same-shaped local type, runtime work, invalid root use and an unregistered builder destination.
-- [ ] Export `Route` from `packages/builder/web/site/@package.moth`. Change `src/compiler_frontend/builder_root_slots.rs::BuilderRootSlotSchema` from a name set to one ordered mapping of names to receivers. Keep text as the default. Register the sequence by package and exported type identity in `src/projects/html_project/html_project_builder.rs::frontend_surface`. Use the normal package graph to prepare the receiver before type checking a retained typed insert. Hook the existing retained root-insert fact into preparation, with no second scan. Do not inject a source binding, load the package for unrelated entries or add plugin callbacks.
-- [ ] In `src/compiler_frontend/ast/templates/top_level_templates.rs` supply that receiver before bracket composition. Follow `collect_const_top_level_fragments`, `FoldedConstTemplateResult` and `AstConstTopLevelFragment` to publication. Preserve the text fast path. Keep ordinary user slots and `$slot` definitions out of builder dispatch. Carry aggregates via the existing owned `PublicFoldedValue` graph, stable nominal identity and insert and element evidence. Never stringify a record or lower a static contribution to runtime HIR.
-- [ ] In `src/build_system/resource_unions.rs` factor the structural string visit from `append_public_folded_value` for reuse in `append_const_fragment_resources`. Traverse present options and active payloads. The union can ignore a repeated allocation reference after visiting its definition. A per-output observation cannot. Resolve shared allocations using existing graph identity, with bounded traversal. Preserve fragment and element ordinal, origin and span. A projected-away URL creates no copy. A shared image used by two children creates two observations and one copy.
+- [ ] Export `Route` from `packages/builder/web/site/@package.moth`. Register the collecting receiver by package and exported type identity in `src/projects/html_project/html_project_builder.rs::frontend_surface`. Consume the shared typed destination registration, retained insert, graph dependency and folded fragment handoff. Verify that a route request prepares its package before typing without injecting source bindings or loading it for unrelated entries.
+- [ ] Trace one route through `collect_const_top_level_fragments` and `append_const_fragment_resources`. Check stable nominal identity, fragment and element order, evidence and source spans. Keep route interpretation in HTML. Verify that a projected-away URL creates no copy and that a shared image produces two observations and one copy. Never rebuild the receiving or traversal machinery in this slice.
 
 ### 3.2. Share planning between check and build
 
@@ -305,7 +304,7 @@ Apply these edits with the owning implementation phases. The planning PR queues 
 
 - [ ] In `docs/docs/progress/@entry.moth` update Paths and dependency clauses, Qualified expression references and File paths in value position. Remove extensionless content support. Replace the all-String claim. Add a direct collections row for order, empty matches, cycles and watches. Narrow Resource and filesystem extensions by removing the eligible source-text deferral. Retain runtime IO, first-class paths, extensionless resources and transforms. Update template, style and entry rows for checked links and const receivers.
 - [ ] In `docs/docs/progress/packages-and-builders/@entry.moth` update Moth template and Plain Markdown content assets, source file kinds, HTML project builds, builder root slots, entry policy and Static site URL package. Add a static generated routes row for page/file outputs, collisions, dev behaviour and tested JS/Wasm lanes. Distinguish common checks from build-only failures. Retain `site.url` as unchecked and preserve unrelated partial package status.
-- [ ] Record actual passing cases, negative coverage and target limitations. Keep scoped resource visibility queued. Avoid speculative support rows. In `docs/roadmap/roadmap.md` remove the queued wording for `routes` under Builder slot and template constraints on delivery. Keep arbitrary typed outputs, runtime inserts, stylesheet grouping and head deduplication deferred.
+- [ ] Record actual passing cases, negative coverage and target limitations. Keep scoped resource visibility queued. Avoid speculative support rows. In `docs/roadmap/roadmap.md` remove the queued wording for `routes` under Builder slot and template constraints on delivery. Leave public registration to the SDK. Keep runtime named inserts, stylesheet grouping and finer head deduplication deferred.
 - [ ] Keep File selection and static route follow-ups as the single location for UTF-16 policy, richer searches, binary generated payloads and request-time or client-side routing. Remove stale deferrals of shipped work. Leave custom codecs, contextual constants, MON loading and arbitrary path construction outside V1. Record concrete new follow-ups with the missing decision and owner. An unfulfilled V1 case blocks retirement.
 - [ ] Update `index.md` for moved or fundamentally changed owners. Mark materially affected audit rows stale and log unrelated concrete findings in `docs/bug-reports.md`. Delete this file and its roadmap bullet in the completion commit. Keep resource-only roots queued against the delivered capabilities.
 

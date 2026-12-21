@@ -177,13 +177,6 @@ pub const FEATURE_LANES: &[FeatureLane] = &[
         owns: "collector-backed counters and the retained-layout memory probe",
     },
     FeatureLane {
-        name: "scoped-blocks",
-        package: "moth",
-        features: &["checked_blocks", "async_blocks"],
-        kind: FeatureLaneKind::Standard,
-        owns: "the deferred-feature diagnostics for `checked:` and `async:` blocks",
-    },
-    FeatureLane {
         name: "dev-output",
         package: "moth",
         features: &[
@@ -232,13 +225,6 @@ pub const FEATURE_LANES: &[FeatureLane] = &[
         features: &["timers", "benchmark_counters", "data_layout_memory_probe"],
         kind: FeatureLaneKind::Standard,
         owns: "CLI forwarding for collector-backed counters and retained-layout planning",
-    },
-    FeatureLane {
-        name: "cli-scoped-blocks",
-        package: "moth-cli",
-        features: &["checked_blocks", "async_blocks"],
-        kind: FeatureLaneKind::Standard,
-        owns: "CLI feature forwarding for the scoped-block diagnostics",
     },
     FeatureLane {
         name: "cli-dev-output",

@@ -43,12 +43,20 @@
 //!
 //! ```
 //! use moth_mon::{
-//!     Field, MonErrorCode, Schema, SchemaType, Value, decode_document, decode_document_bytes,
+//!     Field, MonErrorCode, Schema, SchemaType, Value, Variant, decode_document, decode_document_bytes,
 //!     encode_document,
 //! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let event = SchemaType::Custom {
+//!     name: Some("WindowEvent".into()),
+//!     fields: vec![Field::required("width", SchemaType::I32)],
+//!     variants: vec![Variant::payload("Resized", vec![
+//!         Field::with_default("height", SchemaType::I32, Value::I32(720)),
+//!     ])],
+//! };
 //! let schema = Schema::record(vec![
+//!     Field::required("event", event),
 //!     Field::with_default("title", SchemaType::String, Value::String("Strategy".into())),
 //!     Field::required("count", SchemaType::I64),
 //!     Field::required("ratio", SchemaType::F32),
@@ -61,7 +69,7 @@
 //! .prepare()?;
 //!
 //! let input = String::from(
-//!     "count = 3_000_000_000, ratio = 0.5, serial = 18446744073709551615, \
+//!     "event = ::Resized(800), count = 3_000_000_000, ratio = 0.5, serial = 18446744073709551615, \
 //!      channel = 255, half = 0.5, single = 0.25, price = 12.34",
 //! );
 //! let decoded = decode_document(&input, &schema)?;
@@ -69,6 +77,11 @@
 //! assert_eq!(
 //!     decoded,
 //!     Value::Record(vec![
+//!         ("event".into(), Value::Choice {
+//!             qualifier: None,
+//!             variant: "Resized".into(),
+//!             fields: vec![("width".into(), Value::I32(800)), ("height".into(), Value::I32(720))],
+//!         }),
 //!         ("title".into(), Value::String("Strategy".into())),
 //!         ("count".into(), Value::I64(3_000_000_000)),
 //!         ("ratio".into(), Value::F32(0.5)),

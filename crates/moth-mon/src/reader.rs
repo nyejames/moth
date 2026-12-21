@@ -5,7 +5,7 @@
 //! validation consumes that shape against an immutable prepared schema and produces the public
 //! owned [`Value`] tree. Identifier character rules come from moth-lexical to match schema checks.
 
-use super::schema::{PreparedFields, PreparedType, PreparedVariants, clone_default};
+use super::schema::{FieldView, PreparedFields, PreparedType, PreparedVariants, clone_default};
 use super::{
     BudgetState, MapKeyIndex, MonError, MonErrorCode, PathSegment, PreparedSchema, Span, Value,
     fixed_scalar_to_value,
@@ -494,7 +494,7 @@ impl<'a> Parser<'a> {
 
         let value_start = match self.peek() {
             Some('(') => RawValueStart::Record,
-            Some('{') => RawValueStart::Container,
+            Some('[') => RawValueStart::Container,
             Some('"') => RawValueStart::String,
             Some('\'') => RawValueStart::Char,
             Some('-')
@@ -711,7 +711,7 @@ impl<'a> Parser<'a> {
     ) -> Result<RawValue<'a>, MonError> {
         self.bump();
         self.skip_space_and_comments();
-        if self.consume('}') {
+        if self.consume(']') {
             return Ok(RawValue {
                 span: Span::new(start, self.pos),
                 kind: RawKind::Collection(Vec::new()),
@@ -719,19 +719,19 @@ impl<'a> Parser<'a> {
         }
         if self.consume('=') {
             self.skip_space_and_comments();
-            if !self.consume('}') {
+            if !self.consume(']') {
                 return Err(if self.at_end() {
                     MonError::new(
                         MonErrorCode::UnexpectedEnd,
                         Some(Span::new(self.pos, self.pos)),
                         &[],
-                        "MON empty map is missing '}'",
+                        "MON empty map is missing ']'",
                     )
                 } else {
                     MonError::at(
                         MonErrorCode::UnexpectedToken,
                         self.current_token_span(),
-                        "MON empty map must be written as {=}",
+                        "MON empty map must be written as [=]",
                     )
                 });
             }
@@ -791,7 +791,7 @@ impl<'a> Parser<'a> {
     ) -> Result<(), MonError> {
         loop {
             self.skip_space_and_comments();
-            if self.consume('}') {
+            if self.consume(']') {
                 return Ok(());
             }
             if !self.consume(',') {
@@ -800,7 +800,7 @@ impl<'a> Parser<'a> {
                         MonErrorCode::UnexpectedEnd,
                         Some(Span::new(self.pos, self.pos)),
                         &[],
-                        "MON collection is missing '}'",
+                        "MON collection is missing ']'",
                     ));
                 }
                 return Err(MonError::at(
@@ -810,7 +810,7 @@ impl<'a> Parser<'a> {
                 ));
             }
             self.skip_space_and_comments();
-            if self.consume('}') {
+            if self.consume(']') {
                 return Ok(());
             }
             let index = items.len();
@@ -850,7 +850,7 @@ impl<'a> Parser<'a> {
     ) -> Result<(), MonError> {
         loop {
             self.skip_space_and_comments();
-            if self.consume('}') {
+            if self.consume(']') {
                 return Ok(());
             }
             if !self.consume(',') {
@@ -859,7 +859,7 @@ impl<'a> Parser<'a> {
                         MonErrorCode::UnexpectedEnd,
                         Some(Span::new(self.pos, self.pos)),
                         &[],
-                        "MON map is missing '}'",
+                        "MON map is missing ']'",
                     ));
                 }
                 return Err(MonError::at(
@@ -869,7 +869,7 @@ impl<'a> Parser<'a> {
                 ));
             }
             self.skip_space_and_comments();
-            if self.consume('}') {
+            if self.consume(']') {
                 return Ok(());
             }
             let index = entries.len();
@@ -1250,7 +1250,7 @@ enum RawValueStart {
 }
 
 fn is_number_delimiter(character: char) -> bool {
-    character.is_whitespace() || matches!(character, ',' | ')' | '}' | '{' | '=' | '(')
+    character.is_whitespace() || matches!(character, ',' | ')' | ']' | '[' | '=' | '(')
 }
 
 fn is_horizontal_whitespace(character: char) -> bool {
@@ -1287,9 +1287,7 @@ fn validate_root(
         },
     };
     match ty {
-        PreparedType::Record { .. } | PreparedType::Struct { .. } => {
-            validate_value(root, ty, budget, path, 0)
-        }
+        _ if ty.record_fields().is_some() => validate_value(root, ty, budget, path, 0),
         _ => Err(MonError::new(
             MonErrorCode::RootNotRecord,
             Some(root.span),
@@ -1334,9 +1332,19 @@ fn validate_value(
                 validate_value(raw, inner, budget, path, depth)
             }
         }
-        PreparedType::Record { fields } => validate_record(raw, None, fields, budget, path, depth),
-        PreparedType::Struct { name, fields } => {
-            validate_record(raw, Some(name), fields, budget, path, depth)
+        PreparedType::Record { fields } => {
+            validate_record(raw, None, fields.view(), budget, path, depth)
+        }
+        PreparedType::Custom {
+            name,
+            fields,
+            variants,
+        } => {
+            if variants.is_empty() {
+                validate_record(raw, name.as_deref(), fields.view(), budget, path, depth)
+            } else {
+                validate_choice(raw, name.as_deref(), fields, variants, budget, path, depth)
+            }
         }
         PreparedType::Collection { element } => {
             let RawValue { span, kind } = raw;
@@ -1376,9 +1384,6 @@ fn validate_value(
                 };
             };
             validate_map(entries, key, value, budget, path, depth)
-        }
-        PreparedType::Choice { name, variants } => {
-            validate_choice(raw, name, variants, budget, path, depth)
         }
     }
 }
@@ -1509,7 +1514,7 @@ fn take_signed_normalized_text(
 fn validate_record(
     raw: RawValue<'_>,
     expected_qualifier: Option<&str>,
-    fields: &PreparedFields,
+    fields: FieldView<'_>,
     budget: &mut BudgetState<'_>,
     path: &mut Vec<PathSegment>,
     depth: usize,
@@ -1538,19 +1543,60 @@ fn validate_record(
         _ => {}
     }
 
-    let allow_positional = expected_qualifier.is_some() && qualifier.is_some();
+    complete_fields(
+        args,
+        fields,
+        Constructor::Record {
+            qualified: qualifier.is_some(),
+        },
+        span,
+        budget,
+        path,
+        depth,
+    )
+}
+
+enum Constructor<'a> {
+    Record {
+        qualified: bool,
+    },
+    Variant {
+        qualifier: Option<RawIdentifier<'a>>,
+        variant: RawIdentifier<'a>,
+    },
+}
+
+fn complete_fields(
+    args: Vec<RawArg<'_>>,
+    fields: FieldView<'_>,
+    constructor: Constructor<'_>,
+    span: Span,
+    budget: &mut BudgetState<'_>,
+    path: &mut Vec<PathSegment>,
+    depth: usize,
+) -> Result<Value, MonError> {
+    let variant = match &constructor {
+        Constructor::Record { .. } => None,
+        Constructor::Variant { variant, .. } => Some(variant),
+    };
     let mut supplied: Vec<Option<Value>> = (0..fields.len()).map(|_| None).collect();
+    let parent_depth = path.len();
     let mut positional_index = 0usize;
     let mut named_started = false;
     for argument in args {
         match argument {
             RawArg::Positional { value, span } => {
-                if !allow_positional || named_started {
+                if matches!(constructor, Constructor::Record { qualified: false }) || named_started
+                {
                     return Err(MonError::new(
                         MonErrorCode::ArgumentOrder,
                         Some(span),
                         path,
-                        "record positional arguments must precede named arguments and require a qualifier",
+                        if variant.is_some() {
+                            "choice positional arguments must precede named arguments"
+                        } else {
+                            "record positional arguments must precede named arguments and require a qualifier"
+                        },
                     ));
                 }
                 if positional_index >= fields.len() {
@@ -1558,14 +1604,24 @@ fn validate_record(
                         MonErrorCode::Arity,
                         Some(span),
                         path,
-                        "too many positional record arguments",
+                        if variant.is_some() {
+                            "too many positional choice arguments"
+                        } else {
+                            "too many positional record arguments"
+                        },
                     ));
                 }
                 let index = positional_index;
+                if let Some(variant) = variant {
+                    charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
+                }
                 charge_decoded_bytes(budget, fields[index].name.len(), Some(span), path)?;
+                if let Some(variant) = variant {
+                    path.push(PathSegment::Variant(variant.name.to_owned()));
+                }
                 path.push(PathSegment::Field(fields[index].name.clone()));
                 let converted = validate_value(value, &fields[index].ty, budget, path, depth + 1)?;
-                path.pop();
+                path.truncate(parent_depth);
                 supplied[index] = Some(converted);
                 positional_index += 1;
             }
@@ -1577,62 +1633,122 @@ fn validate_record(
             } => {
                 named_started = true;
                 let Some(index) = fields.find(name) else {
+                    if let Some(variant) = variant {
+                        charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
+                    }
                     charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
                     let mut field_path = path.to_owned();
+                    if let Some(variant) = variant {
+                        field_path.push(PathSegment::Variant(variant.name.to_owned()));
+                    }
                     field_path.push(PathSegment::Field(name.to_owned()));
                     return Err(MonError::new(
-                        MonErrorCode::UnknownField,
+                        if variant.is_some() {
+                            MonErrorCode::UnknownArgument
+                        } else {
+                            MonErrorCode::UnknownField
+                        },
                         Some(name_span),
                         &field_path,
-                        "MON record contains an unknown field",
+                        if variant.is_some() {
+                            "MON choice contains an unknown field"
+                        } else {
+                            "MON record contains an unknown field"
+                        },
                     ));
                 };
                 if supplied[index].is_some() {
+                    if let Some(variant) = variant {
+                        charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
+                    }
                     charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
                     let mut field_path = path.to_owned();
+                    if let Some(variant) = variant {
+                        field_path.push(PathSegment::Variant(variant.name.to_owned()));
+                    }
                     field_path.push(PathSegment::Field(name.to_owned()));
                     return Err(MonError::new(
-                        MonErrorCode::DuplicateField,
+                        if variant.is_some() {
+                            MonErrorCode::DuplicateArgument
+                        } else {
+                            MonErrorCode::DuplicateField
+                        },
                         Some(name_span),
                         &field_path,
-                        "MON record field is supplied more than once",
+                        if variant.is_some() {
+                            "MON choice field is supplied more than once"
+                        } else {
+                            "MON record field is supplied more than once"
+                        },
                     ));
                 }
+                if let Some(variant) = variant {
+                    charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
+                }
                 charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
+                if let Some(variant) = variant {
+                    path.push(PathSegment::Variant(variant.name.to_owned()));
+                }
                 path.push(PathSegment::Field(name.to_owned()));
                 let converted = validate_value(value, &fields[index].ty, budget, path, depth + 1)?;
-                path.pop();
+                path.truncate(parent_depth);
                 supplied[index] = Some(converted);
             }
         }
     }
 
+    // Lend the result's variant name to the diagnostic path while completing defaults.
+    let qualifier = match &constructor {
+        Constructor::Variant { qualifier, variant } => {
+            let (qualifier, name) = owned_choice_header(qualifier.as_ref(), variant, budget, path)?;
+            path.push(PathSegment::Variant(name));
+            qualifier
+        }
+        Constructor::Record { .. } => None,
+    };
     let mut output = Vec::new();
-    for (index, field) in fields.iter().enumerate() {
-        let value = if let Some(value) = supplied[index].take() {
-            value
-        } else if let Some(default) = &field.default {
-            charge_default(budget, Some(span), path)?;
-            charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-            path.push(PathSegment::Field(field.name.clone()));
-            let value = clone_default(default, budget, path, depth + 1, Some(span))?;
-            path.pop();
-            value
-        } else {
-            charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-            let mut field_path = path.to_owned();
-            field_path.push(PathSegment::Field(field.name.clone()));
-            return Err(MonError::new(
-                MonErrorCode::MissingField,
-                Some(span),
-                &field_path,
-                "MON record is missing a required field",
-            ));
-        };
+    for (field, supplied) in fields.iter().zip(supplied) {
+        if let Some(value) = supplied {
+            // Output labels belong to the parent constructor, not a default expansion.
+            charge_decoded_bytes(budget, field.name.len(), Some(span), &path[..parent_depth])?;
+            output.push((field.name.clone(), value));
+            continue;
+        }
         charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-        output.push((field.name.clone(), value));
+        path.push(PathSegment::Field(field.name.clone()));
+        let Some(default) = &field.default else {
+            let (code, detail) = if variant.is_some() {
+                (
+                    MonErrorCode::Arity,
+                    "MON choice is missing a required field",
+                )
+            } else {
+                (
+                    MonErrorCode::MissingField,
+                    "MON record is missing a required field",
+                )
+            };
+            return Err(MonError::new(code, Some(span), path, detail));
+        };
+        charge_default(budget, Some(span), path)?;
+        let value = clone_default(default, budget, path, depth + 1, Some(span))?;
+        let Some(PathSegment::Field(name)) = path.pop() else {
+            unreachable!("default completion preserves the field path");
+        };
+        output.push((name, value));
     }
-    Ok(Value::Record(output))
+    if variant.is_some() {
+        let Some(PathSegment::Variant(variant)) = path.pop() else {
+            unreachable!("field completion preserves the selected variant path");
+        };
+        Ok(Value::Choice {
+            qualifier,
+            variant,
+            fields: output,
+        })
+    } else {
+        Ok(Value::Record(output))
+    }
 }
 
 fn validate_map(
@@ -1702,7 +1818,8 @@ fn owned_choice_header(
 
 fn validate_choice(
     raw: RawValue<'_>,
-    expected_name: &str,
+    expected_name: Option<&str>,
+    common_fields: &PreparedFields,
     variants: &PreparedVariants,
     budget: &mut BudgetState<'_>,
     path: &mut Vec<PathSegment>,
@@ -1718,13 +1835,16 @@ fn validate_choice(
         return type_mismatch(span, path, "expected choice variant literal");
     };
     if let Some(actual) = qualifier.as_ref()
-        && actual.name != expected_name
+        && Some(actual.name) != expected_name
     {
         return Err(MonError::new(
             MonErrorCode::QualifierMismatch,
             Some(actual.span),
             path,
-            format!("choice qualifier must be '{expected_name}'"),
+            match expected_name {
+                Some(name) => format!("choice qualifier must be '{name}'"),
+                None => "unnamed custom type does not accept a nominal qualifier".to_owned(),
+            },
         ));
     }
     let Some(expected_index) = variants.find(variant.name) else {
@@ -1740,7 +1860,8 @@ fn validate_choice(
     };
 
     let expected_variant = &variants[expected_index];
-    if expected_variant.fields.is_empty() {
+    let fields = common_fields.with_payload(&expected_variant.fields);
+    if fields.is_empty() {
         if args.is_some() {
             return Err(MonError::new(
                 MonErrorCode::Arity,
@@ -1766,126 +1887,15 @@ fn validate_choice(
         ));
     };
 
-    let mut supplied: Vec<Option<Value>> =
-        (0..expected_variant.fields.len()).map(|_| None).collect();
-    let mut positional_index = 0usize;
-    let mut named_started = false;
-    for argument in args {
-        match argument {
-            RawArg::Positional { value, span } => {
-                if named_started {
-                    return Err(MonError::new(
-                        MonErrorCode::ArgumentOrder,
-                        Some(span),
-                        path,
-                        "choice positional arguments must precede named arguments",
-                    ));
-                }
-                if positional_index >= expected_variant.fields.len() {
-                    return Err(MonError::new(
-                        MonErrorCode::Arity,
-                        Some(span),
-                        path,
-                        "too many positional choice arguments",
-                    ));
-                }
-                charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                charge_decoded_bytes(
-                    budget,
-                    expected_variant.fields[positional_index].name.len(),
-                    Some(span),
-                    path,
-                )?;
-                path.push(PathSegment::Variant(variant.name.to_owned()));
-                path.push(PathSegment::Field(
-                    expected_variant.fields[positional_index].name.clone(),
-                ));
-                let converted = validate_value(
-                    value,
-                    &expected_variant.fields[positional_index].ty,
-                    budget,
-                    path,
-                    depth + 1,
-                )?;
-                path.truncate(path.len().saturating_sub(2));
-                supplied[positional_index] = Some(converted);
-                positional_index += 1;
-            }
-            RawArg::Named {
-                name,
-                name_span,
-                value,
-                ..
-            } => {
-                named_started = true;
-                let Some(index) = expected_variant.fields.find(name) else {
-                    charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                    charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
-                    let mut argument_path = path.to_owned();
-                    argument_path.push(PathSegment::Variant(variant.name.to_owned()));
-                    argument_path.push(PathSegment::Field(name.to_owned()));
-                    return Err(MonError::new(
-                        MonErrorCode::UnknownArgument,
-                        Some(name_span),
-                        &argument_path,
-                        "MON choice payload contains an unknown field",
-                    ));
-                };
-                if supplied[index].is_some() {
-                    charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                    charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
-                    let mut argument_path = path.to_owned();
-                    argument_path.push(PathSegment::Variant(variant.name.to_owned()));
-                    argument_path.push(PathSegment::Field(name.to_owned()));
-                    return Err(MonError::new(
-                        MonErrorCode::DuplicateArgument,
-                        Some(name_span),
-                        &argument_path,
-                        "MON choice payload field is supplied more than once",
-                    ));
-                }
-                charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
-                path.push(PathSegment::Variant(variant.name.to_owned()));
-                path.push(PathSegment::Field(name.to_owned()));
-                let converted = validate_value(
-                    value,
-                    &expected_variant.fields[index].ty,
-                    budget,
-                    path,
-                    depth + 1,
-                )?;
-                path.truncate(path.len().saturating_sub(2));
-                supplied[index] = Some(converted);
-            }
-        }
-    }
-
-    let (qualifier, variant_name) =
-        owned_choice_header(qualifier.as_ref(), &variant, budget, path)?;
-    let mut fields = Vec::new();
-    for (index, field) in expected_variant.fields.iter().enumerate() {
-        let Some(value) = supplied[index].take() else {
-            charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-            charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-            let mut missing_path = path.to_owned();
-            missing_path.push(PathSegment::Variant(variant.name.to_owned()));
-            missing_path.push(PathSegment::Field(field.name.clone()));
-            return Err(MonError::new(
-                MonErrorCode::Arity,
-                Some(span),
-                &missing_path,
-                "MON choice payload is missing a required field",
-            ));
-        };
-        charge_decoded_bytes(budget, field.name.len(), Some(span), path)?;
-        fields.push((field.name.clone(), value));
-    }
-    Ok(Value::Choice {
-        qualifier,
-        variant: variant_name,
+    complete_fields(
+        args,
         fields,
-    })
+        Constructor::Variant { qualifier, variant },
+        span,
+        budget,
+        path,
+        depth,
+    )
 }
 
 #[cfg(test)]

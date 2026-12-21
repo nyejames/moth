@@ -1,9 +1,9 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<h1>local record</h1><p>constant</p><h1>function local</h1><p>local</p><h1>imported record</h1><p>projected</p><h1>namespace</h1><p>qualified</p>selected\n<h1>namespace</h1><p>fragment</p>\n{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<ab>}{!}\n{a}{b}{!}|ab{!}|<a><b>{!}|<a><b>{!}|<a><b>{!}|{}{!}\n<p>{x}</p>|<p>{x}</p>|<p>{x}</p>\n{ab}|{ab}|{abab}|{abab}|{abab}||{<X>}|{<>}|{<X>}|end\n<Y>X|<D>X|<Y>X|<R>X"
+rendered_output_exact = "<h1>local record</h1><p>constant</p><h1>function local</h1><p>local</p><h1>imported record</h1><p>projected</p><h1>namespace</h1><p>qualified</p>selected\n<h1>namespace</h1><p>fragment</p>\n{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<ab>}{!}\n{a}{b}{!}|{}{!}\n<p>{x}</p>|<p>{x}</p>|<p>{x}</p>\n{ab}|{ab}|{abab}|{abab}|{abab}||{<X>}|{<>}|{<X>}|end\n<Y>X|<D>X|<Y>X|<R>X|<h1>namespace</h1><p>default</p>"
 
 [backends.html_wasm]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<h1>local record</h1><p>constant</p><h1>function local</h1><p>local</p><h1>imported record</h1><p>projected</p><h1>namespace</h1><p>qualified</p>selected\n<h1>namespace</h1><p>fragment</p>\n{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<ab>}{!}\n{a}{b}{!}|ab{!}|<a><b>{!}|<a><b>{!}|<a><b>{!}|{}{!}\n<p>{x}</p>|<p>{x}</p>|<p>{x}</p>\n{ab}|{ab}|{abab}|{abab}|{abab}||{<X>}|{<>}|{<X>}|end\n<Y>X|<D>X|<Y>X|<R>X"
+rendered_output_exact = "<h1>local record</h1><p>constant</p><h1>function local</h1><p>local</p><h1>imported record</h1><p>projected</p><h1>namespace</h1><p>qualified</p>selected\n<h1>namespace</h1><p>fragment</p>\n{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<a>}{<b>}{!}|{<ab>}{!}\n{a}{b}{!}|{}{!}\n<p>{x}</p>|<p>{x}</p>|<p>{x}</p>\n{ab}|{ab}|{abab}|{abab}|{abab}||{<X>}|{<>}|{<X>}|end\n<Y>X|<D>X|<Y>X|<R>X|<h1>namespace</h1><p>default</p>"

@@ -1,18 +1,18 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-HAS_NAME must:
-    name |This| -> String
-;
+HAS_NAME = {
+    name {This -> String}
+}
 
-Label = |
+Label = (
     text String,
-|
+)
 
-Badge = |
+Badge = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -30,4 +30,5 @@ choose_left type Left is DISPLAY_TEXT, Right is HAS_NAME {left Left, right Right
 }
 
 label = choose_left(Label("left"), Badge("right"))
-~[:trait_bound_multiple_params_success [label.display()]]
+$runtime
+[:trait_bound_multiple_params_success [label.display()]]

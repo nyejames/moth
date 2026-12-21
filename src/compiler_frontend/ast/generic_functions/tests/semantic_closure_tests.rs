@@ -8,7 +8,7 @@
 //! because that is where a missing blueprint is observable.
 
 use super::frozen_body_tests::{
-    closure_request, materialise_closure_request, prepare_closure_fixture,
+    closure_request, materialise_closure_request, parse_closure_files, prepare_closure_fixture,
 };
 use super::preparation_freeze::ModuleMaterialisationPreparationBuilder;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
@@ -365,8 +365,75 @@ fn selected_alias_and_folded_default_survive_nested_sibling_release_in_rebased_d
 }
 
 #[test]
+fn qualified_const_call_captures_only_its_resolved_helper() {
+    for (body, expected_file) in [
+        ("return @helpers read_value(6)", "helpers"),
+        ("return util.read_value(6)", "helpers"),
+        ("return other.read_value(6)", "other"),
+        ("return helper_read(6)", "helpers"),
+        (
+            "offset_copy #I32 = @helpers offset\n    return read_value(6)",
+            "@entry",
+        ),
+    ] {
+        let entry = format!(
+            "@helpers as util\n\
+             @helpers read_value as helper_read\n\
+             @other as other\n\
+             read_value #{{value I32 -> I32: return value}}\n\
+             probe type T {{ignored T -> I32:\n    {body}\n}}\n"
+        );
+        let (module, paths, strings) = parse_closure_files(&[
+            ("@entry.moth", &entry),
+            (
+                "helpers.moth",
+                "offset #I32 = 9\n\
+                 read_value #{value I32 -> I32: return value}\n\
+                 unused_one #{value I32 -> I32: return value}\n\
+                 unused_two #{value I32 -> I32: return value}\n",
+            ),
+            (
+                "other.moth",
+                "read_value #{value I32 -> I32: return value}\n\
+                 unused_one #{value I32 -> I32: return value}\n\
+                 unused_two #{value I32 -> I32: return value}\n",
+            ),
+        ]);
+        let result = prepare_closure_fixture(module, &paths);
+        let rows = &result.stable_context.artefacts[0].const_callable_rows;
+        assert_eq!(rows.len(), 1, "only the called const function is retained");
+        let mut scratch = Vec::new();
+        let captured = paths.render_portable(rows[0].0, &strings, &mut scratch);
+        assert!(
+            captured.contains(expected_file),
+            "expected {expected_file} helper, captured {captured}"
+        );
+    }
+}
+
+#[test]
+fn private_free_const_capture_requires_a_call_not_a_constructor_label() {
+    let source = "Box = (read_value I32)\nread_value #{value I32 -> I32: return value}\n";
+    for (body, expected_callables) in [
+        (
+            "probe type T {ignored T -> I32: return Box(read_value = 6).read_value}\n",
+            0,
+        ),
+        ("probe type T {ignored T -> I32: return read_value(6)}\n", 1),
+    ] {
+        let (module, paths, _) = parse_single_file_ast_build_result(&format!("{source}{body}"))
+            .expect("valid private function and generic declaration");
+        let result = prepare_closure_fixture(module, &paths);
+        assert_eq!(
+            result.stable_context.artefacts[0].const_callable_rows.len(),
+            expected_callables
+        );
+    }
+}
+
+#[test]
 fn private_const_receiver_capture_requires_a_member_call_in_the_template() {
-    let source = "Other = |pick I32|\nBox = |value I32|\npick #{this Box  -> I32:\n    return this.value\n}\n";
+    let source = "Other = (pick I32)\nBox = (value I32)\npick #{this Box  -> I32:\n    return this.value\n}\n";
     for (body, expected_methods) in [
         ("probe type T {pick T  -> T:\n    return pick\n}\n", 0),
         (
@@ -382,7 +449,7 @@ fn private_const_receiver_capture_requires_a_member_call_in_the_template() {
             .expect("valid private method and generic declaration");
         let result = prepare_closure_fixture(module, &paths);
         assert_eq!(
-            result.stable_context.artefacts[0].const_receiver_rows.len(),
+            result.stable_context.artefacts[0].const_callable_rows.len(),
             expected_methods
         );
     }

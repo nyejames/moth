@@ -1,4 +1,4 @@
-DeltaCard = | title String, body String |
+DeltaCard = ( title String, body String )
 
 render_delta {  -> String:
     card = DeltaCard("Delta", "Each section is independent and deterministic for merge ordering.")

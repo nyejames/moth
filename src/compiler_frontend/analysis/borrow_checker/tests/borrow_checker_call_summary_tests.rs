@@ -89,6 +89,165 @@ use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
 };
 
+#[test]
+fn forwarded_slot_capture_remains_live_during_wrapper_body_call() {
+    use super::borrow_checker_transfer_tests::check_source;
+
+    let source = r#"
+masked #[I32] = [:[if from show:[from 1]]]
+count {value ~I32 -> I32:
+    ~value += 1
+    return value
+}
+run {-> [[I32]]:
+    value ~I32 = 0
+    output [[I32]] = [[:[[count(~value)]][masked:[in show:][from x]]]:[in x:[VALUE]]]
+    return output
+}
+"#;
+    let shared = source.replace("VALUE", "value");
+    let error = check_source(&shared)
+        .expect_err("the captured slot alias is needed after the mutable call");
+    assert_invalid_mutable_access_reason(
+        error,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+
+    let copied = source.replace("VALUE", "copy value");
+    check_source(&copied).expect("an independent slot capture permits the mutable call");
+}
+
+#[test]
+fn callee_selection_loans_follow_actual_storage_and_its_prefixes() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+    use crate::compiler_frontend::compiler_messages::InvalidMutableAccessReason;
+
+    let source = |replacement: &str, observed: &str| {
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event, other Cell)
+capture {{event Event -> Box:
+    result = if event {{
+        case Open |saved|: then Box(saved, Cell(7))
+        case Closed: then Box(Cell(0), Cell(1))
+    }}
+    return result
+}}
+forward {{event Event -> Box: return capture(event)}}
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)), Cell(9))
+    held = forward(holder.event)
+    {replacement}
+    return held.{observed}.n
+}}
+"#
+        )
+    };
+
+    for replacement in [
+        "~holder.event = Event::Closed",
+        "~holder = Holder(Event::Closed, Cell(3))",
+    ] {
+        check_rejection(
+            &source(replacement, "saved"),
+            replacement,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+    }
+    check_source(&source("~holder.event = Event::Closed", "other"))
+        .expect("a disjoint returned field does not retain the selection");
+}
+
+#[test]
+fn callee_selection_through_projected_alias_retains_prefix_after_scope() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+
+    let source = |snapshot: bool| {
+        let before = if snapshot {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if snapshot {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event)
+capture {{event Event -> Box:
+    result = if event {{
+        case Open |saved|: then Box(saved)
+        case Closed: then Box(Cell(1))
+    }}
+    return result
+}}
+forward {{event Event -> Box: return capture(event)}}
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)))
+    held ~= Box(Cell(0))
+    {{
+        view = holder.event
+        ~held = forward(view)
+    }}
+    {before}
+    ~holder = Holder(Event::Closed)
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~holder = Holder(Event::Closed)",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true)).expect("a copied snapshot ends the selection's last use");
+}
+
+#[test]
+fn callee_selection_on_fresh_retained_holder_survives_return() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+
+    let source = |observed: &str| {
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event, payload Box)
+make {{ -> Holder:
+    holder ~= Holder(Event::Open(Cell(4)), Box(Cell(1), Cell(2)))
+    captured = if holder.event {{
+        case Open |saved|: then Box(saved, Cell(7))
+        case Closed: then Box(Cell(0), Cell(1))
+    }}
+    ~holder.payload = captured
+    return holder
+}}
+probe {{ -> I32:
+    result ~= make()
+    ~result.event = Event::Closed
+    return result.payload.{observed}.n
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source("saved"),
+        "~result.event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source("other")).expect("an independent sibling does not retain the selection");
+}
+
 fn assert_retained_call_permission(
     error: BorrowCheckError,
     source: &str,
@@ -128,7 +287,7 @@ fn assert_retained_call_permission(
 #[test]
 fn replacement_does_not_require_old_referent_permission() {
     check_place_access_source(
-        r#"Box = |items [I32]|
+        r#"Box = (items [I32])
 replace {right ~Box :
     ~right.items = [5]
 }
@@ -146,7 +305,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn mutating_a_retained_referent_requires_actual_authority() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -163,7 +322,7 @@ io.line([:[items.length()]])
 
 #[test]
 fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -185,7 +344,7 @@ io.line([:[original.length()]])
 #[test]
 fn replace_then_mutate_does_not_require_entry_payload() {
     check_place_access_source(
-        r#"Box = |items [I32]|
+        r#"Box = (items [I32])
 replace_then_push {right ~Box :
     ~right.items = [9]
     ~right.items.push(1)
@@ -201,11 +360,11 @@ io.line([:[items.length()]])
 
 #[test]
 fn may_preserve_requires_entry_payload() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 maybe_replace_then_push {replace Bool, right ~Box :
-    if replace:
+    if replace {
         ~right.items = [9]
-    ;
+    }
     ~right.items.push(1)
 }
 probe {replace Bool :
@@ -221,16 +380,16 @@ probe {replace Bool :
 
 #[test]
 fn joined_actual_requires_authority_for_every_retained_referent() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
 probe {replace Bool :
     items = [0]
     box ~= Box(items)
-    if replace:
+    if replace {
         ~box.items = [9]
-    ;
+    }
     push(~box)
     io.line([:[items.length()]])
 }
@@ -241,8 +400,8 @@ probe {replace Bool :
 
 #[test]
 fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
-    let source = r#"Inner = |items [I32]|
-Pair = |left Inner, right Inner|
+    let source = r#"Inner = (items [I32])
+Pair = (left Inner, right Inner)
 update {pair ~Pair :
     ~pair.left.items = [2]
     ~pair.right.items.push(3)
@@ -251,9 +410,9 @@ probe {separate Bool :
     original = [0]
     holder ~= Inner(original)
     pair ~= Pair(holder, holder)
-    if separate:
+    if separate {
         ~pair.right = Inner([4])
-    ;
+    }
     update(~pair)
     io.line([:[original.length()]])
 }
@@ -281,8 +440,8 @@ fn equal_entry_holders_keep_the_authority_of_each_written_route() {
         ),
     ] {
         let source = format!(
-            r#"Inner = |items [I32]|
-Pair = |writable Inner, readonly Inner|
+            r#"Inner = (items [I32])
+Pair = (writable Inner, readonly Inner)
 replace {{choice ~Inner :
     ~choice.items = [3]
 }}
@@ -313,12 +472,12 @@ mutate(~pair)
 
 #[test]
 fn terminal_write_requires_authority_on_forwarding() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push_forever {right ~Box  -> !:
     ~right.items.push(5)
-    loop true:
+    loop true {
         io.line("busy")
-    ;
+    }
 }
 forward_forever {right ~Box  -> !:
     push_forever(~right)
@@ -336,7 +495,7 @@ probe {items [I32]  -> !:
 
 #[test]
 fn imported_call_keeps_retained_path_authority() {
-    let source = r#"Box = |items [I32]|
+    let source = r#"Box = (items [I32])
 push {right ~Box :
     ~right.items.push(5)
 }
@@ -934,9 +1093,9 @@ fn mutable_alias_acquisition_rejects_read_only_source_places() {
 }"#,
         r#"reader {  -> I32:
     total ~= 0
-    loop 1 to 3 |value, ordinal|:
+    loop 1 to 3 |value, ordinal| {
         ~total = ordinal
-    ;
+    }
     return total
 }"#,
     ] {
@@ -965,9 +1124,9 @@ read_join {condition Bool  -> I32:
     slot ~= 0
     candidate ~= 0
     ~candidate = identity(original)
-    if condition:
+    if condition {
         ~candidate = slot
-    ;
+    }
     writer ~= candidate
     return writer
 }"#;
@@ -1112,27 +1271,27 @@ fn slot_rebind_of_mutable_parameter_publishes_no_write() {
 //      parameter mutation from summary propagation.
 #[test]
 fn projected_alias_write_at_join_publishes_parameter_mutation() {
-    let source = r#"Pair = | first I32, second I32 |
+    let source = r#"Pair = ( first I32, second I32 )
 
 shape {flag Bool, pair ~Pair :
     cell ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         ~writer = cell
-    else
+    else:
         ~writer = pair.first
-    ;
+    }
     ~writer = 6
 }
 
 control {flag Bool, pair ~Pair  -> I32:
     cell ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         ~writer = cell
-    else
+    else:
         ~writer = cell
-    ;
+    }
     ~writer = 6
     return pair.first
 }"#;
@@ -1164,7 +1323,7 @@ control {flag Bool, pair ~Pair  -> I32:
 //      must stay NoWrite: it does not mutate the value it replaces.
 #[test]
 fn projected_write_through_call_returned_holder_publishes_parameter_mutation() {
-    let source = r#"Pair = | first [I32], second [I32] |
+    let source = r#"Pair = ( first [I32], second [I32] )
 
 identity {value Pair  -> Pair:
     return value
@@ -1194,8 +1353,8 @@ wrapper {value ~Pair :
 #[test]
 fn public_call_summary_map_set_only_writes_receiver_parameter() {
     let source = r#"mutate {scores ~[String = String], key String, value String :
-~scores.set(key, value) catch:
-;
+~scores.set(key, value) catch {
+}
 }"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -1344,12 +1503,12 @@ fn path_dependent_optional_call_records_transfer_or_borrow_without_invalidating_
 }
 
 optional_transfer {flag Bool, op_name String :
-if flag:
+if flag {
     inspect(op_name)
-else
+else:
     inspect(op_name)
     retained = op_name
-;
+}
 sentinel = 0
 }
 "#;
@@ -1624,9 +1783,9 @@ fn user_function_returning_param_alias_allows_caller_rebinding() {
 
 #[test]
 fn slot_backed_alias_result_rebinding_to_another_alias_detaches_old_root() {
-    let source = r#"Point = |
+    let source = r#"Point = (
 x I32,
-|
+)
 
 identity {value Point  -> Point:
 return value
@@ -2317,15 +2476,15 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         (
             "possibly populated map",
             r#"boxes ~[String = Pair] = [=]
-if populate:
+if populate {
     ~boxes.set("k", Pair([false]))!
-;"#,
+}"#,
             r#"~boxes.remove("k")!"#,
             true,
         ),
     ] {
         let fixture = PreparedHirFixture::new(&format!(
-            r#"Pair = |flags [Bool]|
+            r#"Pair = (flags [Bool])
 edit {{item ~Pair :
     ~item.flags = [true]
 }}
@@ -2419,9 +2578,9 @@ probe {{populate Bool  -> Pair, Error!:
 #[test]
 fn multi_return_summary_retains_slot_sources_and_sharing_separately() {
     let source = r#"
-Point = |
+Point = (
 x I32,
-|
+)
 
 pair {left Point, right Point  -> Point, Point:
 return left, right
@@ -2860,7 +3019,7 @@ fn call_reservations_distinguish_projected_cells_and_fresh_values() {
         ),
     ] {
         let source = format!(
-            "Pair = |left I32, right I32|\n\
+            "Pair = (left I32, right I32)\n\
              update {{first ~I32, second ~I32 :\n\
              ~first = 3\n\
              ~second = 4\n\
@@ -2928,7 +3087,7 @@ fn builtin_receiver_edit_checks_a_live_lookup_on_a_sibling_receiver() {
     let edit = "~pair.right.push(7)";
     for (right, shared) in [("[2]", false), ("items", true)] {
         let source = format!(
-            "Pair = |left [I32], right [I32]|\n\
+            "Pair = (left [I32], right [I32])\n\
              probe {{  -> I32, Error!:\n\
              items ~= [1]\n\
              pair ~= Pair(items, {right})\n\
@@ -4375,8 +4534,24 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
                     ),
                     value: {
                         let items = vec![
-                            ExpressionRpnItem::Operand(expression_builder.reference_with_type_id(param_calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(2), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()),
-                            ExpressionRpnItem::Operand(i32_expression(&mut expression_builder, &mut const_values, 1, test_source_location(2), ValueMode::ImmutableOwned)),
+                            ExpressionRpnItem::Operand(
+                                expression_builder
+                                    .reference_with_type_id(
+                                        param_calls,
+                                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                                        test_source_location(2),
+                                        ValueMode::MutableOwned,
+                                    )
+                                    .expect("valid expression fixture")
+                                    .id(),
+                            ),
+                            ExpressionRpnItem::Operand(i32_expression(
+                                &mut expression_builder,
+                                &mut const_values,
+                                1,
+                                test_source_location(2),
+                                ValueMode::ImmutableOwned,
+                            )),
                             ExpressionRpnItem::Operator {
                                 operator: Operator::Add,
                                 span: None,
@@ -4416,14 +4591,55 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
 
     let short_circuit_value = {
         let items = vec![
-        ExpressionRpnItem::Operand(expression_builder.reference_with_type_id(lhs, builtin_type_ids::BOOL, test_source_location(11), ValueMode::ImmutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()),
-        ExpressionRpnItem::Operand({ let arguments: Vec<_> = vec![expression_builder.reference_with_type_id(calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(11), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()].into_iter().map(|value| CallArgument::positional(expression_builder.own(value), CallAccessMode::Shared, None)).collect(); expression_builder.function_call_with_typed_arguments(rhs_name, arguments, vec![builtin_type_ids::BOOL], test_source_location(11)) }.expect("valid call fixture").id()),
-        ExpressionRpnItem::Operator {
-            operator: Operator::And,
-            span: None,
-            preceded_by_operand: true,
-        },
-    ];
+            ExpressionRpnItem::Operand(
+                expression_builder
+                    .reference_with_type_id(
+                        lhs,
+                        builtin_type_ids::BOOL,
+                        test_source_location(11),
+                        ValueMode::ImmutableOwned,
+                    )
+                    .expect("valid expression fixture")
+                    .id(),
+            ),
+            ExpressionRpnItem::Operand(
+                {
+                    let arguments: Vec<_> = vec![
+                        expression_builder
+                            .reference_with_type_id(
+                                calls,
+                                builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                                test_source_location(11),
+                                ValueMode::MutableOwned,
+                            )
+                            .expect("valid expression fixture")
+                            .id(),
+                    ]
+                    .into_iter()
+                    .map(|value| {
+                        CallArgument::positional(
+                            expression_builder.own(value),
+                            CallAccessMode::Shared,
+                            None,
+                        )
+                    })
+                    .collect();
+                    expression_builder.function_call_with_typed_arguments(
+                        rhs_name,
+                        arguments,
+                        vec![builtin_type_ids::BOOL],
+                        test_source_location(11),
+                    )
+                }
+                .expect("valid call fixture")
+                .id(),
+            ),
+            ExpressionRpnItem::Operator {
+                operator: Operator::And,
+                span: None,
+                preceded_by_operand: true,
+            },
+        ];
         crate::compiler_frontend::tests::type_id_fixture_support::runtime_expr(
             &mut expression_builder,
             &mut const_values,
@@ -4435,24 +4651,71 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
         )
     };
 
-    let start_function = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(lhs, expression_builder.bool(&mut const_values, false, test_source_location(10), ValueMode::ImmutableOwned).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(calls, i32_expression(&mut expression_builder, &mut const_values, 0, test_source_location(10), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(value, short_circuit_value, &expression_builder)),
-            test_source_location(11),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(sink, expression_builder.reference_with_type_id(calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(12), ValueMode::ImmutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(12),
-        ),
-    ]);
+    let start_function = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
+            )),
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    lhs,
+                    expression_builder
+                        .bool(
+                            &mut const_values,
+                            false,
+                            test_source_location(10),
+                            ValueMode::ImmutableOwned,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    calls,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        0,
+                        test_source_location(10),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    value,
+                    short_circuit_value,
+                    &expression_builder,
+                )),
+                test_source_location(11),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sink,
+                    expression_builder
+                        .reference_with_type_id(
+                            calls,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(12),
+                            ValueMode::ImmutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(12),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(
@@ -4475,9 +4738,9 @@ fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler(
                   numeric_result = trigger + 2147483647\n\
                   return value\n}\n\
                   recover {fallback String, success String, trigger I32  -> String:\n\
-                  return load(success, trigger) catch:\n\
+                  return load(success, trigger) catch {\n\
                       return fallback\n\
-                  ;\n}\n";
+                  }\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -4550,9 +4813,9 @@ fresh_cast {value ~I32  -> U8:
 }
 
 maybe_reference {value String, trigger I32  -> String, Error!:
-    if trigger is 0:
+    if trigger is 0 {
         return! Error("missing")
-    ;
+    }
     return value
 }
 
@@ -4620,7 +4883,8 @@ edit {scores ~Scores :
 scores ~Scores = ["k" = 7]
 score = scores.get("k")!
 edit(~scores)
-~[:[score]]
+$runtime
+[:[score]]
 "#;
     super::borrow_checker_fact_tests::assert_lookup_conflict(source, "edit(~scores)");
 }
@@ -4647,7 +4911,7 @@ fn lookup_via_writer_preserves_directional_derivation() {
     let fixture = |operation| {
         format!(
             "items ~= [1, 2]\nwriter ~= items\nvalue = writer.get(0)!\n\
-         {operation}\n~[:[value],[length],[writer.length()]]\n"
+         {operation}\n$runtime\n[:[value],[length],[writer.length()]]\n"
         )
     };
     check_place_access_source(&fixture("length = writer.length()"))
@@ -4698,7 +4962,8 @@ forwarded = identity(score)
 {before}
 seen = {read}
 {after}
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
             )
         };
@@ -4747,7 +5012,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 forwarded = fresh(score)
 ~scores.clear()
-~[:[forwarded]]"#,
+$runtime
+[:[forwarded]]"#,
             "fresh",
             None,
             None,
@@ -4762,7 +5028,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 n = count_of(score)
 ~scores.clear()
-~[:[n]]"#,
+$runtime
+[:[n]]"#,
             "count_of",
             None,
             None,
@@ -4770,7 +5037,7 @@ n = count_of(score)
             false,
         ),
         (
-            r#"Saved = |item I32, count I32|
+            r#"Saved = (item I32, count I32)
 pack {item I32  -> Saved:
     return Saved(item, 3)
 }
@@ -4778,7 +5045,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k")!
 saved = pack(score)
 ~scores.clear()
-~[:[saved.count]]"#,
+$runtime
+[:[saved.count]]"#,
             "pack",
             Some(1),
             None,
@@ -4786,7 +5054,7 @@ saved = pack(score)
             false,
         ),
         (
-            r#"Saved = |item I32, count I32|
+            r#"Saved = (item I32, count I32)
 pack {item I32, count I32  -> Saved:
     return Saved(item, count)
 }
@@ -4794,7 +5062,8 @@ scores ~[String = I32] = ["k" = 7]
 score = scores.get("k") catch then 0
 saved = pack(score, 3)
 ~scores.clear()
-~[:[saved.count]]"#,
+$runtime
+[:[saved.count]]"#,
             "pack",
             Some(1),
             Some(1),
@@ -4895,13 +5164,13 @@ saved = pack(score, 3)
         let (declarations, body) = source.split_once("scores ~").unwrap();
         let (initial, rest) = body.split_once('\n').unwrap();
         let (_, continuation) = rest.split_once('\n').unwrap();
-        let (commands, observation) = continuation.trim_end().rsplit_once('\n').unwrap();
+        let (commands, observation) = continuation.trim_end().rsplit_once("\n$runtime\n").unwrap();
         let commands = commands
             .replace("(score", "(fallback")
             .replace(", score", ", fallback")
             .replace('\n', "\n        ");
         let observation = observation
-            .strip_prefix("~[:[")
+            .strip_prefix("[:[")
             .unwrap()
             .strip_suffix("]]")
             .unwrap();
@@ -4909,11 +5178,11 @@ saved = pack(score, 3)
             r#"{declarations}
 probe {{  -> I32:
     scores ~{initial}
-    score = scores.get("k") catch:
+    score = scores.get("k") catch {{
         fallback = 0
         {commands}
         return {observation}
-    ;
+    }}
     return score
 }}
 "#
@@ -4925,7 +5194,7 @@ probe {{  -> I32:
     let replacement = |write| {
         format!(
             r#"
-Saved = |item I32|
+Saved = (item I32)
 store {{dst ~Saved, item I32 :
     ~dst.item = item
 }}
@@ -4944,7 +5213,7 @@ probe {{replace Bool  -> I32:
     check_place_access_source(&replacement("store(~saved, 0)"))
         .expect("a definite replacement kills the old scalar carrier");
     assert_lookup_conflict(
-        &replacement("if replace:\n        store(~saved, 0)\n    ;"),
+        &replacement("if replace {\n        store(~saved, 0)\n    }"),
         clear,
     );
 }
@@ -4980,10 +5249,10 @@ fn resultless_relay_through_constructed_call_alias_preserves_descendant_source()
         ),
     ] {
         let fixture = PreparedHirFixture::new(&format!(
-            r#"Leaf = |value I32|
-Holder = |item Leaf|
-Outer = |link Holder|
-Source = |tag Bool, inner Leaf|
+            r#"Leaf = (value I32)
+Holder = (item Leaf)
+Outer = (link Holder)
+Source = (tag Bool, inner Leaf)
 
 borrow_outer {{input ~Outer  -> Outer:
     return input
@@ -5044,7 +5313,7 @@ fn exported_fresh_receiver_loans_do_not_depend_on_field_order() {
         let fixture = |score| {
             format!(
                 r#"
-Saved = |{fields}|
+Saved = ({fields})
 pack {{seed [I32]  -> Saved:
     box ~= copy seed
     score = {score}
@@ -5054,7 +5323,8 @@ seed ~= [7]
 saved ~= pack(seed)
 seen = saved.item
 ~saved.box.push(1)
-~[:[seen]]
+$runtime
+[:[seen]]
 "#
             )
         };
@@ -5077,10 +5347,10 @@ forward {{scores [String = I32]  -> I32, Error!:
     return lookup(scores)!
 }}
 probe {{scores ~[String = I32]  -> I32:
-    value = forward(scores) catch:
+    value = forward(scores) catch {{
         ~scores.clear()
         return 0
-    ;
+    }}
     {success_before}
     seen = value
     io.line([:[seen]])
@@ -5106,7 +5376,8 @@ lookup {scores Scores  -> I32:
 scores ~Scores = ["k" = 7]
 score = lookup(scores)
 ~scores.clear()
-~[:[score]]
+$runtime
+[:[score]]
 "#;
     assert_lookup_conflict(source, "~scores.clear()");
     let (before, use_score) = source.split_once("~scores.clear()\n").unwrap();
@@ -5120,8 +5391,8 @@ fn call_missing_scalar_paths_do_not_taint_explicit_parameter_subtree() {
     let fixture = |field| {
         format!(
             r#"
-Saved = |item I32|
-Wrapped = |plain Saved, dependent I32|
+Saved = (item I32)
+Wrapped = (plain Saved, dependent I32)
 pack {{plain Saved, value I32  -> Wrapped:
     return Wrapped(plain, value)
 }}
@@ -5130,7 +5401,8 @@ score = scores.get("k")!
 plain = Saved(3)
 wrapped = pack(plain, score)
 ~scores.clear()
-~[:[wrapped.{field}]]
+$runtime
+[:[wrapped.{field}]]
 "#
         )
     };
@@ -5143,7 +5415,7 @@ wrapped = pack(plain, score)
 fn summary_transport_keeps_raw_permission_but_restricts_new_shared_edge() {
     use super::borrow_checker_fact_tests::check_place_access_source;
     let declarations = r#"
-Link = |items [I32]|
+Link = (items [I32])
 raw {items [I32]  -> [I32]:
     return items
 }
@@ -5190,7 +5462,8 @@ dst ~Scores = ["old" = {initial}]
 {operation}
 ~src.clear()
 removed = ~dst.remove("k")!
-~[:[removed]]
+$runtime
+[:[removed]]
 "#
             );
             if retained {
@@ -5259,10 +5532,10 @@ probe {{ready Bool  -> I32:
     src ~Scores = ["k" = 7]
     score = src.get("k") catch then 0
     dst ~Scores = ["old" = score]
-    status = refill(~dst, score, ready) catch:
+    status = refill(~dst, score, ready) catch {{
         ~src.clear()
         return dst.get("old") catch then 0
-    ;
+    }}
     {success_clear}
     return dst.get("k") catch then status
 }}
@@ -5270,8 +5543,8 @@ probe {{ready Bool  -> I32:
         )
     };
     for body in [
-        "if ready:\n        ~dst.set(\"k\", item)!\n        return 1\n    ;\n    return! Error(\"skipped refill\")",
-        "if ready is false:\n        return! Error(\"skipped refill\")\n    ;\n    ~dst.set(\"k\", item)!\n    return 1",
+        "if ready {\n        ~dst.set(\"k\", item)!\n        return 1\n    }\n    return! Error(\"skipped refill\")",
+        "if ready is false {\n        return! Error(\"skipped refill\")\n    }\n    ~dst.set(\"k\", item)!\n    return 1",
     ] {
         assert_lookup_conflict(
             &fixture(body, "~src.clear()"),
@@ -5307,7 +5580,7 @@ fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
         ("    return n\n", [true, false]),
         ("    return! Error(\"no\")\n", [false, true]),
         (
-            "    if n is 0:\n        return! Error(\"no\")\n    ;\n    return n\n",
+            "    if n is 0 {\n        return! Error(\"no\")\n    }\n    return n\n",
             [true, true],
         ),
         ("    return later(n)!\n", [false, false]),
@@ -5319,10 +5592,10 @@ fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
 later {{n I32  -> I32, Error!:
 {body}}}
 probe {{slot ~I32, n I32  -> I32:
-    result = observe(~slot, later(n)) catch:
+    result = observe(~slot, later(n)) catch {{
         ~slot = 3
         then 0
-    ;
+    }}
     ~slot = 4
     return result
 }}

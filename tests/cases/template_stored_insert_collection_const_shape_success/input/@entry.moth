@@ -2,26 +2,27 @@ measure #{values [String]  -> I32:
     return values.length()
 }
 
-card #String = [:[$slot title]]
-shared #= [[card:[$in title:Draft]], [card:[$in title:Final]]]
+card #String = [:[from title]]
+shared #= [[card:[in title:Draft]], [card:[in title:Final]]]
 settings #= (helpers = shared, label = "portable")
 shared_count #= measure(shared)
 
 measure_local #{unused_only Bool -> I32:
-    local #[String] = [[card:[$in title:Local]]]
-    unused #[String] = [[card:[$in title:Unused]]]
-    if unused_only:
+    local #[String] = [[card:[in title:Local]]]
+    unused #[String] = [[card:[in title:Unused]]]
+    if unused_only {
         return unused.length()
-    ;
+    }
     return measure(local)
 }
 
 render {  -> String:
     local_count #= measure_local(false)
-    if false:
+    if false {
         return [:inactive [measure_local(true)]]
-    ;
+    }
     return [:[settings.label]/[shared_count]/[local_count]]
 }
 
-~[:[render()]]
+$runtime
+[:[render()]]

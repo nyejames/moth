@@ -69,43 +69,60 @@ fn frontend_check_borrows_propagates_failures() {
         crate::compiler_frontend::source::LocalSpan::source_start(),
     );
 
-    let start_fn = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(
-                x,
-                i32_expression(&mut builder, &mut const_values, 1, test_source_location(1), ValueMode::MutableOwned),
-                &builder,
+    let start_fn = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
             )),
-            test_source_location(1),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(
-                y,
-                builder.reference_with_type_id(
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
                     x,
-                    builtin_type_ids::fixed_scalar(FixedScalar::I32),
-                    test_source_location(2),
-                    ValueMode::MutableReference,
-                    crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-                ).expect("fixture reference fits store").id(),
-                &builder,
-            )),
-            test_source_location(2),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(
-                z,
-                immutable_reference_expr(
-                    &mut builder,
-                    x,
-                    builtin_type_ids::fixed_scalar(FixedScalar::I32),
-                    Some(conflict_span),
-                ),
-                &builder,
-            )),
-            Some(conflict_span),
-        ),
-    ]);
+                    i32_expression(
+                        &mut builder,
+                        &mut const_values,
+                        1,
+                        test_source_location(1),
+                        ValueMode::MutableOwned,
+                    ),
+                    &builder,
+                )),
+                test_source_location(1),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    y,
+                    builder
+                        .reference_with_type_id(
+                            x,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(2),
+                            ValueMode::MutableReference,
+                        )
+                        .expect("fixture reference fits store")
+                        .id(),
+                    &builder,
+                )),
+                test_source_location(2),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    z,
+                    immutable_reference_expr(
+                        &mut builder,
+                        x,
+                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                        Some(conflict_span),
+                    ),
+                    &builder,
+                )),
+                Some(conflict_span),
+            ),
+        ],
+    );
 
     let external_package_registry =
         Arc::new(crate::compiler_frontend::external_packages::ExternalPackageRegistry::new());

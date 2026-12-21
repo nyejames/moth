@@ -1,4 +1,4 @@
 $export
-open #String = [:[$supplied who:Yes]]
+open #String = [:[if from who:Yes]]
 $export
 closed #= [open:]

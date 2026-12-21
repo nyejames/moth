@@ -1,0 +1,7 @@
+Product = (price I32)
+format_price #{price I32 -> String: return [:[price] GBP]}
+
+probe_2 #String = [loop from [Product] |product|:
+    [format_price(product.price)]
+]
+[:[probe_2:]]

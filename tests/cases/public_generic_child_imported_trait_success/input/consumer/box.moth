@@ -4,9 +4,9 @@ identity type T is PUBLIC_DISPLAY {value T  -> T:
     return value
 }
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text

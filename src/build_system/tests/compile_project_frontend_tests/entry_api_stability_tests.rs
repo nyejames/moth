@@ -1,3 +1,6 @@
+//! Compares project compilations across source edits to distinguish changes
+//! to entry output from changes to published interfaces and their consumers.
+
 use super::*;
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::compiler_frontend::ast::generic_functions::reuse_probe;
@@ -33,13 +36,18 @@ fn only_project_artifact(frontend: &ProjectFrontendCompilation) -> &CompiledModu
 }
 
 /// The accepted public-interface fingerprint content excludes source locations, so diagnostic
-/// provenance is not part of the invalidation decision. Everything else is the complete
-/// canonical interface.
+/// provenance and template declaration sites are not part of the invalidation decision.
+/// Everything else is the complete canonical interface.
 pub(super) fn interface_fingerprint_content(
     interface: &PublicSemanticInterface,
 ) -> PublicSemanticInterface {
     let mut canonical = interface.clone();
     canonical.export_diagnostic_provenance.clear();
+    for declaration in &mut canonical.declarations {
+        if let PublicDeclarationSemantics::Constant(constant) = &mut declaration.semantics {
+            constant.template_sites.clear();
+        }
+    }
     canonical
 }
 
@@ -160,8 +168,8 @@ pub(super) fn reachable_external_functions(
 ///       entry edit must not invalidate normal or support API consumers.
 #[test]
 fn entry_implementation_edits_preserve_facade_interface_fingerprints() {
-    let entry_before = "@impl compute\n\nresult = compute(1)\n~[:[1]]\n";
-    let entry_after = "@impl compute\n\nresult = compute(2)\nio.line(\"entry implementation changed\")\n~[:[2]]\n~[:[3]]\n";
+    let entry_before = "@impl compute\n\nresult = compute(1)\n$runtime\n[:[1]]\n";
+    let entry_after = "@impl compute\n\nresult = compute(2)\nio.line(\"entry implementation changed\")\n$runtime\n[:[2]]\n$runtime\n[:[3]]\n";
 
     let before = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
@@ -258,7 +266,7 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
         ("src/impl.moth", BASE_HELPER),
     ]);
 
-    let private_body_change = "compute {value I32  -> I32:\n    if value > 0:\n        return value\n    ;\n    return value\n}\n";
+    let private_body_change = "compute {value I32  -> I32:\n    if value > 0 {\n        return value\n    }\n    return value\n}\n";
     let private_change = compile_fixture(&[
         ("src/@mod.moth", BASE_FACADE),
         ("src/@entry.moth", base_entry),
@@ -301,6 +309,117 @@ fn shared_helper_export_changes_invalidate_the_provider_interface_fingerprint() 
     assert_ne!(
         base_interface, exported_interface,
         "an exported shared-helper signature change must change the provider public interface"
+    );
+}
+
+/// A field default and a hidden child's default both cross the provider and re-export interfaces.
+/// Consumers that omit those fields must observe each edit even though the public name is unchanged.
+#[test]
+fn reexported_custom_type_default_edits_change_interfaces_and_consumer_output() {
+    let compile = |field: i32, child: i32| {
+        let provider =
+            format!("$export\nBox = (value I32 = {field}, child = (number I32 = {child}))\n");
+        compile_fixture(&[
+            (
+                "src/@entry.moth",
+                "@facade Box\nvalue #= Box()\n[:[value.value]/[value.child.number]]\n",
+            ),
+            ("src/facade/@mod.moth", "$export\n@child Box\n"),
+            ("src/facade/child/@mod.moth", &provider),
+        ])
+    };
+
+    let base = compile(3, 4);
+    let field_changed = compile(5, 4);
+    let child_changed = compile(3, 6);
+
+    assert_entry_folded_output(&base, "3/4");
+    assert_entry_folded_output(&field_changed, "5/4");
+    assert_entry_folded_output(&child_changed, "3/6");
+    for module in ["facade", "facade/child"] {
+        let base_interface = interface_fingerprint_content(normal_interface_for(&base, module));
+        assert_ne!(
+            base_interface,
+            interface_fingerprint_content(normal_interface_for(&field_changed, module)),
+            "the field default edit must change the {module} interface"
+        );
+        assert_ne!(
+            base_interface,
+            interface_fingerprint_content(normal_interface_for(&child_changed, module)),
+            "the hidden child default edit must change the {module} interface"
+        );
+    }
+}
+
+/// WHAT: changing only a published typed wrapper's slot type or slot default changes the provider
+///       interface and the consumer's folded output follows the new default.
+/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Both the
+///       private typed child wrapper and the slot default are part of the published pattern.
+#[test]
+fn typed_wrapper_slot_type_and_default_edits_change_the_provider_interface() {
+    let compile = |capacity: u8, tone: &str| {
+        let child = format!(
+            "frame #[{capacity} Char] = [:<[from]>]\n$export\nwrap #String = [:[frame:[from tone = \"{tone}\"]]]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            ("src/@entry.moth", "@child wrap\n[:[wrap:]]\n"),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile(8, "q");
+    let retyped = compile(9, "q");
+    let redefaulted = compile(8, "r");
+
+    assert_entry_folded_output(&base, "<q>");
+    assert_entry_folded_output(&retyped, "<q>");
+    assert_entry_folded_output(&redefaulted, "<r>");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&retyped, "child")),
+        "a typed child wrapper's slot type is part of the published template"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&redefaulted, "child")),
+        "a published slot default is part of the published template"
+    );
+}
+
+/// WHAT: a private helper inside an exported slot-loop body is part of the published pattern,
+///       while moving the wrapper without editing it leaves the interface and output unchanged.
+/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Folded
+///       body text belongs to the contract and declaration sites stay outside it.
+#[test]
+fn slot_loop_private_body_edits_change_the_interface_and_moves_do_not() {
+    let compile = |leading: &str, mark: &str| {
+        let child = format!(
+            "{leading}mark #String = \"{mark}\"\n$export\ncells #String = [loop from [String] |cell, index|:[mark][index]=[cell];]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            ("src/@entry.moth", "@child cells\n[:[cells:[:a][:b]]]\n"),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile("", "-");
+    let moved = compile("\n\n", "-");
+    let edited = compile("", "+");
+
+    assert_entry_folded_output(&base, "-0=a;-1=b;");
+    assert_entry_folded_output(&moved, "-0=a;-1=b;");
+    assert_entry_folded_output(&edited, "+0=a;+1=b;");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_eq!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&moved, "child")),
+        "moving a slot-loop wrapper must not change the provider interface"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&edited, "child")),
+        "a private helper folded into a slot-loop body is part of the published template"
     );
 }
 
@@ -512,7 +631,7 @@ fn imported_generic_inferred_text_local_uses_donor_token_spellings() {
     let compiled = compile_template_fixture(&[
         (
             "src/@entry.moth",
-            "@child greeting\nshown = greeting(42)\n~[:[shown]]\n",
+            "@child greeting\nshown = greeting(42)\n$runtime\n[:[shown]]\n",
         ),
         (
             "src/child/@mod.moth",
@@ -693,11 +812,11 @@ fn even_an_empty_ordered_result_charges_its_published_row() {
 #[test]
 fn eager_ordered_loop_fits_without_a_second_membership_buffer() {
     let source = format!(
-        "row #[I32] = [{}]\n$export\nitems #[I32] = [loop 0 to 350 |i|:[row]]\n",
+        "row #[I32] = [{}]\n$export\nitems #[I32] = [loop 0 to 350 |i|:[row]]\n$export\nmarker #I32 = 1\n",
         ["1"; 450].join(", "),
     );
     let compiled = successful_compilation_value(compile_with_ordered_memory_limits(&[
-        ("src/@entry.moth", "@data items\n"),
+        ("src/@entry.moth", "@data marker\n"),
         ("src/data/@mod.moth", &source),
     ]));
     let provider = normal_interface_for(&compiled, "data");
@@ -710,6 +829,202 @@ fn eager_ordered_loop_fits_without_a_second_membership_buffer() {
         panic!("expected folded collection membership");
     };
     assert_eq!(items.len(), 157_500);
+}
+
+#[test]
+fn imported_ordered_members_charge_the_consumer_attempt() {
+    let compile = |iterations, import| {
+        let source = format!(
+            "row #[I32] = [1, 2, 3, 4]\n$export\nitems #[I32] = [loop 0 to {iterations} |i|:[row]]\n$export\nmarker #I32 = 1\n"
+        );
+        compile_with_ordered_limits(
+            &[("src/@entry.moth", import), ("src/data/@mod.moth", &source)],
+            |limits| limits.max_attempt_memory_bytes = 16 << 10,
+        )
+    };
+    successful_compilation_value(compile(4, "@data items\n"));
+    successful_compilation_value(compile(64, "@data marker\n"));
+    let result = compile(64, "@data items\n");
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported constant must exhaust the consumer budget in the diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb")
+                && line.contains("@entry.moth|1:")
+                && line.contains("Compile-time evaluation exhausted")
+                && !line.contains("Const function execution")),
+        "the consumer import owns the budget refusal: {diagnostics:?}"
+    );
+
+    let source = "row #[I32] = [1, 2, 3, 4]\n$export\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@relay items\n"),
+            ("src/relay/@mod.moth", "$export\n@data items\n"),
+            ("src/relay/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("re-export projection must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb")
+                && line.contains("relay/@mod.moth|2:")),
+        "the re-exporting consumer owns the refusal: {diagnostics:?}"
+    );
+
+    let result = compile_with_ordered_limits(
+        &[
+            (
+                "src/@entry.moth",
+                "@data as data\ncount = data.items.length()\n",
+            ),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("namespace projection must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the namespace import owns the refusal: {diagnostics:?}"
+    );
+
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "value #= @data items\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("qualified projection must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the qualified reference owns the refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn shared_const_helpers_use_the_same_variant_default() {
+    let provider = "row #[I32] = [1, 2, 3, 4]\n\
+         Choice = (:Ready = (values [I32] = [loop 0 to 64 |i|:[row]]),)\n\
+         first #{ -> I32:\n    value = Choice::Ready()\n    if value {\n        case Ready |values|: return values.length()\n    }\n}\n\
+         second #{ -> I32:\n    value = Choice::Ready()\n    if value {\n        case Ready |values|: return values.length()\n    }\n}\n\
+         $export\nanswer #{ -> I32:\n    return first() + second()\n}\n";
+    let compiled = successful_compilation_value(compile_with_ordered_memory_limits(&[
+        (
+            "src/@entry.moth",
+            "@data answer\nresult #= answer()\n[:[result]]\n",
+        ),
+        ("src/data/@mod.moth", provider),
+    ]));
+    assert_entry_folded_output(&compiled, "512");
+}
+
+#[test]
+fn imported_const_closure_budget_refusal_points_to_consumer_import() {
+    let source = "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n$export\ncount #{ -> I32:\n    return items.length()\n}\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@data count\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported const closure must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the const-function import owns the closure refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_const_receiver_budget_refusal_points_to_type_import() {
+    let source = "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n$export\nParcel = (size I32)\nread #{this Parcel -> I32:\n    return items.length()\n}\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@data Parcel\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported const receiver closure must preserve the budget diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the receiver's type import owns the closure refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_nested_default_budget_refusal_points_to_consumer_import() {
+    let source = "row #[I32] = [1, 2, 3, 4]\n$export\nInner = (values [I32] = [loop 0 to 64 |i|:[row]])\n$export\nOuter = (inner Inner)\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@data Outer\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("imported nested default must exhaust the consumer budget in the diagnostic lane");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|1:")),
+        "the import that reaches the nested default owns the refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn retained_trait_default_budget_refusal_points_to_its_provider() {
+    let source = "row #[I32] = [1, 2, 3, 4]\n$export\nHeavy = (values [I32] = [loop 0 to 64 |i|:[row]])\n\
+                  $export\nREAD_HEAVY = { read {This -> Heavy} }\n$export\nmarker #I32 = 1\n";
+    let result = compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@small Small\n@data marker\n"),
+            ("src/small/@mod.moth", "$export\nSmall = ()\n"),
+            ("src/data/@mod.moth", source),
+        ],
+        |limits| limits.max_attempt_memory_bytes = 16 << 10,
+    );
+    let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+        panic!("a retained trait result must project the default in the consumer");
+    };
+    let diagnostics = terse::format_terse_diagnostic_reports(&reports);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.contains("const_memory_limit_mb") && line.contains("@entry.moth|2:")),
+        "{diagnostics:?}"
+    );
 }
 
 fn compile_ordered_members_with_memory_limits(
@@ -767,7 +1082,7 @@ fn assert_ordered_const_memory_exhaustion(
 
 #[test]
 fn live_ordered_head_reads_an_imported_module_constant() {
-    let entry = "@child row\nobserve #{ -> I32:\n    rows [[I32]] = [row:[[0]]]\n    first = rows.get(0) catch: then [0];\n    return rows.length() * 10 + first.length()\n}\nresult #I32 = observe()\n[:[result]]\n";
+    let entry = "@child row\nobserve #{ -> I32:\n    rows [[I32]] = [row:[[0]]]\n    first = rows.get(0) catch { then [0] }\n    return rows.length() * 10 + first.length()\n}\nresult #I32 = observe()\n[:[result]]\n";
     let compiled = compile_template_fixture(&[
         ("src/@entry.moth", entry),
         ("src/child/@mod.moth", "$export\nrow #[I32] = [1, 2]\n"),
@@ -827,7 +1142,7 @@ fn exported_ordered_asset_collection_keeps_member_origins_across_modules() {
     let entry = "\
 @child labels
 read #{r [String] -> Bool:
-    item = r.get(0) catch: then \"fallback\";
+    item = r.get(0) catch { then \"fallback\" }
     return item is \"fallback\"
 }
 flag #Bool = read(labels)
@@ -846,6 +1161,7 @@ flag #Bool = read(labels)
 
 #[test]
 fn formatted_string_operand_preserves_canonical_public_insert_value() {
+    use crate::compiler_frontend::folded_template::TemplateOutput;
     use crate::compiler_frontend::folded_value::{
         OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
         PublicTemplateSlotKey,
@@ -854,11 +1170,11 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
     let compiled = compile_template_fixture(&[
         (
             "src/@entry.moth",
-            "@child fill\nwrap #String = [:[$slot key]]\n[wrap:[fill]]\n",
+            "@child fill\nwrap #String = [:[from key]]\n[wrap:[fill]]\n",
         ),
         (
             "src/child/@mod.moth",
-            "$export\nfill #String = [$in key, $md:[\"**word**\"]]\n",
+            "$export\nfill #String = [in key, $md:[\"**word**\"]]\n",
         ),
     ]);
     let interface = normal_interface_for(&compiled, "child");
@@ -879,35 +1195,35 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
     assert_eq!(
         value,
         &PublicFoldedValue::ConstTemplate {
-            template: PublicConstTemplate {
+            template: Box::new(PublicConstTemplate {
                 kind: PublicConstTemplateKind::SlotInsert(PublicTemplateSlotKey::Named(
                     "key".into()
                 )),
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
                 pieces: vec![
                     text("<p>"),
                     PublicConstTemplatePiece::InsertChild {
-                        skip_parent_child_wrappers: false,
                         body: vec![text("**word**")],
                     },
                     text("</p>"),
                 ],
-                conditional_child_wrappers: Vec::new(),
                 folded_provenance: Default::default(),
-            },
+            }),
             folded: None,
         }
     );
 }
 
 #[test]
-fn exported_text_keeps_decorators_from_record_projected_insert() {
+fn exported_text_keeps_nested_composition_from_record_projected_insert() {
     let compiled = compile_template_fixture(&[
         ("src/@entry.moth", "@child out\n[:[out]]\n"),
         (
             "src/child/@mod.moth",
-            "piece #String = [$in key, $md, $before \"{\", $after \"}\":[\"x\"]]\n\
+            "piece #String = [in key, $md:[\"{\"][:x][\"}\"]]\n\
          fills #= (piece = piece)\n\
-         wrap #String = [:[$slot key]]\n\
+         wrap #String = [:[from key]]\n\
          $export\nout #String = [wrap:[fills.piece]]\n",
         ),
     ]);
@@ -928,8 +1244,8 @@ fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nbare #String = [:[$supplied icon:[@/][@anchor.svg]]]\n\
-             $export\npadded #String = [:[$supplied icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
+            "$export\nbare #String = [:[if from icon:[@/][@anchor.svg]]]\n\
+             $export\npadded #String = [:[if from icon:[\"\"][@/][@anchor.svg][\"\"]]]\n",
         ),
         (
             "src/child/anchor.svg",
@@ -1284,7 +1600,7 @@ fn inactive_template_controls_keep_slot_default_and_capacity_dependencies() {
             ),
             (
                 "src/frames.moth",
-                "@data fallback\nframe #[I32] = [:[$slot key = fallback]]\n",
+                "@data fallback\nframe #[I32] = [:[from key = fallback]]\n",
             ),
             (
                 "src/data.moth",
@@ -1374,7 +1690,8 @@ fn exported_summary<'a>(
 
 /// Compiles one exported callable whose private helper body is the only changing source fact.
 fn compile_exported_callable_with_helper(helper_body: &str) -> ProjectFrontendCompilation {
-    let entry = "@impl compute\n\nresult = compute(1) catch:\n    then 0\n;\n~[:[result]]\n";
+    let entry =
+        "@impl compute\n\nresult = compute(1) catch {\n    then 0\n}\n$runtime\n[:[result]]\n";
     let provider = format!(
         "compute {{value I32  -> I32, Error!:\n    result = helper(value)!\n    return result\n}}\n\nhelper {{value I32  -> I32, Error!:\n{helper_body}\n}}\n"
     );
@@ -1451,11 +1768,11 @@ fn public_receiver_method_constraint_bits_are_published() {
     let files = [
         (
             "src/@entry.moth",
-            "@child Box\n\nbox = Box(1)\n~[: [box.peek()] ]\n",
+            "@child Box\n\nbox = Box(1)\n$runtime\n[: [box.peek()] ]\n",
         ),
         (
             "src/child/@mod.moth",
-            "$export\nBox = |\n    value I32,\n|\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
+            "$export\nBox = (\n    value I32,\n)\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
         ),
     ];
     let compiled = compile_fixture(&files);

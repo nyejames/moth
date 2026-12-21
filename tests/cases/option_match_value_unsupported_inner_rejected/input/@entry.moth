@@ -1,7 +1,7 @@
-User = | name String |
+User = ( name String )
 maybe_user User? = none
 
-if maybe_user is:
-    User("Ana") => io.line("same")
-    else => io.line("other")
-;
+if maybe_user {
+    case User("Ana"): io.line("same")
+    else: io.line("other")
+}

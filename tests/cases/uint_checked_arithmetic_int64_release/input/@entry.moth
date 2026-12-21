@@ -49,33 +49,33 @@ floordiv_above {a U64, b U64  -> U64, Error!:
     return a // b
 }
 
-sum_above U64 = add_above(above, 100) catch:
+sum_above U64 = add_above(above, 100) catch {
     then 0
-;
-sum_overflow U64 = add_above(huge, 1) catch:
+}
+sum_overflow U64 = add_above(huge, 1) catch {
     then 1
-;
-prod_overflow U64 = mul_above(above, 2) catch:
+}
+prod_overflow U64 = mul_above(above, 2) catch {
     then 2
-;
-diff_above U64 = sub_above(above, 100) catch:
+}
+diff_above U64 = sub_above(above, 100) catch {
     then 3
-;
-quot_above U64 = floordiv_above(huge, above) catch:
+}
+quot_above U64 = floordiv_above(huge, above) catch {
     then 4
-;
+}
 
 float_to_uint {value F64  -> U64, Error!:
     return cast value
 }
 
 two_pow_64 F64 = 18446744073709551616.0
-limit_fail U64 = float_to_uint(two_pow_64) catch:
+limit_fail U64 = float_to_uint(two_pow_64) catch {
     then 5
-;
-just_below U64 = float_to_uint(18446744073709549568.0) catch:
+}
+just_below U64 = float_to_uint(18446744073709549568.0) catch {
     then 6
-;
+}
 
 uint_to_scaled {value U64  -> Dec2:
     return cast value
@@ -86,9 +86,9 @@ scaled_to_uint {value Dec2  -> U64, Error!:
 }
 
 scaled Dec2 = uint_to_scaled(huge)
-scaled_back U64 = scaled_to_uint(scaled) catch:
+scaled_back U64 = scaled_to_uint(scaled) catch {
     then 0
-;
+}
 
 rounded_huge_value F64 = cast huge
 as_float F64 = rounded_huge_value * 1.0
@@ -109,19 +109,19 @@ converted_huge F64 = converted_to_float(huge)
 converted_max_signed F64 = converted_int_to_float(max_signed)
 
 -- 1000000000 * 18446744073 lands below the U64 maximum exactly.
-exact_product U64 = mul_above(1000000000, 18446744073) catch:
+exact_product U64 = mul_above(1000000000, 18446744073) catch {
     then 8
-;
-exact_square U64 = mul_above(4294967296, 4294967296) catch:
+}
+exact_square U64 = mul_above(4294967296, 4294967296) catch {
     then 9
-;
+}
 
 -- Folded and dynamic evaluation of the same above-signed-max value agree.
 folded_above #U64 = 9223372036854775808
 folded_above_plus U64 = folded_above + 0
-dynamic_above U64 = add_above(above, 0) catch:
+dynamic_above U64 = add_above(above, 0) catch {
     then 0
-;
+}
 folded_dynamic_agree Bool = folded_above_plus is dynamic_above
 
 witness_to_f32 {value U64  -> F32:
@@ -147,4 +147,5 @@ folded_lt #Bool = 18446744073709551616.0 < rounded_huge
 cmp_runtime_eq Bool = runtime_eq(huge, 18446744073709551616.0)
 cmp_runtime_lt Bool = runtime_lt(18446744073709551616.0, huge)
 
-~[:uint int64 less=[uint_above_less] greater=[uint_above_greater] signed=[signed_less]/[signed_greater] neg=[neg_less_than] equal=[huge_equal] arith=[sum_above]/[sum_overflow]/[prod_overflow]/[diff_above]/[quot_above] limit=[limit_fail]/[just_below] dec=[scaled]/[scaled_back] float=[as_float]/[as_float32] witness=[witness_f32] cmp=[folded_eq]/[folded_lt]/[cmp_runtime_eq]/[cmp_runtime_lt] converted=[converted_above]/[converted_huge]/[converted_max_signed] prod=[exact_product]/[exact_square] agree=[folded_dynamic_agree]]
+$runtime
+[:uint int64 less=[uint_above_less] greater=[uint_above_greater] signed=[signed_less]/[signed_greater] neg=[neg_less_than] equal=[huge_equal] arith=[sum_above]/[sum_overflow]/[prod_overflow]/[diff_above]/[quot_above] limit=[limit_fail]/[just_below] dec=[scaled]/[scaled_back] float=[as_float]/[as_float32] witness=[witness_f32] cmp=[folded_eq]/[folded_lt]/[cmp_runtime_eq]/[cmp_runtime_lt] converted=[converted_above]/[converted_huge]/[converted_max_signed] prod=[exact_product]/[exact_square] agree=[folded_dynamic_agree]]

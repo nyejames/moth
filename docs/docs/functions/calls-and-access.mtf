@@ -23,6 +23,11 @@ User functions, declared callbacks, Custom Type constructors and source-authored
 receiver methods share this routing policy. A forwarded callback uses the
 receiving slot's parameter names and defaults.
 
+For a call through a trait, use the requirement's parameter names. Moth
+routes the arguments by position to the selected method. Its own names
+can differ and its defaults cannot make a required argument optional.
+A direct builtin receiver call takes positional arguments only.
+
 ### Evaluation order
 
 Moth evaluates each argument once in the order you write it, then routes the

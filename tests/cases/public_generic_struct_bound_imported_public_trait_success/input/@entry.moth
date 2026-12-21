@@ -4,4 +4,5 @@
 held = Holder(Label(text = "held"))
 shown = held.value.display()
 
-~[:[shown]]
+$runtime
+[:[shown]]

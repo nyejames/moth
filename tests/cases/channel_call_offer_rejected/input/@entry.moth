@@ -1,0 +1,3 @@
+if {
+    when fetch(): io.line(1)
+}

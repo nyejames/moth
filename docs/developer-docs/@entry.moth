@@ -1,9 +1,9 @@
 @core/html table
 @docs_styles navbar, section, theme_head, codeblock, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Developer documentation"]]
-[$in description:["Compiler and build-system references for contributors and anyone reading Moth's internals."]]
-[$in head:[theme_head]]
+[in title:["Developer documentation"]]
+[in description:["Compiler and build-system references for contributors and anyone reading Moth's internals."]]
+[in head:[theme_head]]
 
 [:[navbar]]
 [:[sidebar]]

@@ -30,6 +30,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, InvalidConfigReason, InvalidOutputFolderReason,
 };
+use crate::compiler_frontend::folded_template::TemplateOutput;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
     PublicConstTemplatePiece, PublicFoldedValue,
@@ -59,30 +60,10 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(super) enum ConfigApplyError {
-    Diagnostics {
-        errors: Vec<DiagnosticDraft>,
-        rejected_output_roots: RejectedOutputRoots,
-    },
-    /// Portable config fails its input contract before any settings are applied.
+    Diagnostics(Vec<DiagnosticDraft>),
+    /// A config input on a fixed project field fails before any settings are applied.
     FixedOnlyInput(DiagnosticDraft),
     Compiler(InfrastructureFailure),
-}
-
-/// Rejected authored paths are unavailable, not eligible for output defaults.
-#[derive(Debug, Default)]
-pub(super) struct RejectedOutputRoots {
-    dev: bool,
-    release: bool,
-}
-
-impl RejectedOutputRoots {
-    fn reject(&mut self, field: &str) {
-        match field {
-            DEV_OUTPUT_FIELD => self.dev = true,
-            RELEASE_OUTPUT_FIELD => self.release = true,
-            _ => {}
-        }
-    }
 }
 
 /// Validate folded config declarations and apply accepted values to the runtime config.
@@ -110,21 +91,16 @@ pub(super) fn validate_and_apply_config_declarations(
 
     let project = config_schemas.project();
     let project_field_indexes = SchemaFieldIndexes::build(project);
-    // Preserve the bootstrap failure for wholly portable settings. Mixed
-    // settings instead report provenance in place with their unavailable values.
-    if !compiled_config.has_nonportable_settings
-        && let Some(dependency) =
-            compiled_config
-                .project_field_dependencies
-                .iter()
-                .find(|dependency| {
-                    let name = diagnostic_strings.strings().resolve(dependency.field_name);
-                    project_field_indexes
-                        .lookup(project.root(), name)
-                        .is_some_and(|id| {
-                            project_field_is_fixed(project.field(id), package_version_fixed)
-                        })
-                })
+    // A config input on a fixed project field fails before any settings are applied.
+    if let Some(dependency) = compiled_config
+        .project_field_dependencies
+        .iter()
+        .find(|dependency| {
+            let name = diagnostic_strings.strings().resolve(dependency.field_name);
+            project_field_indexes
+                .lookup(project.root(), name)
+                .is_some_and(|id| project_field_is_fixed(project.field(id), package_version_fixed))
+        })
     {
         return Err(ConfigApplyError::FixedOnlyInput(invalid_config_reason(
             Some(dependency.field_name),
@@ -135,7 +111,6 @@ pub(super) fn validate_and_apply_config_declarations(
 
     let mut errors = Vec::new();
     let mut authored_libraries = None;
-    let mut rejected_output_roots = RejectedOutputRoots::default();
     // WHY: the output roots have one value and one authored span for the whole project, so two
     // sections that own them would replace each other instead of failing.
     ensure_single_output_root_owner(config_schemas.project_sections())
@@ -204,12 +179,7 @@ pub(super) fn validate_and_apply_config_declarations(
             .map_or((project, &project_field_indexes), |(index, section)| {
                 (&section.schema, &section_indexes[index])
             });
-        let mixed_project = compiled_config.has_nonportable_settings && section.is_none();
-        let mut fields = Vec::with_capacity(if mixed_project {
-            0
-        } else {
-            declaration.fields.as_ref().map_or(0, Vec::len)
-        });
+        let mut fields = Vec::with_capacity(declaration.fields.as_ref().map_or(0, Vec::len));
         let mut project_application = ProjectRecordApplication::default();
         let previous_errors = errors.len();
         let mut diagnostics = ValueDiagnosticContext {
@@ -224,35 +194,16 @@ pub(super) fn validate_and_apply_config_declarations(
             },
             &mut diagnostics,
             declaration,
-            section.is_none() && package_version_fixed,
-            |field, diagnostics| {
-                if mixed_project {
-                    // Check a valid sibling at its authored position even if another
-                    // field cannot supply a value. A diagnosed config is never published.
-                    project_application.apply_field(
-                        config,
-                        field,
-                        diagnostics.string_table,
-                        diagnostics.errors,
-                    );
-                } else {
-                    fields.push(field);
-                }
-            },
-            |field| {
-                if compiled_config.has_nonportable_settings && section.is_some() {
-                    rejected_output_roots.reject(field);
-                }
-            },
+            &mut fields,
         );
-        if !record_valid && !compiled_config.has_nonportable_settings {
+        if !record_valid {
             continue;
         }
         if let Some((_, section)) = section {
             apply_builder_section_fields(config, section.name.as_ref(), fields)
                 .map_err(ConfigApplyError::Compiler)?;
         } else {
-            // Portable configs retain the original schema-before-application precedence.
+            // Schema validation precedes application.
             for field in fields {
                 project_application.apply_field(config, field, diagnostic_strings, &mut errors);
             }
@@ -266,10 +217,7 @@ pub(super) fn validate_and_apply_config_declarations(
     if errors.is_empty() {
         Ok(authored_libraries)
     } else {
-        Err(ConfigApplyError::Diagnostics {
-            errors,
-            rejected_output_roots,
-        })
+        Err(ConfigApplyError::Diagnostics(errors))
     }
 }
 
@@ -937,17 +885,15 @@ fn validate_collection(
 struct ConfigRecordMember<'a> {
     name: &'a str,
     span: Option<SourceSpan>,
-    value: Option<(&'a PublicFoldedValue, &'a CanonicalTypeIdentity)>,
-    uses_config_input: bool,
+    value: &'a PublicFoldedValue,
+    type_identity: &'a CanonicalTypeIdentity,
 }
 
 fn validate_declaration_record(
     view: &ConfigSchemaView<'_, '_>,
     diagnostics: &mut ValueDiagnosticContext<'_, '_>,
     declaration: &FoldedConfigDeclaration,
-    package_version_fixed: bool,
-    accept_field: impl FnMut(ValidatedRecordField, &mut ValueDiagnosticContext<'_, '_>),
-    reject_field: impl FnMut(&str),
+    validated_fields: &mut Vec<ValidatedRecordField>,
 ) -> bool {
     let Some(fields) = &declaration.fields else {
         diagnostics.errors.push(invalid_config_reason(
@@ -966,15 +912,10 @@ fn validate_declaration_record(
         fields.iter().map(|field| ConfigRecordMember {
             name: &field.name,
             span: field.span,
-            value: field
-                .value
-                .as_ref()
-                .map(|(value, type_identity)| (value, type_identity)),
-            uses_config_input: field.uses_config_input,
+            value: &field.value,
+            type_identity: &field.type_identity,
         }),
-        package_version_fixed,
-        accept_field,
-        reject_field,
+        validated_fields,
     )
 }
 
@@ -995,12 +936,10 @@ fn validate_nested_record(
         fields.iter().map(|field| ConfigRecordMember {
             name: &field.name,
             span: None,
-            value: Some((&field.value, &field.type_identity)),
-            uses_config_input: false,
+            value: &field.value,
+            type_identity: &field.type_identity,
         }),
-        false,
-        |field, _| validated_fields.push(field),
-        |_| {},
+        &mut validated_fields,
     );
     if valid {
         ValueCheck::Valid(ValidatedConfigValue::Record(validated_fields))
@@ -1019,9 +958,7 @@ fn validate_record_members<'a>(
     diagnostics: &mut ValueDiagnosticContext<'_, '_>,
     node_id: ConfigSchemaNodeId,
     authored_fields: impl ExactSizeIterator<Item = ConfigRecordMember<'a>> + Clone,
-    package_version_fixed: bool,
-    mut accept_field: impl FnMut(ValidatedRecordField, &mut ValueDiagnosticContext<'_, '_>),
-    mut reject_field: impl FnMut(&str),
+    validated_fields: &mut Vec<ValidatedRecordField>,
 ) -> bool {
     let node = view.schema.node(node_id);
     let record_name = diagnostics.string_table.intern(node.name.as_ref());
@@ -1033,29 +970,19 @@ fn validate_record_members<'a>(
             Some(field_id) => {
                 let field = view.schema.field(field_id);
                 let field_key = diagnostics.string_table.intern(authored_field.name);
-                if authored_field.uses_config_input
-                    && project_field_is_fixed(field, package_version_fixed)
-                {
-                    failed = true;
-                    diagnostics.errors.push(invalid_config_reason(
-                        Some(field_key),
-                        InvalidConfigReason::ConfigQualifierFixedField,
-                        field_span.or(diagnostics.span),
-                    ));
-                    reject_field(authored_field.name);
-                    continue;
-                }
 
-                let check = if let Some((value, type_identity)) = authored_field.value
-                    && authored_empty_value_matches_field_type(&field.shape, value, type_identity)
-                {
+                let check = if authored_empty_value_matches_field_type(
+                    &field.shape,
+                    authored_field.value,
+                    authored_field.type_identity,
+                ) {
                     validate_value(
                         view,
                         diagnostics,
                         Some(field_key),
                         &field.shape,
                         field,
-                        value,
+                        authored_field.value,
                         field_span,
                     )
                 } else {
@@ -1064,14 +991,11 @@ fn validate_record_members<'a>(
 
                 match check {
                     ValueCheck::Valid(validated) => {
-                        accept_field(
-                            ValidatedRecordField {
-                                name: authored_field.name.to_owned(),
-                                value: validated,
-                                span: field_span,
-                            },
-                            diagnostics,
-                        );
+                        validated_fields.push(ValidatedRecordField {
+                            name: authored_field.name.to_owned(),
+                            value: validated,
+                            span: field_span,
+                        });
                     }
 
                     ValueCheck::Mismatch => {
@@ -1083,13 +1007,9 @@ fn validate_record_members<'a>(
                             field,
                             field_span,
                         );
-                        reject_field(authored_field.name);
                     }
 
-                    ValueCheck::Reported => {
-                        failed = true;
-                        reject_field(authored_field.name);
-                    }
+                    ValueCheck::Reported => failed = true,
                 }
             }
 
@@ -1097,10 +1017,7 @@ fn validate_record_members<'a>(
                 UnknownFieldPolicy::Preserve => {
                     // Undeclared fields stay in the authored record. Only declared fields
                     // have a schema-backed destination for application.
-                    if !authored_field
-                        .value
-                        .is_some_and(|(value, _)| is_supported_open_field(value))
-                    {
+                    if !is_supported_open_field(authored_field.value) {
                         failed = true;
                         diagnostics.errors.push(invalid_config_reason(
                             None,
@@ -1154,7 +1071,7 @@ fn validate_record_members<'a>(
 
         if let Some(default) = &field.default {
             match validate_field_default(view, diagnostics, field, default) {
-                Some(validated_default) => accept_field(validated_default, diagnostics),
+                Some(validated_default) => validated_fields.push(validated_default),
                 None => failed = true,
             }
         }
@@ -1244,6 +1161,7 @@ fn is_supported_open_field(value: &PublicFoldedValue) -> bool {
             .iter()
             .all(|field| is_supported_open_field(&field.value)),
         PublicFoldedValue::Number(_)
+        | PublicFoldedValue::Map(_)
         | PublicFoldedValue::Choice { .. }
         | PublicFoldedValue::AllocationDefinition { .. }
         | PublicFoldedValue::AllocationReference { .. }
@@ -1275,7 +1193,7 @@ fn visit_concrete_template_text(
     mut visit_text: impl FnMut(&str),
 ) -> Option<()> {
     if !matches!(template.kind, PublicConstTemplateKind::Wrapper)
-        || !template.conditional_child_wrappers.is_empty()
+        || !matches!(template.output, TemplateOutput::Text)
     {
         return None;
     }
@@ -1467,10 +1385,7 @@ pub(super) fn apply_defaults_without_config(
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(ConfigApplyError::Diagnostics {
-            errors,
-            rejected_output_roots: RejectedOutputRoots::default(),
-        })
+        Err(ConfigApplyError::Diagnostics(errors))
     }
 }
 
@@ -1491,18 +1406,12 @@ pub(crate) fn validate_directory_output_settings(
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> Result<ValidatedDirectoryOutputSettings, Vec<DiagnosticDraft>> {
     let mut errors = Vec::new();
-    validate_available_directory_output_settings(
-        config,
-        RejectedOutputRoots::default(),
-        diagnostic_strings,
-        &mut errors,
-    )
-    .ok_or(errors)
+    validate_available_directory_output_settings(config, diagnostic_strings, &mut errors)
+        .ok_or(errors)
 }
 
 pub(super) fn validate_available_directory_output_settings(
     config: &Config,
-    rejected: RejectedOutputRoots,
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
     errors: &mut Vec<DiagnosticDraft>,
 ) -> Option<ValidatedDirectoryOutputSettings> {
@@ -1512,28 +1421,20 @@ pub(super) fn validate_available_directory_output_settings(
 
     let (dev_setting, release_setting) = effective_output_settings(config);
 
-    let dev = if rejected.dev {
-        None
-    } else {
-        validate_one_output_folder(
-            &dev_setting,
-            project_root,
-            config,
-            diagnostic_strings,
-            errors,
-        )
-    };
-    let release = if rejected.release {
-        None
-    } else {
-        validate_one_output_folder(
-            &release_setting,
-            project_root,
-            config,
-            diagnostic_strings,
-            errors,
-        )
-    };
+    let dev = validate_one_output_folder(
+        &dev_setting,
+        project_root,
+        config,
+        diagnostic_strings,
+        errors,
+    );
+    let release = validate_one_output_folder(
+        &release_setting,
+        project_root,
+        config,
+        diagnostic_strings,
+        errors,
+    );
 
     // Compare only if both roots are available and classify as paths.
     if let (Some(dev), Some(release)) = (&dev, &release) {

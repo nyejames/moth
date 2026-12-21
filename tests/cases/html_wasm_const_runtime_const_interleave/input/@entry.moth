@@ -6,5 +6,6 @@ render_middle {  -> String:
 }
 
 middle = render_middle()
-~[: [middle]]
+$runtime
+[: [middle]]
 [:entry]

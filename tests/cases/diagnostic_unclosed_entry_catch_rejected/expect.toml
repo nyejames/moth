@@ -1,23 +1,22 @@
 entry = "."
 
-# A statement `catch` handler in the entry start closes with `;` like any other block. Reaching end
-# of file inside the handler must not be accepted; the report names the handler on its colon.
+# Reaching end of file inside the entry catch must diagnose the missing `}` and label the opening brace.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0042"]
-message_contains = ["This `catch` block is never closed. Add `;` on its own line after its body."]
+message_contains = ["This `catch` block is never closed. Add `}` after its body."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0042"
 reason = "unclosed_source_scope.catch_handler"
 path = "input/@entry.moth"
 line = 2
-column = 25
+column = 26
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
 line = 2
-column = 24
+column = 25

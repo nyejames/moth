@@ -16,8 +16,9 @@ use super::support::{
 fn box_schema(number_type: SchemaType) -> Schema {
     Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "Box".into(),
+        SchemaType::Custom {
+            name: Some("Box".into()),
+            variants: Vec::new(),
             fields: vec![Field::required("number", number_type)],
         },
     )])
@@ -43,7 +44,7 @@ fn accepted_float(name: &str, spelling: &str, type_name: &str, value: Value) -> 
     fixture(
         name,
         format!("value = Box(number = {spelling})"),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(float_type(type_name)),
         SourceExpectation::Accept,
         MonExpectation::Accept(box_value(value)),
@@ -61,7 +62,7 @@ fn rejected_float(
     fixture(
         name,
         literal.clone(),
-        format!("Box = | number {type_name} |\n"),
+        format!("Box = ( number {type_name} )\n"),
         box_schema(float_type(type_name)),
         source_invalid_number(
             NumberLiteralErrorReason::NonFiniteFixedFloat(scalar),
@@ -274,8 +275,9 @@ fn exact_float_identity_fixtures() -> Vec<ParityFixture> {
 
     let pair_schema = Schema::record(vec![Field::required(
         "value",
-        SchemaType::Struct {
-            name: "FloatPair".into(),
+        SchemaType::Custom {
+            name: Some("FloatPair".into()),
+            variants: Vec::new(),
             fields: vec![
                 Field::required("unconstrained", SchemaType::F64),
                 Field::required("fixed", SchemaType::F32),
@@ -286,7 +288,7 @@ fn exact_float_identity_fixtures() -> Vec<ParityFixture> {
         fixture(
             "f64_identity_differs_from_f32",
             "value = FloatPair(unconstrained = 0.1, fixed = 0.1)",
-            "FloatPair = | unconstrained F64, fixed F32 |\n",
+            "FloatPair = ( unconstrained F64, fixed F32 )\n",
             pair_schema,
             SourceExpectation::Accept,
             MonExpectation::Accept(Value::Record(vec![(

@@ -1,42 +1,55 @@
 [
   {
-    "name": "supplied-inherits-markdown", "language": "mtf", "source": "[$supplied summary:**Guarded** [:**Guard child**]]\n", "error": false,
+    "name": "guard-inherits-markdown", "language": "mtf", "source": "[if from summary:**Guarded** [:**Guard child**]]\n", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[0,1],[50,51]],"content":[[50,51]]},
-      {"language":"moth-markdown","included":[[19,31],[31,32]],"content":[[19,31]]},
-      {"language":"moth-markdown","included":[[33,48]],"content":[[33,48]]}
+      {"language":"moth-markdown","included":[[0,1],[48,49]],"content":[[48,49]]},
+      {"language":"moth-markdown","included":[[17,29],[29,30]],"content":[[17,29]]},
+      {"language":"moth-markdown","included":[[31,46]],"content":[[31,46]]}
     ]
   },
   {
-    "name": "supplied-with-formatter", "language": "mtf", "source": "[$supplied summary, $html:<b>Guard</b> [:**Opaque**]]\n", "error": false,
+    "name": "guard-with-formatter", "language": "mtf", "source": "[$html, if from summary:<b>Guard</b> [:**Opaque**]]\n", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[0,1],[53,54]],"content":[[53,54]]},
-      {"language":"html","included":[[26,39]],"content":[[26,39]]},
-      {"language":"moth-markdown","included":[[41,51]],"content":[[41,51]]}
+      {"language":"moth-markdown","included":[[0,1],[51,52]],"content":[[51,52]]},
+      {"language":"html","included":[[24,37]],"content":[[24,37]]},
+      {"language":"moth-markdown","included":[[39,49]],"content":[[39,49]]}
     ]
   },
   {
-    "name": "fresh-inherits-markdown", "language": "mtf", "source": "[p:[$fresh:**Fresh** [:**Fresh child**]][:**Ordinary child**]]\n", "error": false,
+    "name": "slot-loop-inherits-markdown", "language": "mtf", "source": "[loop from [String] |item|:**Item**]\n", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[0,1],[62,63]],"content":[[62,63]]},
-      {"language":"moth-markdown","included":[[3,4],[40,41]],"content":[]},
-      {"language":"moth-markdown","included":[[11,21],[21,22]],"content":[[11,21]]},
-      {"language":"moth-markdown","included":[[23,38]],"content":[[23,38]]},
-      {"language":"moth-markdown","included":[[42,60]],"content":[[42,60]]}
+      {"language":"moth-markdown","included":[[0,1],[36,37]],"content":[[36,37]]},
+      {"language":"moth-markdown","included":[[27,35]],"content":[[27,35]]}
     ]
   },
   {
-    "name": "fresh-with-formatter", "language": "mtf", "source": "[p:[$fresh, $html:<b>Fresh</b>]]\n", "error": false,
+    "name": "slot-loop-with-formatter", "language": "mtf", "source": "[$html, loop from [String] |item|:<b>[item]</b>]\n", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[0,1],[32,33]],"content":[[32,33]]},
+      {"language":"moth-markdown","included":[[0,1],[48,49]],"content":[[48,49]]},
+      {"language":"html","included":[[34,37],[43,47]],"content":[[34,37],[43,47]]}
+    ]
+  },
+  {
+    "name": "slot-loop-with-code", "language": "mtf", "source": "[$code \"moth\", loop from [[4 I32]] |row|:42]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[44,45]],"content":[[44,45]]},
+      {"language":"moth","included":[[41,43]],"content":[[41,43]]}
+    ]
+  },
+  {
+    "name": "insert-keeps-authored-formatting", "language": "mtf", "source": "[p:[in title:**Plain**][:**Ordinary child**]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[45,46]],"content":[[45,46]]},
+      {"language":"moth-markdown","included":[[3,4],[23,24]],"content":[]},
+      {"language":"moth-markdown","included":[[25,43]],"content":[[25,43]]}
+    ]
+  },
+  {
+    "name": "insert-with-formatter", "language": "mtf", "source": "[p:[in title, $html:<b>Fresh</b>]]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[34,35]],"content":[[34,35]]},
       {"language":"moth-markdown","included":[[3,4]],"content":[]},
-      {"language":"html","included":[[18,30]],"content":[[18,30]]}
-    ]
-  },
-  {
-    "name": "fresh-documentation-operand", "language": "moth", "source": "$doc [$fresh:**Docs**]\nhealthy = true\n", "error": false,
-    "units": [
-      {"language":"moth-markdown","included":[[13,21]],"content":[[13,21]]}
+      {"language":"html","included":[[20,32]],"content":[[20,32]]}
     ]
   },
   {

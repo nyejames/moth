@@ -7,4 +7,5 @@ display_name {  -> String?:
     return name
 }
 
-~[:[display_name()]]
+$runtime
+[:[display_name()]]

@@ -48,7 +48,6 @@ fn finish_consumes_the_construction_context_and_records_real_depth() {
     let template = store
         .get_template(reference.root)
         .expect("finished template");
-    assert!(template.summary.has_control_flow);
     assert!(
         template.summary.max_depth >= 1,
         "conditional body should contribute depth, got {}",

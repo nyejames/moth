@@ -1,2 +1,3 @@
 flag = true
-~[:flag=[flag]]
+$runtime
+[:flag=[flag]]

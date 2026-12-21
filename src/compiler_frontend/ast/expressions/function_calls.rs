@@ -44,9 +44,9 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionCompletion, DeferredExpressionServices, DeferredSourceCall,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::{
-    FUNCTION_CALL_STAGE, FallibleCallSite, FallibleHostCallSite, FallibleSuccessContract,
-    HandledFallibleCall, HandledFallibleHostCall, ParsedFallibleSuffix,
-    non_fallible_call_handler_diagnostic, parse_fallible_handling_suffix_for_call_expression,
+    FallibleCallSite, FallibleHostCallSite, FallibleSuccessContract, HandledFallibleCall,
+    HandledFallibleHostCall, ParsedFallibleSuffix, non_fallible_call_handler_diagnostic,
+    parse_fallible_handling_suffix_for_call_expression,
     parse_fallible_handling_suffix_for_host_call_expression, parse_fragment_handling_suffix,
     token_stream_starts_typed_propagation_suffix,
 };
@@ -554,7 +554,6 @@ pub(crate) fn parse_retained_call_authored_handling(
         authored_failure_lane,
         value_required,
         call_span,
-        FUNCTION_CALL_STAGE,
         allow_boundary_catch,
         warnings,
         string_table,
@@ -737,23 +736,20 @@ pub(crate) fn validate_const_call_arguments(
     const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
-    if context.is_const_body() {
-        // These declarations must finish before the enclosing executable
-        // exists. Its partial registry cannot decide which calls are legal.
-        // Removing a local `#` does not remove a directive's own obligation.
-        let reason = if context.in_required_declaration() {
-            CompileTimeEvaluationErrorReason::ConstCallInConstBodyDirective
-        } else if context.is_local_const_initializer() {
-            CompileTimeEvaluationErrorReason::ConstCallInConstBodyLocal
-        } else {
-            return Ok(());
-        };
-        return Err(choices_control_flow::compile_time_evaluation_error(
-            reason,
-            path_fork.component(*callee_path),
-            call_span,
-        )
-        .into());
+    // Donor replay validates even calls in discarded template fills. Record
+    // their resolved identities before composition erases the payload.
+    if context.is_local_const_initializer()
+        && let Some(callees) = &context.declaration_const_callees
+    {
+        callees.borrow_mut().push(*callee_path);
+    }
+    if context.is_const_body() && !context.is_local_const_initializer() {
+        return Ok(());
+    }
+    // Ordinary branch operands are evaluated with the selected module initializer's live
+    // bindings. Mandatory declarations and discarded payloads still check their own operands.
+    if context.in_const_initializer_body() && !context.in_discarded_payload() {
+        return Ok(());
     }
     for operand in operands {
         let kind = const_argument_kind(
@@ -803,13 +799,25 @@ pub(crate) fn const_argument_kind(
     {
         const_cast_policy(facts, view.span(), FoldRequirement::Required)?;
     }
-    // A scheduled declaration has no runtime parameters. Its lexical loop
-    // and pattern bindings become values only when TIR selects the body.
-    // Preparation checks the exact binding paths, including inactive sites.
-    if context.retains_required_calls()
-        && !context.in_discarded_payload()
-        && let ExpressionOperationView::Reference(path) = view.operation()
-        && context.is_body_local_path(path)
+    // TIR checks calls over slot captures at the enclosing operation, even
+    // in discarded payloads. Other locals can stand for future values only
+    // in required declarations, not arbitrary discarded runtime expressions.
+    let binding = match view.operation() {
+        ExpressionOperationView::Reference(path) => {
+            if context.in_required_declaration()
+                && !context.is_local_const_initializer()
+                && !context.in_discarded_payload()
+                && context.is_body_local_path(path)
+            {
+                return Ok(ConstValueKind::Composite);
+            }
+            Some(path)
+        }
+        ExpressionOperationView::Copy(place) => Some(place.metadata().root),
+        _ => None,
+    };
+    if let Some(path) = binding
+        && context.template_loop_bindings().any(|(id, _)| id == path)
     {
         return Ok(ConstValueKind::Composite);
     }
@@ -917,10 +925,7 @@ fn const_composite_argument_kind(
             }
         }
         ExpressionOperationView::Map(entries) => {
-            let mut values = entries
-                .iter()
-                .flat_map(|entry| [entry.key(), entry.value()]);
-            if all_constant(&mut values)? {
+            if all_constant(&mut entries.keys_and_values())? {
                 Ok(ConstValueKind::Composite)
             } else {
                 Ok(ConstValueKind::NonConst)
@@ -928,7 +933,14 @@ fn const_composite_argument_kind(
         }
         ExpressionOperationView::Struct { fields }
         | ExpressionOperationView::Choice { fields, .. } => {
-            if all_constant(&mut fields.iter().map(|field| field.value()))? {
+            // Omitted slots are required constants checked by the declaration scheduler.
+            // Only supplied operands can make this constructor runtime-dependent.
+            if all_constant(
+                &mut fields
+                    .iter()
+                    .filter(|field| !field.deferred_default())
+                    .map(|field| field.value()),
+            )? {
                 Ok(ConstValueKind::Composite)
             } else {
                 Ok(ConstValueKind::NonConst)
@@ -1127,6 +1139,14 @@ pub(crate) fn parse_external_function_call_expression(
         },
     )
     .map_err(ExpressionParseError::from)?;
+
+    if external_function_id == ExternalFunctionId::IoTaskYield {
+        return Err(
+            crate::compiler_frontend::ast::statements::channels::unavailable(
+                call_span.unwrap_or_else(|| token_stream.current_span()),
+            ),
+        );
+    }
 
     // A compile-time text call folds only over values, so an explicit `#` operand is read as
     // its constant rather than kept as a runtime read of the module binding.
@@ -1449,7 +1469,6 @@ fn retain_numeric_external_call(
             false,
             value_required,
             call_span,
-            FUNCTION_CALL_STAGE,
             allow_boundary_catch,
             warnings,
             string_table,

@@ -22,6 +22,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
     CompactDiagnosticBagForTest, compact_bag_for_test,
 };
+use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, UnsupportedBackendFeatureReason,
 };
@@ -50,6 +51,7 @@ use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{
     HirNumericOp, HirNumericOperands, NumericFailureMode,
 };
+use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::reachability::{
     ReachableFloatStatementKind, ReachableNumericDelivery, collect_module_function_link_facts,
@@ -74,6 +76,146 @@ fn validate_hir_backend_feature_support(
     let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
     validate_hir_backend_feature_support_with_builder(input, &mut diagnostic_strings)
 }
+#[test]
+fn wasm_rejects_selected_custom_equality_and_copy_but_not_dormant_operations() {
+    let mut strings = StringTable::new();
+    let mut types = TypeEnvironment::new();
+    let (_, aggregate) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: PathId::ROOT,
+        fields: Box::new([FieldDefinition {
+            name: PathId::ROOT,
+            type_id: builtin_type_ids::BOOL,
+            span: None,
+        }]),
+        generic_parameters: None,
+        variants: Box::new([]),
+    });
+
+    let optional_aggregate = types.intern_option(aggregate);
+    for (aggregate, operation) in [
+        (aggregate, Some(HirBinOp::Eq)),
+        (aggregate, Some(HirBinOp::Ne)),
+        (aggregate, None),
+        (optional_aggregate, Some(HirBinOp::Eq)),
+        (optional_aggregate, Some(HirBinOp::Ne)),
+        (optional_aggregate, None),
+    ] {
+        let mut expressions = test_expression_store();
+        let place = HirPlace::local(LocalId(1));
+        let operand = append_test_expression(
+            &mut expressions,
+            HirExpressionKind::Load(place),
+            aggregate,
+            ValueKind::Place,
+            None,
+        );
+        let (kind, result_type) = match operation {
+            Some(op) => (
+                HirExpressionKind::BinOp {
+                    left: operand,
+                    op,
+                    right: operand,
+                },
+                builtin_type_ids::BOOL,
+            ),
+            None => (HirExpressionKind::Copy(place), aggregate),
+        };
+        let value = append_test_expression(
+            &mut expressions,
+            kind,
+            result_type,
+            ValueKind::RValue,
+            Some(test_source_span(50)),
+        );
+        let values = append_values(&mut expressions, &[value]);
+        let mut module = hir_module_with_expressions(
+            FunctionId(0),
+            vec![
+                function(FunctionId(0), BlockId(0)),
+                function_with_signature(FunctionId(1), BlockId(1), vec![LocalId(1)], result_type),
+            ],
+            vec![
+                block(
+                    BlockId(0),
+                    vec![],
+                    HirTerminator::Return(HirValueRange::empty()),
+                ),
+                block_with_locals(
+                    BlockId(1),
+                    vec![HirLocal {
+                        id: LocalId(1),
+                        ty: aggregate,
+                        mutable: false,
+                        region: RegionId(0),
+                        span: None,
+                    }],
+                    vec![],
+                    HirTerminator::Return(values),
+                ),
+            ],
+            expressions,
+        );
+        let reachability = test_reachability(&module);
+        for target in [BackendTarget::Wasm, BackendTarget::Js] {
+            assert!(
+                validate_hir_backend_feature_support(
+                    BackendFeatureValidationInput {
+                        hir: &module,
+                        reachability: &reachability,
+                        target,
+                        type_environment: Some(&types),
+                    },
+                    &mut strings,
+                )
+                .is_ok(),
+                "unselected operation must not be rejected"
+            );
+        }
+
+        module.start_function = Some(FunctionId(1));
+        let diagnostic = wasm_feature_validation_diagnostic(
+            &module,
+            &types,
+            &mut strings,
+            "selected aggregate operation must be rejected",
+        );
+        let reason = if operation.is_some() {
+            UnsupportedBackendFeatureReason::CustomTypeEquality
+        } else {
+            UnsupportedBackendFeatureReason::CustomTypeCopy
+        };
+        assert_unsupported_feature(&diagnostic, &mut strings, reason);
+        assert_eq!(diagnostic.primary_span, Some(test_source_span(50)));
+        let view = diagnostic
+            .compact
+            .first()
+            .expect("selected operation diagnostic");
+        let render = view.family().render.expect("backend feature renderer");
+        let message = render(&view, DiagnosticRenderContext::new(&strings)).message;
+        let action = if operation.is_some() {
+            "equality"
+        } else {
+            "copying"
+        };
+        assert!(message.contains(action), "{message}");
+        let reachability = test_reachability(&module);
+        assert!(
+            validate_hir_backend_feature_support(
+                BackendFeatureValidationInput {
+                    hir: &module,
+                    reachability: &reachability,
+                    target: BackendTarget::Js,
+                    type_environment: Some(&types),
+                },
+                &mut strings,
+            )
+            .is_ok(),
+            "JS supports aggregate operations"
+        );
+    }
+}
+
 #[test]
 fn wasm_feature_validation_matches_explicit_numeric_cast_cases() {
     let mut string_table = StringTable::new();

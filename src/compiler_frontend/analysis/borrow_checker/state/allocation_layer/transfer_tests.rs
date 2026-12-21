@@ -814,10 +814,13 @@ fn publisher_kills_scalar_payload_only_for_an_exact_definite_replacement() {
     let other_cell = CellId::Projected(other, field);
     let old = ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
-            entries: [receiver].into_iter().collect(),
-            coverage: Coverage::Complete,
-        }],
+        deps: vec![
+            ReceiverDependency::Lookup {
+                entries: [receiver].into_iter().collect(),
+                coverage: Coverage::Complete,
+            },
+            ReceiverDependency::Selection(CellId::Slot(WrapperId::current(2))),
+        ],
     };
     let capture = CapturedValue {
         alternatives: vec![old.clone()],
@@ -870,6 +873,41 @@ fn publisher_kills_scalar_payload_only_for_an_exact_definite_replacement() {
 }
 
 #[test]
+fn retirement_rekeys_selection_cells_in_retained_values() {
+    let (mut state, [holder, selected]) = parameter_allocations::<2>();
+    let field = FieldKey::Field(0);
+    let selection = CellId::Projected(selected, field);
+    let slot = CellId::Slot(WrapperId::current(1));
+    state.record_constructed_value(
+        holder,
+        field,
+        &CapturedValue {
+            alternatives: vec![ValueAlt {
+                kind: ValueKind::Scalar,
+                deps: vec![
+                    ReceiverDependency::Selection(selection),
+                    ReceiverDependency::Selection(slot),
+                ],
+            }],
+            ..Default::default()
+        },
+        true,
+    );
+    let retirement = state.retire_binding_allocation(1, 3);
+    let mut retired = selected;
+    retirement.remap_id(&state, &mut retired);
+    let deps = &state.value_cell(CellId::Projected(holder, field))[0].deps;
+    assert!(
+        deps.contains(&ReceiverDependency::Selection(CellId::Projected(
+            retired, field
+        )))
+    );
+    assert!(deps.contains(&ReceiverDependency::Selection(CellId::Slot(
+        retirement.remap_wrapper(WrapperId::current(1))
+    ))));
+}
+
+#[test]
 fn retirement_preserves_distinct_dependencies_on_one_allocation() {
     let mut state = BorrowState::new_uninitialized(3);
     for local in 0..3 {
@@ -884,10 +922,13 @@ fn retirement_preserves_distinct_dependencies_on_one_allocation() {
     let key = FieldKey::Field(0);
     let alternatives = [holder, other].map(|receiver| ValueAlt {
         kind: ValueKind::Allocation(child),
-        deps: vec![ReceiverDependency {
-            entries: [receiver].into_iter().collect(),
-            coverage: Coverage::Complete,
-        }],
+        deps: vec![
+            ReceiverDependency::Lookup {
+                entries: [receiver].into_iter().collect(),
+                coverage: Coverage::Complete,
+            },
+            ReceiverDependency::Selection(CellId::Slot(WrapperId::current(2))),
+        ],
     });
     state.record_constructed_value(
         holder,
@@ -906,21 +947,20 @@ fn retirement_preserves_distinct_dependencies_on_one_allocation() {
     assert_eq!(cell, CellId::Projected(retired, key));
     assert_ne!(holder, retired);
     assert_eq!(retained.len(), 2);
+    assert!(retained.iter().all(|alt| {
+        alt.kind == ValueKind::Allocation(child)
+            && alt
+                .deps
+                .contains(&ReceiverDependency::Selection(CellId::Slot(
+                    WrapperId::current(2),
+                )))
+    }));
     assert!(
         retained
             .iter()
-            .all(|alt| alt.kind == ValueKind::Allocation(child))
+            .any(|alt| alt.deps[0].entries() == [retired])
     );
-    assert!(
-        retained
-            .iter()
-            .any(|alt| alt.deps[0].entries.as_slice() == [retired])
-    );
-    assert!(
-        retained
-            .iter()
-            .any(|alt| alt.deps[0].entries.as_slice() == [other])
-    );
+    assert!(retained.iter().any(|alt| alt.deps[0].entries() == [other]));
 }
 
 #[test]
@@ -933,7 +973,7 @@ fn family_erase_receipt_distinguishes_exact_partial_and_multiple_receivers() {
     let payload = CapturedValue {
         alternatives: vec![ValueAlt {
             kind: ValueKind::Scalar,
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: [other].into_iter().collect(),
                 coverage: Coverage::Complete,
             }],
@@ -977,7 +1017,7 @@ fn setting_and_clearing_entries_do_not_replace_the_receiver_slot() {
     let (mut entry, [receiver, replacement, dependency]) = parameter_allocations::<3>();
     let scalar_from = |id| ValueAlt {
         kind: ValueKind::Scalar,
-        deps: vec![ReceiverDependency {
+        deps: vec![ReceiverDependency::Lookup {
             entries: SmallSet::One(id),
             coverage: Coverage::Complete,
         }],
@@ -1066,7 +1106,7 @@ fn proven_sole_remove_erases_member_and_keeps_detachment() {
         values: vec![child],
         alternatives: vec![ValueAlt {
             kind: ValueKind::Allocation(child),
-            deps: vec![ReceiverDependency {
+            deps: vec![ReceiverDependency::Lookup {
                 entries: [old_receiver].into_iter().collect(),
                 coverage: Coverage::Complete,
             }],

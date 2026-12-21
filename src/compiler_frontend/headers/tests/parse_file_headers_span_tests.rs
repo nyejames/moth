@@ -1,11 +1,12 @@
 use super::*;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 #[test]
 fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
-    let source = "$export @tables/layout\n$doc [: Description]\nButton = | label String |\n$export @forms\n@button Button, render as render_button\n";
+    let source = "$export @tables/layout\n$doc [: Description]\nButton = ( label String )\n$export @forms\n@button Button, render as render_button\n";
     let canonical = PathBuf::from("src/@mod.moth");
     let mut strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -54,7 +55,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
     let declaration = prepared
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration should parse");
     assert_eq!(declaration.source_directives.len(), 1);
     assert!(
@@ -96,7 +97,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
     let declaration = prepared
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration survives remapping");
     let declaration_route = declaration
         .export_mode
@@ -151,7 +152,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
     let declaration = prepared
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration survives rebinding");
     assert_eq!(declaration.source_directives.len(), 1);
     let doc_range = declaration.source_directives[0]
@@ -197,7 +198,7 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
     let long_name = "é".repeat(700);
     let path_text = format!("@vendor/\"{long_name}.js\"");
     let source = format!(
-        "-- 🦋\n{path_text} render as render_other, Button as UiButton\n@core/math as maths\nlogo #= @images/logo.svg\n"
+        "-- 🦋\n{path_text} render as render_other, Button as UiButton\n@core/math as maths\nlogo #= @images/logo.svg\n$todo \"note\" $runtime\n[:[3]]\n[:static]\n$region scratch\n{{ local = 1 }}\n"
     );
     let canonical = PathBuf::from("dependency-spans.moth");
     let mut strings = StringTable::new();
@@ -208,7 +209,10 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
         .get_by_canonical_path(&canonical)
         .expect("registered source")
         .id;
-    let options = HeaderParseOptions::default();
+    let options = HeaderParseOptions {
+        selected_file: Some((source_id, FileRole::ActiveEntryRoot)),
+        ..Default::default()
+    };
     let directives = StyleDirectiveRegistry::built_ins();
     let scope = path_fork
         .try_intern_filesystem_path(&canonical, &mut strings)
@@ -313,6 +317,37 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
         let range = span.byte_range(&database);
         &source[range.start() as usize..range.end() as usize]
     };
+    let runs = prepared
+        .headers
+        .iter()
+        .find_map(|header| match &header.kind {
+            HeaderKind::StartFunction { runs } => Some(runs),
+            _ => None,
+        })
+        .expect("selected entry retains its statement annotations");
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|run| run.range.source() == final_id));
+    assert_eq!(
+        runs[0].annotations[0]
+            .operand
+            .expression_range()
+            .unwrap()
+            .source(),
+        final_id
+    );
+    assert_eq!(merged.resolve(runs[0].annotations[1].name_id), "runtime");
+    let region = &runs[1].annotations[0];
+    assert_eq!(merged.resolve(region.name_id), "region");
+    let crate::compiler_frontend::style_directives::SourceDirectiveOperand::RegionLabel {
+        name,
+        span,
+    } = region.operand
+    else {
+        panic!("the label must not become an expression")
+    };
+    assert_eq!(span.source(), final_id);
+    assert_eq!(resolve(span), "scratch");
+    assert_eq!(merged.resolve(name), "scratch");
     let rebound_dependency_span = prepared.file_dependency_clauses[0].dependency.span;
     assert_eq!(rebound_dependency_span.source(), final_id);
     assert_eq!(resolve(rebound_dependency_span), path_text);
@@ -360,7 +395,7 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
     let return_name = format!("Output{}", "X".repeat(1100));
     let variant_name = format!("Ready{}", "X".repeat(1100));
     let source = format!(
-        "-- é🦋\nprocess {{{member_name} I32  -> {return_name}:\n}}\nState ::\n{variant_name} | field I32 |,\n;\nRecord = | member I32 |\nsource_reference #= target_value\n"
+        "-- é🦋\nprocess {{{member_name} I32  -> {return_name}:\n}}\nState = (:\n{variant_name} = (field I32, child = (nested I32 = 1)),\n)\nRecord = (member I32, child = (nested I32 = 2))\nsource_reference #= target_value\n"
     );
     let canonical = PathBuf::from("member-spans.moth");
     let mut strings = StringTable::new();
@@ -427,8 +462,8 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::Choice { variants, .. } => Some(
-                variants[0]
+            HeaderKind::Custom { members, .. } if !members.variants.is_empty() => Some(
+                members.variants[0]
                     .span
                     .expect("authored choice variant should retain its span"),
             ),
@@ -545,7 +580,9 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::Choice { variants, .. } => Some(variants),
+            HeaderKind::Custom { members, .. } if !members.variants.is_empty() => {
+                Some(&members.variants)
+            }
             _ => None,
         })
         .expect("choice shell");
@@ -563,9 +600,7 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         variant_name
     );
     assert_eq!(merged.resolve(variants[0].id), variant_name);
-    let ChoiceVariantPayloadSyntax::Record { fields } = &variants[0].payload else {
-        panic!("record payload");
-    };
+    let fields = &variants[0].fields;
     assert_eq!(
         resolve(
             fields[0]
@@ -578,7 +613,9 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         .headers
         .iter()
         .find_map(|header| match &header.kind {
-            HeaderKind::Struct { fields, .. } => Some(fields),
+            HeaderKind::Custom { members, .. } if members.variants.is_empty() => {
+                Some(&members.fields)
+            }
             _ => None,
         })
         .expect("struct shell");
@@ -590,6 +627,21 @@ fn declaration_initializer_reference_member_return_and_variant_spans_retain_orig
         ),
         "member"
     );
+    let SignatureMemberKind::Inline(child) = &fields[1].kind else {
+        panic!("inline common field");
+    };
+    let common_nested = child.fields[0].span.expect("inline field span");
+    assert_eq!(common_nested.source(), final_id);
+    assert_eq!(resolve(common_nested), "nested");
+    let SignatureMemberKind::Inline(payload_child) = &variants[0].fields[1].kind else {
+        panic!("inline payload field");
+    };
+    let payload_nested = payload_child.fields[0]
+        .span
+        .expect("inline payload field span");
+    assert_eq!(payload_nested.source(), final_id);
+    assert_eq!(resolve(payload_nested), "nested");
+    assert_ne!(child.fields[0].id, payload_child.fields[0].id);
     let rebound_initializer_reference_span = prepared
         .headers
         .iter()
@@ -809,9 +861,9 @@ fn trait_shell_spans_retain_original_ranges_after_remapping_and_rebinding() {
     let incompatible_name = format!("INCOMPATIBLE_{}", "Y".repeat(1100));
     let source = format!(
         "-- é🦋\n\
-{trait_name} must:\n\
-    {requirement_name} |This| -> String\n\
-;\n\
+{trait_name} = {{\n\
+    {requirement_name} {{This -> String}}\n\
+}}\n\
 {target_name} must {trait_name}, SERIALIZABLE\n\
 {trait_name} must not {incompatible_name}, OTHER_TRAIT\n\
 Generic of A must {trait_name}\n"
@@ -1162,7 +1214,7 @@ fn function_scope_layout_accepts_inline_and_standalone_closers() {
         ("empty multiline body", "run { :\n}\n"),
         (
             "else branch closer shares its line",
-            "run { :\n    if ready:\n        work()\n    else other();\n}\n",
+            "run { :\n    if ready {\n        work()\n    else: other()}\n}\n",
         ),
     ];
 
@@ -1191,21 +1243,19 @@ fn function_closer_trailing_code_reports_the_first_trailing_token() {
         "function closer trailing code",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "io", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, "}", 0),
-        )],
+        source_span_for(source, "}", 0),
     );
 }
 
 /// The same-line sibling rule is independent of expression parsing inside the callable.
 #[test]
 fn function_closer_with_trailing_code_after_an_incomplete_expression_reports_trailing() {
-    for (source, sibling) in [
-        ("run {:\n    x = 1 + } other {:\n    x = 2}\n", "other"),
+    for (source, sibling, closer_occurrence) in [
+        ("run {:\n    x = 1 + } other {:\n    x = 2}\n", "other", 0),
         (
-            "run {:\n    if true:\n        value = 1 +\n    ;\n} g {:}\n",
+            "run {:\n    if true {\n        value = 1 +\n    }\n} g {:}\n",
             "g",
+            1,
         ),
     ] {
         let outcome =
@@ -1216,10 +1266,7 @@ fn function_closer_with_trailing_code_after_an_incomplete_expression_reports_tra
             "function closer trailing code after an incomplete expression",
             "invalid_scope_layout.content_after_closer",
             source_span_for(source, sibling, 0),
-            &[(
-                ExpectedScopeLayoutLabel::EarlierCloser,
-                source_span_for(source, "}", 0),
-            )],
+            source_span_for(source, "}", closer_occurrence),
         );
     }
 }
@@ -1244,225 +1291,25 @@ fn unmatched_second_function_closer_is_rejected_at_the_brace() {
 }
 
 #[test]
-fn inner_and_callable_closers_can_share_one_line() {
-    let source = "run {:\n    if a: b();}\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    expect_header_success(outcome, "adjacent inner and callable closers");
+fn nested_and_callable_closers_can_share_one_line() {
+    let source = "run {:\n    if value {\n        case -1: return\n        case 0:\n            loop {\n                if done {\n                    break}}}} -- all four bodies end here\nnext {:}\n";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    assert_eq!(declared_header_names(&headers, &strings), ["next", "run"]);
 }
 
 #[test]
-fn stacked_function_closers_on_a_multiline_inner_closer_report_the_inner_closer() {
-    // `if ready:` opens a block on an earlier physical line, so its `;` is the first provable
-    // error. The function closer stacked on it must not hide that fact.
-    let source = "run {:\n    if ready:\n        work();} trailing\n";
+fn nested_closers_leave_trailing_code_at_the_callable_boundary() {
+    let source = "run {:\n    if ready {\n        work()}} trailing\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
     assert_scope_layout_diagnostic(
         outcome,
-        "function closer stacked after a multiline inner closer",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 1),
-        )],
-    );
-}
-
-#[test]
-fn stacked_function_closers_on_a_stacked_inner_closer_report_the_earlier_inner_closer() {
-    // The middle `;` closes `if a` and is itself stacked on the `;` that closed `if b`. The
-    // first misplaced closer is the middle one, so it wins over the function closer.
-    let source = "run {:\n    if a: if b: c();;} trailing\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "function closer stacked on an already-stacked inner closer",
-        "invalid_scope_layout.additional_closer_on_line",
-        source_span_for(source, ";", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
-    );
-}
-
-#[test]
-fn branch_continuation_can_end_adjacent_to_the_callable_closer() {
-    let source = "run {:\n    if ready:\n        work()\n    else other();}\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    expect_header_success(outcome, "inline else body before adjacent closers");
-}
-
-#[test]
-fn match_arm_can_end_adjacent_to_the_callable_closer() {
-    let source = "run {:\n    if value is:\n        Foo => work();}\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    expect_header_success(outcome, "inline match arm before adjacent closers");
-}
-
-#[test]
-fn else_continuation_on_a_later_line_does_not_excuse_a_multiline_inner_closer() {
-    // The `else` sits on its own line, so the inner closer does not share the branch's physical
-    // line. `if true:` opened on an earlier line, making the first `;` the first error.
-    let source = "run {:\n    if true:\n        return\n    else\n        return;} trailing\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "else continuation on a later line",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 1),
-        )],
-    );
-}
-
-#[test]
-fn the_earliest_invalid_inner_closer_wins_when_the_function_closer_is_invalid() {
-    // The misplaced inner `;` precedes the same-line sibling after `}`.
-    let source = "run {:\n    if true:\n        return;\n    return} trailing\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "earliest invalid inner closer",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 1),
-        )],
-    );
-}
-
-#[test]
-fn an_earlier_inner_closer_wins_over_a_later_grouped_semicolon() {
-    // The inner `;` after code is the first structural error. A later `;` inside a call is
-    // grouped, and grouped precedence must not reach back over the earlier authored error.
-    let source = "f {:\n    if true:\n        io.line(\"x\");\n    io.line(1; 2)\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "earlier inner closer before grouped `;`",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 1),
-        )],
-    );
-}
-
-#[test]
-fn the_earliest_invalid_inner_closer_of_three_stacked_closers_wins() {
-    // The first `;` closes the multiline `if b` after code and is the first error. The other two
-    // closers are also invalid, but Stage 2 must not report them ahead of it.
-    let source = "run {:\n    if a:\n        if b:\n            x();;} trailing\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "three stacked closers",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 2),
-        )],
-    );
-}
-
-#[test]
-fn code_after_an_inner_closer_wins_when_the_function_closer_is_invalid() {
-    // The same-line sibling after the first closer is the earliest structural error.
-    let source = "run {:\n    if true: return; return\n    return} trailing\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "code after inner closer",
+        "trailing sibling after adjacent closers",
         "invalid_scope_layout.content_after_closer",
-        source_span_for(source, "return", 1),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, ";", 0),
-        )],
+        source_span_for(source, "trailing", 0),
+        source_span_for(source, "}", 1),
     );
-}
-
-#[test]
-fn an_inline_value_if_inside_a_multiline_block_keeps_standalone_closers_valid() {
-    // The value-if's `else` is on the assignment line, but both real source scopes close
-    // standalone. The branch exception must not turn valid layout into an error.
-    let source = "run { :\n    if ready:\n        x = if a then 1 else 2\n    ;\n}\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    expect_header_success(outcome, "inline value-if inside a multiline block");
-}
-
-#[test]
-fn an_inline_value_if_else_does_not_excuse_the_enclosing_block_closer() {
-    // The inline value-if owns its `else`, so the outer `if` has no continuation on that line.
-    // Its `;` follows code on a later line than `if true:` and is the first structural error,
-    // ahead of the function body that never closes.
-    let source = "run {:\n    if true:\n        value = if false then 1 else 2;\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    assert_scope_layout_diagnostic(
-        outcome,
-        "inline value-if else before an end-of-file closer",
-        "invalid_scope_layout.multiline_closer_after_code",
-        source_span_for(source, ";", 0),
-        &[(
-            ExpectedScopeLayoutLabel::OpenerStartsHere,
-            source_span_for(source, ":", 1),
-        )],
-    );
-}
-
-#[test]
-fn a_block_else_line_keeps_its_continuation_around_an_inline_value_if() {
-    // The line-initial `else` continues the block `if`. The inline value-if after it owns only
-    // its own `else`, so the terminal `;` still shares the block `else` line legally.
-    let source = "run { :\n    if ready:\n        x = 1\n    else value = if a then 1 else 2;\n}\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-
-    expect_header_success(outcome, "block else line with an inline value-if");
-}
-
-#[test]
-fn an_inline_value_if_missing_its_else_does_not_claim_a_later_block_else() {
-    // An inline `if` must fit on one physical line, so the block `else` on the next line keeps
-    // its continuation and the terminal `;` there is legal. The broken inline `if` belongs to AST,
-    // even when its line ends in an operator that would continue an ordinary expression.
-    let sources = [
-        "run { :\n    if true:\n        value = if false then 1\n    else io.line(\"other\");\n}\n",
-        "run { :\n    if true:\n        value = if false then 1 +\n    else io.line(\"other\");\n}\n",
-    ];
-
-    for source in sources {
-        let outcome =
-            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-        expect_header_success(outcome, source);
-    }
 }
 
 #[test]
@@ -1492,7 +1339,7 @@ fn incomplete_body_expressions_do_not_change_the_header_boundary() {
         ),
         (
             "invalid function closer after an earlier incomplete expression",
-            "run { :\n    if true:\n        value = 1 +\n    ;\n    y = 2}\n",
+            "run { :\n    if true {\n        value = 1 +\n    }\n    y = 2}\n",
         ),
     ];
 
@@ -1574,9 +1421,6 @@ fn second_function_on_a_closer_line_reports_the_first_trailing_token() {
         "second function after a closer",
         "invalid_scope_layout.content_after_closer",
         source_span_for(source, "second", 0),
-        &[(
-            ExpectedScopeLayoutLabel::EarlierCloser,
-            source_span_for(source, "}", 0),
-        )],
+        source_span_for(source, "}", 0),
     );
 }

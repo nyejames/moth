@@ -1,27 +1,28 @@
 @facade/provider as imported
 @facade as forwarded
 
-open #String = [:[$supplied who:Yes]]
+open #String = [:[if from who:Yes]]
 closed #= [open:]
-box #String = [$before "<b>", $after "</b>":[$slot]]
+box #String = [loop from [String] |item|:<b>[item]</b>]
+wrap #String = [:<b>[from]</b>]
 
 named #= [:[box:[closed]]/[box:[imported.closed]]/[box:[forwarded.closed]]]
 direct #= [:[box:[open:]]/[box:[imported.open:]]/[box:[forwarded.open:]]]
 nested #= [:[box:[[open:]]]/[box:[([open:])]]/[box:[[imported.open:]]]/[box:[([forwarded.open:])]]]
 
 runtime {show Bool -> String:
-    return [:[box:[closed][if show:extra]]/[box:[imported.closed][if show:extra]]/[box:[forwarded.closed][if show:extra]]]
+    return [:[wrap, loop 0 to 1:[closed][if show:extra]]/[wrap, loop 0 to 1:[imported.closed][if show:extra]]/[wrap, loop 0 to 1:[forwarded.closed][if show:extra]]]
 }
 
 runtime_direct {show Bool -> String:
-    return [:[box:[open:][if show:extra]]/[box:[imported.open:][if show:extra]]/[box:[forwarded.open:][if show:extra]]]
+    return [:[wrap, loop 0 to 1:[open:][if show:extra]]/[wrap, loop 0 to 1:[imported.open:][if show:extra]]/[wrap, loop 0 to 1:[forwarded.open:][if show:extra]]]
 }
 
 runtime_nested {show Bool -> String:
-    return [:[box:[[open:]][if show:extra]]/[box:[([open:])][if show:extra]]/[box:[[imported.open:]][if show:extra]]/[box:[([forwarded.open:])][if show:extra]]]
+    return [:[wrap, loop 0 to 1:[[open:]][if show:extra]]/[wrap, loop 0 to 1:[([open:])][if show:extra]]/[wrap, loop 0 to 1:[[imported.open:]][if show:extra]]/[wrap, loop 0 to 1:[([forwarded.open:])][if show:extra]]]
 }
 
-TextPair = |direct String, nested [String]|
+TextPair = (direct String, nested [String])
 
 observe #{value TextPair -> I32:
     owned ~= copy value
@@ -43,4 +44,5 @@ settled_allocations #{-> I32:
 
 identity #= settled_allocations()
 
-~[:[named]|[runtime(false)]|[direct]|[runtime_direct(false)]|[nested]|[runtime_nested(false)]|[runtime_nested(true)]|[identity]]
+$runtime
+[:[named]|[runtime(false)]|[direct]|[runtime_direct(false)]|[nested]|[runtime_nested(false)]|[runtime_nested(true)]|[identity]]

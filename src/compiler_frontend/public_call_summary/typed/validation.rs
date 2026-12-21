@@ -797,6 +797,19 @@ impl<L: Layout> LayoutCheck<'_, L> {
                     .is_some_and(|endpoint| endpoint.allocation)
             }),
             ReceiverDependency::Unresolved(bound) => self.bound(bound, |ty| ty.allocation),
+            ReceiverDependency::Selection(port) => {
+                matches!(
+                    self.ports.get(port.0 as usize),
+                    Some(EntryPort::Value { .. })
+                ) && self
+                    .entries
+                    .get(port.0 as usize)
+                    .is_some_and(Option::is_some)
+            }
+            ReceiverDependency::SelectionRetained(object, selector) => {
+                self.field(object, *selector, post).is_some()
+            }
+            ReceiverDependency::SelectionUnknown => true,
         })
     }
 
@@ -1964,6 +1977,12 @@ impl Shape<'_> {
                                 .all(|reference| object(reference, StorageKind::Allocation))
                     }
                     ReceiverDependency::Unresolved(bound) => reach(bound, false),
+                    ReceiverDependency::Selection(port) => self.entry_value(*port),
+                    ReceiverDependency::SelectionRetained(receiver, _) => {
+                        !matches!(receiver, ObjectRef::Entry(_))
+                            && object(receiver, StorageKind::Allocation)
+                    }
+                    ReceiverDependency::SelectionUnknown => true,
                 })
         };
         let retained_access = |route: &RetainedRoute| {

@@ -4,8 +4,8 @@ zero {  -> I32:
 }
 
 $fast_math
-value = 10 // zero() catch:
+value = 10 // zero() catch {
     then -1
-;
+}
 
 io.line([:catch-fallback=[value]])

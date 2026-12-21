@@ -1,25 +1,25 @@
-`@core/math` provides `F64` constants and helper functions. It belongs to the binding-backed Core package family with no prelude alias, so it requires an explicit dependency clause.
-
-`@core/math` carries Core origin with ExternalBinding backing. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
-
-### Dependency bindings
-
-Bind individual symbols or the whole namespace:
+Import the functions you need from `@core/math`. For example, you
+can limit the opacity of an image without changing its precision.
 
 [codeblock, $code "moth":
-    @core/math pi, sin, clamp
+    @core/math clamp
 
-    @core/math
+    opacity F32 = 1.25
+    bounded = clamp(opacity, 0.0, 1.0)
+]
+
+Here `opacity` sets the type of both bounds and the result. `bounded`
+is an `F32` with value `1.0`. For a function such as `sin`, use `F64`.
+
+[codeblock, $code "moth":
+    @core/math as math
 
     angle = math.pi / 2.0
     result = math.sin(angle)
 ]
 
-A namespace alias creates a file-local name:
-
-[codeblock, $code "moth":
-    @core/math as math
-]
+This Core package uses external bindings and has no implicit prelude
+alias. See @../../#package-origins-and-backing (Package origins and backing).
 
 ### Constants
 
@@ -77,7 +77,10 @@ compatibility aliases. Host implementation names retain their own spelling.
 
 ### Functions
 
-All functions take `F64` parameters and return `F64`. Parameters stay positional-only. Named arguments lack support because binding-backed packages do not expose source-function features.
+All calls use positional arguments. In the table, `T` stands for one
+@../../../generics/#generic-limits (NUMERIC) type per call. The arguments
+and result share that exact type. No conversion reconciles mixed types.
+The other functions keep their `F64` signatures.
 
 [table:
     [th:
@@ -148,8 +151,8 @@ All functions take `F64` parameters and return `F64`. Parameters stay positional
 
     [td:
         [: `abs(x)`]
-        [: `F64`]
-        [: `F64`]
+        [: `T`]
+        [: `T, Error!`]
     ]
 
     [td:
@@ -178,20 +181,20 @@ All functions take `F64` parameters and return `F64`. Parameters stay positional
 
     [td:
         [: `min(a, b)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [: `T, T`]
+        [: `T`]
     ]
 
     [td:
         [: `max(a, b)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [: `T, T`]
+        [: `T`]
     ]
 
     [td:
         [: `clamp(x, min, max)`]
-        [: `F64, F64, F64`]
-        [: `F64`]
+        [: `T, T, T`]
+        [: `T`]
     ]
 
     [td:
@@ -273,8 +276,13 @@ All functions take `F64` parameters and return `F64`. Parameters stay positional
     ]
 ]
 
-The functions declare no typed error slot. A non-finite result is still rejected
-at the shared external `F64` boundary before ordinary Moth code observes it.
+Only `abs` declares a typed error slot. The magnitude of the minimum signed
+integer does not fit its type and returns a numeric overflow error. Unsigned
+values stay unchanged. Floats and decimals keep their precision. Handle or
+propagate the declared error even for types whose magnitude always fits.
+
+A non-finite float result is still rejected
+at the shared external floating-point boundary before ordinary Moth code observes it.
 That boundary is a fatal integrity guard, not implicit built-in failure: it halts
 unless a declared builtin `Error!` contract returns it, with code 304 for a
 non-finite result. `NaN`, positive infinity and negative infinity never become
@@ -336,17 +344,17 @@ the nearest `F64` to its mathematical value.
 
 ### Access and return contracts
 
-All parameters use shared access. No function requires mutable access. Every function returns a fresh `F64` value.
+All parameters use shared access. No function requires mutable access. Selection preserves the exact input value, including a decimal coefficient and its scale.
 
 ### Unsupported source forms
 
-- Direct symbol-path clauses such as `@core/math/sin` face rejection. Use direct selections or a namespace clause.
-- Named arguments lack support. Binding-backed calls stay positional-only.
-- The package does not expose receiver methods, opaque types or `Error!` channels.
+- Select a name with `@core/math sin` or use a namespace.
+- Pass arguments by position.
+- The package does not expose receiver methods or opaque types.
 
 ### Numeric types
 
-These functions take `F64`. Bound integers and narrower floats need an
+For functions restricted to `F64`, bound integers and narrower floats need an
 explicit `cast` at a concrete typed receiver. Casting the result changes
 its type after the operation. The calculation still uses `F64`.
 See @../../../casts (Casts).

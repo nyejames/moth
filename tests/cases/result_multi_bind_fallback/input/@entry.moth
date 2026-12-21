@@ -3,9 +3,9 @@ pair_err {name String  -> String, F64, Error!:
 }
 
 recover {  -> String, F64:
-    first, score = pair_err("Ana") catch:
+    first, score = pair_err("Ana") catch {
         then "x", 1.0
-    ;
+    }
     return first, score
 }
 

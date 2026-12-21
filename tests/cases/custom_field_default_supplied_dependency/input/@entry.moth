@@ -1,0 +1,9 @@
+@model Box
+@helper answer
+@shapes ShapeBox
+
+box #= Box()
+shape #= ShapeBox()
+
+$runtime
+[:[answer]|[box.prefix]|[box.value]|[shape.first]|[shape.second]|[shape.third]]

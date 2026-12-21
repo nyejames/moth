@@ -22,7 +22,7 @@ use std::sync::Arc;
 fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
     let (mut build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result(concat!(
-            "probe type T, E {value T, err E, label String = [[:requester-default[$slot]]:]  -> T, E, E!:\n",
+            "probe type T, E {value T, err E, label String = [[:requester-default[from]]:]  -> T, E, E!:\n",
             "    return value, err\n",
             "}\n",
         ))
@@ -112,13 +112,13 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         .resolved_struct_fields_by_path
         .extend(builtin_manifest.resolved_struct_fields_by_path);
     module_symbols
-        .struct_source_by_path
-        .extend(builtin_manifest.struct_source_by_path);
+        .nominal_source_by_path
+        .extend(builtin_manifest.nominal_source_by_path);
     let mut generated = AstModuleEnvironmentBuilder::new(&mut phase_context, paths)
         .build(
             &[],
             AstEnvironmentInput {
-                declaring_const_methods: None,
+                declaring_const_callables: None,
                 module_symbols,
                 binding_environment: HeaderBindingEnvironment::default(),
                 source_token_owners: Default::default(),
@@ -148,6 +148,8 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         template_ir_store: &phase_context.template_ir_store,
         module_resources: resources,
         const_values: &mut phase_context.const_values,
+        budget_span: None,
+        budget_owner: None,
     };
     install_generated_requester_template(
         method_path,

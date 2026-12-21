@@ -3,17 +3,17 @@
 load_code {  -> I32, Error!:
     value = unsafe_float()
 
-    if value > 0.0:
+    if value > 0.0 {
         return 1
-    ;
+    }
 
     return 0
 }
 
 code ~U32 = 0
-ignored = load_code() catch |err|:
+ignored = load_code() catch |err| {
     ~code = copy err.code
     then 0
-;
+}
 
 io.line([: external float boundary code=[code]])

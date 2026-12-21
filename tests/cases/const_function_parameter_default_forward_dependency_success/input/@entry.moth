@@ -15,7 +15,7 @@ use_constant #{value I32 = settings.
 }
 
 later #I32 = 7
-Settings = |answer I32|
+Settings = (answer I32)
 settings #= Settings(later)
 answer #I32 = use_constant()
 
@@ -31,4 +31,5 @@ call_value #I32 = use_call()
 constant_value #I32 = answer
 argument_value #I32 = use_arguments()
 
-~[: call=[call_value] constant=[constant_value] argument=[argument_value]]
+$runtime
+[: call=[call_value] constant=[constant_value] argument=[argument_value]]

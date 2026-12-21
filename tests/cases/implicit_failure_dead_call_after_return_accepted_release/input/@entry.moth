@@ -4,9 +4,9 @@ flaky type T {value I32, witness T  -> I32:
 }
 
 clamp {value I32  -> I32:
-    if value > 10:
+    if value > 10 {
         return 10
-    ;
+    }
     return value
 }
 
@@ -16,4 +16,5 @@ probe {  -> I32:
     return dead
 }
 
-~[: clamp=[clamp(12)] probe=[probe()] ]
+$runtime
+[: clamp=[clamp(12)] probe=[probe()] ]

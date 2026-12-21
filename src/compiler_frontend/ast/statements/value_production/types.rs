@@ -382,7 +382,7 @@ pub enum ParsedReceiverValue {
 
 /// Single `if` value-producing block.
 ///
-/// WHAT: `if condition then a else b` or the colon/block equivalent.
+/// WHAT: `if condition then a else b` or its braced block equivalent.
 /// WHY: carries both branches as statement bodies so `then` can see locals declared
 /// earlier in the same branch.
 #[derive(Clone, Debug)]
@@ -416,9 +416,8 @@ pub struct ValueLexicalScope {
 
 /// Full value-producing match block.
 ///
-/// WHAT: `if value is:` or a one-arm option/choice predicate used at a closed
-/// receiving site, with each reachable arm producing values via `then` or
-/// terminating.
+/// WHAT: a braced subject match or a one-arm option/choice predicate at a closed
+/// receiving site, with each reachable arm producing values via `then` or terminating.
 /// WHY: this reuses statement match parsing and HIR match CFG lowering while keeping
 /// value-block result slots explicit for hidden result-local allocation.
 #[derive(Clone, Debug)]

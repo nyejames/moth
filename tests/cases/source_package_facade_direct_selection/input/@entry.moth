@@ -1,3 +1,4 @@
 @helper greet, farewell
 
-~[:[greet] [farewell]]
+$runtime
+[:[greet] [farewell]]

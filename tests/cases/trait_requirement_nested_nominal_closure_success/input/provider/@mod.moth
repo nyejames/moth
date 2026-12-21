@@ -1,22 +1,22 @@
 $export
-BOX_SOURCE must:
-    boxed |This| -> Box of Helper
-;
+BOX_SOURCE = {
+    boxed {This -> Box of Helper}
+}
 
 $export
-Helper = |
+Helper = (
     text String,
-|
+)
 
 $export
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 $export
-Maker = |
+Maker = (
     label String,
-|
+)
 
 $export
 make_maker {  -> Maker:

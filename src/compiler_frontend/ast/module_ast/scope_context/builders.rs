@@ -58,6 +58,8 @@ impl ScopeContext {
         mut self,
         store: Rc<RefCell<TemplateIrStore>>,
     ) -> ScopeContext {
+        Rc::make_mut(&mut self.shared).template_site_owners =
+            Rc::clone(store.borrow().site_owners());
         self.template_ir_store = store;
         self
     }

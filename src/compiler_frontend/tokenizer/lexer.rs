@@ -12,8 +12,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, DiagnosticCompoundAssignmentOperator, DiagnosticOperator,
-    MissingWhitespace, ReservedNameOwner, SourceSpanCapacityResource, SymbolicSpacingConstruct,
-    SymbolicSpacingError,
+    InvalidTemplateDirectiveReason, MissingWhitespace, ReservedNameOwner, RetiredTemplateDirective,
+    SourceSpanCapacityResource, SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::keywords::{
     attached_bang_keyword_token_tag, reserved_word_spelling, token_tag_for_source_word,
@@ -41,10 +41,8 @@ use crate::token_log;
 use moth_lexical::identifier::{is_identifier, is_identifier_continue};
 use moth_lexical::is_line_break;
 use moth_lexical::numeric::grammar::NumericLiteralSign;
-use moth_lexical::numeric::parse::parse_numeric_literal;
 use moth_lexical::words::classify_source_word;
-use std::iter::Peekable;
-use std::str::Chars;
+
 /// Lexical source diagnoses and infrastructure failures leave preparation through separate lanes.
 #[derive(Debug)]
 pub(crate) enum TokenizeFailure {
@@ -184,6 +182,14 @@ fn emit_double_colon(
         .map_err(|error| map_token_emit_error(error, source))
 }
 
+fn emit_binding_marker(stream: &mut TokenStream<'_>, tag: TokenTag) -> TokenizeResult<TokenTag> {
+    let source = stream.file_id;
+    let attached = !next_character_starts_comment_or_whitespace(stream);
+    stream
+        .emit_binding_marker(tag, attached)
+        .map_err(|error| map_token_emit_error(error, source))
+}
+
 fn next_character_starts_comment_or_whitespace(stream: &mut TokenStream<'_>) -> bool {
     if stream
         .peek()
@@ -301,264 +307,6 @@ fn next_char_is_missing_rhs_boundary(stream: &mut TokenStream<'_>) -> bool {
     character_is_missing_rhs_boundary(stream.peek().copied())
 }
 
-/// Returns whether the current position begins a line-initial match-arm header.
-///
-/// WHAT: identifies the one lexical boundary where a leading `-` must not inherit
-///       expression-ending context from the preceding line.
-/// WHY: the AST match parser owns arm recognition after tokenization, but signed
-///      numeric tokenization must decide before that parser can see the `=>`.
-fn line_initial_match_arm_header(stream: &mut TokenStream<'_>, context: LexerTokenContext) -> bool {
-    if context.previous_token_tag != Some(TokenTag::NEWLINE) {
-        return false;
-    }
-
-    let mut remaining_line = stream.chars.clone();
-    let Some(numeric_text) = consume_match_arm_numeric_candidate(&mut remaining_line) else {
-        return false;
-    };
-
-    if parse_numeric_literal(&numeric_text).is_err() {
-        return false;
-    }
-
-    let had_whitespace_after_literal = consume_line_horizontal_whitespace(&mut remaining_line);
-    if consume_fat_arrow(&mut remaining_line) {
-        return true;
-    }
-
-    if !had_whitespace_after_literal || !consume_match_guard_keyword(&mut remaining_line) {
-        return false;
-    }
-
-    consume_line_horizontal_whitespace(&mut remaining_line);
-    consume_match_guard_newlines(&mut remaining_line);
-    line_contains_match_arm_arrow(&mut remaining_line)
-}
-
-/// Consume the narrow numeric candidate that can follow a signed match-pattern `-`.
-///
-/// WHAT: collects only characters that can belong to a numeric literal, then lets the shared
-///       numeric grammar validate the complete candidate.
-/// WHY: the arm-boundary lookahead must not duplicate numeric separator or exponent rules.
-fn consume_match_arm_numeric_candidate(chars: &mut Peekable<Chars<'_>>) -> Option<String> {
-    let mut numeric_text = String::new();
-
-    while let Some(&character) = chars.peek() {
-        if !matches!(character, '0'..='9' | '_' | '.' | 'e' | 'E' | '+' | '-') {
-            break;
-        }
-
-        numeric_text.push(chars.next()?);
-    }
-
-    numeric_text
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_ascii_digit())
-        .then_some(numeric_text)
-}
-
-fn consume_line_horizontal_whitespace(chars: &mut Peekable<Chars<'_>>) -> bool {
-    let mut consumed = false;
-
-    while let Some(&character) = chars.peek() {
-        if is_line_break(character) || !character.is_whitespace() {
-            break;
-        }
-
-        chars.next();
-        consumed = true;
-    }
-
-    consumed
-}
-
-fn consume_fat_arrow(chars: &mut Peekable<Chars<'_>>) -> bool {
-    if chars.peek() != Some(&'=') {
-        return false;
-    }
-
-    chars.next();
-    if chars.peek() != Some(&'>') {
-        return false;
-    }
-
-    chars.next();
-    true
-}
-
-fn consume_match_guard_keyword(chars: &mut Peekable<Chars<'_>>) -> bool {
-    let mut candidate = chars.clone();
-    for expected in "if".chars() {
-        if candidate.next() != Some(expected) {
-            return false;
-        }
-    }
-
-    if candidate
-        .peek()
-        .is_some_and(|character| is_identifier_continue(*character))
-    {
-        return false;
-    }
-
-    *chars = candidate;
-    true
-}
-
-fn consume_match_guard_newlines(chars: &mut Peekable<Chars<'_>>) {
-    loop {
-        consume_line_horizontal_whitespace(chars);
-
-        if consume_match_guard_comment(chars) {
-            if !consume_line_break(chars) {
-                break;
-            }
-            continue;
-        }
-
-        if !consume_line_break(chars) {
-            break;
-        }
-    }
-}
-
-fn consume_match_guard_comment(chars: &mut Peekable<Chars<'_>>) -> bool {
-    let mut comment_start = chars.clone();
-    if comment_start.next() != Some('-') || comment_start.next() != Some('-') {
-        return false;
-    }
-
-    chars.next();
-    chars.next();
-    while chars
-        .peek()
-        .is_some_and(|character| !is_line_break(*character))
-    {
-        chars.next();
-    }
-    true
-}
-
-fn consume_line_break(chars: &mut Peekable<Chars<'_>>) -> bool {
-    match chars.peek().copied() {
-        Some('\n') => {
-            chars.next();
-            true
-        }
-        Some('\r') => {
-            chars.next();
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-#[derive(Default)]
-struct MatchGuardNesting {
-    parentheses: usize,
-    curly: usize,
-    square: usize,
-}
-
-impl MatchGuardNesting {
-    fn is_top_level(&self) -> bool {
-        self.parentheses == 0 && self.curly == 0 && self.square == 0
-    }
-
-    fn step(&mut self, character: char) {
-        match character {
-            '(' => self.parentheses += 1,
-            ')' => self.parentheses = self.parentheses.saturating_sub(1),
-            '{' => self.curly += 1,
-            '}' => self.curly = self.curly.saturating_sub(1),
-            '[' => self.square += 1,
-            ']' => self.square = self.square.saturating_sub(1),
-            _ => {}
-        }
-    }
-}
-
-fn line_contains_match_arm_arrow(chars: &mut Peekable<Chars<'_>>) -> bool {
-    let mut guard_has_content = false;
-    let mut nesting = MatchGuardNesting::default();
-
-    while let Some(&character) = chars.peek() {
-        if is_line_break(character) {
-            return false;
-        }
-
-        if character == ';' {
-            return false;
-        }
-
-        if character == '-' {
-            let mut comment_start = chars.clone();
-            comment_start.next();
-            if comment_start.peek() == Some(&'-') {
-                return false;
-            }
-        }
-
-        if matches!(character, '"' | '`') {
-            guard_has_content = true;
-            if !consume_match_guard_string(chars, character) {
-                return false;
-            }
-            continue;
-        }
-
-        if character == '=' {
-            let mut possible_arrow = chars.clone();
-            if nesting.is_top_level() && consume_fat_arrow(&mut possible_arrow) {
-                return guard_has_content;
-            }
-
-            guard_has_content = true;
-            chars.next();
-            continue;
-        }
-
-        if !character.is_whitespace() {
-            guard_has_content = true;
-        }
-        nesting.step(character);
-        chars.next();
-    }
-
-    false
-}
-
-fn consume_match_guard_string(chars: &mut Peekable<Chars<'_>>, delimiter: char) -> bool {
-    chars.next();
-    let mut escaped = false;
-
-    for character in chars.by_ref() {
-        if is_line_break(character) {
-            return false;
-        }
-
-        if delimiter == '"' && escaped {
-            escaped = false;
-            continue;
-        }
-
-        if delimiter == '"' && character == '\\' {
-            escaped = true;
-            continue;
-        }
-
-        if character == delimiter {
-            return true;
-        }
-    }
-
-    false
-}
-
 fn character_is_missing_rhs_boundary(character: Option<char>) -> bool {
     character.is_none_or(|character| {
         is_line_break(character) || matches!(character, ',' | ')' | ']' | '}' | ';')
@@ -629,12 +377,8 @@ fn keyword_name_position_predecessor(tag: TokenTag) -> bool {
     )
 }
 
-/// Words that read as operators rather than candidate binding names.
-///
-/// WHAT: excludes `not`, `is`, `and`, `or`, `copy` and `cast` from the reserved-name report.
-/// WHY: these words legitimately introduce or continue an operand, so `then not - 1` and
-/// `base + copy - delta` are unary spacing mistakes rather than attempts to name a binding.
-fn word_operator_token(tag: TokenTag) -> bool {
+/// These words introduce an operand, so a spaced minus remains malformed unary negation.
+fn keyword_introduces_operand(tag: TokenTag) -> bool {
     matches!(
         tag,
         TokenTag::NOT
@@ -643,17 +387,10 @@ fn word_operator_token(tag: TokenTag) -> bool {
             | TokenTag::OR
             | TokenTag::COPY
             | TokenTag::CAST
+            | TokenTag::IF
+            | TokenTag::CASE
+            | TokenTag::WHEN
     )
-}
-
-/// Reserved words that introduce an operand rather than name one.
-///
-/// WHAT: extends [`word_operator_token`] with the conditional keyword.
-/// WHY: `x = if - 1 then ...` starts a conditional operand after the assignment operator, so a
-/// spaced minus there stays a unary-spacing mistake instead of a name collision. `this` needs no
-/// arm because it can end an expression, so the binary path already runs before this check.
-fn keyword_introduces_operand(tag: TokenTag) -> bool {
-    word_operator_token(tag) || tag == TokenTag::IF
 }
 
 /// Recognises a reserved word in name position after an assignment operator before a spaced
@@ -705,7 +442,7 @@ fn reserved_keyword_name_before_spaced_minus(
     let Some(keyword_tag) = context.last_meaningful_token_tag else {
         return Ok(None);
     };
-    if word_operator_token(keyword_tag)
+    if keyword_introduces_operand(keyword_tag)
         || !context
             .meaningful_token_before_last_tag
             .is_some_and(keyword_name_position_predecessor)
@@ -1015,7 +752,7 @@ fn get_token_tag(
                 return emit_double_colon(stream, qualifier_attached, variant_attached);
             }
 
-            if stream.try_start_template_body(context.last_meaningful_token_tag) {
+            if stream.try_start_template_body() {
                 return emit_static(stream, TokenTag::START_TEMPLATE_BODY);
             }
 
@@ -1076,13 +813,6 @@ fn get_token_tag(
         }
 
         if current_char == '=' {
-            if let Some(&next_char) = stream.peek()
-                && next_char == '>'
-            {
-                stream.next();
-                return emit_static(stream, TokenTag::FAT_ARROW);
-            }
-
             // `==` is a common equality mistake. Keep it on the existing parser diagnostic path
             // instead of reporting the first `=` as a spacing error.
             if stream.peek() != Some(&'=') {
@@ -1134,7 +864,6 @@ fn get_token_tag(
         }
 
         if current_char == '{' {
-            stream.note_template_head_brace();
             stream.track_template_head_group(current_char);
             return emit_static(stream, TokenTag::OPEN_CURLY);
         }
@@ -1198,9 +927,7 @@ fn get_token_tag(
             }
 
             if next_char.is_ascii_digit() {
-                if context.previous_can_end_expression()
-                    && !line_initial_match_arm_header(stream, context)
-                {
+                if context.previous_can_end_expression() {
                     require_symbolic_spacing(
                         stream,
                         context,
@@ -1533,11 +1260,11 @@ fn get_token_tag(
                 }
             }
 
-            return emit_static(stream, TokenTag::MUTABLE);
+            return emit_binding_marker(stream, TokenTag::MUTABLE);
         }
 
         if current_char == '#' {
-            return emit_static(stream, TokenTag::HASH);
+            return emit_binding_marker(stream, TokenTag::HASH);
         }
 
         if current_char == '&' {
@@ -1629,6 +1356,25 @@ fn tokenize_style_directive(
     }
 
     let directive = string_table.intern(&directive_text);
+    let retired = match directive_text.as_str() {
+        "slot" => Some(RetiredTemplateDirective::Slot),
+        "supplied" => Some(RetiredTemplateDirective::Supplied),
+        "in" => Some(RetiredTemplateDirective::In),
+        "before" => Some(RetiredTemplateDirective::Before),
+        "after" => Some(RetiredTemplateDirective::After),
+        "fresh" => Some(RetiredTemplateDirective::Fresh),
+        _ => None,
+    };
+    if let Some(directive_kind) = retired {
+        return Err(templates::invalid_template_directive(
+            Some(directive),
+            InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: directive_kind,
+            },
+            Some(current_source_span(stream)?),
+        )
+        .into());
+    }
     let Some(spec) = style_directives.find(&directive_text) else {
         // Only a template head owns template directives; every other position, including a code
         // template body, is a source position.

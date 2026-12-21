@@ -11,16 +11,16 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidDeclarationReason, InvalidGenericParameterReason,
-};
+use crate::compiler_frontend::compiler_messages::{DiagnosticToken, InvalidGenericParameterReason};
 use crate::compiler_frontend::datatypes::generic_parameters::{
     GenericParameter, GenericParameterList, GenericParameterScope, GenericTraitBound,
     TypeParameterId,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use rustc_hash::FxHashSet;
@@ -179,6 +179,19 @@ pub(crate) fn parse_generic_parameter_list_after_type_keyword(
                         failure.parameter_span,
                     )
                 })?;
+                for parameter in &parameter_list.parameters {
+                    ensure_not_keyword_shadow_identifier(
+                        parameter.name,
+                        parameter.span,
+                        string_table,
+                    )?;
+                    validate_identifier_naming(
+                        parameter.name,
+                        parameter.span,
+                        IdentifierNamingKind::TypeLike,
+                        string_table,
+                    )?;
+                }
                 return Ok(parameter_list);
             }
 
@@ -278,12 +291,6 @@ fn parse_trait_bounds_for_current_parameter(
                     .into());
                 };
                 let span = current_source_span(token_stream);
-                if let Err(diagnostic) =
-                    ensure_trait_bound_name_is_all_caps(trait_name, span, string_table)
-                {
-                    return Err(with_token_span(span, diagnostic).into());
-                }
-
                 parameter
                     .trait_bounds
                     .push(GenericTraitBound { trait_name, span });
@@ -341,22 +348,6 @@ fn parse_trait_bounds_for_current_parameter(
         }
     }
 }
-fn ensure_trait_bound_name_is_all_caps(
-    trait_name: StringId,
-    span: Option<SourceSpan>,
-    string_table: &StringTable,
-) -> Result<(), DiagnosticDraft> {
-    if is_uppercase_constant_name(string_table.resolve(trait_name)) {
-        return Ok(());
-    }
-
-    Err(names_declarations::invalid_declaration(
-        InvalidDeclarationReason::InvalidTraitName,
-        Some(trait_name),
-        span,
-    ))
-}
-
 /// Leaves the shell opener to declaration dispatch, including the independent const marker.
 fn ends_generic_parameters(tag: TokenTag, token_stream: &DeclarationCursor<'_>) -> bool {
     match tag {

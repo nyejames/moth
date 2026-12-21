@@ -97,6 +97,16 @@ pub(super) fn execute_block<'problem, 'path>(
         context.trace_index = trace_index;
 
         let result = dispatch_event(context, event)?;
+        if let Err(reason) = conflicts::propagate_capture_subjects(
+            problem,
+            context.place_index,
+            context.state,
+            event,
+            trace_index,
+            context.bounds.max_dynamic_generations,
+        )? {
+            return Ok(EventExecutionResult::Inconclusive(reason));
+        }
         match result {
             EventExecutionResult::Continue => {
                 cursor.event_index += 1;
@@ -1082,6 +1092,8 @@ pub(super) fn execute_access(
     if access_definition {
         for (&capability_id, capability) in &state.capabilities {
             if capability.source.invocation().is_none()
+                && conflicts::selection_place(problem, capability).is_none()
+                && !conflicts::capture_subject_replaced(problem, capability, use_row.place, &target)
                 && !matches!(
                     conflicts::dynamic_targets_overlap(&target, &capability.target()),
                     conflicts::DynamicOverlap::Disjoint
@@ -1146,6 +1158,7 @@ pub(super) fn execute_access(
             place: use_row.place,
             kind: access_kind,
             target: target.clone(),
+            ancestor_nodes: state.ancestor_nodes(target.node).into_iter().collect(),
             definition: access_definition,
             reservation,
             exercised: exercised.into_boxed_slice(),
@@ -1239,8 +1252,8 @@ fn execute_loan_issue<'problem>(
             )));
         }
     }
-    // No producer emits a multi-holder loan row: HIR extraction publishes an empty explicit
-    // loan table, every derived loan is single-holder, the deterministic generator emits one
+    // No producer emits a multi-holder loan row: HIR selection loans and every derived loan
+    // are single-holder, the deterministic generator emits one
     // holder and the reducer remaps holders one for one. The static solver applies a row's uses
     // and kills capability-wide with no per-holder model, so there is no per-holder reference
     // semantics to mirror, and the first retirement here would end the whole capability while

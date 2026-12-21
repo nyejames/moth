@@ -25,6 +25,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, NameNamespace, TypeUsedAsValueReason,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::{
     ResolvedQualifiedReference, ResolvedQualifiedTarget,
@@ -95,6 +96,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
+    construction_receiver: Option<TypeId>,
     stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
@@ -148,6 +150,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
                 expression,
                 allow_boundary_catch,
                 expected_result_evidence_allowed,
+                construction_receiver,
                 stored_template_use,
                 string_table,
                 path_fork,

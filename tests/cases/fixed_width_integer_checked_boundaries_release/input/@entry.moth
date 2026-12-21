@@ -50,66 +50,66 @@ sub_u64 {value U64  -> U64, Error!:
 
 capture_i32_add {value I32  -> U32:
     code ~U32 = 0
-    ignored = add_i32(value) catch |err|:
+    ignored = add_i32(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_i32_sub {value I32  -> U32:
     code ~U32 = 0
-    ignored = sub_i32(value) catch |err|:
+    ignored = sub_i32(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_i64_add {value I64  -> U32:
     code ~U32 = 0
-    ignored = add_i64(value) catch |err|:
+    ignored = add_i64(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_i64_sub {value I64  -> U32:
     code ~U32 = 0
-    ignored = sub_i64(value) catch |err|:
+    ignored = sub_i64(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_u32_add {value U32  -> U32:
     code ~U32 = 0
-    ignored = add_u32(value) catch |err|:
+    ignored = add_u32(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_u32_sub {value U32  -> U32:
     code ~U32 = 0
-    ignored = sub_u32(value) catch |err|:
+    ignored = sub_u32(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_u64_add {value U64  -> U32:
     code ~U32 = 0
-    ignored = add_u64(value) catch |err|:
+    ignored = add_u64(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_u64_sub {value U64  -> U32:
     code ~U32 = 0
-    ignored = sub_u64(value) catch |err|:
+    ignored = sub_u64(value) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 
@@ -147,34 +147,34 @@ multiply_i32 {left I32, right I32  -> I32, Error!:
 
 capture_u32_product {left U32, right U32  -> U32:
     code ~U32 = 0
-    ignored = multiply_u32(left, right) catch |err|:
+    ignored = multiply_u32(left, right) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_u64_product {left U64, right U64  -> U32:
     code ~U32 = 0
-    ignored = multiply_u64(left, right) catch |err|:
+    ignored = multiply_u64(left, right) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_i64_product {left I64, right I64  -> U32:
     code ~U32 = 0
-    ignored = multiply_i64(left, right) catch |err|:
+    ignored = multiply_i64(left, right) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_i32_product {left I32, right I32  -> U32:
     code ~U32 = 0
-    ignored = multiply_i32(left, right) catch |err|:
+    ignored = multiply_i32(left, right) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 
@@ -192,46 +192,46 @@ remainder_i64 {dividend I64, divisor I64  -> I64, Error!:
 }
 capture_quotient_i32 {dividend I32, divisor I32  -> U32:
     code ~U32 = 0
-    ignored = quotient_i32(dividend, divisor) catch |err|:
+    ignored = quotient_i32(dividend, divisor) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_remainder_i32 {dividend I32, divisor I32  -> U32:
     code ~U32 = 0
-    ignored = remainder_i32(dividend, divisor) catch |err|:
+    ignored = remainder_i32(dividend, divisor) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_quotient_i64 {dividend I64, divisor I64  -> U32:
     code ~U32 = 0
-    ignored = quotient_i64(dividend, divisor) catch |err|:
+    ignored = quotient_i64(dividend, divisor) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 capture_remainder_i64 {dividend I64, divisor I64  -> U32:
     code ~U32 = 0
-    ignored = remainder_i64(dividend, divisor) catch |err|:
+    ignored = remainder_i64(dividend, divisor) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 remainder_result_i32 {dividend I32, divisor I32  -> I32:
-    result = remainder_i32(dividend, divisor) catch:
+    result = remainder_i32(dividend, divisor) catch {
         then 0
-    ;
+    }
     return result
 }
 remainder_result_i64 {dividend I64, divisor I64  -> I64:
-    result = remainder_i64(dividend, divisor) catch:
+    result = remainder_i64(dividend, divisor) catch {
         then 0
-    ;
+    }
     return result
 }
 power_i32 {base I32, exponent I32  -> I32, Error!:
@@ -239,10 +239,10 @@ power_i32 {base I32, exponent I32  -> I32, Error!:
 }
 capture_power_i32 {base I32, exponent I32  -> U32:
     code ~U32 = 0
-    ignored = power_i32(base, exponent) catch |err|:
+    ignored = power_i32(base, exponent) catch |err| {
         ~code = copy err.code
         then 0
-    ;
+    }
     return code
 }
 
@@ -290,28 +290,29 @@ i32_zero_rem_error = capture_remainder_i32(10, 0)
 negative_exponent_error = capture_power_i32(2, -1)
 overflow_exponent_error = capture_power_i32(2, 31)
 
-u32_product_result = multiply_u32(65535, 65537) catch:
+u32_product_result = multiply_u32(65535, 65537) catch {
     then 0
-;
+}
 u32_product_in = format_u32(u32_product_result)
 u32_product_out = capture_u32_product(65536, 65536)
-u64_product_result = multiply_u64(9007199254740993, 3) catch:
+u64_product_result = multiply_u64(9007199254740993, 3) catch {
     then 0
-;
+}
 u64_product_in = format_u64(u64_product_result)
 u64_product_out = capture_u64_product(4294967296, 4294967296)
-i64_product_result = multiply_i64(3037000499, 3037000499) catch:
+i64_product_result = multiply_i64(3037000499, 3037000499) catch {
     then 0
-;
+}
 i64_product_in = format_i64(i64_product_result)
 i64_product_out = capture_i64_product(3037000500, 3037000500)
-i32_product_result = multiply_i32(46340, 46340) catch:
+i32_product_result = multiply_i32(46340, 46340) catch {
     then 0
-;
+}
 i32_product_in = format_i32(i32_product_result)
 i32_product_out = capture_i32_product(46341, 46341)
 
-~[:integer boundaries i8=[limits_i8]/[limits_i8_max] i16=[limits_i16]/[limits_i16_max] i32=[limits_i32]/[limits_i32_max] i64=[limits_i64]/[limits_i64_max] u8=[limits_u8]/[limits_u8_max] u16=[limits_u16]/[limits_u16_max] u32=[limits_u32]/[limits_u32_max] u64=[limits_u64]/[limits_u64_max] narrow=[narrow_i8_min]/[narrow_i8_max]/[narrow_i16_min]/[narrow_i16_max]/[narrow_u8_max]/[narrow_u16_max] overflow=[i32_add_error]/[i32_sub_error]/[i64_add_error]/[i64_sub_error]/[u32_add_error]/[u32_sub_error]/[u64_add_error]/[u64_sub_error] min-div=[i32_min_div_error]/[i64_min_div_error] min-rem=[i32_min_remainder]/[i64_min_remainder]/[i32_min_remainder_error]/[i64_min_remainder_error] zero-div=[i32_zero_div_error]/[i32_zero_rem_error] exponent=[negative_exponent_error]/[overflow_exponent_error] products=[u32_product_in]/[u32_product_out]/[u64_product_in]/[u64_product_out]/[i64_product_in]/[i64_product_out]/[i32_product_in]/[i32_product_out]]
+$runtime
+[:integer boundaries i8=[limits_i8]/[limits_i8_max] i16=[limits_i16]/[limits_i16_max] i32=[limits_i32]/[limits_i32_max] i64=[limits_i64]/[limits_i64_max] u8=[limits_u8]/[limits_u8_max] u16=[limits_u16]/[limits_u16_max] u32=[limits_u32]/[limits_u32_max] u64=[limits_u64]/[limits_u64_max] narrow=[narrow_i8_min]/[narrow_i8_max]/[narrow_i16_min]/[narrow_i16_max]/[narrow_u8_max]/[narrow_u16_max] overflow=[i32_add_error]/[i32_sub_error]/[i64_add_error]/[i64_sub_error]/[u32_add_error]/[u32_sub_error]/[u64_add_error]/[u64_sub_error] min-div=[i32_min_div_error]/[i64_min_div_error] min-rem=[i32_min_remainder]/[i64_min_remainder]/[i32_min_remainder_error]/[i64_min_remainder_error] zero-div=[i32_zero_div_error]/[i32_zero_rem_error] exponent=[negative_exponent_error]/[overflow_exponent_error] products=[u32_product_in]/[u32_product_out]/[u64_product_in]/[u64_product_out]/[i64_product_in]/[i64_product_out]/[i32_product_in]/[i32_product_out]]
 
 -- Byte formatting goes through U8, while every signed real quotient has an
 -- explicit F64 return slot rather than inheriting integer quotient overflow.
@@ -343,9 +344,10 @@ real_min_i16 = real_i16(-32768, -1)
 real_min_i32 = real_i32(-2147483648, -1)
 real_min_i64 = real_i64(-9223372036854775808, -1)
 i16_quotient_code ~U32 = 0
-i16_quotient = quotient_i16(-32768, -1) catch |quotient_error|:
+i16_quotient = quotient_i16(-32768, -1) catch |quotient_error| {
     ~i16_quotient_code = copy quotient_error.code
     then 0
-;
+}
 i16_remainder = remainder_i16(-32768, -1)
-~[:integer extra byte=[byte_max_text] real-min=[real_min_i8]/[real_min_i16]/[real_min_i32]/[real_min_i64] i16-div=[i16_quotient_code]/[i16_quotient] i16-rem=[i16_remainder]]
+$runtime
+[:integer extra byte=[byte_max_text] real-min=[real_min_i8]/[real_min_i16]/[real_min_i32]/[real_min_i64] i16-div=[i16_quotient_code]/[i16_quotient] i16-rem=[i16_remainder]]

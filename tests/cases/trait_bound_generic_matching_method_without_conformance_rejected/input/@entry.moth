@@ -1,19 +1,20 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-Plain = |
+Plain = (
     text String,
-|
+)
 
 display {this Plain  -> String:
     return this.text
 }
 
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 bad Box of Plain = Box(Plain("method only"))
 
-~[:unreachable [bad.value.display()]]
+$runtime
+[:unreachable [bad.value.display()]]

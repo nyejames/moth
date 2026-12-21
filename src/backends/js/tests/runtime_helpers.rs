@@ -597,6 +597,29 @@ fn map_remove_returns_removed_and_deletes_key() {
     );
 }
 
+/// Verifies insertion order through replacement, removal and reinsertion. [map]
+#[test]
+fn map_helpers_keep_replacement_position_and_append_reinsertion() {
+    let source = lower_minimal_map_module("main");
+    let script = format!(
+        "{source}
+        const map = __moth_map_new([[\"Priya\", 7], [\"Rob\", 3], [\"Emmy\", 5]]);
+        const order = () => [...map.map.keys()].join(\",\");
+        const seen = [order()];
+        __moth_map_set(map, \"Rob\", 30);
+        seen.push(order());
+        __moth_map_remove(map, \"Priya\");
+        seen.push(order());
+        __moth_map_set(map, \"Priya\", 70);
+        seen.push(order());
+        console.log(seen.join(\"|\"));"
+    );
+    assert_eq!(
+        run_javascript(&script).trim(),
+        "Priya,Rob,Emmy|Priya,Rob,Emmy|Rob,Emmy|Rob,Emmy,Priya"
+    );
+}
+
 /// Verifies that `__moth_map_contains` is an infallible plain helper. [map]
 #[test]
 fn map_contains_is_plain_infallible_helper() {
@@ -633,16 +656,19 @@ fn map_length_is_plain_infallible_helper() {
     );
 }
 
-/// Verifies that `__moth_clone_value` has a map branch using `__moth_map_is_valid`. [map] [clone]
 #[test]
-fn clone_value_has_map_branch() {
+fn clone_preserves_map_order_and_shared_children_without_aliasing_the_source() {
     let source = lower_minimal_map_module("main");
-    let clone = helper_source(&source, "__moth_clone_value");
-
-    assert!(
-        clone.contains("__moth_map_is_valid(value)"),
-        "__moth_clone_value must check for map validity"
+    let script = format!(
+        r#"{source}
+        const child = [1];
+        const original = __moth_map_new([["Priya", child], ["Rob", child]]);
+        const copy = __moth_clone_value(original);
+        copy.map.get("Priya").push(2);
+        console.log([...copy.map.keys()].join(","), copy.map.get("Rob").length, child.length);
+    "#
     );
+    assert_eq!(run_javascript(&script).trim(), "Priya,Rob 2 1");
 }
 
 // Emitted error-code behavior tests

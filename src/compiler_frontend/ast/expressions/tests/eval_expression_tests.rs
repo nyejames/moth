@@ -458,10 +458,10 @@ fn scalar_type_called_as_function_is_rejected() {
 #[test]
 fn generic_choice_application_in_value_position_uses_variant_guidance() {
     let source = r#"
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
 value = Maybe of I32
 "#;
@@ -481,9 +481,9 @@ value = Maybe of I32
 #[test]
 fn non_generic_type_followed_by_of_keeps_ordinary_type_as_value_wording() {
     let source = r#"
-Point = |
+Point = (
     x I32,
-|
+)
 
 value = Point of I32
 "#;
@@ -1902,9 +1902,9 @@ fn closer_layout_defers_to_a_missing_right_operand() {
     // closer must leave that report to the expression parser, and a later invalid function closer
     // must not replace a missing operand inside an earlier block.
     let sources = [
-        "if true:\n    value = 1 + ;\n",
+        "if true {\n    value = 1 + }\n",
         "run { :\n    value = 1 + }\n",
-        "run { :\n    if true:\n        value = 1 +\n    ;\n    y = 2}\n",
+        "run { :\n    if true {\n        value = 1 +\n    }\n    y = 2}\n",
     ];
 
     for source in sources {
@@ -1951,7 +1951,7 @@ fn closer_layout_defers_to_prefix_operand_errors() {
             "cast",
         ),
         (
-            "if true:\n    x = true not;\n",
+            "if true {\n    x = true not }\n",
             "MOTH-SYNTAX-0023",
             Some("invalid_expression.not_after_operand"),
             "not",

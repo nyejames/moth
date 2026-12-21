@@ -16,4 +16,5 @@ alias ~= original
 alias_source ~= 4
 assign(~alias, ~alias_source, mark())
 
-~[:slot=[slot],[slot_source] alias=[original],[alias_source]]
+$runtime
+[:slot=[slot],[slot_source] alias=[original],[alias_source]]

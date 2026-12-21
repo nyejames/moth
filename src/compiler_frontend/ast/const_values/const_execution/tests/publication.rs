@@ -2,7 +2,58 @@
 
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::ConstValueMetadata;
+use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+#[test]
+fn default_promotions_share_the_attempt_and_do_not_charge_rows_twice()
+-> Result<(), ConstantFoldError> {
+    use super::super::budget::{MAX_RETAINED_VALUES, charge_new_value_text};
+    use super::super::rewrite::instantiate_default_in_attempt;
+
+    let mut store = ConstValueStore::default();
+    let leaf =
+        store.insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)?;
+    let ty = TypeEnvironment::new().intern_collection(builtin_type_ids::BOOL, None);
+    let root = store.insert_resolved(ty, ConstValuePayload::Collection(vec![leaf, leaf]), None)?;
+    let strings = StringTable::new();
+    let meter = store.execution_meter();
+    let mut budget = ExecutionBudget::new(meter.clone());
+    instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None)?;
+    let first_steps = budget.attempt.steps.get();
+    let first_rows = store.value_count();
+    let first_bytes = budget.retained_memory_bytes();
+    meter.borrow_mut().limits.max_attempt_steps = first_steps;
+    assert!(matches!(
+        instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None),
+        Err(ConstantFoldError::Budget(exhaustion)) if exhaustion.unit == ConstBudgetUnit::Steps
+    ));
+    assert_eq!(store.value_count(), first_rows);
+    assert_eq!(budget.retained_memory_bytes(), first_bytes);
+    meter.borrow_mut().limits.max_attempt_steps = usize::MAX;
+    assert_eq!(budget.retained_values, 3, "one row and two child edges");
+    let committed = meter.borrow().retained_values;
+    budget.retained_values = MAX_RETAINED_VALUES - 2;
+    assert!(
+        matches!(instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None),
+        Err(ConstantFoldError::Budget(exhaustion)) if exhaustion.unit == ConstBudgetUnit::RetainedValues)
+    );
+    assert_eq!(store.value_count(), first_rows);
+    assert_eq!(meter.borrow().retained_values, committed);
+    assert_eq!(budget.retained_memory_bytes(), first_bytes);
+    budget.retained_values = MAX_RETAINED_VALUES - 3;
+    instantiate_default_in_attempt(&mut store, &strings, &mut budget, root, None, None)?;
+    assert_eq!(budget.retained_values, MAX_RETAINED_VALUES);
+    let retained = budget.retained_memory_bytes();
+    meter.borrow_mut().limits.max_attempt_memory_bytes = retained;
+    let total_retained = meter.borrow().retained_memory_bytes;
+    meter.borrow_mut().limits.max_total_memory_bytes = total_retained;
+    let end = store.value_count();
+    charge_new_value_text(&store, &strings, end, &mut budget)?;
+    assert_eq!(budget.retained_memory_bytes(), retained);
+    Ok(())
+}
 
 fn metadata() -> ConstValueMetadata {
     ConstValueMetadata::resolved(builtin_type_ids::BOOL, None, ValueMode::ImmutableOwned)
@@ -45,6 +96,22 @@ fn expanded_occurrences_counts_an_ordinary_tree() -> Result<(), ConstantFoldErro
             candidate.insert_value(metadata(), ConstValuePayload::Collection(vec![range, side]))?;
         // One root reference, four child references and five distinct definitions.
         assert_expansion(candidate, &[root], 10, 5);
+        Ok::<_, ConstantFoldError>(Some(root))
+    })?;
+    Ok(())
+}
+
+#[test]
+fn expanded_occurrences_counts_map_keys_and_values() -> Result<(), ConstantFoldError> {
+    ConstValueStore::default().stage_values(|candidate| {
+        let key = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
+        let value = candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
+        let root = candidate.insert_value(
+            metadata(),
+            ConstValuePayload::Map(vec![MapEntry { key, value }]),
+        )?;
+        // One root reference, both entry edges and three distinct definitions.
+        assert_expansion(candidate, &[root], 6, 3);
         Ok::<_, ConstantFoldError>(Some(root))
     })?;
     Ok(())
@@ -138,6 +205,82 @@ fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<()
                     if exhaustion.unit == ConstBudgetUnit::RetainedValues
             ));
             assert_eq!(store.value_count(), 3);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn const_freeze_publishes_map_entries_inside_the_shared_graph() -> Result<(), ConstantFoldError> {
+    use super::super::budget::MAX_RETAINED_VALUES;
+
+    // Three definitions plus one row edge, two map edges and two root edges.
+    for slots in [8, 7] {
+        let mut store = ConstValueStore::default();
+        let insert = |store: &mut ConstValueStore, payload| {
+            store.insert_resolved(builtin_type_ids::BOOL, payload, None)
+        };
+        let key = insert(&mut store, ConstValuePayload::Bool(true))?;
+        let row_shape = insert(&mut store, ConstValuePayload::Collection(vec![key]))?;
+        let map_shape = insert(
+            &mut store,
+            ConstValuePayload::Map(vec![MapEntry {
+                key,
+                value: row_shape,
+            }]),
+        )?;
+        let root_shape = insert(
+            &mut store,
+            ConstValuePayload::Collection(vec![map_shape, row_shape]),
+        )?;
+        let published = store.value_count();
+        let mut budget = ExecutionBudget::new(store.execution_meter());
+        let mut storage = LiveStorage::default();
+        let leaf = LiveValue::leaf(key, Permission::Writable);
+        let row = storage.allocate(row_shape, [leaf].into_iter(), &mut budget)?;
+        let map = storage.allocate(map_shape, [leaf, row].into_iter(), &mut budget)?;
+        let root = storage.allocate(root_shape, [map, row].into_iter(), &mut budget)?;
+        budget.retained_values = MAX_RETAINED_VALUES - slots;
+        let before_bytes = budget.retained_memory_bytes();
+        let result = budget.with_scratch(|execution, scratch| {
+            let mut publication = PublicationBudget { execution, scratch };
+            store.stage_values_with_budget(&mut publication, |candidate, publication| {
+                let mut memo = FreezeMemo::default();
+                let root = freeze_staged(candidate, &storage, publication, root, 0, &mut memo);
+                let memo_bytes = memo.scratch_bytes;
+                drop(memo);
+                publication.execution.release_memory_bytes(memo_bytes);
+                root.map(|root| Some(root.root))
+            })
+        });
+        if slots == 8 {
+            let root = result.expect("exact slot allowance").expect("one root");
+            let Some(ConstValuePayload::Collection(items)) = store.payload(root) else {
+                panic!("the frozen root should stay a collection");
+            };
+            let Some(ConstValuePayload::Map(entries)) = store.payload(items[0]) else {
+                panic!("the frozen map should keep its entries");
+            };
+            assert_eq!(entries[0].key, key);
+            // The entry value and the sibling element name one frozen row.
+            assert_eq!(entries[0].value, items[1]);
+            assert_ne!(items[1], row_shape);
+            assert_eq!(budget.retained_values, MAX_RETAINED_VALUES);
+            // Growing four rows to eight keeps three new rows and one spare. Three collection
+            // edges and the one map entry are owned backing.
+            assert_eq!(
+                budget.retained_memory_bytes() - before_bytes,
+                4 * std::mem::size_of::<ConstValue>()
+                    + 3 * std::mem::size_of::<ConstValueId>()
+                    + std::mem::size_of::<MapEntry<ConstValueId>>()
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(ConstantFoldError::Budget(exhaustion))
+                    if exhaustion.unit == ConstBudgetUnit::RetainedValues
+            ));
+            assert_eq!(store.value_count(), published);
         }
     }
     Ok(())
@@ -432,10 +575,12 @@ fn promotion_reuses_accounted_spare_across_attempts() -> Result<(), ConstantFold
 }
 
 #[test]
-fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
-    use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
-    use crate::compiler_frontend::folded_value::{
-        OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
+fn staged_annotation_charges_template_pieces_but_not_interned_text() {
+    use crate::compiler_frontend::ast::const_values::store::{
+        ConstStringValue, StoredConstTemplate,
+    };
+    use crate::compiler_frontend::folded_template::{
+        ConstTemplatePattern, TemplateOutput, TemplatePatternKind, TemplatePiece,
     };
     use crate::compiler_frontend::synthetic_interface_provenance::{
         SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
@@ -461,15 +606,18 @@ fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::Template {
-                template: PublicConstTemplate {
-                    kind: PublicConstTemplateKind::Wrapper,
-                    pieces: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Text(
-                        text,
-                    ))],
-                    conditional_child_wrappers: Vec::new(),
-                    folded_provenance: Default::default(),
-                }
-                .into(),
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::Wrapper,
+                        output: TemplateOutput::Text,
+                        receivers: Vec::new(),
+                        // Each piece repeats the interned text. Only the piece list is copied.
+                        pieces: vec![TemplatePiece::Text(ConstStringValue::Text(interned)); 1024],
+                        folded_provenance: Default::default(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
                 folded: None,
             },
             None,
@@ -509,6 +657,67 @@ fn staged_annotation_charges_owned_template_text_but_not_interned_text() {
         before
     );
     assert_eq!(meter.borrow().retained_memory_bytes, before.1);
+}
+
+#[test]
+fn template_occurrence_allocation_charges_boxed_sites_and_receiver_slice() {
+    use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
+    use crate::compiler_frontend::folded_template::{
+        ConstTemplatePattern, LocalTemplateSites, TemplateOutput, TemplatePatternKind,
+        TemplateReceiverSite,
+    };
+    use crate::compiler_frontend::source::FrozenIdentityHandle;
+
+    let pattern = Box::new(ConstTemplatePattern {
+        kind: TemplatePatternKind::Wrapper,
+        output: TemplateOutput::Text,
+        receivers: Vec::new(),
+        pieces: Vec::new(),
+        folded_provenance: Default::default(),
+    });
+    let receivers = vec![
+        TemplateReceiverSite {
+            span: None,
+            owner: None,
+        },
+        TemplateReceiverSite {
+            span: None,
+            owner: None,
+        },
+    ]
+    .into_boxed_slice();
+    let sites = Box::new(LocalTemplateSites {
+        declaration: None,
+        receivers,
+        owner: None,
+    });
+    let sites_bytes = std::mem::size_of::<LocalTemplateSites>()
+        + 2 * std::mem::size_of::<TemplateReceiverSite<Option<FrozenIdentityHandle>>>();
+    let with_sites = ConstValuePayload::Template {
+        template: StoredConstTemplate::Portable {
+            pattern: pattern.clone(),
+            authored_insert: None,
+            sites: Some(sites),
+        },
+        folded: None,
+    };
+    let without_sites = ConstValuePayload::Template {
+        template: StoredConstTemplate::Portable {
+            pattern: pattern.clone(),
+            authored_insert: None,
+            sites: None,
+        },
+        folded: None,
+    };
+    let pattern_bytes = std::mem::size_of_val(pattern.as_ref()) + pattern.cloned_allocation_bytes();
+    assert_eq!(
+        occurrence_payload_allocation(&with_sites),
+        (pattern_bytes + sites_bytes, 0)
+    );
+    assert_eq!(
+        occurrence_payload_allocation(&without_sites),
+        (pattern_bytes, 0)
+    );
 }
 
 #[test]

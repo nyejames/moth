@@ -1,10 +1,10 @@
 -- A required const call returns a nominal component record whose body template depends on its
 -- parameter, and whose stylesheet collection carries a structural resource into the consumer.
 
-Card = |
+Card = (
     body String,
     styles [String],
-|
+)
 
 make #{title String  -> Card:
     return Card(

@@ -18,10 +18,11 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TestSourceTokensBuilder, TokenCursor, TokenIndex, TokenRange, TokenTag,
 };
 use crate::compiler_frontend::utilities::token_scan::{
-    InitializerReference, TokenFactView, TokenScanFailure, UnclosedDelimiter,
-    collect_declaration_initializer_range, collect_scanned_symbol_references,
-    consume_balanced_template_region_from_source, has_top_level_comma_before_statement_end,
-    innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
+    TokenFactView, TokenScanFailure, UnclosedDelimiter, collect_body_local_bindings,
+    collect_cursor_symbol_references, collect_declaration_initializer_range,
+    collect_scanned_symbol_references, consume_balanced_template_region_from_source,
+    has_top_level_comma_before_statement_end, innermost_unclosed_delimiter,
+    scan_control_header_boundary, unclosed_delimiter_eof_diagnostic,
 };
 use std::sync::Arc;
 
@@ -29,6 +30,10 @@ enum FixturePart {
     Static(TokenTag),
     SpannedStatic(TokenTag, LocalSpan),
     Symbol(crate::compiler_frontend::symbols::string_interning::StringId),
+    SpannedSymbol(
+        crate::compiler_frontend::symbols::string_interning::StringId,
+        LocalSpan,
+    ),
     StyleDirective(crate::compiler_frontend::symbols::string_interning::StringId),
     Numeric(NumericLiteralToken),
     StringSlice(crate::compiler_frontend::symbols::string_interning::StringId),
@@ -47,6 +52,9 @@ fn source_tokens_from_parts(source: SourceId, parts: Vec<FixturePart>) -> Arc<So
             FixturePart::Symbol(value) => builder
                 .push_symbol(TokenTag::SYMBOL, value, LocalSpan::source_start())
                 .expect("symbol fixture token should build"),
+            FixturePart::SpannedSymbol(value, span) => builder
+                .push_symbol(TokenTag::SYMBOL, value, span)
+                .expect("spanned symbol fixture token should build"),
             FixturePart::StyleDirective(value) => builder
                 .push_symbol(TokenTag::STYLE_DIRECTIVE, value, LocalSpan::source_start())
                 .expect("style directive fixture token should build"),
@@ -76,7 +84,7 @@ fn full_cursor(owner: &SourceTokens) -> TokenCursor<'_> {
 fn scan_initializer(
     owner: &SourceTokens,
     string_table: &mut StringTable,
-) -> Result<(TokenRange, Vec<InitializerReference>), TokenScanFailure> {
+) -> Result<TokenRange, TokenScanFailure> {
     let mut cursor = full_cursor(owner);
     collect_declaration_initializer_range(&mut cursor, string_table)
 }
@@ -268,6 +276,28 @@ fn eof_scan_returns_the_innermost_unmatched_parenthesis() {
 }
 
 #[test]
+fn control_header_scan_ends_on_authored_eof_at_any_depth() {
+    let mut strings = StringTable::new();
+    let operand = strings.intern("ready");
+    for opening in [None, Some(TokenTag::OPEN_PARENTHESIS)] {
+        let parts = opening
+            .into_iter()
+            .map(FixturePart::Static)
+            .chain([
+                FixturePart::Symbol(operand),
+                FixturePart::Static(TokenTag::EOF),
+            ])
+            .collect();
+        let owner = source_tokens_from_parts(SourceId::COMPILATION_ROOT, parts);
+        assert_eq!(
+            scan_control_header_boundary(&ast_cursor(&owner), &[TokenTag::OPEN_CURLY]).unwrap(),
+            None,
+            "a truncated header must leave the missing brace to the caller"
+        );
+    }
+}
+
+#[test]
 fn top_level_comma_detection_ignores_nested_commas() {
     let source = SourceId::COMPILATION_ROOT;
     let mut string_table = StringTable::new();
@@ -355,19 +385,19 @@ fn declaration_initializer_range_includes_terminal_catch_then_block() {
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
             FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
             FixturePart::Static(TokenTag::CATCH),
-            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::THEN),
             FixturePart::Numeric(NumericLiteralToken::test_new("0", &mut string_table)),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::END),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Symbol(next_statement_name),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("catch initializer should scan successfully");
     assert_eq!(
         tags_in_range(&owner, range),
@@ -376,12 +406,12 @@ fn declaration_initializer_range_includes_terminal_catch_then_block() {
             TokenTag::OPEN_PARENTHESIS,
             TokenTag::CLOSE_PARENTHESIS,
             TokenTag::CATCH,
-            TokenTag::COLON,
+            TokenTag::OPEN_CURLY,
             TokenTag::NEWLINE,
             TokenTag::THEN,
             TokenTag::NUMERIC_LITERAL,
             TokenTag::NEWLINE,
-            TokenTag::END,
+            TokenTag::CLOSE_CURLY,
         ]
     );
     assert_eq!(boundary_tag(&owner, range), Some(TokenTag::NEWLINE));
@@ -401,34 +431,36 @@ fn declaration_initializer_range_balances_nested_blocks_inside_catch() {
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
             FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
             FixturePart::Static(TokenTag::CATCH),
-            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::IF),
             FixturePart::Symbol(flag_name),
-            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Symbol(io_name),
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
             FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::END),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::THEN),
             FixturePart::Numeric(NumericLiteralToken::test_new("0", &mut string_table)),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::END),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Symbol(next_statement_name),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("nested catch initializer should scan successfully");
     let tags = tags_in_range(&owner, range);
     assert!(tags.contains(&TokenTag::THEN));
     assert_eq!(
-        tags.iter().filter(|tag| **tag == TokenTag::END).count(),
+        tags.iter()
+            .filter(|tag| **tag == TokenTag::CLOSE_CURLY)
+            .count(),
         2,
         "both nested and outer terminators should be collected"
     );
@@ -448,42 +480,45 @@ fn declaration_initializer_range_pairs_nested_loop_block_inside_value_if() {
         vec![
             FixturePart::Static(TokenTag::IF),
             FixturePart::Symbol(flag_name),
-            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::LOOP),
             FixturePart::Symbol(items_name),
             FixturePart::Static(TokenTag::TYPE_PARAMETER_BRACKET),
             FixturePart::Symbol(item_name),
             FixturePart::Static(TokenTag::TYPE_PARAMETER_BRACKET),
-            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Symbol(io_name),
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
             FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::END),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::THEN),
             FixturePart::Numeric(NumericLiteralToken::test_new("1", &mut string_table)),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::ELSE),
+            FixturePart::Static(TokenTag::COLON),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Static(TokenTag::THEN),
             FixturePart::Numeric(NumericLiteralToken::test_new("0", &mut string_table)),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::END),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Symbol(next_statement_name),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("value-if initializer with a loop block should scan successfully");
     let tags = tags_in_range(&owner, range);
     assert!(tags.contains(&TokenTag::THEN));
     assert_eq!(
-        tags.iter().filter(|tag| **tag == TokenTag::END).count(),
+        tags.iter()
+            .filter(|tag| **tag == TokenTag::CLOSE_CURLY)
+            .count(),
         2,
         "the loop block and the value-if block should both contribute a terminator",
     );
@@ -534,7 +569,10 @@ fn balanced_template_region_consumes_nested_templates_from_source() {
         end,
         TokenIndex::try_from_index(6).expect("index should fit")
     );
-    assert_eq!(cursor.peek().map(|token| token.tag()), Some(TokenTag::EOF));
+    assert_eq!(
+        cursor.current().map(|token| token.tag()),
+        Some(TokenTag::EOF)
+    );
 }
 
 #[test]
@@ -600,7 +638,10 @@ fn balanced_template_region_consumes_doc_body_literal_brackets() {
         end,
         TokenIndex::try_from_index(9).expect("index should fit")
     );
-    assert_eq!(cursor.peek().map(|token| token.tag()), Some(TokenTag::EOF));
+    assert_eq!(
+        cursor.current().map(|token| token.tag()),
+        Some(TokenTag::EOF)
+    );
 }
 
 /// An unclosed documentation template reports its own opening, even when a literal bracket in
@@ -750,6 +791,97 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_choice_nam
     assert_eq!(string_table.resolve(references[0].name), "Status");
     assert!(!references[0].followed_by_call);
     assert!(references[0].followed_by_choice_namespace);
+}
+
+#[test]
+fn reference_scans_exclude_only_required_directive_labels() {
+    let mut strings = StringTable::new();
+    let region = strings.intern("region");
+    let todo = strings.intern("todo");
+    let label = strings.intern("label");
+    let extra = strings.intern("extra");
+    let note = strings.intern("note");
+    let after_newline = strings.intern("after_newline");
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::StyleDirective(region),
+            FixturePart::Symbol(label),
+            FixturePart::Symbol(extra),
+            FixturePart::StyleDirective(todo),
+            FixturePart::Symbol(note),
+            FixturePart::StyleDirective(region),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(after_newline),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let view = collect_scanned_symbol_references(
+        TokenFactView::from_source(&owner),
+        SourceId::COMPILATION_ROOT,
+        &strings,
+    );
+    let cursor =
+        collect_cursor_symbol_references(full_cursor(&owner), SourceId::COMPILATION_ROOT, &strings);
+    for references in [view, cursor] {
+        let names: Vec<_> = references.iter().map(|reference| reference.name).collect();
+        assert_eq!(names, [extra, note, after_newline]);
+    }
+}
+
+#[test]
+fn scanned_references_skip_multiline_structural_keys_but_keep_defaults_and_capacities() {
+    // `[from\n title = fallback][in\n target: [shown]][loop from\n rows\n [cap Item]:]`
+    let mut string_table = StringTable::new();
+    let symbol = |name: &str, strings: &mut StringTable| FixturePart::Symbol(strings.intern(name));
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::FROM),
+            FixturePart::Static(TokenTag::NEWLINE),
+            symbol("title", &mut string_table),
+            FixturePart::Static(TokenTag::ASSIGN),
+            symbol("fallback", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::IN),
+            FixturePart::Static(TokenTag::NEWLINE),
+            symbol("target", &mut string_table),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            symbol("shown", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::LOOP),
+            FixturePart::Static(TokenTag::FROM),
+            FixturePart::Static(TokenTag::NEWLINE),
+            symbol("rows", &mut string_table),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            symbol("cap", &mut string_table),
+            symbol("Item", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let references = collect_scanned_symbol_references(
+        TokenFactView::from_source(&owner),
+        SourceId::COMPILATION_ROOT,
+        &string_table,
+    );
+
+    // Slot keys and the slot-loop collection type name slots and types, so they are not
+    // dependencies. The default value, the body reference and the capacity constant are.
+    let names: Vec<_> = references
+        .iter()
+        .map(|reference| string_table.resolve(reference.name))
+        .collect();
+    assert_eq!(names, ["fallback", "shown", "cap"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -991,7 +1123,7 @@ fn eof_in_nested_parenthesis_inside_catch_reports_innermost_paren() {
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
             FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
             FixturePart::Static(TokenTag::CATCH),
-            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
             FixturePart::Symbol(string_table.intern("arg")),
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
@@ -1004,7 +1136,7 @@ fn eof_in_nested_parenthesis_inside_catch_reports_innermost_paren() {
     assert_eq!(
         eof_expected_delimiter(error, &string_table),
         Some(")".to_owned()),
-        "innermost open parenthesis inside catch expects ) not ;"
+        "innermost open parenthesis inside catch expects ) not }}"
     );
 }
 
@@ -1072,173 +1204,255 @@ fn eof_in_parenthesis_labels_its_opening_span() {
 }
 
 #[test]
-fn eof_in_catch_block_labels_the_block_colon() {
+fn initializer_eof_names_the_innermost_braced_control_and_its_child_closer() {
     let mut string_table = StringTable::new();
-    let load_name = string_table.intern("load");
-    let colon = fixture_span(20, 1);
-    let owner = source_tokens_from_parts(
-        SourceId::COMPILATION_ROOT,
-        vec![
-            FixturePart::Symbol(load_name),
-            FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
-            FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
-            FixturePart::Static(TokenTag::CATCH),
-            FixturePart::SpannedStatic(TokenTag::COLON, colon),
-            FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::EOF),
-        ],
-    );
-
-    let failure = scan_initializer(&owner, &mut string_table)
-        .expect_err("unterminated catch block should report EOF");
-    assert_eq!(
-        source_scope_eof_label_spans(failure, SourceScopeConstruct::CatchHandler),
-        vec![Some(SourceSpan::new(SourceId::COMPILATION_ROOT, colon))],
-        "the report should label the catch block's opening colon"
-    );
+    let ready = string_table.intern("ready");
+    let outer = fixture_span(12, 1);
+    let inner = fixture_span(26, 1);
+    let closer = fixture_span(40, 1);
+    for (header, construct) in [
+        (TokenTag::IF, SourceScopeConstruct::IfBlock),
+        (TokenTag::LOOP, SourceScopeConstruct::LoopBlock),
+        (TokenTag::CATCH, SourceScopeConstruct::CatchHandler),
+    ] {
+        let owner = source_tokens_from_parts(
+            SourceId::COMPILATION_ROOT,
+            vec![
+                FixturePart::Static(TokenTag::CATCH),
+                FixturePart::SpannedStatic(TokenTag::OPEN_CURLY, outer),
+                FixturePart::Static(TokenTag::NEWLINE),
+                FixturePart::Static(header),
+                FixturePart::Symbol(ready),
+                FixturePart::SpannedStatic(TokenTag::OPEN_CURLY, inner),
+                FixturePart::Static(TokenTag::LOOP),
+                FixturePart::Static(TokenTag::OPEN_CURLY),
+                FixturePart::SpannedStatic(TokenTag::CLOSE_CURLY, closer),
+                FixturePart::Static(TokenTag::EOF),
+            ],
+        );
+        let failure = scan_initializer(&owner, &mut string_table)
+            .expect_err("the innermost braced control should retain its EOF labels");
+        assert_eq!(
+            source_scope_eof_label_spans(failure, construct),
+            vec![
+                Some(SourceSpan::new(SourceId::COMPILATION_ROOT, inner)),
+                Some(SourceSpan::new(SourceId::COMPILATION_ROOT, closer)),
+            ],
+        );
+    }
 }
 
 #[test]
-fn eof_in_value_producing_if_labels_the_block_colon() {
+fn initializer_eof_names_a_case_block_before_its_unclosed_body() {
     let mut string_table = StringTable::new();
-    let condition_name = string_table.intern("ready");
-    let colon = fixture_span(11, 1);
+    let subject = string_table.intern("value");
+    let opener = fixture_span(20, 1);
     let owner = source_tokens_from_parts(
         SourceId::COMPILATION_ROOT,
         vec![
             FixturePart::Static(TokenTag::IF),
-            FixturePart::Symbol(condition_name),
-            FixturePart::SpannedStatic(TokenTag::COLON, colon),
+            FixturePart::Symbol(subject),
+            FixturePart::SpannedStatic(TokenTag::OPEN_CURLY, opener),
             FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::CASE),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
-
     let failure = scan_initializer(&owner, &mut string_table)
-        .expect_err("unterminated value-producing if should report EOF");
-    assert_eq!(
-        source_scope_eof_label_spans(failure, SourceScopeConstruct::IfBlock),
-        vec![Some(SourceSpan::new(SourceId::COMPILATION_ROOT, colon))],
-        "the report should label the value-producing block's opening colon"
-    );
-}
-
-#[test]
-fn eof_in_value_producing_loop_names_the_loop_block() {
-    let mut string_table = StringTable::new();
-    let source_name = string_table.intern("items");
-    let colon = fixture_span(15, 1);
-    let owner = source_tokens_from_parts(
-        SourceId::COMPILATION_ROOT,
-        vec![
-            FixturePart::Static(TokenTag::LOOP),
-            FixturePart::Symbol(source_name),
-            FixturePart::SpannedStatic(TokenTag::COLON, colon),
-            FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::EOF),
-        ],
-    );
-
-    let failure = scan_initializer(&owner, &mut string_table)
-        .expect_err("unterminated value-producing loop should report EOF");
-    assert_eq!(
-        source_scope_eof_label_spans(failure, SourceScopeConstruct::LoopBlock),
-        vec![Some(SourceSpan::new(SourceId::COMPILATION_ROOT, colon))],
-        "the report should label the loop body's opening colon"
-    );
-}
-
-#[test]
-fn eof_in_value_producing_match_names_the_match_block() {
-    let mut string_table = StringTable::new();
-    let subject_name = string_table.intern("value");
-    let colon = fixture_span(20, 1);
-    let owner = source_tokens_from_parts(
-        SourceId::COMPILATION_ROOT,
-        vec![
-            FixturePart::Static(TokenTag::IF),
-            FixturePart::Symbol(subject_name),
-            FixturePart::Static(TokenTag::IS),
-            FixturePart::SpannedStatic(TokenTag::COLON, colon),
-            FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::EOF),
-        ],
-    );
-
-    let failure = scan_initializer(&owner, &mut string_table)
-        .expect_err("unterminated value-producing match should report EOF");
+        .expect_err("an unclosed case block should report EOF");
     assert_eq!(
         source_scope_eof_label_spans(failure, SourceScopeConstruct::MatchBlock),
-        vec![Some(SourceSpan::new(SourceId::COMPILATION_ROOT, colon))],
-        "the report should label the match body's opening colon"
+        vec![Some(SourceSpan::new(SourceId::COMPILATION_ROOT, opener))],
     );
 }
 
 #[test]
-fn eof_in_nested_if_inside_catch_names_the_if_block() {
-    let mut string_table = StringTable::new();
-    let condition_name = string_table.intern("ready");
-    let catch_colon = fixture_span(12, 1);
-    let if_colon = fixture_span(26, 1);
+fn executable_scope_name_scan_distinguishes_braced_locals_from_other_targets() {
+    let mut strings = StringTable::new();
+    let variant = strings.intern("Ready");
+    let field = strings.intern("value");
+    let renamed = strings.intern("current");
+    let sibling = strings.intern("other");
+    let inferred = strings.intern("theme");
+    let callable = strings.intern("render");
+    let named_argument = strings.intern("color");
+    let write = strings.intern("outside");
+    let offer = strings.intern("message");
+    let endpoint = strings.intern("reader");
     let owner = source_tokens_from_parts(
         SourceId::COMPILATION_ROOT,
         vec![
-            FixturePart::Static(TokenTag::CATCH),
-            FixturePart::SpannedStatic(TokenTag::COLON, catch_colon),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::IF),
-            FixturePart::Symbol(condition_name),
-            FixturePart::SpannedStatic(TokenTag::COLON, if_colon),
+            FixturePart::Static(TokenTag::CASE),
+            FixturePart::Symbol(variant),
+            FixturePart::Static(TokenTag::TYPE_PARAMETER_BRACKET),
+            FixturePart::Symbol(field),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::EOF),
-        ],
-    );
-
-    let failure = scan_initializer(&owner, &mut string_table)
-        .expect_err("unterminated nested if inside a catch should report EOF");
-    assert_eq!(
-        source_scope_eof_label_spans(failure, SourceScopeConstruct::IfBlock),
-        vec![Some(SourceSpan::new(SourceId::COMPILATION_ROOT, if_colon))],
-        "the report should label the innermost open block, not the enclosing catch"
-    );
-}
-
-#[test]
-fn eof_after_a_nested_closer_labels_that_closer() {
-    let mut string_table = StringTable::new();
-    let condition_name = string_table.intern("ready");
-    let call_name = string_table.intern("load");
-    let catch_colon = fixture_span(12, 1);
-    let if_colon = fixture_span(26, 1);
-    let semicolon = fixture_span(40, 1);
-    let owner = source_tokens_from_parts(
-        SourceId::COMPILATION_ROOT,
-        vec![
-            FixturePart::Static(TokenTag::CATCH),
-            FixturePart::SpannedStatic(TokenTag::COLON, catch_colon),
+            FixturePart::Static(TokenTag::AS),
+            FixturePart::Symbol(renamed),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Symbol(sibling),
+            FixturePart::Static(TokenTag::TYPE_PARAMETER_BRACKET),
+            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Symbol(inferred),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(renamed),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Static(TokenTag::IF),
-            FixturePart::Symbol(condition_name),
-            FixturePart::SpannedStatic(TokenTag::COLON, if_colon),
-            FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::Symbol(call_name),
+            FixturePart::Symbol(callable),
             FixturePart::Static(TokenTag::OPEN_PARENTHESIS),
+            FixturePart::Symbol(named_argument),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(inferred),
             FixturePart::Static(TokenTag::CLOSE_PARENTHESIS),
             FixturePart::Static(TokenTag::NEWLINE),
-            FixturePart::SpannedStatic(TokenTag::END, semicolon),
+            FixturePart::Static(TokenTag::MUTABLE),
+            FixturePart::Symbol(write),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(inferred),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::OPEN_CURLY),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::WHEN),
+            FixturePart::Symbol(offer),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Static(TokenTag::CHANNEL_RECEIVE),
+            FixturePart::Symbol(endpoint),
+            FixturePart::Static(TokenTag::COLON),
+            FixturePart::Static(TokenTag::CLOSE_CURLY),
             FixturePart::Static(TokenTag::EOF),
         ],
     );
 
-    let failure = scan_initializer(&owner, &mut string_table)
-        .expect_err("the unclosed catch should report EOF after its inner closer");
+    let bindings = collect_body_local_bindings(TokenFactView::from_source(&owner), &mut strings)
+        .expect("the binder scan uses the owned token range");
     assert_eq!(
-        source_scope_eof_label_spans(failure, SourceScopeConstruct::CatchHandler),
+        bindings.names,
+        [renamed, sibling, inferred, offer].into_iter().collect()
+    );
+}
+
+#[test]
+fn initializer_keeps_comment_separated_inline_else_and_stops_at_first_boundary() {
+    let mut strings = StringTable::new();
+    let condition = strings.intern("condition");
+    let yes = strings.intern("yes");
+    let no = strings.intern("no");
+    let next = strings.intern("next");
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
         vec![
-            Some(SourceSpan::new(SourceId::COMPILATION_ROOT, catch_colon)),
-            Some(SourceSpan::new(SourceId::COMPILATION_ROOT, semicolon)),
+            FixturePart::Static(TokenTag::IF),
+            FixturePart::Symbol(condition),
+            FixturePart::Static(TokenTag::THEN),
+            FixturePart::Symbol(yes),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::ELSE),
+            FixturePart::Symbol(no),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(next),
+            FixturePart::Static(TokenTag::EOF),
         ],
-        "the report should label the catch opener and the `;` that closed its child"
+    );
+    let range = scan_initializer(&owner, &mut strings).expect("inline else should remain");
+    assert_eq!(
+        tags_in_range(&owner, range),
+        vec![
+            TokenTag::IF,
+            TokenTag::SYMBOL,
+            TokenTag::THEN,
+            TokenTag::SYMBOL,
+            TokenTag::NEWLINE,
+            TokenTag::NEWLINE,
+            TokenTag::NEWLINE,
+            TokenTag::ELSE,
+            TokenTag::SYMBOL,
+        ]
+    );
+    assert_eq!(boundary_tag(&owner, range), Some(TokenTag::NEWLINE));
+}
+
+#[test]
+fn continued_multi_bind_filters_type_names_but_not_updates_or_capacities() {
+    let mut strings = StringTable::new();
+    let point = strings.intern("point");
+    let record = strings.intern("Record");
+    let existing = strings.intern("existing");
+    let items = strings.intern("items");
+    let capacity = strings.intern("capacity");
+    let element = strings.intern("Element");
+    let producer = strings.intern("produce");
+    let third = strings.intern("third");
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::Symbol(point),
+            FixturePart::SpannedSymbol(record, fixture_span(6, 6)),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::MUTABLE),
+            FixturePart::SpannedSymbol(existing, fixture_span(16, 8)),
+            FixturePart::SpannedSymbol(record, fixture_span(25, 6)),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(items),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::SpannedSymbol(capacity, fixture_span(35, 8)),
+            FixturePart::SpannedSymbol(element, fixture_span(44, 7)),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(producer),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Static(TokenTag::MUTABLE),
+            FixturePart::SpannedSymbol(existing, fixture_span(60, 8)),
+            FixturePart::SpannedSymbol(record, fixture_span(69, 6)),
+            FixturePart::Static(TokenTag::COMMA),
+            FixturePart::Static(TokenTag::NEWLINE),
+            FixturePart::Symbol(third),
+            FixturePart::SpannedSymbol(record, fixture_span(80, 6)),
+            FixturePart::Static(TokenTag::ASSIGN),
+            FixturePart::Symbol(producer),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let view = TokenFactView::from_source(&owner);
+    let bindings =
+        collect_body_local_bindings(view, &mut strings).expect("continued targets should scan");
+    let references = collect_scanned_symbol_references(view, SourceId::COMPILATION_ROOT, &strings);
+    for name in [record, element] {
+        let reference = references
+            .iter()
+            .find(|reference| reference.name == name)
+            .expect("type name should be present in the raw scan");
+        assert!(
+            bindings.filters_reference(reference),
+            "annotation should be filtered"
+        );
+    }
+    for name in [existing, capacity, producer] {
+        let reference = references
+            .iter()
+            .find(|reference| reference.name == name)
+            .expect("value reference should be present in the raw scan");
+        assert!(
+            !bindings.filters_reference(reference),
+            "value reference must remain"
+        );
+    }
+    assert!(bindings.names.contains(&point));
+    assert!(bindings.names.contains(&items));
+    assert!(bindings.names.contains(&third));
+    assert!(!bindings.names.contains(&existing));
+    assert!(
+        references
+            .iter()
+            .filter(|reference| reference.name == record)
+            .all(|reference| bindings.filters_reference(reference))
     );
 }
 
@@ -1268,7 +1482,7 @@ fn declaration_initializer_range_keeps_a_multiline_pipe_list_together() {
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("multiline pipe list should scan as one initializer");
     assert!(
         symbol_ids_in_range(&owner, range).contains(&field_b),
@@ -1301,7 +1515,7 @@ fn declaration_initializer_range_keeps_a_malformed_multiline_pipe_list_together(
         ],
     );
 
-    let (range, _) = scan_initializer(&owner, &mut string_table)
+    let range = scan_initializer(&owner, &mut string_table)
         .expect("malformed multiline pipe list should remain one initializer");
     let symbol_ids = symbol_ids_in_range(&owner, range);
     assert!(

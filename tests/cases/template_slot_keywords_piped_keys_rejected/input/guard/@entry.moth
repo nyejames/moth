@@ -1,0 +1,2 @@
+card #= [:<p>[if from |title|: x]</p>]
+[:[card:]]

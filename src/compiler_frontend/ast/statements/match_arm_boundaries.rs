@@ -1,173 +1,108 @@
-//! Match-arm boundary scanning.
+//! Token boundaries shared by binary `else:`, `case` and `when` arms.
 //!
-//! WHAT: determines whether the current token position begins a new match arm header.
-//! WHY: match arms are line-oriented, so body parsing needs a shared, deterministic way to
-//! know when one arm ends and the next begins.
-//!
-//! Boundary rule:
-//! - A candidate normal arm starts only when the current token is the first real token
-//!   of a logical line and its header contains a top-level `=>` before `End` or `Eof`.
-//!   A top-level `->` also starts a candidate: the arm parser then reports the authored
-//!   arrow mistake rather than treating the whole line as an unparseable header.
-//! - Headers normally end on their physical line. A guarded header may continue across
-//!   parser-supported newlines immediately after `if`, before the guard expression.
-//! - `else` is handled separately by the match parser and is never reported as a
-//!   normal-arm candidate by this helper.
-//! - Delimiter depth is tracked so `=>` inside nested parentheses, collections, or
-//!   templates is not mistaken for an arm separator.
+//! Child parsers consume their own delimiters. At an arm's depth the reserved marker ends the
+//! preceding body even when the new header is malformed or starts mid-line.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::InvalidMatchArmReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 
-/// Returns true when the token at `index` is the first real token of a logical line.
-///
-/// A token starts a logical line when:
-/// - it is not `Newline`, `End`, or `Eof`;
-fn token_is_line_initial(token_stream: &AstCursor, index: usize) -> bool {
-    if index >= token_stream.length() {
-        return false;
-    }
-
-    let Some(tag) = token_stream.token_ref_at(index).map(|token| token.tag()) else {
-        return false;
-    };
-    if matches!(tag, TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF) {
-        return false;
-    }
+pub(crate) fn token_is_line_initial(token_stream: &AstCursor, index: usize) -> bool {
     index == 0
         || token_stream
-            .token_ref_at(index.saturating_sub(1))
+            .token_ref_at(index - 1)
             .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
 }
 
-/// Returns true when the token at `start_index` has a top-level `=>` in a match
-/// header, including the narrow guarded-header newline exception.
-pub(crate) fn token_index_has_top_level_fat_arrow(
+pub(crate) fn require_line_initial_arm(
     token_stream: &AstCursor,
-    start_index: usize,
-) -> bool {
-    has_top_level_match_arm_separator(token_stream, start_index, false)
-}
-
-/// Tests for a top-level separator before the header's end, optionally accepting `->`.
-///
-/// A guarded header accepts a separator only once the guard expression has started.
-/// A line-initial `<pattern> ->` must reach `parse_match_arm` so the parser reports the
-/// authored arrow mistake instead of the generic expected-header diagnostic.
-fn has_top_level_match_arm_separator(
-    token_stream: &AstCursor,
-    start_index: usize,
-    accept_arrow: bool,
-) -> bool {
-    let mut walk = token_stream
-        .subcursor_window(start_index, token_stream.length())
-        .expect("match-arm window stays inside the active parser view");
-    let mut nesting_depth = NestingDepth::default();
-    let mut guard_started = false;
-    let mut guard_expression_started = false;
-
-    while !walk.is_at_end() {
-        let tag = walk.current_tag();
-        match tag {
-            TokenTag::END | TokenTag::EOF => break,
-            TokenTag::NEWLINE => {
-                if nesting_depth.is_top_level() && guard_started && !guard_expression_started {
-                    walk.advance();
-                    continue;
-                }
-                break;
-            }
-            TokenTag::FAT_ARROW | TokenTag::ARROW
-                if nesting_depth.is_top_level() && (tag == TokenTag::FAT_ARROW || accept_arrow) =>
-            {
-                return !guard_started || guard_expression_started;
-            }
-            TokenTag::IF if nesting_depth.is_top_level() && !guard_started => {
-                guard_started = true;
-            }
-            _ => {
-                if guard_started && nesting_depth.is_top_level() {
-                    guard_expression_started = true;
-                }
-                nesting_depth.step_tag(walk.current_tag());
-            }
-        }
-        walk.advance();
+) -> Result<(), ExpressionParseError> {
+    if !token_is_line_initial(token_stream, token_stream.position()) {
+        return Err(choices_control_flow::invalid_match_arm(
+            InvalidMatchArmReason::ArmMustStartNewLine,
+            Some(token_stream.current_span()),
+        )
+        .into());
     }
-
-    false
+    Ok(())
 }
 
-/// Tests whether the token at `start_index` begins a line-initial normal arm.
-/// The match parser handles `else` separately.
-pub(crate) fn token_index_starts_match_arm_header(
-    token_stream: &AstCursor,
-    start_index: usize,
-) -> bool {
-    token_is_line_initial(token_stream, start_index)
-        && token_stream.token_ref_at(start_index).is_some_and(|token| {
-            !matches!(
-                token.tag(),
-                TokenTag::ELSE | TokenTag::FAT_ARROW | TokenTag::ARROW | TokenTag::COLON
-            )
-        })
-        && has_top_level_match_arm_separator(token_stream, start_index, true)
+pub(crate) fn consume_arm_colon(
+    token_stream: &mut AstCursor,
+    arm_span: SourceSpan,
+) -> Result<(), ExpressionParseError> {
+    if token_stream.current_tag() != TokenTag::COLON {
+        advance_to_arm_boundary(token_stream)?;
+        return Err(missing_arm_colon(arm_span));
+    }
+    token_stream.advance();
+    Ok(())
 }
 
-/// Check whether the current token starts a line-initial arm header with a region colon.
-///
-/// WHAT: recognises a `name:` spelling where the match body expects an arm header.
-/// WHY: declared regions and malformed symbol-shaped arms share that spelling. A match body
-///      accepts `=>` only, so the arm body scan stops here and lets the match parser report the
-///      missing separator instead of the statement scan claiming a declared region.
-pub(crate) fn current_token_starts_colon_separated_arm_header(token_stream: &AstCursor) -> bool {
-    token_is_line_initial(token_stream, token_stream.position())
-        && token_stream.current_tag() == TokenTag::SYMBOL
-        && token_stream.peek_next_tag() == Some(TokenTag::COLON)
+pub(crate) fn missing_arm_colon(arm_span: SourceSpan) -> ExpressionParseError {
+    choices_control_flow::invalid_match_arm(InvalidMatchArmReason::ExpectedArmColon, Some(arm_span))
+        .into()
 }
 
-/// True when the current token ends a match-arm body rather than continuing an expression.
-///
-/// WHY: a bare expression that stops at `:` or another in-line token is a malformed header,
-///      not a finished statement-match arm body, so it keeps the ordinary unexpected-token path.
-///      Single-value expressions skip their trailing newline, so a line-initial token also
-///      marks the end of the body statement.
+/// Leave the next same-depth arm or closer for its owner, both when retaining a body and
+/// when recovering a malformed header. Nested delimiters cannot supply arm markers.
+pub(crate) fn advance_to_arm_boundary(
+    token_stream: &mut AstCursor,
+) -> Result<(), InfrastructureFailure> {
+    let mut depth = NestingDepth::default();
+    let mut inline_values = 0usize;
+    while !token_stream.is_at_end() {
+        let tag = token_stream.current_tag();
+        if depth.is_top_level()
+            && tag == TokenTag::THEN
+            && !token_is_line_initial(token_stream, token_stream.position())
+        {
+            inline_values += 1;
+        }
+        if depth.is_top_level()
+            && tag == TokenTag::ELSE
+            && inline_values > 0
+            && token_stream.peek_next_tag() != Some(TokenTag::COLON)
+        {
+            inline_values -= 1;
+            token_stream.advance();
+            continue;
+        }
+        if tag == TokenTag::EOF
+            || (depth.is_top_level()
+                && matches!(
+                    tag,
+                    TokenTag::CASE | TokenTag::WHEN | TokenTag::ELSE | TokenTag::CLOSE_CURLY,
+                ))
+        {
+            break;
+        }
+        if tag == TokenTag::TEMPLATE_HEAD && token_stream.skip_current_bracket()? {
+            continue;
+        }
+        depth.step_tag(tag);
+        token_stream.advance();
+    }
+    Ok(())
+}
+
 pub(crate) fn current_token_ends_match_arm_body(token_stream: &AstCursor) -> bool {
     matches!(
         token_stream.current_tag(),
-        TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF | TokenTag::ELSE
+        TokenTag::NEWLINE
+            | TokenTag::CLOSE_CURLY
+            | TokenTag::EOF
+            | TokenTag::CASE
+            | TokenTag::WHEN
+            | TokenTag::ELSE
     ) || token_is_line_initial(token_stream, token_stream.position())
 }
 
-/// Find a top-level `=>` later on the current logical line and return its arm's anchor.
-///
-/// WHAT: anchors a default `else =>` at its `else` and any other arm at its `=>`, regardless of
-///       whether the current token is line-initial.
-/// WHY: used by `body_dispatch.rs` to reject same-line accidental second arms. A mid-line
-///      pattern has no line-initial start to find, while `else` names the misplaced default arm
-///      exactly.
-pub(crate) fn same_line_match_arm_anchor(token_stream: &AstCursor) -> Option<SourceSpan> {
-    let mut walk = token_stream
-        .subcursor_window(token_stream.position(), token_stream.length())
-        .expect("match-arm line window stays inside the active parser view");
-    let mut nesting_depth = NestingDepth::default();
-    let mut previous_else = None;
-    while !walk.is_at_end() {
-        let tag = walk.current_tag();
-        match tag {
-            TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => break,
-            TokenTag::FAT_ARROW if nesting_depth.is_top_level() => {
-                return Some(previous_else.unwrap_or_else(|| walk.current_span()));
-            }
-            _ => {
-                previous_else = (tag == TokenTag::ELSE && nesting_depth.is_top_level())
-                    .then(|| walk.current_span());
-                nesting_depth.step_tag(tag);
-            }
-        }
-        walk.advance();
-    }
-    None
-}
+#[cfg(test)]
+#[path = "tests/arm_boundary_tests.rs"]
+mod arm_boundary_tests;

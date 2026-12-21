@@ -17,6 +17,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
+};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -65,6 +69,105 @@ fn diagnostic_reasons(
                 .reason
         })
         .collect()
+}
+
+#[test]
+fn inactive_module_initializer_keeps_its_authored_forward_dependency() {
+    let source = "out #I32 = if true {\n    then 1\nelse:\n    then later\n}\nlater #= 2\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.same_file_forward_constant_reference"),
+    );
+    let span = ast_error_primary_span(diagnostic).expect("authored constant reference");
+    let start = u32::try_from(source.find("later").expect("fixture reference")).unwrap();
+    assert_eq!(inline_byte_range(span), Some((start, start + 5)));
+}
+
+#[test]
+fn region_label_does_not_create_initializer_self_reference() {
+    let source = "out #I32 = if true {\n\
+        $region out\n\
+        { value = 1 }\n\
+        then 1\n\
+    else:\n\
+        then 2\n\
+    }\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.wrong_target"),
+    );
+}
+
+#[test]
+fn region_label_does_not_create_const_function_self_reference() {
+    let source = "compute #{ -> I32:\n\
+        $region compute\n\
+        { value = 1 }\n\
+        return 1\n\
+    }\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.wrong_target"),
+    );
+}
+
+#[test]
+fn todo_operand_still_creates_initializer_dependency() {
+    let source = "out #I32 = if true {\n\
+        $todo later\n\
+        value = 1\n\
+        then value\n\
+    else:\n\
+        then 2\n\
+    }\n\
+    later #= \"note\"\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.same_file_forward_constant_reference"),
+    );
+    let span = ast_error_primary_span(diagnostic).expect("authored todo operand");
+    let start = u32::try_from(source.find("later").expect("fixture reference")).unwrap();
+    assert_eq!(inline_byte_range(span), Some((start, start + 5)));
+}
+
+#[test]
+fn module_initializer_local_annotations_do_not_contribute_type_names_as_values() {
+    let source = "Record = (value I32)\n\
+        out #I32 = if true {\n\
+            rows [Record] = [Record(1)]\n\
+            then rows.length()\n\
+        else:\n\
+            then 0\n\
+        }\n";
+    parse_single_file_ast(source);
+}
+
+#[test]
+fn module_initializer_local_annotations_keep_authored_capacity_dependencies() {
+    let source = "out #I32 = if true {\n\
+            rows [later I32] = [1]\n\
+            then rows.length()\n\
+        else:\n\
+            then 0\n\
+        }\n\
+        later #= 2\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.same_file_forward_constant_reference"),
+    );
+    let span = ast_error_primary_span(diagnostic).expect("authored capacity reference");
+    let start = u32::try_from(source.find("later").expect("fixture reference")).unwrap();
+    assert_eq!(inline_byte_range(span), Some((start, start + 5)));
 }
 
 #[test]

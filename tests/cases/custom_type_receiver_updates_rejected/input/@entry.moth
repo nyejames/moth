@@ -1,0 +1,6 @@
+Point = (x I32)
+pair { -> Point, I32: return Point(2), 3}
+apply {this Point -> I32:
+    ~this, count = pair()
+    return count
+}

@@ -1,8 +1,8 @@
 @sub PUBLIC_DISPLAY, identity
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -11,4 +11,5 @@ display {this Label  -> String:
 Label must PUBLIC_DISPLAY
 
 label = identity(Label("public"))
-~[:public_generic_bound_public_trait_success [label.text]]
+$runtime
+[:public_generic_bound_public_trait_success [label.text]]

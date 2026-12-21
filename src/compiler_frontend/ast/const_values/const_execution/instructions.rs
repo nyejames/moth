@@ -45,7 +45,7 @@ pub(super) enum ConstInstructionKind {
         then_body: Rc<[ConstInstruction]>,
         else_body: Rc<[ConstInstruction]>,
     },
-    /// `default` is `None` only for a choice or option match the AST proved exhaustive.
+    /// `default` is `None` only when the AST proved coverage without a fallback.
     Match {
         scrutinee: ExprId,
         arms: Rc<[ConstMatchArm]>,
@@ -64,6 +64,8 @@ pub(super) enum ConstInstructionKind {
     Collection {
         bindings: Box<LoopBindings>,
         iterable: ExprId,
+        /// The authored step, evaluated once after the source. `None` is the implicit `+1`.
+        step: Option<ExprId>,
         body: Rc<[ConstInstruction]>,
         span: Option<SourceSpan>,
     },
@@ -146,6 +148,19 @@ pub(super) fn compile_body(
     BodyCompiler { expressions }.nested_body(body, BodyContext::ConstFunction)
 }
 
+/// Give a declaration initializer the same `then` receiver as a value-block return.
+pub(super) fn compile_initializer(
+    expression: ExprId,
+    span: Option<SourceSpan>,
+    expressions: &AstExpressionBuilder,
+) -> Result<Rc<[ConstInstruction]>, ConstBodyRejection> {
+    let kind = match (BodyCompiler { expressions }).value_block_body(expression)? {
+        Some(body) => value_block(body, ValueReceiver::Return),
+        None => ConstInstructionKind::Return(vec![expression]),
+    };
+    Ok(Rc::from([ConstInstruction { kind, span }]))
+}
+
 /// Compile one catch handler body, treating its `then` values as the handler result.
 pub(super) fn compile_handler_body(
     body: &[AstNode],
@@ -200,10 +215,7 @@ impl BodyCompiler<'_> {
                         value_mode: declaration.value_mode,
                     },
                     DeclarationValue::Absent => continue,
-                    DeclarationValue::StructDefinition(_) => {
-                        return reject("struct definition", node.span);
-                    }
-                    DeclarationValue::PendingConstant => {
+                    DeclarationValue::PendingConstant | DeclarationValue::PendingDefault => {
                         return reject("pending constant", node.span);
                     }
                     DeclarationValue::Shell(_) => {
@@ -257,19 +269,13 @@ impl BodyCompiler<'_> {
                     iterable,
                     step,
                     body,
-                } => {
-                    // A stepped collection loop needs the runtime index contract; the bounded core
-                    // supports the ordinary forward walk first.
-                    if step.is_some() {
-                        return reject("stepped collection loop", node.span);
-                    }
-                    ConstInstructionKind::Collection {
-                        bindings: bindings.clone(),
-                        iterable: *iterable,
-                        body: self.nested_body(body, body_context)?,
-                        span: node.span,
-                    }
-                }
+                } => ConstInstructionKind::Collection {
+                    bindings: bindings.clone(),
+                    iterable: *iterable,
+                    step: *step,
+                    body: self.nested_body(body, body_context)?,
+                    span: node.span,
+                },
                 NodeKind::Return(values) => {
                     let block = match values.as_slice() {
                         [value] => self.value_block_body(*value)?,
@@ -363,7 +369,7 @@ impl BodyCompiler<'_> {
         Ok(Some(body))
     }
 
-    /// `default` is `None` only for a choice or option match the AST proved exhaustive.
+    /// `default` is `None` only when the AST proved coverage without a fallback.
     fn match_instruction(
         &self,
         scrutinee: ExprId,

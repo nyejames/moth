@@ -159,7 +159,7 @@ function symbolOf(document: TextDocument, node: Node): DocumentSymbol | undefine
             const formatter = head?.childForFieldName("formatter");
             let item = head?.firstNamedChild;
             while (item?.isExtra) item = item.nextNamedSibling;
-            if (item?.type === "slot_directive") {
+            if (item?.type === "slot_read") {
                 name = item.childForFieldName("target") ?? item.firstChild;
                 kind = SymbolKind.Property;
                 detail = "template slot";

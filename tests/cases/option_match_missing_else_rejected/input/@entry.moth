@@ -1,5 +1,5 @@
 name String? = none
 
-if name is:
-    none => io.line("missing")
-;
+if name {
+    case none: io.line("missing")
+}

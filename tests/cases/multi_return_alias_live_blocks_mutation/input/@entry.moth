@@ -1,6 +1,6 @@
-Point = |
+Point = (
     x I32,
-|
+)
 
 pair {left Point, right Point  -> Point, Point:
     return left, right

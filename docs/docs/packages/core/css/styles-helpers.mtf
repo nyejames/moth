@@ -45,7 +45,7 @@ Every export is a compile-time `#String`. The value is one styled template fragm
 
 ### Relationship to `@core/html` slots
 
-Each fragment is written as an `$in style:` contribution. Template heads pass the constant by name, so the CSS lands in the `style` attribute exposed by the `@core/html` helper:
+Each fragment is written as an `in style:` contribution. Template heads pass the constant by name, so the CSS lands in the `style` attribute exposed by the `@core/html` helper:
 
 [codeblock, $code "text":
     [h1, center: A centred heading.]

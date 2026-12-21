@@ -10,7 +10,7 @@
 -- - runtime template construction in function bodies
 
 page_title #= "Moth Frontend Speed Test"
-[$in title:[page_title]]
+[in title:[page_title]]
 accent #= "hsl(273, 92%, 63%)"
 accent_2 #= "hsl(196, 91%, 58%)"
 accent_3 #= "hsl(22, 96%, 60%)"
@@ -56,21 +56,21 @@ digest_badge_text #= [: digest [grand_digest] ]
 
 thing = 69
 
-if thing is:
-    0 => io.line("zero")
-    -1 => io.line("negative")
-    1 => io.line([: [1]])
-    2 => io.line("two")
-    3 => io.line("three")
-    4 => io.line("four")
-    5 => io.line("5")
-    6 => io.line("six")
-    7 => io.line("seven")
-    8 => io.line("eight")
-    9 => io.line("nine")
-    10 => io.line("ten")
-    else => io.line("only one")
-;
+if thing {
+    case 0: io.line("zero")
+    case -1: io.line("negative")
+    case 1: io.line([: [1]])
+    case 2: io.line("two")
+    case 3: io.line("three")
+    case 4: io.line("four")
+    case 5: io.line("5")
+    case 6: io.line("six")
+    case 7: io.line("seven")
+    case 8: io.line("eight")
+    case 9: io.line("nine")
+    case 10: io.line("ten")
+    else: io.line("only one")
+}
 
 page_shell #= [:
 <!doctype html>
@@ -78,18 +78,18 @@ page_shell #= [:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>[$slot]</title>
+    <title>[from]</title>
     <style>
-        [$slot style]
+        [from style]
     </style>
 </head>
 <body>
-    [$slot body]
+    [from body]
 </body>
 </html>
 ]
 
-global_styles #= [$in style, $css:
+global_styles #= [in style, $css:
     :root {
         --accent: [accent];
         --accent-2: [accent_2];
@@ -393,73 +393,75 @@ global_styles #= [$in style, $css:
     }
 ]
 
-page #= [$before [:<section class="section">], $after [:</section>]:
+page #String = [:
     <main class="page">
-        [$slot]
+        [loop from [String] |item|:<section class="section">[item]</section>]
     </main>
 ]
 
 card #= [:
 <article class="card">
     <div class="card-head">
-        [$slot head]
+        [from head]
     </div>
     <div class="card-body">
-        [$slot]
+        [from]
     </div>
     <div class="card-foot">
-        [$slot foot]
+        [from foot]
     </div>
 </article>
 ]
 
 section_title #= [:
-<h2 class="heading" style="[$slot style]">
-    [$slot]
+<h2 class="heading" style="[from style]">
+    [from]
 </h2>
 ]
 
-accent_title #= [$in style:
+accent_title #= [in style:
 color: [accent];
 ]
-accent_title_2 #= [$in style:
+accent_title_2 #= [in style:
 color: [accent_2];
 ]
-accent_title_3 #= [$in style:
+accent_title_3 #= [in style:
 color: [accent_3];
 ]
-accent_title_4 #= [$in style:
+accent_title_4 #= [in style:
 color: [accent_4];
 ]
 
-bullet_list #= [$before [:<li>], $after [:</li>]:
+bullet_list #String = [:
 <ul class="tight-list">
-    [$slot]
+    [loop from [String] |item|:<li>[item]</li>]
 </ul>
 ]
 
 chip #= [:
 <span class="chip">
-    <span>[$slot 1]</span>
-    <strong>[$slot]</strong>
-    <span>[$slot 1]</span>
+    <span>[from 1]</span>
+    <strong>[from]</strong>
+    <span>[from 1]</span>
 </span>
 ]
 
 chip_row #= [:
 <div class="chip-row">
-    [$slot]
+    [from]
 </div>
 ]
 
-compare_table #= [$before [:<div class="compare-row">], $after [:</div>]:
+compare_row #String = [loop from [String] |cell|:<div class="compare-cell">[cell]</div>]
+
+compare_table #String = [:
 <div class="compare-table">
-    [$before [:<div class="compare-cell">], $after [:</div>]:[$slot]]
+    [loop from [String] |row|:<div class="compare-row">[row]</div>]
 </div>
 ]
 
 raw_code_box #= [$raw:
-<pre class="code-box">[$slot]</pre>
+<pre class="code-box">[from]</pre>
 ]
 
 html_snippet #= [$html:
@@ -476,18 +478,19 @@ escaped_snippet #= [$escape_html:
 </div>
 ]
 
-fresh_list #= [$before [:<li>], $after [:</li>]:
+note_list #String = [:
 <ul class="tight-list">
-    [$slot]
+    [loop from [String] |item|:<li>[item]</li>]
+    [from note]
 </ul>
 ]
 
-hero_head #= [$in head:
+hero_head #= [in head:
     [section_title, accent_title:
         Frontend benchmark overview
     ]
 ]
-hero_foot #= [$in foot:
+hero_foot #= [in foot:
     [checksum_line]
 ]
 hero_card #= [card, hero_head, hero_foot:
@@ -500,7 +503,7 @@ hero_card #= [card, hero_head, hero_foot:
         </h1>
         <div class="hero-note">
             This file deliberately mixes heavy constant folding, larger CSS, many nested templates,
-            named and positional slots, repeated slot replay, <code>$fresh</code>, markdown, raw and
+            named and positional slots, repeated slot replay, slot loops, markdown, raw and
             escaped-html paths, structs, receiver methods, collection mutation, fallible fallbacks,
             nested loops, descending loops, and repeated runtime string rebuilding.
         </div>
@@ -514,44 +517,44 @@ hero_card #= [card, hero_head, hero_foot:
     ]
 ]
 
-compile_a_head #= [$in head:
+compile_a_head #= [in head:
     [section_title, accent_title:
         Compile-time block A
     ]
 ]
-compile_a_foot #= [$in foot:
+compile_a_foot #= [in foot:
     fold_01 [fold_01] / fold_05 [fold_05] / digest_a [digest_a]
 ]
-compile_b_head #= [$in head:
+compile_b_head #= [in head:
     [section_title, accent_title_2:
         Slot and wrapper stress
     ]
 ]
-compile_b_foot #= [$in foot:
-    repeated positional slots, named inserts, and $fresh sibling escape
+compile_b_foot #= [in foot:
+    repeated positional slots, named inserts, and slot loop composition
 ]
-compile_c_head #= [$in head:
+compile_c_head #= [in head:
     [section_title, accent_title_3:
         Formatter and escaping stress
     ]
 ]
-compile_c_foot #= [$in foot:
+compile_c_foot #= [in foot:
     markdown + raw + html + escape_html all active in one section
 ]
-compile_d_head #= [$in head:
+compile_d_head #= [in head:
     [section_title, accent_title_4:
         Nested child wrapper stress
     ]
 ]
-compile_d_foot #= [$in foot:
+compile_d_foot #= [in foot:
     table rows and cells are wrapped by separate direct-child scopes
 ]
-compile_e_head #= [$in head:
+compile_e_head #= [in head:
     [section_title, accent_title:
         Compile-time digest pressure
     ]
 ]
-compile_e_foot #= [$in foot:
+compile_e_foot #= [in foot:
     grand [grand_digest] / alt [alt_digest]
 ]
 
@@ -595,7 +598,7 @@ compile_card_b #= [card, compile_b_head, compile_b_foot:
         - repeated positional slot replay
         - named slot helpers
         - direct-child wrappers
-        - one child opting out with `$fresh`
+        - one note composed outside the item loop
     ]
 
     [chip_row:
@@ -604,9 +607,9 @@ compile_card_b #= [card, compile_b_head, compile_b_foot:
         [chip, "↔": alt [alt_digest]]
     ]
 
-    [fresh_list:
+    [note_list:
         [: wrapped item one ]
-        [$fresh: [: fresh item bypasses li wrapper ]]
+        [in note:[: note composed after the li items ]]
         [: wrapped item two ]
         [: wrapped item three ]
     ]
@@ -634,15 +637,15 @@ compile_card_d #= [card, compile_d_head, compile_d_foot:
     [$md:
         ### Nested direct-child wrappers
 
-        The table below uses before/after wrappers for rows and nested wrappers for cells.
+        The table below uses a row slot loop and a nested cell slot loop.
     ]
 
     [compare_table:
-        [: [: Surface ] [: Purpose ] [: Example stress ] ]
-        [: [: slots ] [: composition paths ] [: named + positional + replay ] ]
-        [: [: wrappers ] [: helper elimination ] [: direct-child and `$fresh` mixing ] ]
-        [: [: loops ] [: runtime body churn ] [: collection + range + descending + nested ] ]
-        [: [: collections ] [: builtin mutation ] [: push + set + remove + get fallback ] ]
+        [compare_row:[: Surface ][: Purpose ][: Example stress ]]
+        [compare_row:[: slots ][: composition paths ][: named + positional + replay ]]
+        [compare_row:[: wrappers ][: helper elimination ][: slot loops and explicit composition ]]
+        [compare_row:[: loops ][: runtime body churn ][: collection + range + descending + nested ]]
+        [compare_row:[: collections ][: builtin mutation ][: push + set + remove + get fallback ]]
     ]
 ]
 
@@ -671,24 +674,24 @@ compile_card_e #= [card, compile_e_head, compile_e_foot:
     ]
 ]
 
-BenchmarkBlock = |
+BenchmarkBlock = (
     title String,
     body String,
     seed I32,
     group String,
-|
+)
 
-RuntimeMetric = |
+RuntimeMetric = (
     label String,
     base I32,
     stride I32,
-|
+)
 
-MatrixSpec = |
+MatrixSpec = (
     width I32,
     height I32,
     offset I32,
-|
+)
 
 compute_score {this BenchmarkBlock, index I32  -> I32:
     return (this.seed * (index + 3)) + (index * index) + 17
@@ -697,12 +700,12 @@ compute_score {this BenchmarkBlock, index I32  -> I32:
 render {this BenchmarkBlock, index I32  -> String:
     tone ~= "even"
     residue = this.compute_score(index) % 3
-    if residue is 1:
+    if residue is 1 {
         ~tone = "odd"
-    ;
-    if residue is 2:
+    }
+    if residue is 2 {
         ~tone = "alt"
-    ;
+    }
 
     composite = this.compute_score(index)
     emphasis = composite % 97
@@ -731,12 +734,12 @@ value_at {this RuntimeMetric, index I32  -> I32:
 
 render_row {this RuntimeMetric, index I32  -> String:
     row_class ~= "even"
-    if index % 2 is not 0:
+    if index % 2 is not 0 {
         ~row_class = "odd"
-    ;
-    if index % 5 is 0:
+    }
+    if index % 5 is 0 {
         ~row_class = "alt"
-    ;
+    }
 
     value = this.value_at(index)
     residue = value % 89
@@ -756,24 +759,24 @@ render_matrix {this MatrixSpec  -> String:
         <div class="matrix">
     ]
 
-    loop 0 to this.height |outer|:
+    loop 0 to this.height |outer| {
         row_template ~= [:
             <div class="matrix-row">
         ]
 
-        loop 0 to this.width |inner|:
+        loop 0 to this.width |inner| {
             value = ((outer + 1) * (inner + 2)) + (outer * inner) + this.offset
 
             cell_class ~= "cell cool"
-            if value % 4 is 0:
+            if value % 4 is 0 {
                 ~cell_class = "cell hot"
-            ;
+            }
 
             ~row_template = [:
                 [row_template]
                 <span class="[cell_class]">[value]</span>
             ]
-        ;
+        }
 
         ~row_template = [:
             [row_template]
@@ -784,7 +787,7 @@ render_matrix {this MatrixSpec  -> String:
             [matrix]
             [row_template]
         ]
-    ;
+    }
 
     ~matrix = [:
         [matrix]
@@ -820,12 +823,12 @@ build_runtime_grid {  -> String:
         <div class="runtime-grid">
     ]
 
-    loop items |item, index|:
+    loop items |item, index| {
         ~grid = [:
             [grid]
             [item.render(index)]
         ]
-    ;
+    }
 
     ~grid = [:
         [grid]
@@ -861,12 +864,12 @@ build_runtime_rows {  -> String:
         <div class="runtime-table">
     ]
 
-    loop metrics |metric, index|:
+    loop metrics |metric, index| {
         ~rows = [:
             [rows]
             [metric.render_row(index)]
         ]
-    ;
+    }
 
     ~rows = [:
         [rows]
@@ -886,7 +889,7 @@ build_runtime_summary {  -> String:
         <div class="summary-grid">
     ]
 
-    loop 0 to 16 |index|:
+    loop 0 to 16 |index| {
         metric = ((index + 5) * (index + 9)) + (index * 3) + 41
         residue = metric % 37
 
@@ -898,7 +901,7 @@ build_runtime_summary {  -> String:
                 <div class="muted">residue [residue]</div>
             </div>
         ]
-    ;
+    }
 
     ~summary = [:
         [summary]
@@ -912,21 +915,21 @@ build_mutation_probe {  -> String:
     numbers ~= [3, 5, 8, 13, 21]
     ~numbers.push(34)
     ~numbers.push(55)
-    ~numbers.set(1, 7) catch:
-    ;
-    removed = ~numbers.remove(3) catch:
+    ~numbers.set(1, 7) catch {
+    }
+    removed = ~numbers.remove(3) catch {
         then 0
-    ;
+    }
 
-    first = numbers.get(0) catch:
+    first = numbers.get(0) catch {
         then 0
-    ;
-    third = numbers.get(2) catch:
+    }
+    third = numbers.get(2) catch {
         then 0
-    ;
-    missing = numbers.get(99) catch:
+    }
+    missing = numbers.get(99) catch {
         then 0
-    ;
+    }
 
     probe ~= [:
         <div class="runtime-table">
@@ -944,11 +947,11 @@ build_mutation_probe {  -> String:
             </div>
     ]
 
-    loop numbers |value, index|:
+    loop numbers |value, index| {
         class_name ~= "even"
-        if index % 2 is not 0:
+        if index % 2 is not 0 {
             ~class_name = "odd"
-        ;
+        }
 
         ~probe = [:
             [probe]
@@ -959,7 +962,7 @@ build_mutation_probe {  -> String:
                 <span>[value * 3]</span>
             </div>
         ]
-    ;
+    }
 
     ~probe = [:
         [probe]
@@ -974,14 +977,14 @@ build_descending_series {  -> String:
         <div class="runtime-table">
     ]
 
-    loop 30 to 0 by -3 |value|:
+    loop 30 to 0 by -3 |value| {
         folded = (value * value) + (value * 2) + 9
         residue = folded % 11
 
         class_name ~= "even"
-        if value % 2 is not 0:
+        if value % 2 is not 0 {
             ~class_name = "odd"
-        ;
+        }
 
         ~series = [:
             [series]
@@ -992,7 +995,7 @@ build_descending_series {  -> String:
                 <span>step 3</span>
             </div>
         ]
-    ;
+    }
 
     ~series = [:
         [series]
@@ -1007,7 +1010,7 @@ build_pair_panels {  -> String:
         <div class="pair-grid">
     ]
 
-    loop 4 to 13 |seed|:
+    loop 4 to 13 |seed| {
         left, right = pair_values(seed)
 
         ~pairs = [:
@@ -1019,7 +1022,7 @@ build_pair_panels {  -> String:
                 <div class="muted">delta [right - left]</div>
             </div>
         ]
-    ;
+    }
 
     ~pairs = [:
         [pairs]
@@ -1037,67 +1040,68 @@ runtime_mutation_probe = build_mutation_probe()
 runtime_descending_series = build_descending_series()
 runtime_pair_panels = build_pair_panels()
 
-runtime_grid_head #= [$in head:
+runtime_grid_head #= [in head:
     [section_title, accent_title_3:
         Runtime grid output
     ]
 ]
-runtime_grid_foot #= [$in foot:
+runtime_grid_foot #= [in foot:
     built from a collection of structs and an immutable receiver method loop
 ]
-runtime_rows_head #= [$in head:
+runtime_rows_head #= [in head:
     [section_title, accent_title:
         Runtime metric rows
     ]
 ]
-runtime_rows_foot #= [$in foot:
+runtime_rows_foot #= [in foot:
     mutable receiver method bump() followed by collection push and row rendering
 ]
-runtime_matrix_head #= [$in head:
+runtime_matrix_head #= [in head:
     [section_title, accent_title_2:
         Runtime matrix output
     ]
 ]
-runtime_matrix_foot #= [$in foot:
+runtime_matrix_foot #= [in foot:
     nested loops and per-cell class branching inside a receiver method
 ]
-runtime_summary_head #= [$in head:
+runtime_summary_head #= [in head:
     [section_title, accent_title_4:
         Runtime summary grid
     ]
 ]
-runtime_summary_foot #= [$in foot:
+runtime_summary_foot #= [in foot:
     repeated runtime template rebuilding from a numeric range
 ]
-runtime_mutation_head #= [$in head:
+runtime_mutation_head #= [in head:
     [section_title, accent_title_2:
         Collection mutation probe
     ]
 ]
-runtime_mutation_foot #= [$in foot:
+runtime_mutation_foot #= [in foot:
     uses push, set, remove and catch fallback
 ]
-runtime_descending_head #= [$in head:
+runtime_descending_head #= [in head:
     [section_title, accent_title_3:
         Descending range loop
     ]
 ]
-runtime_descending_foot #= [$in foot:
+runtime_descending_foot #= [in foot:
     descending range with an explicit negative step
 ]
-runtime_pair_head #= [$in head:
+runtime_pair_head #= [in head:
     [section_title, accent_title:
         Multiple return pair panels
     ]
 ]
-runtime_pair_foot #= [$in foot:
+runtime_pair_foot #= [in foot:
     one helper function returns two values which are unpacked in a loop
 ]
 
-~[page_shell, global_styles:
+$runtime
+[page_shell, global_styles:
     [page_title]
 
-    [$in body:
+    [in body:
         [page:
             [hero_card]
             [compile_card_a]
@@ -1139,6 +1143,8 @@ runtime_pair_foot #= [$in foot:
 
 [: random comptile time top level template]
 [: random comptile time top level template 2]
-~[: random runtime time top level template in the middle]
-["random comptile time top level template":  3]
-~[: random runtime time top level template 2]
+$runtime
+[: random runtime time top level template in the middle]
+[:random compile time top level template 3]
+$runtime
+[: random runtime time top level template 2]

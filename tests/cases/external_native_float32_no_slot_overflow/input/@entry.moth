@@ -10,15 +10,15 @@ read_raw {  -> F32:
 
 checked_float {  -> I32, Error!:
     value = read_raw()
-    if value > 0.0:
+    if value > 0.0 {
         return 1
-    ;
+    }
     return 0
 }
 
 code ~U32 = 0
-ignored = checked_float() catch |err|:
+ignored = checked_float() catch |err| {
     ~code = err.code
     then 0
-;
+}
 io.line([: external_native_float32_no_slot overflow-code=[code]])

@@ -4,9 +4,9 @@ consume {value ~String :
 data ~= "hello"
 flag = false
 
-if flag:
+if flag {
     consume(~data)
-else
+else:
     consume(~data)
     io.line([: optional_transfer_path_dependent_call data=[data]])
-;
+}

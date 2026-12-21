@@ -6,4 +6,5 @@ mixed_reverse { :
     mixed = [large, small]
 }
 
-~[:concrete_u64_i32_elements_rejected]
+$runtime
+[:concrete_u64_i32_elements_rejected]

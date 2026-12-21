@@ -1,0 +1,2 @@
+Response = (: Success, Err = (message String = 42))
+status = Response::Success

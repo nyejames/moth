@@ -800,14 +800,14 @@ fn assert_generated_writer_delivery(base_first: bool, delivery: WriterDelivery) 
     let widen = matches!(delivery, WriterDelivery::Widen);
     let first = matches!(delivery, WriterDelivery::First);
     let fixture = PreparedHirFixture::new(if first {
-        "Holder = |items [I32]|\n\
+        "Holder = (items [I32])\n\
          relay {holder ~Holder, source [I32], count ~I32  -> I32:\n    return writer(~holder, source, ~count)\n}\n\
          writer {holder ~Holder, source [I32], count ~I32  -> I32:\n    ~holder.items = source\n    ~count = 6\n    return 5\n}\n"
     } else if widen {
         "relay {rows ~[[I32]], child [I32], write Bool  -> I32:\n\
              return writer(~rows, child, write)\n}\n\
          writer {rows ~[[I32]], child [I32], write Bool  -> I32:\n\
-             if write:\n        ~rows.push(child)\n    ;\n    return 5\n}\n"
+             if write {\n        ~rows.push(child)\n    }\n    return 5\n}\n"
     } else {
         "relay {rows ~[[I32]], child [I32]  -> I32:\n    return writer(~rows, child)\n}\n\
          writer {rows ~[[I32]], child [I32]  -> I32:\n    ~rows.push(child)\n    return 5\n}\n"
@@ -1222,7 +1222,7 @@ fn drive_fixture_final_allocations(
 }
 
 fn final_entry_fixture() -> (PreparedHirFixture, BorrowCheckReport) {
-    let mut fixture = PreparedHirFixture::new("value = \"plain\"\n~[:[value]]\n");
+    let mut fixture = PreparedHirFixture::new("value = \"plain\"\n$runtime\n[:[value]]\n");
     let mut report = seed_call_summaries(&fixture.hir, &fixture.paths, &fixture.strings).unwrap();
     infer_builtin_failure_summaries(&fixture.hir, &mut report);
     let receipt = install_private_failure_lanes(

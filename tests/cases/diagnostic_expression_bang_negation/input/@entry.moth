@@ -1,5 +1,5 @@
 -- Test bang as boolean negation.
 x = true
-if !x:
+if !x {
     io.line("yes")
-;
+}

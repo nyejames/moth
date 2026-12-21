@@ -24,13 +24,14 @@ use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulat
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity, NamingConvention,
+    CssTemplateWarning, DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft,
+    DiagnosticSeverity, MalformedTemplateReason,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::projects::dev_server::dev_client::tests::run_client_test;
@@ -44,8 +45,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-fn naming_convention_warning(name: StringId) -> DiagnosticDraft {
-    names_declarations::identifier_naming_convention(name, NamingConvention::CamelCase, None)
+fn invalid_css_property_warning(name: StringId) -> DiagnosticDraft {
+    templates::malformed_template(
+        MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name }),
+        None,
+    )
 }
 fn infrastructure_failure(error: InfrastructureFailure) -> InfrastructureErrors {
     error.into()
@@ -124,7 +128,8 @@ fn multi_page_html_build_result() -> BuildResult {
 
 fn html_build_result_with_warning() -> BuildResult {
     let mut string_table = StringTable::new();
-    let warning = naming_convention_warning(string_table.get_or_intern("dev_warning".to_string()));
+    let warning =
+        invalid_css_property_warning(string_table.get_or_intern("dev_warning".to_string()));
     let mut warning_accumulator = BoundaryAccumulator::with_root_string_table(string_table);
     let (strings, mut sink) = warning_accumulator.compiler_parts_mut();
     let batch = PreparedDiagnosticBatch::capture_from_root_string_table(
@@ -164,7 +169,7 @@ fn html_build_result_with_warning_capacity_failure() -> BuildResult {
         let (strings, mut sink) = build_result.warning_accumulator.compiler_parts_mut();
         let warnings = ["dev_warning_first", "dev_warning_second"]
             .into_iter()
-            .map(|name| naming_convention_warning(strings.get_or_intern(name.to_string())))
+            .map(|name| invalid_css_property_warning(strings.get_or_intern(name.to_string())))
             .collect();
         let batch = PreparedDiagnosticBatch::capture_from_root_string_table(
             DiagnosticBag::from_diagnostics(warnings),
@@ -1053,7 +1058,7 @@ fn invalid_site_config_failure_drops_success_warnings() {
             .count(),
         1
     );
-    assert!(!html.contains("data-diagnostic-code=\"MOTH-RULE-0021\""));
+    assert!(!html.contains("data-diagnostic-code=\"MOTH-SYNTAX-0004\""));
 }
 
 #[test]
@@ -1229,7 +1234,7 @@ fn successful_build_with_warnings_preserves_structured_success_messages() {
             .lock()
             .expect("build state")
             .last_build_messages_summary
-            .contains("Identifier naming convention"),
+            .contains("Malformed CSS template"),
         "summary should name the warning",
     );
 }
@@ -1266,7 +1271,7 @@ fn dev_cycle_warning_context_is_released_with_its_cycle_report() {
     .expect("should write config");
     fs::write(
         source_root.join("@entry.moth"),
-        "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value is:\n    \"one\" => ~result = \"one\"\n    \"one\" => ~result = \"one\"\n    else => ~result = \"other\"\n;\n",
+        "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value {\n    case \"one\": ~result = \"one\"\n    case \"one\": ~result = \"one\"\n    else: ~result = \"other\"\n}\n",
     )
     .expect("should write page source with a frontend warning");
 
@@ -1292,7 +1297,7 @@ fn dev_cycle_warning_context_is_released_with_its_cycle_report() {
             .site_position(warning.primary_site())
             .expect("the warning should resolve through its report context");
         assert!(position.path.ends_with("@entry.moth"));
-        assert!(position.line.contains("\"one\" => ~result = \"one\""));
+        assert!(position.line.contains("case \"one\": ~result = \"one\""));
         Arc::downgrade(&warning_report.shared_context())
     };
     assert!(
@@ -1349,8 +1354,8 @@ fn rebuild_loop_success_with_warnings_updates_summary() {
     assert!(
         build_state
             .last_build_messages_summary
-            .contains("Identifier naming convention"),
-        "state summary should surface warning titles to SSE/state consumers, got: {}",
+            .contains("Malformed CSS template"),
+        "state summary should surface warning details to SSE/state consumers, got: {}",
         build_state.last_build_messages_summary
     );
 }
@@ -1392,7 +1397,7 @@ fn project_build_executor_separates_warnings_from_output_write_failures() {
     let entry_file = root.join("main.moth");
     fs::write(
         &entry_file,
-        "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value is:\n    \"one\" => ~result = \"one\"\n    \"one\" => ~result = \"one\"\n    else => ~result = \"other\"\n;\n",
+        "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value {\n    case \"one\": ~result = \"one\"\n    case \"one\": ~result = \"one\"\n    else: ~result = \"other\"\n}\n",
     )
     .expect("should write source with a frontend warning");
 

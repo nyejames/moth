@@ -6,7 +6,6 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -14,25 +13,25 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidConfigReason, InvalidDeclarationReason, InvalidScopeLayoutReason,
-    InvalidStatementPositionReason, SourceScopeConstruct,
+    InvalidConfigReason, InvalidDeclarationReason, InvalidScopeLayoutReason,
+    InvalidStatementPositionReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
-use crate::compiler_frontend::symbols::string_interning::StringId;
 
+use super::top_level_classifier::{
+    SymbolStatementStart, classify_symbol_statement_start_at_source,
+};
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
-use crate::compiler_frontend::declaration_syntax::choice::parse_choice_shell as parse_choice_header_payload;
+use crate::compiler_frontend::declaration_syntax::custom_type::parse_custom_type_shell;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
 use crate::compiler_frontend::declaration_syntax::generic_parameters::parse_generic_parameter_list_after_type_keyword;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    SignatureDependency, SignatureMemberSyntax, is_wrong_callback_closer,
-    parse_function_signature_syntax_with_evaluation,
+    SignatureDependency, SignatureMemberSyntax, parse_function_signature_syntax_with_evaluation,
 };
 
-use crate::compiler_frontend::declaration_syntax::r#struct::parse_struct_shell;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, TypeAnnotationContext, TypeLineBreaks,
     collect_capacity_references_in_parsed_ref, for_each_named_type_in_parsed_ref,
@@ -40,9 +39,8 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
 };
 
 use super::trait_headers::{
-    conformance_header_path, ensure_trait_name_is_all_caps, incompatibility_header_path,
-    parse_specialized_conformance_target, parse_trait_conformance, parse_trait_declaration,
-    parse_trait_incompatibility,
+    conformance_header_path, incompatibility_header_path, parse_specialized_conformance_target,
+    parse_trait_conformance, parse_trait_declaration, parse_trait_incompatibility,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::ordering_hints::{
@@ -51,16 +49,12 @@ use crate::compiler_frontend::headers::ordering_hints::{
 use crate::compiler_frontend::headers::types::{
     Header, HeaderBuildContext, HeaderExportMode, HeaderKind, LocalDeclarationOrderingHint,
 };
-use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
+use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerBuilder};
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::tokenizer::line_scanning::{
-    AlphaScopeHeaders, closer_follows_incomplete_expression, closer_layout_diagnostic,
-    has_physical_line_break_between,
-};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
@@ -68,8 +62,8 @@ use crate::compiler_frontend::traits::syntax::{
     ConformanceTargetKind, ConformanceTargetSyntax, TraitReferenceSyntax,
 };
 use crate::compiler_frontend::utilities::token_scan::{
-    InitializerReference, NestingDepth, innermost_unclosed_delimiter,
-    unclosed_delimiter_eof_diagnostic,
+    InitializerReference, RetainedDelimiters, TokenFactView, collect_scanned_symbol_references,
+    skip_balanced_bracket,
 };
 use rustc_hash::FxHashSet;
 use std::collections::HashSet;
@@ -187,19 +181,12 @@ fn cursor_span(cursor: &TokenCursor<'_>, fallback: SourceSpan) -> SourceSpan {
 // Dispatches on the marker or syntax following the declaration name and delegates to kind-specific
 // helpers where they exist, or captures body source ranges directly for simpler cases.
 //
-// Dispatch summary:
-//   `{` / `#{`                   → callable head + body range capture
-//   `=`  (Assign)                → struct shell
-//   `::` (DoubleColon)           → choice/union variants
-//   `#`  (Hash)                  → compile-time constant binding
-//   `must:` / `must TRAIT`       → trait declaration/conformance
 pub(super) fn create_header(
     full_name: PathId,
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
     metadata: HeaderDeclarationMetadata,
     context: &mut HeaderBuildContext<'_>,
-    span_builder: &mut ExtendedSpanBuilder,
 ) -> HeaderDispatchResult<Header> {
     let HeaderDeclarationMetadata {
         declaration_span,
@@ -216,7 +203,7 @@ pub(super) fn create_header(
         .into());
     };
     // Conservative local declaration-ordering hints; binding and Stage 3 resolve them.
-    let mut kind: HeaderKind = HeaderKind::StartFunction;
+    let mut kind: HeaderKind = HeaderKind::StartFunction { runs: Vec::new() };
     let mut capacity_references: Vec<InitializerReference> = Vec::new();
     let mut local_ordering_hints: HashSet<LocalDeclarationOrderingHint> = HashSet::new();
     let generic_parameters = parse_optional_generic_parameters(cursor, file_id, context)?;
@@ -276,12 +263,9 @@ pub(super) fn create_header(
         });
     }
 
-    // Check for trait syntax after generic parameters and before token dispatch.
-    // WHAT: `must:` begins a trait declaration; `must not` begins an incompatibility
-    //      declaration; `must TRAIT` begins a conformance declaration.
-    // WHY: trait declarations, conformances, and incompatibility metadata are top-level
-    //      declarations that participate in header parsing.
-    if current_tag == TokenTag::MUST {
+    let trait_declaration =
+        current_tag == TokenTag::ASSIGN && next_tag == Some(TokenTag::OPEN_CURLY);
+    if trait_declaration || current_tag == TokenTag::MUST {
         if !generic_parameters.is_empty() {
             return Err(HeaderParseFailure::Diagnostic(
                 names_declarations::invalid_declaration(
@@ -292,11 +276,7 @@ pub(super) fn create_header(
             ));
         }
 
-        let peek = next_tag;
-
-        if peek == Some(TokenTag::NOT) {
-            ensure_trait_name_is_all_caps(declaration_name, Some(name_span), context.string_table)?;
-
+        if next_tag == Some(TokenTag::NOT) {
             // Trait incompatibility declaration: `Name must not TRAIT, TRAIT`
             let mut trait_cursor = *cursor;
             let _ = trait_cursor.advance(); // past must
@@ -318,38 +298,26 @@ pub(super) fn create_header(
                 "trait incompatibility cursor handoff exceeded its source owner",
             )?;
             kind = HeaderKind::TraitIncompatibility { incompatibility };
-        } else if peek == Some(TokenTag::COLON) {
-            ensure_trait_name_is_all_caps(declaration_name, Some(name_span), context.string_table)?;
-
-            // Trait declaration: `Name must: requirements ;`
-            // `next_tag` already established that `must` is followed by this colon.
-            let body_opening_span =
-                cursor
-                    .peek_next()
-                    .map(TokenRef::source_span)
-                    .ok_or_else(|| {
-                        HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-                            "Trait declaration handoff did not retain its `must:` colon.",
-                            Some(name_span),
-                        ))
-                    })?;
-            let mut trait_cursor = *cursor;
-            let _ = trait_cursor.advance(); // past must
-            let _ = trait_cursor.advance(); // past :
-
+        } else if trait_declaration {
+            ensure_not_keyword_shadow_identifier(
+                declaration_name,
+                Some(name_span),
+                context.string_table,
+            )?;
+            validate_identifier_naming(
+                declaration_name,
+                Some(name_span),
+                IdentifierNamingKind::Trait,
+                context.string_table,
+            )?;
+            cursor.advance(); // `=`
             let declaration = parse_trait_declaration(
-                &mut trait_cursor,
+                cursor,
+                full_name,
                 name_span,
                 declaration_name,
-                body_opening_span,
                 declaration_order,
                 context,
-            )?;
-            let cursor_position = trait_cursor.position();
-            set_cursor_position(
-                cursor,
-                cursor_position,
-                "trait declaration cursor handoff exceeded its source owner",
             )?;
 
             // Collect local declaration-ordering hints from requirement signatures.
@@ -444,18 +412,16 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
                 IdentifierNamingKind::ValueLike,
                 context.string_table,
-            );
+            )?;
             let (signature, cursor_position) = {
                 let mut declaration_cursor = DeclarationCursor::new(*cursor);
                 let signature = parse_function_signature_syntax_with_evaluation(
                     &mut declaration_cursor,
-                    context.warnings,
                     context.string_table,
                     full_name,
                     context.path_fork,
@@ -514,59 +480,53 @@ pub(super) fn create_header(
             .into());
         }
 
-        // `=` only creates a declaration header for struct shells. Runtime top-level
-        // `name = value` stays in the entry body outside `@config.moth`.
-        TokenTag::ASSIGN => {
-            if next_tag == Some(TokenTag::TYPE_PARAMETER_BRACKET) {
-                ensure_not_keyword_shadow_identifier(
-                    declaration_name,
-                    Some(name_span),
-                    context.string_table,
-                )?;
-                emit_header_naming_warning(
-                    context.warnings,
-                    declaration_name,
-                    Some(name_span),
-                    IdentifierNamingKind::TypeLike,
-                    context.string_table,
-                );
-                cursor.advance();
-                let (fields, cursor_position) = {
-                    let mut declaration_cursor = DeclarationCursor::new(*cursor);
-                    let fields = parse_struct_shell(
-                        &mut declaration_cursor,
-                        context.string_table,
-                        context.warnings,
-                        full_name,
-                        context.path_fork,
-                        context.pending_defaults,
-                    )?;
-                    let cursor_position = declaration_cursor.canonical_cursor().position();
-                    (fields, cursor_position)
-                };
-                set_cursor_position(
-                    cursor,
-                    cursor_position,
-                    "struct declaration cursor handoff exceeded its source owner",
-                )?;
-                // Collect strict type edges from field types only (no default-expression edges).
-                for field in &fields {
-                    collect_member_type_ordering_hints(
-                        field,
-                        &generic_parameters,
-                        full_name,
-                        context,
-                        &mut local_ordering_hints,
-                        &mut capacity_references,
-                    )?;
-                }
-
-                kind = HeaderKind::Struct {
-                    generic_parameters,
-                    fields,
-                };
+        TokenTag::ASSIGN
+            if !generic_parameters.is_empty()
+                || classify_symbol_statement_start_at_source(
+                    cursor.source_tokens(),
+                    cursor.position().index(),
+                ) == SymbolStatementStart::Custom =>
+        {
+            ensure_not_keyword_shadow_identifier(
+                declaration_name,
+                Some(name_span),
+                context.string_table,
+            )?;
+            validate_identifier_naming(
+                declaration_name,
+                Some(name_span),
+                IdentifierNamingKind::TypeLike,
+                context.string_table,
+            )?;
+            cursor.advance();
+            let mut shell = DeclarationCursor::new(*cursor);
+            let members = parse_custom_type_shell(
+                &mut shell,
+                context.string_table,
+                full_name,
+                context.path_fork,
+                context.pending_defaults,
+            )?;
+            *cursor = shell.canonical_cursor();
+            if let Some(closer) = cursor.parser_previous() {
+                check_header_closer(cursor, closer.source_span())?;
             }
+            for field in members.all_fields() {
+                collect_member_type_ordering_hints(
+                    field,
+                    &generic_parameters,
+                    full_name,
+                    context,
+                    &mut local_ordering_hints,
+                    &mut capacity_references,
+                )?;
+            }
+            kind = HeaderKind::Custom {
+                generic_parameters,
+                members,
+            };
         }
+        TokenTag::ASSIGN => {}
         // `#` (Hash): compile-time constant declaration `name #= value` or `name #Type = value`.
         TokenTag::HASH => {
             ensure_not_keyword_shadow_identifier(
@@ -574,13 +534,12 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
-                IdentifierNamingKind::TopLevelConstant,
+                IdentifierNamingKind::ValueLike,
                 context.string_table,
-            );
+            )?;
 
             let constant_header = create_constant_header_payload(
                 &full_name,
@@ -589,71 +548,11 @@ pub(super) fn create_header(
                 context,
                 &mut local_ordering_hints,
                 &mut capacity_references,
-                span_builder,
                 config_input_span,
             )?;
 
             kind = HeaderKind::Constant {
                 declaration: constant_header,
-            };
-        }
-
-        // `::` (DoubleColon): choice/union declaration `name :: VariantA | VariantB | ...`
-        TokenTag::DOUBLE_COLON => {
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
-            emit_header_naming_warning(
-                context.warnings,
-                declaration_name,
-                Some(name_span),
-                IdentifierNamingKind::TypeLike,
-                context.string_table,
-            );
-
-            let (choice_header, cursor_position) = {
-                let mut declaration_cursor = DeclarationCursor::new(*cursor);
-                let choice_header = parse_choice_header_payload(
-                    &mut declaration_cursor,
-                    full_name,
-                    context.path_fork,
-                    context.string_table,
-                    context.warnings,
-                    context.pending_defaults,
-                )?;
-                let cursor_position = declaration_cursor.canonical_cursor().position();
-                (choice_header, cursor_position)
-            };
-            set_cursor_position(
-                cursor,
-                cursor_position,
-                "choice declaration cursor handoff exceeded its source owner",
-            )?;
-
-            // Collect strict type edges from payload field types.
-            for variant in &choice_header {
-                if let crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax::Record {
-                    fields,
-                } = &variant.payload
-                {
-                    for field in fields {
-                        collect_member_type_ordering_hints(
-                            field,
-                            &generic_parameters,
-                            full_name,
-                            context,
-                            &mut local_ordering_hints,
-                            &mut capacity_references,
-                        )?;
-                    }
-                }
-            }
-
-            kind = HeaderKind::Choice {
-                generic_parameters,
-                variants: choice_header,
             };
         }
 
@@ -674,13 +573,12 @@ pub(super) fn create_header(
                 Some(name_span),
                 context.string_table,
             )?;
-            emit_header_naming_warning(
-                context.warnings,
+            validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
                 IdentifierNamingKind::TypeLike,
                 context.string_table,
-            );
+            )?;
 
             cursor.advance();
             let (target, cursor_position) = {
@@ -743,19 +641,6 @@ pub(super) fn create_header(
     })
 }
 
-fn emit_header_naming_warning(
-    warnings: &mut DiagnosticBag,
-    identifier: StringId,
-    span: Option<SourceSpan>,
-    naming_kind: IdentifierNamingKind,
-    string_table: &crate::compiler_frontend::symbols::string_interning::StringTable,
-) {
-    if let Some(warning) =
-        naming_warning_for_identifier(identifier, span, naming_kind, string_table)
-    {
-        warnings.push(warning);
-    }
-}
 fn parse_optional_generic_parameters(
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
@@ -873,80 +758,8 @@ fn empty_token_range(
     })
 }
 
-/// Record a terminal branch continuation on the innermost open source scope.
-///
-/// WHAT: records the canonical index of a top-level `else` (for an `if`) or `=>` (for a match).
-/// WHY: the accepted contract lets the final `;` of those branches share the branch's physical
-///      line. The checker must compare that continuation token with the closer; an earlier
-///      continuation cannot excuse a closer on a different physical line.
-fn mark_branch_continuation(
-    open_scopes: &mut [OpenScope],
-    top_level: bool,
-    continuation: TokenIndex,
-) {
-    if top_level && let Some(scope) = open_scopes.last_mut() {
-        scope.continuation_index = Some(continuation);
-    }
-}
-
-/// One source scope still open inside the captured function body.
-///
-/// WHY: the capture walk must keep each opener's canonical index so a closer it balances can be
-///      classified on the same token store. `continuation_index` is the latest top-level `else`
-///      or `=>` at this scope's level; only a closer that shares its physical line may use it as
-///      its effective opening site.
-struct OpenScope {
-    opening_index: TokenIndex,
-    opening_span: SourceSpan,
-    /// The construct this opener began, named by the end-of-file report.
-    construct: SourceScopeConstruct,
-    continuation_index: Option<TokenIndex>,
-}
-
-/// Source-order evidence for choosing a body diagnostic when capture cannot hand off to AST.
-/// A wrong callback closer also beats a successful raw delimiter match: a later `}` might
-/// balance the token count without closing the callback at its authored boundary.
-enum CloserEvidence {
-    InvalidInner(DiagnosticDraft),
-    InvalidCallback(DiagnosticDraft),
-    IncompleteExpression,
-    StrayMatchArm,
-}
-
-/// Probe only structurally ambiguous body-local records. The ordinary AST pass still owns valid
-/// records; no member paths, warnings or retained defaults from the probe are published.
-fn diagnose_body_local_callback_closer(
-    mut cursor: TokenCursor<'_>,
-    opening: TokenIndex,
-    string_table: &mut StringTable,
-) -> HeaderDispatchResult<Option<DiagnosticDraft>> {
-    set_cursor_position(&mut cursor, opening, "body-local record opener")?;
-    let mut scratch_paths = PathInternerBuilder::new().fork_source().fork_for_module();
-    match parse_struct_shell(
-        &mut DeclarationCursor::new(cursor),
-        string_table,
-        &mut DiagnosticBag::new(),
-        PathId::ROOT,
-        &mut scratch_paths,
-        &mut Vec::new(),
-    ) {
-        Err(HeaderParseFailure::Diagnostic(diagnostic))
-            if diagnostic.code() == "MOTH-SYNTAX-0012" =>
-        {
-            Ok(Some(diagnostic))
-        }
-        Err(failure @ HeaderParseFailure::Infrastructure(_)) => Err(failure),
-        _ => Ok(None),
-    }
-}
-
-/// Capture a function body directly from a canonical cursor.
-///
-/// Consumes the callable's own `}` and retains only its body, beginning after the signature
-/// colon. Inner Alpha controls still use `;` and retain their own layout rules.
-///
-/// The opening `{` is already known to declaration dispatch; no second scan of the head is
-/// needed to identify the callable's opener in a diagnostic.
+/// Consume the callable's own `}` and retain only the body after the signature colon.
+/// The body parser owns statement layout, arm boundaries and nested declaration syntax.
 pub(super) fn capture_function_body_range_from_cursor(
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
@@ -955,304 +768,74 @@ pub(super) fn capture_function_body_range_from_cursor(
 ) -> HeaderDispatchResult<TokenRange> {
     let source = cursor.source_tokens();
     if source.source() != file_id {
-        return Err(HeaderParseFailure::Infrastructure(
-            internal_header_dispatch_error(
-                "Function body cursor source owner does not match its header identity.",
-                None,
-            ),
-        ));
+        return Err(internal_header_dispatch_error(
+            "Function body cursor source owner does not match its header identity.",
+            None,
+        )
+        .into());
     }
 
     let body_start = cursor.position();
-    let mut record_opening = None;
-    // One entry per open scope, outermost first. Only `}` can close this base entry.
-    let mut open_scopes = vec![OpenScope {
-        opening_index: opening.index(),
-        opening_span: opening.source_span(),
-        construct: SourceScopeConstruct::FunctionBody,
-        continuation_index: None,
-    }];
-    // The most recent top-level `;` that closed a nested block, paired with the number of scopes
-    // left open immediately after it. At end of file that depth identifies a closer that was a
-    // direct child of the reported innermost scope, which is the only case where naming it is
-    // exact. Nothing may have opened above it since.
-    let mut last_inner_closer: Option<(usize, SourceSpan)> = None;
-    // The first provable structural error in the body, in source order. An inner scope layout
-    // error only surfaces here if normal capture fails; a malformed callback must not be hidden
-    // by a later brace that happened to balance the raw delimiter count.
-    let mut earliest_closer_evidence: Option<CloserEvidence> = None;
-    // A `;` seen inside `(...)`, `{...}` or a template already names an earlier AST error. The
-    // function-closer layout check must stay silent so the source-accurate grouped diagnostic wins.
-    let mut saw_grouped_closer = false;
-    let mut nesting = NestingDepth::default();
-    // Keep inspecting grouped semicolons for diagnostic ordering, but do not let an
-    // unmatched delimiter in a closed bracket change the callable's enclosing depth.
-    let mut bracket_boundary: Option<(TokenIndex, NestingDepth)> = None;
-    let mut scope_headers = AlphaScopeHeaders::new(true, false);
-    // Inline value-producing `if ... then` headers still owed their `else` on this physical line.
-    // That `else` belongs to the inline expression, so it must not become the continuation of the
-    // enclosing block. Nested inline receivers are deferred, but counting keeps an unparenthesised
-    // chain from leaking its later `else` into the block. AST rejects an inline `if` that crosses
-    // a line break, so the debt ends at every `NEWLINE` and cannot claim a later block `else`.
-    let mut inline_if_elses_owed: u32 = 0;
-    // The scope depth of the outermost open match body. A match header ends `is:` while other
-    // block headers keep a condition or binding before their colon. Its arms use `name =>`, so a
-    // line-initial `name:` inside one is a malformed arm that the AST must name, and it cannot
-    // declare a region there. Suppression stays on at or above that depth, so an arm-shaped colon
-    // cannot invent a scope that the match body's real `;` never balances. Closing the
-    // match body clears the floor.
-    let mut match_body_floor: Option<usize> = None;
-
-    // The head parser leaves the cursor at the first body token, including an authored EOF.
+    let mut delimiters = RetainedDelimiters::function_body(opening);
     let body_closer = loop {
-        let current = cursor.advance().ok_or_else(|| {
-            HeaderParseFailure::Infrastructure(internal_header_dispatch_error(
-                "Function body capture reached the source end before its closing delimiter.",
-                None,
-            ))
+        let current = cursor.current().ok_or_else(|| {
+            internal_header_dispatch_error("Function body capture exceeded its source owner.", None)
         })?;
-        // At a body-local record, the callback grammar decides whether a closer outside
-        // parentheses/templates belongs to a default (e.g. catch capture pipes), or replaces a
-        // callback's `}`. Probe once, and only if no earlier body error already owns recovery.
         let tag = current.tag();
-        if tag == TokenTag::TEMPLATE_HEAD && bracket_boundary.is_none() {
-            bracket_boundary = source
-                .bracket_closer(current.index())
-                .map(|close| (close, nesting));
-        }
-        if tag == TokenTag::TYPE_PARAMETER_BRACKET && nesting.is_top_level() {
-            record_opening =
-                if record_opening.is_none() && scope_headers.previous == Some(TokenTag::ASSIGN) {
-                    Some(current.index())
-                } else {
-                    None
-                };
-        } else if is_wrong_callback_closer(tag)
-            && nesting.in_brace_groups_only()
-            && earliest_closer_evidence.is_none()
-            && !saw_grouped_closer
-            && let Some(opening_index) = record_opening.take()
-            && let Some(diagnostic) =
-                diagnose_body_local_callback_closer(*cursor, opening_index, string_table)?
+
+        if tag == TokenTag::TEMPLATE_HEAD
+            && skip_balanced_bracket(cursor, current).map_err(|error| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    format!("Function body bracket exceeded its source owner: {error:?}"),
+                )
+            })?
         {
-            earliest_closer_evidence = Some(CloserEvidence::InvalidCallback(diagnostic));
-        }
-        let previous_meaningful_tag = scope_headers.previous;
-        let pending = scope_headers.pending;
-        if let Some((construct, opening)) = scope_headers.advance(
-            current,
-            cursor.peek(),
-            nesting.is_top_level(),
-            match_body_floor.is_none(),
-        ) {
-            open_scopes.push(OpenScope {
-                opening_index: opening.index(),
-                opening_span: opening.source_span(),
-                construct,
-                continuation_index: None,
-            });
-            if construct == SourceScopeConstruct::MatchBlock && match_body_floor.is_none() {
-                match_body_floor = Some(open_scopes.len());
-            }
+            delimiters.record_bracket_operand();
+            continue;
         }
 
-        match tag {
-            // A `;` closes the active block only at top-level nesting. Inside `(...)`, `{...}` or
-            // a template head it is not a block closer, so it stays in the captured body range for
-            // the AST to report at its own span and the cursor keeps reading the rest of the body.
-            TokenTag::END if !nesting.is_top_level() => {
-                // Source order decides which report wins. An earlier closer already recorded its
-                // evidence, so a later grouped `;` must not suppress it.
-                if earliest_closer_evidence.is_none() {
-                    saw_grouped_closer = true;
-                }
-            }
-            // Keep a stray outer `;` in the retained body. It cannot end capture, and statement
-            // parsing rejects it at its source position without hiding an earlier body error.
-            TokenTag::END if open_scopes.len() == 1 => {
-                inline_if_elses_owed = 0;
-            }
-            TokenTag::END => {
-                inline_if_elses_owed = 0;
-                let closed_scope = open_scopes.pop();
-                if match_body_floor.is_some_and(|floor| open_scopes.len() < floor) {
-                    match_body_floor = None;
-                }
-                // An incomplete expression is earlier in source than the closer that exposed it,
-                // so it outranks any invalid-closer report. The expression parser owns that
-                // report; this stage only records that the closer must not speak first.
-                if earliest_closer_evidence.is_none() {
-                    if closer_follows_incomplete_expression(source, current.index()) {
-                        earliest_closer_evidence = Some(CloserEvidence::IncompleteExpression);
-                    } else if let Some(scope) = &closed_scope {
-                        // An `else` or `=>` on the closer's line makes it inline without
-                        // changing the original opener that a diagnostic labels.
-                        let opening = scope
-                            .continuation_index
-                            .filter(|continuation| {
-                                !has_physical_line_break_between(
-                                    source,
-                                    *continuation,
-                                    current.index(),
-                                )
-                            })
-                            .unwrap_or(scope.opening_index);
-                        let callable_closer = cursor
-                            .current()
-                            .filter(|token| {
-                                open_scopes.len() == 1 && token.tag() == TokenTag::CLOSE_CURLY
-                            })
-                            .map(TokenRef::index);
-                        if let Some(diagnostic) = closer_layout_diagnostic(
-                            source,
-                            opening,
-                            scope.opening_span,
-                            current.index(),
-                            current.source_span(),
-                            callable_closer,
-                        ) {
-                            earliest_closer_evidence =
-                                Some(CloserEvidence::InvalidInner(diagnostic));
-                        }
-                    }
-                }
-                last_inner_closer = Some((open_scopes.len(), current.source_span()));
-            }
-            // Inline headers owe their own `else`, not an enclosing scope continuation.
-            TokenTag::THEN => {
-                if pending == Some(SourceScopeConstruct::IfBlock) {
-                    inline_if_elses_owed = inline_if_elses_owed.saturating_add(1);
-                }
-            }
-            // A match guard resolves through `=>`. The match body stays open, but its terminal
-            // arm may legally share its line with the closing `;`, so record that continuation.
-            TokenTag::FAT_ARROW => {
-                // `=>` only delimits match arms. One at top-level nesting outside an open match
-                // means an earlier `;` closed that match, and AST reports the arm error first.
-                if earliest_closer_evidence.is_none()
-                    && nesting.is_top_level()
-                    && open_scopes
-                        .last()
-                        .is_some_and(|scope| scope.construct != SourceScopeConstruct::MatchBlock)
-                {
-                    earliest_closer_evidence = Some(CloserEvidence::StrayMatchArm);
-                }
-                // A `=>` directly after a closer cannot continue an arm of the scope that is
-                // still open; recording it would invent an exception for the innermost scope.
-                if previous_meaningful_tag != Some(TokenTag::END) {
-                    mark_branch_continuation(
-                        &mut open_scopes,
-                        nesting.is_top_level(),
-                        current.index(),
-                    );
-                }
-            }
-            // An `else` introducing the terminal `if` body may legally share its line with the
-            // final `;`; the scope that stays open must remember that continuation token. An
-            // `else` owed to an inline value-producing `if` is part of that expression instead.
-            TokenTag::ELSE => {
-                if nesting.is_top_level() && inline_if_elses_owed > 0 {
-                    inline_if_elses_owed -= 1;
-                } else if previous_meaningful_tag != Some(TokenTag::END) {
-                    mark_branch_continuation(
-                        &mut open_scopes,
-                        nesting.is_top_level(),
-                        current.index(),
-                    );
-                }
-            }
-            TokenTag::CLOSE_CURLY if nesting.is_top_level() && open_scopes.len() == 1 => {
-                break current;
-            }
-            TokenTag::CLOSE_CURLY | TokenTag::EOF
-                if tag == TokenTag::EOF
-                    || nesting.is_top_level()
-                    || (bracket_boundary.is_none()
-                        && nesting.has_open_bracket_outside_braces()) =>
-            {
-                // An inner closer that was already misplaced or followed by code is the first
-                // structural error in the file, and this header error ends the compilation, so
-                // AST never runs to report it. The authored `;` is more useful than the later
-                // truncation that its misuse exposed. A `;` inside grouping already names an
-                // earlier AST error, and that source-accurate report wins instead. An incomplete
-                // expression before a closer is earlier still, but a body that never closed has
-                // no range to hand to AST, so the unclosed-scope report below remains its only
-                // available end-of-file fact.
-                if !saw_grouped_closer
-                    && let Some(
-                        CloserEvidence::InvalidInner(diagnostic)
-                        | CloserEvidence::InvalidCallback(diagnostic),
-                    ) = earliest_closer_evidence.take()
-                {
-                    return Err(diagnostic.into());
-                }
-                // A still-open `(`/`{`/template already names its own opener. Otherwise the
-                // innermost source scope that never closed owns the report.
-                if let Some(unclosed) =
-                    innermost_unclosed_delimiter(source, body_start, current.index())
-                {
-                    return Err(unclosed_delimiter_eof_diagnostic(
-                        Some(unclosed),
-                        Some(current.source_span()),
-                        None,
-                        string_table,
-                    )
-                    .into());
-                }
-                let Some(innermost_open) = open_scopes.last() else {
-                    return Err(HeaderParseFailure::Infrastructure(
-                        internal_header_dispatch_error(
-                            "Function body capture reached end of file with no open scope.",
-                            Some(current.source_span()),
-                        ),
-                    ));
-                };
-                // Name the last closer only when it closed a direct child of the reported
-                // innermost scope and nothing has opened above it since: the stack is the same
-                // depth it had immediately after that `;`.
-                let inner_closer = last_inner_closer
-                    .filter(|(closer_depth, _)| *closer_depth == open_scopes.len())
-                    .map(|(_, closer)| closer);
-                let diagnostic = token_lexical::unclosed_source_scope(
-                    innermost_open.construct,
-                    Some(current.source_span()),
-                    innermost_open.opening_span,
-                    inner_closer,
-                );
+        if tag == TokenTag::EOF {
+            if let Some(diagnostic) = delimiters.unclosed_diagnostic(
+                source,
+                body_start,
+                current.index(),
+                Some(current.source_span()),
+                string_table,
+            ) {
                 return Err(diagnostic.into());
             }
-            _ => {}
+            return Err(internal_header_dispatch_error(
+                "Function body capture reached EOF without an open delimiter.",
+                Some(current.source_span()),
+            )
+            .into());
         }
-        if tag == TokenTag::NEWLINE {
-            inline_if_elses_owed = 0;
-        }
-        if let Some((close, before_bracket)) = bracket_boundary
-            && current.index() == close
-        {
-            nesting = before_bracket;
-            bracket_boundary = None;
-        } else {
-            nesting.step_tag(tag);
+
+        cursor.advance();
+        delimiters.step(current, *cursor);
+        if delimiters.is_top_level() {
+            break current;
         }
     };
 
-    if let Some(CloserEvidence::InvalidCallback(diagnostic)) = earliest_closer_evidence {
-        return Err(diagnostic.into());
-    }
+    check_header_closer(cursor, body_closer.source_span())?;
+    TokenRange::try_new_for(source, body_start, body_closer.index()).map_err(|error| {
+        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            format!("function body token range was invalid: {error:?}"),
+        ))
+    })
+}
 
-    // Grouped semicolons and stray match arms have their own earlier AST diagnostics.
-    // An incomplete operand only excuses placement of its inner closer, not an outer sibling.
+/// A top-level body can share a line with its closer, but not with the next statement.
+pub(super) fn check_header_closer(
+    cursor: &TokenCursor<'_>,
+    closer: SourceSpan,
+) -> HeaderDispatchResult<()> {
     if let Some(next) = cursor.current()
         && !matches!(next.tag(), TokenTag::NEWLINE | TokenTag::EOF)
-        && !saw_grouped_closer
-        && !matches!(
-            earliest_closer_evidence,
-            Some(CloserEvidence::StrayMatchArm)
-        )
     {
-        if let Some(CloserEvidence::InvalidInner(diagnostic)) = earliest_closer_evidence {
-            return Err(diagnostic.into());
-        }
         let diagnostic = if next.tag() == TokenTag::CLOSE_CURLY {
             choices_control_flow::invalid_statement_position(
                 InvalidStatementPositionReason::UnexpectedCloseCurly,
@@ -1263,27 +846,13 @@ pub(super) fn capture_function_body_range_from_cursor(
                 InvalidScopeLayoutReason::ContentAfterCloser,
                 Some(next.source_span()),
             )
-            .with_label(
-                Some(body_closer.source_span()),
-                Some(LabelDraftMessage::ScopeCloserBeforeThis),
-            )
+            .with_label(Some(closer), Some(LabelDraftMessage::ScopeCloserBeforeThis))
         };
         return Err(diagnostic.into());
     }
-    let body_end = body_closer.index();
-    TokenRange::try_new_for(source, body_start, body_end).map_err(|error| {
-        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-            CompilerStage::HeaderParsing,
-            format!("function body token range was invalid: {error:?}"),
-        ))
-    })
+    Ok(())
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the constant shell needs the shared cursor, context and two collection outputs \
-              beside the authored spans"
-)]
 fn create_constant_header_payload(
     full_name: &PathId,
     cursor: &mut TokenCursor<'_>,
@@ -1291,7 +860,6 @@ fn create_constant_header_payload(
     context: &mut HeaderBuildContext<'_>,
     local_ordering_hints: &mut HashSet<LocalDeclarationOrderingHint>,
     capacity_references: &mut Vec<InitializerReference>,
-    span_builder: &mut ExtendedSpanBuilder,
     config_input_span: Option<SourceSpan>,
 ) -> HeaderDispatchResult<DeclarationSyntax> {
     let Some(declaration_name) = context.path_fork.component(*full_name) else {
@@ -1303,13 +871,22 @@ fn create_constant_header_payload(
     };
     let (declaration_syntax, cursor_position) = {
         let mut declaration_cursor = DeclarationCursor::new(*cursor);
-        let declaration_syntax = parse_declaration_syntax(
+        let mut declaration_syntax = parse_declaration_syntax(
             &mut declaration_cursor,
             declaration_name,
             context.string_table,
-            span_builder,
             config_input_span,
         )?;
+        // Dependency hints belong to prepared module constants only. A local declaration
+        // can be parsed from a frozen donor whose string IDs are not in this table.
+        if let Some(range) = declaration_syntax.initializer_range {
+            let facts =
+                TokenFactView::from_source_range(cursor.source_tokens(), range).map_err(|_| {
+                    internal_header_dispatch_error("initializer escaped its retained source", None)
+                })?;
+            declaration_syntax.initializer_references =
+                collect_scanned_symbol_references(facts, file_id, context.string_table);
+        }
         let cursor_position = declaration_cursor.canonical_cursor().position();
         (declaration_syntax, cursor_position)
     };

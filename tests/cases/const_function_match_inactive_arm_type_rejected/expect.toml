@@ -7,5 +7,5 @@ diagnostic_codes = ["MOTH-TYPE-0001"]
 code = "MOTH-TYPE-0001"
 path = "input/@entry.moth"
 line = 5
-column = 21
+column = 24
 count = 1

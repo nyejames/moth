@@ -1,6 +1,6 @@
 -- Completes strict top-level cycle back to A.
 @a A
 
-B = |
+B = (
     peer A,
-|
+)

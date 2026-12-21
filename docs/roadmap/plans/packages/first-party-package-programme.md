@@ -192,7 +192,7 @@ surface rather than mechanically clone every JavaScript method.
 ### Numeric checkpoint coordination
 
 Ordinary default-language APIs now use I32 counts/indices, U32 unsigned
-contracts and F64 binary-float contracts. Core Math is F64-only. Preserve
+contracts and F64 binary-float contracts. Core Math starts with F64-only signatures. Preserve
 foreign signatures that already declare exact widths. A foreign ABI carrier
 does not redefine the Moth semantic type. The accepted annotated JavaScript
 subset is I32/I64/U32/U64/F32/F64, not all eleven language numeric types.
@@ -227,8 +227,13 @@ private numeric evaluator or signed-error compatibility lane. Byte operations
 beyond the accepted primitive are not designed here. A Core package for bitwise
 or byte operations remains undecided rather than an implied programme commitment.
 
+Structural traits let packages request common fields and public methods on
+independently defined types. Never register a conformance, infer a builtin
+effect from a method name or publish a negative relationship. Use `length()`
+for collections and maps after the structural migration.
+
 Later generics and type-parametric Core binding work gives each reusable parameter one explicit
-limit at every visibility. Use `Item = ANY` when the contract needs no operations, a closed numeric
+limit at every visibility. Use `Item = {}` when the contract needs no operations, a closed numeric
 family for numeric capabilities or a visible trait for its requirements. That work also forwards
 an already concrete expected type into a nested generic call. Use the canonical operator table,
 including fixed-integer `/ -> F64`, binary-float `//` rejection, unsigned/Byte negation rejection
@@ -549,8 +554,9 @@ API needs its own accepted signature and range contract.
 #### `@core/math`
 
 Start with an inventory because the package is already broad. Add common omissions, not specialised
-numeric subfields. Consume the F64-only exact contract without adding F16/F32
-overloads or generic Math. Package-specific `round` and approximation rules
+numeric subfields. Preserve the F64 baseline until the file-backed provider work delivers
+`min`, `max`, `clamp` and uniformly fallible `abs` over `NUMERIC`. Reuse the
+preceding scalar binding contract. Do not add per-width overloads. Package-specific `round` and approximation rules
 remain in the Math reference rather than inheriting cast or Dec rounding.
 
 #### `@core/time`

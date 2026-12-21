@@ -1,0 +1,2 @@
+$export
+numbers #[I32] = [:[0][from 1 = [7]]]

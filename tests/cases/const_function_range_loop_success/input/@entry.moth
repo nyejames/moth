@@ -1,8 +1,8 @@
 sum_to #{limit I32  -> I32:
     sum ~= 0
-    loop to limit |item|:
+    loop to limit |item| {
         ~sum = sum + item
-    ;
+    }
     return sum
 }
 

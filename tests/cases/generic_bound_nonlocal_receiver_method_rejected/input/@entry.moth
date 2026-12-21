@@ -8,4 +8,5 @@ display {this Label  -> String:
 
 Label must DISPLAY_TEXT
 
-~[:generic_bound_nonlocal_receiver_method_rejected [render(Label("local"))]]
+$runtime
+[:generic_bound_nonlocal_receiver_method_rejected [render(Label("local"))]]

@@ -92,12 +92,10 @@ fn parse_function_contract(source: &str) -> FunctionSignatureSyntax {
     let function_path: PathId = path_fork
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
-    let mut warnings = DiagnosticBag::new();
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         function_path,
         &mut path_fork,
@@ -120,14 +118,10 @@ fn parse_trait_contract(source: &str) -> FunctionSignatureSyntax {
     let method_path: PathId = path_fork
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
-    let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
-        &token_stream,
-        TokenTag::TYPE_PARAMETER_BRACKET,
-    ));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         method_path,
         &mut path_fork,
@@ -153,7 +147,7 @@ fn function_never_return_contract_is_a_whole_contract() {
 
 #[test]
 fn trait_requirement_never_return_contract_is_parsed_without_a_body() {
-    let signature = parse_trait_contract("fn || -> !");
+    let signature = parse_trait_contract("fn { -> !}");
 
     assert!(signature.parameters.is_empty());
     assert!(
@@ -227,12 +221,10 @@ fn function_never_with_following_type_is_rejected() {
     let function_path: PathId = path_fork
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
-    let mut warnings = DiagnosticBag::new();
     let mut declaration_cursor =
         DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let failure = parse_function_signature_syntax_with_evaluation(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         function_path,
         &mut path_fork,
@@ -249,7 +241,7 @@ fn trait_never_with_optional_suffix_is_rejected() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let token_stream = stream_positioned_at_open_bracket(
-        "fn || -> !?",
+        "fn { -> !?}",
         &mut path_fork,
         &mut string_table,
         &mut span_builder,
@@ -257,14 +249,10 @@ fn trait_never_with_optional_suffix_is_rejected() {
     let method_path: PathId = path_fork
         .try_intern_portable_path("test.moth", &mut string_table)
         .expect("test path fits");
-    let mut warnings = DiagnosticBag::new();
-    let mut declaration_cursor = DeclarationCursor::new(cursor_at_head(
-        &token_stream,
-        TokenTag::TYPE_PARAMETER_BRACKET,
-    ));
+    let mut declaration_cursor =
+        DeclarationCursor::new(cursor_at_head(&token_stream, TokenTag::OPEN_CURLY));
     let failure = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
-        &mut warnings,
         &mut string_table,
         method_path,
         &mut path_fork,
@@ -287,7 +275,6 @@ fn parse_callback_control(
     let mut cursor = DeclarationCursor::new(cursor_at_head(&tokens, TokenTag::OPEN_CURLY));
     parse_function_signature_syntax_with_evaluation(
         &mut cursor,
-        &mut DiagnosticBag::new(),
         strings,
         source_path,
         paths,
@@ -306,7 +293,7 @@ fn callback(member: &SignatureMemberSyntax) -> &CallbackSlotSyntax {
 
 #[test]
 fn callback_slots_retain_nested_members_results_defaults_and_retention_spans() {
-    let source = "host {\n    on_click {} into this,\n    format {text String -> String} into return,\n    action {\n        read {limit ~I32 = 2, -> !} into owner,\n        owner I32,\n        -> String, I32, Error!,\n    },\n    into I32, -> I32,\n: }";
+    let source = "host {\n    on_click {} into this,\n    format {text String -> String} into return,\n    action {\n        read {limit ~I32 = 2, -> !} into owner,\n        owner I32,\n        -> String, I32, Error!,\n    },\n    target I32, -> I32,\n: }";
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();
     let mut spans = ExtendedSpanBuilder::new();
@@ -316,7 +303,8 @@ fn callback_slots_retain_nested_members_results_defaults_and_retention_spans() {
         let range = span.resolve_with(spans.resolver_for(span.source()));
         &source[range.start() as usize..range.end() as usize]
     };
-    let [click_member, format_member, action_member, into_member] = signature.parameters.as_slice()
+    let [click_member, format_member, action_member, target_member] =
+        signature.parameters.as_slice()
     else {
         panic!("callback heads must not consume later parameters");
     };
@@ -350,8 +338,8 @@ fn callback_slots_retain_nested_members_results_defaults_and_retention_spans() {
     );
     assert!(action.retention.is_none());
     assert_eq!(
-        strings.resolve(paths.component(into_member.id).unwrap()),
-        "into"
+        strings.resolve(paths.component(target_member.id).unwrap()),
+        "target"
     );
     assert_eq!(signature.ordinary_return_slots().len(), 1);
     for (slot, expected, spelling) in [
@@ -387,8 +375,8 @@ fn callback_slots_reject_non_member_positions_suffixes_and_bodies() {
         ("f {cb {x I32:} : }", ":", "MOTH-SYNTAX-0002"),
         ("f {cb {x I32 = 2:} : }", ":", "MOTH-SYNTAX-0002"),
         ("f {cb {}\n later I32: }", "later", "MOTH-SYNTAX-0001"),
-        ("f {cb {}, into return: }", "return", "MOTH-SYNTAX-0014"),
-        ("f {value I32 into return: }", "into", "MOTH-SYNTAX-0001"),
+        ("f {cb {}, into return: }", "into", "MOTH-RULE-0039"),
+        ("f {value I32 into return: }", "into", "MOTH-SYNTAX-0002"),
         ("f {cb {} into : }", ":", "MOTH-SYNTAX-0002"),
         ("f {cb {x I32 I32}: }", "I32", "MOTH-RULE-0028"),
         ("f {cb {-> I32:} : }", ":", "MOTH-SYNTAX-0002"),
@@ -420,13 +408,13 @@ fn callback_slots_reject_non_member_positions_suffixes_and_bodies() {
         if code == "MOTH-RULE-0028" {
             assert_eq!(
                 diagnostic.reason_key(),
-                Some("invalid_signature_member.expected_callback_member_boundary")
+                Some("invalid_signature_member.expected_head_member_boundary")
             );
             assert_eq!(range.start() as usize, source.rfind(token).unwrap());
             let guidance =
                 terminal::format_guidance_view(diagnostic, DiagnosticRenderContext::new(&strings));
             assert!(guidance.iter().any(|line| {
-                line.contains("Expected `,`, `->` or `}` after the callback parameter.")
+                line.contains("Expected `,`, `->` or `}` after the parameter or receiver.")
             }));
         }
     }
@@ -511,7 +499,7 @@ fn callback_nesting_limit_rejects_the_first_excess_opener() {
 #[test]
 fn callback_default_keeps_group_closer_and_catch_capture_pipes() {
     let signature = parse_function_contract(
-        "f {callback {x I32 = (cast \"4\") catch |failure|:\n then 4\n , extra String = [:text]}, later I32: }",
+        "f {callback {x I32 = (cast \"4\") catch |failure| {\n then 4\n }, extra String = [:text]}, later I32: }",
     );
     let slot = callback(&signature.parameters[0]);
     assert_eq!(slot.parameters.len(), 2);

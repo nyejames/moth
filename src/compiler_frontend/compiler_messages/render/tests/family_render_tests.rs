@@ -15,7 +15,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
-    self, InvalidAssignmentTargetView, UnknownTypeNameView,
+    self, InvalidAssignmentTargetView, MissingAnonymousReceiverView, UnknownTypeNameView,
+    UnsupportedRuntimeMemberView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -213,6 +214,42 @@ fn assert_rendered_diagnostic_hides_internal_names(rendered: &str) {
             "renderer leaked internal name '{internal_name}' in: {rendered}",
         );
     }
+}
+
+#[test]
+fn anonymous_receiver_and_runtime_member_diagnostics_keep_their_type_reasons() {
+    let mut string_table = StringTable::new();
+    let path = string_table.intern("settings.renderer");
+
+    let missing = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::missing_anonymous_receiver(None)),
+        None,
+    );
+    let view = missing
+        .first()
+        .expect("missing receiver diagnostic compacts");
+    assert!(view.family_view::<MissingAnonymousReceiverView>().is_some());
+    let message =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+    assert!(message.contains("MOTH-TYPE-0006"), "{message}");
+    assert!(message.contains("established receiving type"), "{message}");
+
+    let unsupported = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::unsupported_runtime_member(path, None)),
+        None,
+    );
+    let view = unsupported
+        .first()
+        .expect("unsupported member diagnostic compacts");
+    assert!(view.family_view::<UnsupportedRuntimeMemberView>().is_some());
+    let message =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+    assert!(message.contains("MOTH-TYPE-0007"), "{message}");
+    assert!(message.contains("`settings.renderer`"), "{message}");
+    assert!(
+        message.contains("cannot be materialised at runtime"),
+        "{message}"
+    );
 }
 
 fn render_invalid_call_shape(
@@ -479,6 +516,17 @@ fn syntax_and_choice_renderers_use_user_facing_messages_not_reason_debug_names()
             ),
             "Unit variant 'Status::Ready' cannot be called with empty parentheses",
             "UnitVariantWithParentheses",
+        ),
+        (
+            choices_control_flow::invalid_choice_variant(
+                InvalidChoiceVariantReason::VariantMissingParentheses,
+                Some(choice_name),
+                Some(variant_name),
+                Vec::new(),
+                None,
+            ),
+            "Variant 'Status::Ready' has fields and requires constructor parentheses. Use `()` when all fields have defaults.",
+            "VariantMissingParentheses",
         ),
     ];
     for (draft, expected_message, debug_name) in cases {
@@ -968,11 +1016,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             names_declarations::invalid_signature_member(
-                InvalidSignatureMemberReason::ChoicePayloadDefaultValue,
+                InvalidSignatureMemberReason::MutableField,
                 None,
             ),
-            "Choice payload fields cannot have default values.",
-            "ChoicePayloadDefaultValue",
+            "Fields cannot be marked mutable. Use a mutable parent or capture and mark the write with `~`.",
+            "MutableField",
         ),
         (
             names_declarations::invalid_signature_member(
@@ -1174,32 +1222,6 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
 }
 
 #[test]
-fn invalid_match_guard_uses_its_typed_reason() {
-    use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
-        InvalidMatchGuardView, invalid_match_guard,
-    };
-    use crate::compiler_frontend::compiler_messages::InvalidMatchGuardReason;
-
-    let string_table = StringTable::new();
-    let diagnostic = invalid_match_guard(InvalidMatchGuardReason::SideEffectingPrelude, None);
-    let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
-    let view = compact.first().expect("match guard diagnostic compacts");
-    assert!(view.family_view::<InvalidMatchGuardView>().is_some());
-    assert_eq!(
-        view.reason_key(),
-        Some("invalid_match_guard.side_effecting_prelude")
-    );
-    let context = DiagnosticRenderContext::new(&string_table);
-    assert_eq!(
-        terminal::format_guidance_view(view, context),
-        vec!["Match guards must be pure Bool expressions and cannot lower to side-effect statements.".to_owned()]
-    );
-    assert!(
-        terse::format_terse_diagnostic_view(view, context)
-            .contains("Match guards must be pure Bool expressions")
-    );
-}
-#[test]
 fn invalid_expression_renderers_keep_structured_reason_prose() {
     let string_table = StringTable::new();
     let cases = [
@@ -1224,13 +1246,8 @@ fn invalid_expression_renderers_keep_structured_reason_prose() {
             "ExtensionlessFileValue",
         ),
         (
-            InvalidExpressionReason::EmptyRuntimeAnonymousRecord,
-            "Empty anonymous records are outside the initial runtime surface.",
-            "EmptyRuntimeAnonymousRecord",
-        ),
-        (
             InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-            "Each const-record parameter needs a value. Write `name = value`.",
+            "Each anonymous literal field needs a value. Write `name = value`.",
             "AnonymousRecordFieldNotNamed",
         ),
         (
@@ -1637,7 +1654,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             None,
         ),
         templates::invalid_template_structure(
-            InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+            InvalidTemplateStructureReason::TemplatePatternSubjectNotConst,
             None,
         ),
         templates::invalid_template_structure(
@@ -1668,7 +1685,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             None,
             None,
         ),
-        names_declarations::deferred_feature_reason(DeferredFeatureReason::AsyncBlock, None),
+        names_declarations::deferred_feature_reason(DeferredFeatureReason::CallbackSlot, None),
     ];
     let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(drafts), None);
     let rendered = compact
@@ -1688,9 +1705,9 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         "Config declarations cannot depend on runtime evaluation",
         "User-defined cast evidence must be fully evaluable at compile time",
         "`value String? = none`",
-        "future language support",
+        "Callback slots are not supported yet",
         "This template must be fully evaluated at compile time",
-        "optional value's presence cannot be determined at compile time",
+        "the pattern subject cannot be evaluated at compile time",
     ] {
         assert!(
             rendered.contains(expected),
@@ -1805,8 +1822,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         .try_intern_portable_path("missing.moth", &mut string_table)
         .expect("dependency path fits");
     let namespace_name = string_table.intern("docs");
-    let alias_name = string_table.intern("readFile");
-    let symbol_name = string_table.intern("read_file");
     let member_name = string_table.intern("member");
     let mut drafts = vec![
         imports::missing_import_target(dependency_path, None),
@@ -1822,7 +1837,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         ),
         project_config::dependency_namespace_used_as_value(namespace_name, None),
         project_config::nested_dependency_traversal(namespace_name, None),
-        imports::dependency_alias_case_mismatch(alias_name, symbol_name, None),
     ];
     for (expected, found) in [
         (
@@ -1865,7 +1879,7 @@ fn source_dependency_renderers_use_current_language_terminology() {
         .collect::<Vec<_>>();
     assert_eq!(
         rendered_lines.len(),
-        12,
+        11,
         "complete terse renderer emits one record per draft"
     );
     let rendered = rendered_lines.join("\n");
@@ -1874,7 +1888,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         "MOTH-IMPORT-0016",
         "MOTH-RULE-0065",
         "MOTH-RULE-0066",
-        "MOTH-IMPORT-0003",
         "MOTH-RULE-0067",
     ] {
         assert!(
@@ -1888,7 +1901,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         "enters a directory whose name starts with '_'",
         "dependency namespace binding",
         "Dependency namespace records do not expose nested filesystem paths",
-        "Dependency alias 'readFile' case mismatch with symbol 'read_file'",
         "member of the dependency namespace",
     ] {
         assert!(
@@ -2488,26 +2500,6 @@ fn unneeded_mutable_marker_tells_author_to_remove_it() {
     assert!(
         message.contains("Remove the `~` from this call."),
         "{message}"
-    );
-}
-
-#[test]
-fn const_record_runtime_call_renders_current_source_term() {
-    let mut string_table = StringTable::new();
-    let message = render_invalid_receiver_call(
-        &mut string_table,
-        InvalidReceiverCallReason::ConstRecordNoRuntimeCalls,
-        "length",
-        Some(ReceiverCallKind::SourceMethod),
-        None,
-    );
-    assert!(
-        message.contains("Const records are data-only"),
-        "current `const record` term required: {message}"
-    );
-    assert!(
-        !message.contains("const struct record"),
-        "stale terminology: {message}"
     );
 }
 

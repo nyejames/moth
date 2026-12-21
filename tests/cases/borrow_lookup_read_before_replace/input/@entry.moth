@@ -1,8 +1,9 @@
-Bucket = |scores [String = [I32]]|
+Bucket = (scores [String = [I32]])
 
 bucket ~= Bucket(["k" = [1, 2]])
 score ~= bucket.scores.get("k")!
 ~bucket.scores.clear()
 observed = score.length()
 ~score = [0]
-~[:[observed],[score.length()]]
+$runtime
+[:[observed],[score.length()]]

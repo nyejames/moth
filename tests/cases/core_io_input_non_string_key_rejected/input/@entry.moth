@@ -5,7 +5,8 @@ bad_key {   -> String, Error!:
     return "ok"
 }
 
-result = bad_key() catch:
+result = bad_key() catch {
     then "error"
-;
-~[:result [result]]
+}
+$runtime
+[:result [result]]

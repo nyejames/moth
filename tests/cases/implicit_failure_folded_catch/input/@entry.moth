@@ -1,17 +1,17 @@
-DomainError ::
+DomainError = (:
     Missing,
-;
+)
 
 handler_runs ~= 0
 inline_value = 1 + 2 catch then 0
-block_value = 1 + 2 catch:
+block_value = 1 + 2 catch {
     ~handler_runs = 1
     then 0
-;
-bound_value = 1 + 2 catch |err|:
+}
+bound_value = 1 + 2 catch |err| {
     ~handler_runs = 2
     then 0
-;
+}
 identity_int {value I32  -> I32:
     return value
 }
@@ -20,10 +20,10 @@ identity_text {value String  -> String:
     return value
 }
 fallback_once {runs ~I32  -> I32:
-    value = identity_int(cast identity_text("not an integer")) catch:
+    value = identity_int(cast identity_text("not an integer")) catch {
         ~runs = runs + 1
         then cast identity_text("still not an integer")
-    ;
+    }
     return value
 }
 
@@ -32,22 +32,22 @@ negate {value I32  -> I32:
     return result
 }
 
-argument_sum = identity_int(1 + 2) catch:
+argument_sum = identity_int(1 + 2) catch {
     ~handler_runs = 3
     then 0
-;
-argument_text = identity_text(cast 'Q') catch:
+}
+argument_text = identity_text(cast 'Q') catch {
     ~handler_runs = 4
     then ""
-;
+}
 argument_parse = identity_int(cast identity_text("42")) catch then -1
 assert(argument_parse is 42)
 inner_runs ~= 0
 outer_runs ~= 0
-fallback_value = fallback_once(~inner_runs) catch:
+fallback_value = fallback_once(~inner_runs) catch {
     ~outer_runs = outer_runs + 1
     then -7
-;
+}
 assert(fallback_value is -7)
 assert(inner_runs is 1)
 assert(outer_runs is 1)
@@ -58,12 +58,13 @@ assert(negated is -1)
 
 
 three {left I32, right I32  -> I32, DomainError!:
-    value = 1 + 2 catch:
+    value = 1 + 2 catch {
         then left * right
-    ;
+    }
     return value
 }
 
 custom_value = three(50000, 50000) catch then 0
 
-~[: folded catch inline=[inline_value] block=[block_value] bound=[bound_value] custom=[custom_value] handler-runs=[handler_runs]]
+$runtime
+[: folded catch inline=[inline_value] block=[block_value] bound=[bound_value] custom=[custom_value] handler-runs=[handler_runs]]

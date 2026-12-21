@@ -85,7 +85,6 @@ fn snapshot_spelling_matches_live_for_every_shape() {
     });
     let external_type = environment.intern_external(ExternalTypeId(7));
     let generic_type = environment.intern_generic_parameter(GenericParameterId(0), t_name);
-    let anonymous_type = environment.anonymous_const_record_type();
 
     let cases: Vec<(TypeId, &str)> = vec![
         (bool_type, "Bool"),
@@ -107,7 +106,6 @@ fn snapshot_spelling_matches_live_for_every_shape() {
         (function_type, "Function(I32 -> Bool)"),
         (external_type, "External(7)"),
         (generic_type, "T"),
-        (anonymous_type, "anonymous const record"),
         (TypeId(9_999), "<unknown type>"),
     ];
     assert_snapshot_spellings(&environment, &strings, paths.paths(), &cases);

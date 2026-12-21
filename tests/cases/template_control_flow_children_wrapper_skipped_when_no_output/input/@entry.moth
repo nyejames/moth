@@ -1,9 +1,0 @@
-list #= [$before [:<li class="skipped-child">], $after [:</li>]:
-    <ul>[$slot]</ul>
-]
-
-~[list:
-    [if false:
-        hidden child
-    ]
-]

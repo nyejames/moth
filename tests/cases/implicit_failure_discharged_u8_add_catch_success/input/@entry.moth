@@ -2,4 +2,5 @@ left I8 = 127
 right U8 = 255
 result = left + right catch then 0
 
-~[: discharged catch u8 add sum=[result]]
+$runtime
+[: discharged catch u8 add sum=[result]]

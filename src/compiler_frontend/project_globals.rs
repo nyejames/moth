@@ -159,6 +159,8 @@ impl ProjectGlobalsInterface {
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
                     type_identity,
                     folded_value: value,
+                    // Config values hold no templates.
+                    template_sites: Vec::new(),
                 }),
             });
             members.push(ProjectGlobalsMemberMetadata {

@@ -1,17 +1,15 @@
+//! Exercises the module-local TIR store's lookup and publication rules,
+//! including when reserved slot plans become visible to readers.
+
 use super::super::ids::{TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId};
 use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
-use super::super::overlays::{
-    TemplateViewContext, TirSlotResolution, TirSlotResolutionOverlay, TirWrapperContext,
-    TirWrapperContextOverlay,
-};
-use super::super::refs::{TemplateTirChildReference, TemplateWrapperReference};
+use super::super::overlays::{TemplateViewContext, TirSlotResolution, TirSlotResolutionOverlay};
+use super::super::refs::TemplateTirChildReference;
 use super::super::slot_plan::{
     TemplateSlotContributionSourcePlan, TemplateSlotPlan, TemplateSlotSitePlan,
-    push_runtime_slot_contribution_source,
 };
-use super::super::store::{ControlFlowBodyKind, DerivedTemplateMetadata, TemplateIrStore};
+use super::super::store::{ControlFlowBodyKind, TemplateIrStore};
 use super::super::summary::TemplateIrSummary;
-use super::super::tir_node_is_control_flow_root;
 use super::super::view::TemplateTirPhase;
 use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -27,7 +25,6 @@ use crate::compiler_frontend::ast::templates::template_slots::{
 use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::SlotOccurrenceId;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::convert_tir_tree_to_active_slot_plan;
-use crate::compiler_frontend::ast::templates::tir::store::MalformedTirStore;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -164,21 +161,6 @@ fn typed_retrieval_returns_stored_entry() {
         TemplateIrNodeKind::Sequence { .. }
     ));
 
-    // Wrapper set: round-trips effective wrapper refs through get_wrapper_set.
-    let wrapper_root = build_finalized_tir_template(&mut store);
-    let wrapper_set_id = store.push_wrapper_set(super::super::store::TemplateWrapperSet {
-        wrappers: vec![TemplateWrapperReference::new(
-            wrapper_root,
-            TemplateTirPhase::Finalized,
-            TemplateViewContext::default(),
-        )],
-    });
-    let retrieved_wrapper_set = store
-        .get_wrapper_set(wrapper_set_id)
-        .expect("wrapper set should exist");
-    assert_eq!(retrieved_wrapper_set.wrappers.len(), 1);
-    assert_eq!(retrieved_wrapper_set.wrappers[0].root, wrapper_root);
-
     // Slot plan: round-trips the routing plan through get_slot_plan.
     let slot_plan_id = store.push_slot_plan(runtime_slot_plan(node_id));
     let retrieved_slot_plan = store
@@ -209,93 +191,9 @@ fn out_of_bounds_lookup_returns_none() {
     );
     assert!(
         store
-            .get_wrapper_set(super::super::ids::TemplateWrapperSetId::new(99))
-            .is_none()
-    );
-    assert!(
-        store
             .get_slot_plan(super::super::ids::TemplateSlotPlanId::new(99))
             .is_none()
     );
-}
-
-#[test]
-fn push_or_reuse_wrapper_set_reuses_equivalent_empty_set() {
-    let mut store = TemplateIrStore::new();
-
-    let id_a = store.push_or_reuse_wrapper_set(&[]);
-    let id_b = store.push_or_reuse_wrapper_set(&[]);
-
-    assert_eq!(id_a, id_b, "empty wrapper vectors should be reused");
-    assert_eq!(store.wrapper_set_count(), 1);
-}
-
-#[test]
-fn push_or_reuse_wrapper_set_creates_new_for_different_lengths() {
-    let mut store = TemplateIrStore::new();
-
-    let wrapper_id = build_finalized_tir_template(&mut store);
-
-    let id_a = store.push_or_reuse_wrapper_set(&[]);
-    let id_b = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_id,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-
-    assert_ne!(
-        id_a, id_b,
-        "wrapper sets with different lengths should not be reused"
-    );
-    assert_eq!(store.wrapper_set_count(), 2);
-}
-
-#[test]
-fn push_or_reuse_wrapper_set_reuses_same_template_id() {
-    let mut store = TemplateIrStore::new();
-    let template_id = build_finalized_tir_template(&mut store);
-
-    let id_a = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        template_id,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-    let id_b = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        template_id,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-
-    assert_eq!(
-        id_a, id_b,
-        "wrapper sets referencing the same TemplateIrId should reuse one wrapper set"
-    );
-    assert_eq!(store.wrapper_set_count(), 1);
-}
-
-#[test]
-fn push_or_reuse_wrapper_set_does_not_reuse_different_template_ids() {
-    let mut store = TemplateIrStore::new();
-
-    let wrapper_a = build_finalized_tir_template(&mut store);
-    let wrapper_b = build_finalized_tir_template(&mut store);
-
-    let id_a = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_a,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-    let id_b = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        wrapper_b,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-
-    assert_ne!(
-        id_a, id_b,
-        "wrapper sets referencing different TemplateIrIds should not reuse"
-    );
-    assert_eq!(store.wrapper_set_count(), 2);
 }
 
 #[test]
@@ -341,21 +239,8 @@ fn checked_template_kind_write_rejects_missing_id() {
 }
 
 #[test]
-fn overlay_allocation_rejects_duplicate_and_out_of_range_keys() {
+fn overlay_allocation_rejects_out_of_range_keys() {
     let mut store = TemplateIrStore::new();
-    let occurrence = store.next_child_template_occurrence_id();
-    let duplicate = store.allocate_wrapper_context_overlay(TirWrapperContextOverlay {
-        contexts: vec![
-            (occurrence, TirWrapperContext::default()),
-            (occurrence, TirWrapperContext::default()),
-        ],
-    });
-    assert!(
-        duplicate
-            .expect_err("duplicate overlay keys must be rejected")
-            .message
-            .contains("duplicate child-template-occurrence")
-    );
 
     let out_of_range = store.allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
         resolutions: vec![(
@@ -372,27 +257,22 @@ fn overlay_allocation_rejects_duplicate_and_out_of_range_keys() {
 }
 
 #[test]
-fn slot_placeholder_lookup_uses_the_store_not_raw_vectors() {
+fn overlay_allocation_rejects_duplicate_slot_occurrence_keys() {
     let mut store = TemplateIrStore::new();
     let occurrence = store.next_slot_occurrence_id();
-    let placeholder = TirSlotPlaceholder::with_wrapper_sets(
-        SlotKey::Default,
-        occurrence,
-        None,
-        None,
-        None,
-        false,
-    );
-    store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Slot { placeholder },
-        None,
-    ));
 
-    let found = store
-        .slot_placeholder(occurrence)
-        .expect("the store must find the unique slot occurrence");
-    assert_eq!(found.occurrence_id, occurrence);
-    assert_eq!(found.key, SlotKey::Default);
+    let duplicate = store.allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+        resolutions: vec![
+            (occurrence, TirSlotResolution::missing(SlotKey::Default)),
+            (occurrence, TirSlotResolution::missing(SlotKey::Default)),
+        ],
+    });
+    assert!(
+        duplicate
+            .expect_err("duplicate overlay keys must be rejected")
+            .message
+            .contains("duplicate slot-occurrence")
+    );
 }
 
 #[test]
@@ -500,14 +380,7 @@ fn conversion_failure_leaves_reserved_plan_invisible() {
     let occurrence = store.next_slot_occurrence_id();
     let slot = store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::Slot {
-            placeholder: TirSlotPlaceholder::with_wrapper_sets(
-                SlotKey::Default,
-                occurrence,
-                None,
-                None,
-                None,
-                false,
-            ),
+            placeholder: TirSlotPlaceholder::new(SlotKey::Default, occurrence, None),
         },
         None,
     ));
@@ -527,14 +400,7 @@ fn active_slot_conversion_publishes_derived_child_and_rewrites_reference() {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let occurrence = builder.store.next_slot_occurrence_id();
         let slot = builder.push_tir_slot_placeholder_node(
-            TirSlotPlaceholder::with_wrapper_sets(
-                SlotKey::Default,
-                occurrence,
-                None,
-                None,
-                None,
-                false,
-            ),
+            TirSlotPlaceholder::new(SlotKey::Default, occurrence, None),
             span,
         );
         let root = builder.push_sequence_node(vec![slot], span);
@@ -547,11 +413,6 @@ fn active_slot_conversion_publishes_derived_child_and_rewrites_reference() {
         );
         (template_id, root)
     };
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[]);
-    store
-        .set_conditional_child_wrapper_set(child_template_id, wrapper_set)
-        .expect("child wrapper metadata should attach");
-
     let parent_root = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let child_node = builder.push_child_template_node_with_reference(
@@ -595,7 +456,7 @@ fn active_slot_conversion_publishes_derived_child_and_rewrites_reference() {
             .expect("parent child node exists")
             .kind
         {
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => reference.root,
+            TemplateIrNodeKind::ChildTemplate { reference } => reference.root,
             other => panic!("expected child-template node, got {other:?}"),
         },
         other => panic!("expected parent sequence root, got {other:?}"),
@@ -612,14 +473,6 @@ fn active_slot_conversion_publishes_derived_child_and_rewrites_reference() {
             .root,
         child_root,
         "slot conversion must not replace the original child root"
-    );
-    assert_eq!(
-        store
-            .get_template(parent_child_template_id)
-            .expect("derived child exists")
-            .conditional_child_wrapper_set,
-        Some(wrapper_set),
-        "derived child must preserve wrapper side-table links"
     );
 }
 
@@ -643,151 +496,11 @@ fn reserved_plan_is_invisible_to_preparation_lookup() {
 }
 
 #[test]
-fn control_flow_lookup_recognizes_a_control_flow_marker() {
-    let mut store = TemplateIrStore::new();
-    let plan = store.push_slot_plan(TemplateSlotPlan {
-        contribution_sources: vec![],
-        slot_sites: vec![],
-    });
-    let marker = push_runtime_slot_contribution_source(
-        &mut store,
-        plan,
-        RuntimeSlotContributionSourceId(0),
-        super::super::ContributionShape::Other,
-        true,
-        None,
-    );
-
-    assert_eq!(
-        store
-            .control_flow_node_id_in_subtree(marker)
-            .expect("marker subtree lookup should succeed"),
-        Some(marker),
-        "a control-flow marker must report conditional emission to subtree consumers"
-    );
-}
-
-#[test]
-fn control_flow_lookup_recognizes_a_supplied_guard() {
-    let mut store = TemplateIrStore::new();
-    let body = empty_sequence(&mut store);
-    let guard =
-        TemplateIrBuilder::new(&mut store).push_supplied_guard_node(SlotKey::Default, body, None);
-
-    assert_eq!(
-        store
-            .control_flow_node_id_in_subtree(guard)
-            .expect("guard subtree lookup should succeed"),
-        Some(guard),
-        "a guard may emit nothing, so subtree consumers must see conditional output"
-    );
-}
-
-#[test]
-fn control_flow_classifier_recognizes_marker_rooted_child_template() {
-    let mut store = TemplateIrStore::new();
-    let plan = store.push_slot_plan(TemplateSlotPlan {
-        contribution_sources: vec![],
-        slot_sites: vec![],
-    });
-    let marker = push_runtime_slot_contribution_source(
-        &mut store,
-        plan,
-        RuntimeSlotContributionSourceId(0),
-        super::super::ContributionShape::Other,
-        true,
-        None,
-    );
-    let template_id = store.push_template(TemplateIr::new(
-        marker,
-        Style::default(),
-        TemplateType::String,
-        TemplateIrSummary::default(),
-        None,
-    ));
-    let occurrence_id = store.next_child_template_occurrence_id();
-    let child = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                template_id,
-                TemplateTirPhase::Parsed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id,
-        },
-        None,
-    ));
-
-    assert!(
-        tir_node_is_control_flow_root(&store, child)
-            .expect("child-template control-flow classification should read"),
-        "a marker-rooted child template must preserve conditional emission for recursive composition"
-    );
-}
-
-#[test]
-fn control_flow_lookup_reports_missing_node_as_error() {
-    let store = TemplateIrStore::new();
-    let error = store
-        .control_flow_node_id_in_subtree(TemplateIrNodeId::new(99))
-        .expect_err("missing nodes are compiler errors");
-    assert!(error.message.contains("no node"));
-}
-
-#[test]
-fn control_flow_lookup_reports_missing_forwarding_template_as_error() {
-    let mut store = TemplateIrStore::new();
-    let occurrence_id = store.next_child_template_occurrence_id();
-    let child = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::ChildTemplate {
-            reference: TemplateTirChildReference::new(
-                TemplateIrId::new(99),
-                TemplateTirPhase::Parsed,
-                TemplateViewContext::default(),
-            ),
-            occurrence_id,
-        },
-        None,
-    ));
-    let sequence = store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::Sequence {
-            children: vec![child],
-        },
-        None,
-    ));
-    let error = store
-        .control_flow_node_id_in_subtree(sequence)
-        .expect_err("missing forwarding templates are compiler errors");
-    assert!(error.message.contains("no forwarding template"));
-}
-
-#[test]
-fn control_flow_lookup_reports_cycle_as_error() {
-    let mut store = TemplateIrStore::new();
-    let sequence = empty_sequence(&mut store);
-    MalformedTirStore::new(&mut store).set_node_kind(
-        sequence,
-        TemplateIrNodeKind::Sequence {
-            children: vec![sequence],
-        },
-    );
-    let error = store
-        .control_flow_node_id_in_subtree(sequence)
-        .expect_err("cycles are compiler errors");
-    assert!(error.message.contains("cycle"));
-}
-
-#[test]
 fn derived_publication_rejects_unknown_source() {
     let mut store = TemplateIrStore::new();
     let root = empty_sequence(&mut store);
     let error = store
-        .push_structurally_derived_template(
-            TemplateIrId::new(99),
-            root,
-            crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(
-            ),
-        )
+        .push_structurally_derived_template(TemplateIrId::new(99), root)
         .expect_err("unknown sources cannot be derivation authority");
     assert!(error.message.contains("unknown source"));
 }
@@ -795,24 +508,14 @@ fn derived_publication_rejects_unknown_source() {
 #[test]
 fn derived_publication_preserves_source_metadata() {
     let mut store = TemplateIrStore::new();
-    let mut style = Style::default();
-    style.skip_parent_child_wrappers = true;
     let source_root = empty_sequence(&mut store);
     let source = store.push_template(TemplateIr::new(
         source_root,
-        style.clone(),
+        Style::default(),
         TemplateType::StringFunction,
         TemplateIrSummary::default(),
         None,
     ));
-    let wrapper_set = store.push_or_reuse_wrapper_set(&[TemplateWrapperReference::new(
-        source,
-        TemplateTirPhase::Finalized,
-        TemplateViewContext::default(),
-    )]);
-    store
-        .set_conditional_child_wrapper_set(source, wrapper_set)
-        .expect("wrapper set should attach");
     let plan = store.push_slot_plan(runtime_slot_plan(source_root));
     store
         .attach_runtime_slot_plan(source, plan)
@@ -820,12 +523,7 @@ fn derived_publication_preserves_source_metadata() {
 
     let new_root = empty_sequence(&mut store);
     let derived = store
-        .push_structurally_derived_template(
-            source,
-            new_root,
-            crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(
-            ),
-        )
+        .push_structurally_derived_template(source, new_root)
         .expect("known sources can be derived");
     let derived_template = store
         .get_template(derived)
@@ -833,12 +531,7 @@ fn derived_publication_preserves_source_metadata() {
 
     assert_eq!(derived_template.root, new_root);
     assert_eq!(derived_template.summary.text_byte_count, 0);
-    assert!(derived_template.style.skip_parent_child_wrappers);
     assert_eq!(derived_template.kind, TemplateType::StringFunction);
-    assert_eq!(
-        derived_template.conditional_child_wrapper_set,
-        Some(wrapper_set)
-    );
     assert_eq!(derived_template.runtime_slot_plan, Some(plan));
 }
 
@@ -869,7 +562,7 @@ fn conditional_construction_allocates_one_selector_site_and_stores_its_body() {
 fn derived_versions_keep_presence_only_payload_obligations() {
     // A formatted or copied version replaces its source's reference, so const preparation
     // only ever sees the version. Losing the source's discarded payloads would let a
-    // const-invalid `$supplied` payload compile.
+    // const-invalid `if from` payload compile.
     let mut store = TemplateIrStore::new();
     let source = build_finalized_tir_template(&mut store);
     let first_payload = empty_sequence(&mut store);
@@ -877,11 +570,7 @@ fn derived_versions_keep_presence_only_payload_obligations() {
 
     let new_root = empty_sequence(&mut store);
     let derived = store
-        .push_structurally_derived_template(
-            source,
-            new_root,
-            DerivedTemplateMetadata::preserve_source(),
-        )
+        .push_structurally_derived_template(source, new_root)
         .expect("derivation should publish");
     assert_eq!(store.presence_only_payloads(derived), &[first_payload]);
 

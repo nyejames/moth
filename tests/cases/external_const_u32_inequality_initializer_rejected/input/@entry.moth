@@ -1,3 +1,4 @@
 @inequality_constants.js not_equal, strict_not_equal
 
-~[: Inequality results: [not_equal] / [strict_not_equal]]
+$runtime
+[: Inequality results: [not_equal] / [strict_not_equal]]

@@ -1,11 +1,11 @@
 $export
-Bounds = |
+Bounds = (
     maximum I32,
-|
+)
 $export
-Limits = |
+Limits = (
     inner Bounds,
-|
+)
 
 $export
 limits #= Limits(inner = Bounds(maximum = 2147483647))

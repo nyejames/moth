@@ -1,7 +1,7 @@
 @helpers insert
 
-local_insert #= [$in style: [: red]]
-local_pattern #= (slot_value = [$in style: blue])
+local_insert #= [in style: [: red]]
+local_pattern #= (slot_value = [in style: blue])
 alias #= local_pattern.slot_value
 
 same {  -> String:
@@ -16,4 +16,5 @@ aliased {  -> String:
     return alias
 }
 
-~[:static body]
+$runtime
+[:static body]

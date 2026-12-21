@@ -25,10 +25,10 @@ relay {value I32  -> I32:
 }
 
 recover {value I32  -> I32:
-    if selected:
+    if selected {
         typed_value = typed_identity(value) catch then 0
         return identity(value) catch then 0
-    ;
+    }
     return relay(value)
 }
 ",
@@ -104,17 +104,16 @@ fn typed_ast_retains_ordinary_no_error_return_boundary() {
     let (build, paths, strings) = parse_single_file_ast_build_result(
         "selected #= false
 
-LocalError ::
+LocalError = (:
     Rejected,
-;
+)
 
 ordinary {  -> I32:
-    if selected:
+    if selected {
         return 1
-    ;
+    }
     return 2
 }
-
 builtin_error {  -> I32, Error!:
     return 2
 }

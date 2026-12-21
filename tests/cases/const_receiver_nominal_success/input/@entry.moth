@@ -1,17 +1,17 @@
-Point = |x I32|
-Window = |point Point|
-Level :: Low, High;
-WideCount = |amount U64|
+Point = (x I32)
+Window = (point Point)
+Level = (: Low, High)
+WideCount = (amount U64)
 
 weighted #{this Point, first I32 = 2, second I32 = 4  -> I32:
     return this.x * 100 + first * 10 + second
 }
 
 score #{this Level  -> I32:
-    if this is:
-        Low => return 1
-        High => return 9
-    ;
+    if this {
+        case Low: return 1
+        case High: return 9
+    }
 }
 
 frame #= Window(Point(3))
@@ -63,4 +63,5 @@ caption #{point Point  -> String:
 text #String = caption(Point(6))
 direct_text #String = [:point=[Point(7).weighted()]]
 
-~[:[text] [direct_text] projected=[projected] defaults=[defaults] choice=[choice] once=[once] wide=[wide] pair=[pair] produced=[produced.weighted()]]
+$runtime
+[:[text] [direct_text] projected=[projected] defaults=[defaults] choice=[choice] once=[once] wide=[wide] pair=[pair] produced=[produced.weighted()]]

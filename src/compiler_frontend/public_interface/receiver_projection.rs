@@ -199,7 +199,7 @@ pub(super) fn build_callable_seed_table(
                     ))
                 },
             )?;
-            let receiver_definition = type_environment
+            let _receiver_definition = type_environment
                 .nominal_id_for_path(receiver_path)
                 .and_then(|id| type_environment.custom_type_definition(id))
                 .ok_or_else(|| {
@@ -211,11 +211,7 @@ pub(super) fn build_callable_seed_table(
                         ),
                     )
                 })?;
-            let expected_category = if receiver_definition.has_variants() {
-                OriginTypeCategory::Choice
-            } else {
-                OriginTypeCategory::Struct
-            };
+            let expected_category = OriginTypeCategory::Custom;
             if receiver_origin.category() != expected_category {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,

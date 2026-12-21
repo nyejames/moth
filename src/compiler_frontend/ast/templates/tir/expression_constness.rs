@@ -23,7 +23,8 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader, TemplateLoopHeaderDraft,
-    collect_option_capture_binding_path, constant_range_count, loop_body_const_evaluation_bindings,
+    collect_pattern_capture_binding_paths, constant_range_count,
+    loop_body_const_evaluation_bindings,
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateViewContext;
 use crate::compiler_frontend::ast::templates::tir::ids::{
@@ -62,17 +63,26 @@ impl TemplateBranchSelector {
             Self::Bool(_) => {
                 const_conditional_loop_condition_value(condition, constants) == Some(false)
             }
-            Self::OptionPresentCapture { .. } => {
-                // A coercion into Option constructs a present payload, not absence.
+            Self::Pattern { pattern, .. } => {
+                if let (
+                    crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom {
+                        tag: Some(expected), ..
+                    },
+                    ExpressionOperationView::Choice { tag, .. },
+                ) = (pattern.as_ref(), condition.operation())
+                {
+                    return Ok(*expected != tag as usize);
+                }
                 let id = match condition.operation() {
                     ExpressionOperationView::Constant(id) => Some(id),
                     ExpressionOperationView::Reference(path) => constants.value_for_path(&path),
                     _ => None,
                 };
-                matches!(
-                    id.and_then(|id| constants.payload(id)),
-                    Some(ConstValuePayload::OptionNone)
-                )
+                match (pattern.as_ref(), id.and_then(|id| constants.payload(id))) {
+                    (crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::OptionPresentCapture { .. }, Some(ConstValuePayload::OptionNone)) => true,
+                    (crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { tag: Some(expected), .. }, Some(ConstValuePayload::Choice { tag, .. })) => expected != tag,
+                    _ => false,
+                }
             }
         })
     }
@@ -88,6 +98,7 @@ impl TemplateLoopHeaderDraft {
     ) -> Result<bool, InfrastructureFailure> {
         match self {
             Self::Concrete(header) => header.skips_body(expressions, constants, strings),
+            Self::SlotCollection { .. } => Ok(false),
             Self::RetainedCollection {
                 iterable: StatementExpression::Built(id),
                 ..
@@ -139,6 +150,7 @@ impl TemplateLoopHeader {
                 KnownSequence::from_expression(expressions.view(*iterable)?, constants)
                     .is_some_and(|source| source.is_empty(strings))
             }
+            Self::SlotCollection { .. } => false,
         })
     }
 }
@@ -155,12 +167,10 @@ pub(crate) fn effective_branch_selector_for_view(
 
     Ok(Some(match selector {
         TemplateBranchSelector::Bool(_) => TemplateBranchSelector::Bool(expression.id()),
-        TemplateBranchSelector::OptionPresentCapture { pattern, .. } => {
-            TemplateBranchSelector::OptionPresentCapture {
-                scrutinee: expression.id(),
-                pattern: pattern.clone(),
-            }
-        }
+        TemplateBranchSelector::Pattern { pattern, .. } => TemplateBranchSelector::Pattern {
+            scrutinee: expression.id(),
+            pattern: pattern.clone(),
+        },
     }))
 }
 
@@ -257,6 +267,10 @@ pub(super) fn effective_loop_header(
                 step: effective_step.or(*step),
             }))
         }
+        (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(None),
         _ => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "TIR loop header shape does not match its expression sites.",
@@ -354,7 +368,22 @@ pub(super) fn classify_expression_const_evaluable_with_nested_template(
             ..lane
         };
         let start = pending.len();
-        expression.visit_children(|child| pending.push((child, child_lane)));
+        match operation {
+            V::Struct { fields } | V::Choice { fields, .. } => {
+                for field in fields.iter() {
+                    // The declaration scheduler validates and publishes omitted slots before
+                    // execution. They are not source reads of a runtime binding.
+                    if field.deferred_default()
+                        && live
+                        && (lane.required_casts || lane.named_operands)
+                    {
+                        continue;
+                    }
+                    pending.push((field.value(), child_lane));
+                }
+            }
+            _ => expression.visit_children(|child| pending.push((child, child_lane))),
+        }
         pending[start..].reverse();
     }
     Ok(evaluable)
@@ -445,7 +474,7 @@ impl StructuralConstness<'_> {
                     self.expression(expression, bindings)
                 }
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 self.nested(reference.root, &[], standalone)
             }
             TemplateIrNodeKind::InsertContribution { template } => {
@@ -463,6 +492,7 @@ impl StructuralConstness<'_> {
                 aggregate_wrapper,
                 ..
             } => {
+                // A slot-loop header is never structurally const, so its source needs no visit.
                 if !self.header(header, bindings)? {
                     return Ok(false);
                 }
@@ -537,9 +567,21 @@ impl StructuralConstness<'_> {
             TemplateBranchSelector::Bool(id) => Ok(self
                 .expression(self.expressions.view(*id)?, bindings)?
                 .then(|| bindings.to_vec())),
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
+            TemplateBranchSelector::Pattern { scrutinee, pattern } => {
                 let expression = self.expressions.view(*scrutinee)?;
                 let decidable = match expression.operation() {
+                    ExpressionOperationView::Constant(id)
+                        if matches!(pattern.as_ref(), crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }) =>
+                    {
+                        matches!(self.const_values.payload(id), Some(ConstValuePayload::Record(_) | ConstValuePayload::Choice { .. }))
+                    }
+                    ExpressionOperationView::Struct { .. }
+                    | ExpressionOperationView::Choice { .. }
+                    | ExpressionOperationView::FieldAccess { .. }
+                        if matches!(pattern.as_ref(), crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }) =>
+                    {
+                        self.expression(expression, bindings)?
+                    }
                     ExpressionOperationView::Constant(id) => matches!(
                         self.const_values.payload(id),
                         Some(
@@ -561,7 +603,7 @@ impl StructuralConstness<'_> {
                     return Ok(None);
                 }
                 let mut body_bindings = bindings.to_vec();
-                collect_option_capture_binding_path(pattern, &mut body_bindings);
+                collect_pattern_capture_binding_paths(pattern, &mut body_bindings);
                 Ok(Some(body_bindings))
             }
         }
@@ -614,6 +656,7 @@ impl StructuralConstness<'_> {
                     None => Ok(true),
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => Ok(false),
         }
     }
 }

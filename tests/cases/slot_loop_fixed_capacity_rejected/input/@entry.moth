@@ -1,0 +1,4 @@
+@lib pick
+over #[2 I32] = [pick:[1][2][3]]
+$runtime
+[:[loop over |v|:[v]]]

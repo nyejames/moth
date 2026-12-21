@@ -91,16 +91,9 @@ fn function_kind() -> HeaderKind {
 }
 
 fn struct_kind() -> HeaderKind {
-    HeaderKind::Struct {
+    HeaderKind::Custom {
         generic_parameters: Default::default(),
-        fields: Vec::new(),
-    }
-}
-
-fn choice_kind() -> HeaderKind {
-    HeaderKind::Choice {
-        generic_parameters: Default::default(),
-        variants: Vec::new(),
+        members: Default::default(),
     }
 }
 
@@ -190,6 +183,7 @@ fn receiver_entry(
         source_file: path_fork
             .try_intern_portable_path("root.moth", string_table)
             .expect("test path fits"),
+        declaration_span: None,
         receiver_mutable: false,
         evaluation: CallableEvaluation::Runtime,
         imported_origin: None,
@@ -223,7 +217,8 @@ fn build_table(
         .unwrap_or(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT);
     build_resolved_public_type_roots(BuildResolvedPublicTypeRootsInput {
         sorted_headers: &headers,
-        resolved_struct_fields_by_path: &struct_fields,
+        resolved_struct_fields_by_path: &std::rc::Rc::new(struct_fields),
+        choice_variant_shells_by_path: &Default::default(),
         resolved_function_signatures_by_path: &signatures,
         nominal_type_ids_by_path: &nominal_ids,
         resolved_type_aliases_by_path: &aliases,
@@ -294,7 +289,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
             &mut path_fork,
         ),
         header(
-            choice_kind(),
+            struct_kind(),
             choice_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -331,6 +326,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
 
     let mut struct_fields = FxHashMap::default();
     struct_fields.insert(struct_path.to_owned(), Vec::new());
+    struct_fields.insert(choice_path, Vec::new());
 
     let table = build_table(
         headers,
@@ -357,7 +353,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
     assert_eq!(table.roots[0].path, struct_path);
     assert!(matches!(
         &table.roots[0].kind,
-        ResolvedPublicTypeRootKind::Struct { type_id, .. } if *type_id == struct_type_id
+        ResolvedPublicTypeRootKind::Custom { type_id } if *type_id == struct_type_id
     ));
 
     assert_eq!(table.roots[1].path, func_path);
@@ -378,7 +374,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
     assert_eq!(table.roots[2].path, choice_path);
     assert!(matches!(
         &table.roots[2].kind,
-        ResolvedPublicTypeRootKind::Choice { type_id } if *type_id == choice_type_id
+        ResolvedPublicTypeRootKind::Custom { type_id } if *type_id == choice_type_id
     ));
 
     assert_eq!(table.roots[3].path, alias_path);
@@ -433,7 +429,7 @@ fn excludes_imported_root_private_and_non_declaration_headers() {
             &mut path_fork,
         ),
         header(
-            HeaderKind::StartFunction,
+            HeaderKind::StartFunction { runs: Vec::new() },
             start_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -839,7 +835,7 @@ fn missing_receiver_catalog_entry_is_internal_error() {
         nominal_ids,
         FxHashMap::default(),
         Vec::new(),
-        FxHashMap::default(),
+        [(public_struct, Vec::new())].into_iter().collect(),
         ReceiverMethodCatalog::default(),
         &type_environment,
         &trait_environment,
@@ -882,7 +878,7 @@ fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
             &mut path_fork,
         ),
         header(
-            HeaderKind::StartFunction,
+            HeaderKind::StartFunction { runs: Vec::new() },
             start_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -917,7 +913,7 @@ fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
         nominal_ids,
         FxHashMap::default(),
         Vec::new(),
-        FxHashMap::default(),
+        [(public_struct, Vec::new())].into_iter().collect(),
         ReceiverMethodCatalog::default(),
         &type_environment,
         &trait_environment,

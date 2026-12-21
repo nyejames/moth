@@ -10,21 +10,14 @@
 //! (`builders`, `local_declarations`, `diagnostic_sinks`).
 
 use super::*;
-use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
-use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
-use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, generics_traits_api, names_declarations, project_config,
+    choices_control_flow, generics_traits_api, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidReceiverCallReason,
-    InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
+    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidThisUsageReason,
+    NameNamespace, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
@@ -32,7 +25,6 @@ use crate::compiler_frontend::headers::binding_environment::{
     SourceFunctionTarget, predefined_type_alias_collision,
 };
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
-use crate::compiler_frontend::value_mode::ValueMode;
 use std::borrow::Cow;
 
 /// A local or source-visible declaration, including a pending numeric binding.
@@ -79,18 +71,6 @@ impl ScopeDeclarationRef<'_> {
             ScopeDeclarationRef::Shared(declaration) => declaration.binding_span,
         }
     }
-}
-
-/// Resolved struct constructor metadata for identifier-led expression dispatch.
-///
-/// WHAT: carries canonical nominal identity plus the original AST field declarations used for
-/// constructor defaults.
-/// WHY: constructor routing uses canonical nominal identity and each field's folded content handle.
-pub(crate) struct SourceStructConstructor<'a> {
-    pub(crate) struct_path: PathId,
-    pub(crate) fields: &'a [Declaration],
-    pub(crate) struct_value_mode: &'a ValueMode,
-    pub(crate) type_id: TypeId,
 }
 
 impl ScopeContext {
@@ -449,63 +429,6 @@ impl ScopeContext {
             .get(function_path)
     }
 
-    /// Return the semantic role of a declaration without inspecting display-only type spelling.
-    ///
-    /// WHAT: falls back to expression classification for body-local declarations that are
-    ///       not in the precomputed semantic table. Template constness is classified through
-    ///       the module store so composed views retain their exact root and overlay identity.
-    pub(crate) fn semantic_kind_for_declaration(
-        &self,
-        declaration: &Declaration,
-        expression_builder: &AstExpressionBuilder,
-        const_values: &ConstValueStore,
-    ) -> Result<DeclarationSemanticKind, TemplateError> {
-        if let Some(kind) = self
-            .lookups
-            .as_ref()
-            .and_then(|lookups| lookups.declaration_semantics.kind_for_path(&declaration.id))
-        {
-            return Ok(kind);
-        }
-
-        let kind = match &declaration.value {
-            DeclarationValue::Shell(DeclarationShell::Function { .. }) => {
-                DeclarationSemanticKind::Function
-            }
-            DeclarationValue::Shell(DeclarationShell::Struct) => DeclarationSemanticKind::Struct,
-            DeclarationValue::Shell(DeclarationShell::Choice) => DeclarationSemanticKind::Choice,
-            DeclarationValue::StructDefinition(_) => DeclarationSemanticKind::Value,
-            DeclarationValue::Shell(DeclarationShell::TypeAlias) | DeclarationValue::Absent => {
-                DeclarationSemanticKind::Value
-            }
-            DeclarationValue::PendingConstant | DeclarationValue::Default(_) => {
-                DeclarationSemanticKind::Constant
-            }
-            DeclarationValue::Initializer(expression_id) => {
-                let expression = expression_builder.view(*expression_id)?;
-                let value_is_compile_time_constant = expression
-                    .const_value_kind_with_template_classifier(const_values, &mut |template| {
-                        classify_template_from_effective_tir(
-                            template,
-                            &self.template_ir_store,
-                            expression_builder,
-                            const_values,
-                            Some(self.external_package_registry.as_ref()),
-                        )
-                    })?
-                    .is_compile_time_value();
-
-                if value_is_compile_time_constant {
-                    DeclarationSemanticKind::Constant
-                } else {
-                    DeclarationSemanticKind::Value
-                }
-            }
-        };
-
-        Ok(kind)
-    }
-
     /// Resolve a source declaration's callable contract and execution classification.
     ///
     /// WHAT: reads the one resolved row that owns both facts, canonical signature table first and
@@ -596,61 +519,6 @@ impl ScopeContext {
             && !lookups.module_symbols.module_file_paths.is_empty()
     }
 
-    /// Resolve constructor metadata for a source struct declaration.
-    pub(crate) fn source_struct_constructor<'a>(
-        &'a self,
-        declaration: &'a Declaration,
-        type_environment: &TypeEnvironment,
-        expression_builder: &AstExpressionBuilder,
-        const_values: &ConstValueStore,
-    ) -> Result<Option<SourceStructConstructor<'a>>, TemplateError> {
-        if self.semantic_kind_for_declaration(declaration, expression_builder, const_values)?
-            != DeclarationSemanticKind::Struct
-        {
-            return Ok(None);
-        }
-
-        let type_id = declaration.type_id;
-        // The semantic check above confirmed this declaration is a struct, so
-        // the nominal type path must be registered. A missing path is a compiler
-        // invariant violation, not a user-facing diagnostic.
-        let struct_path = type_environment
-            .nominal_path(type_id)
-            .ok_or_else(|| {
-                TemplateError::from(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Struct declaration did not resolve to a nominal type path.",
-                ))
-            })?
-            .to_owned();
-        let fields = self
-            .resolved_struct_fields_by_path
-            .as_ref()
-            .and_then(|map| map.get(&struct_path))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-
-        Ok(Some(SourceStructConstructor {
-            struct_path,
-            fields,
-            struct_value_mode: &declaration.value_mode,
-            type_id,
-        }))
-    }
-
-    /// Return whether a source declaration is a choice type.
-    pub(crate) fn is_source_choice_declaration(
-        &self,
-        declaration: &Declaration,
-        expression_builder: &AstExpressionBuilder,
-        const_values: &ConstValueStore,
-    ) -> Result<bool, TemplateError> {
-        Ok(
-            self.semantic_kind_for_declaration(declaration, expression_builder, const_values)?
-                == DeclarationSemanticKind::Choice,
-        )
-    }
-
     /// Resolves the receiver method for `value.method_name(...)` on a value of `receiver`.
     ///
     /// WHAT: a file-visible binding of `method_name` wins when it names a method on this
@@ -702,58 +570,40 @@ impl ScopeContext {
             .or_else(|| entries.first())
     }
 
-    /// Explain an exact receiver match held back by a declaration needed for its signature.
+    /// The exact receiver method identity whose signature is still pending.
     /// The ordinary lookup runs first. Pending method identities never become callable rows.
-    pub(crate) fn pending_const_receiver_diagnostic(
+    pub(crate) fn pending_receiver_method(
         &self,
         receiver: &ReceiverKey,
         method_name: StringId,
-        span: Option<SourceSpan>,
-    ) -> Option<DiagnosticDraft> {
+    ) -> Option<PendingReceiverMethod> {
         let preparation = self.early_const_function_signatures.as_ref()?.borrow();
-        let &(method, declaration_span) = preparation
+        let pending = preparation
             .pending_receivers
-            .get(&(receiver.clone(), method_name))?;
-        if let Some(ordering) = &preparation.declaration_schedule {
-            let active = &ordering.active;
-            let active_positions: rustc_hash::FxHashMap<_, _> = active
-                .iter()
-                .enumerate()
-                .map(|(index, &(path, _))| (path, index))
-                .collect();
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut remaining = vec![method];
-            while let Some(path) = remaining.pop() {
-                if !seen.insert(path) {
-                    continue;
-                }
-                if let Some(&start) = active_positions.get(&path) {
-                    let mut diagnostic = project_config::circular_dependency(path, active[start].1);
-                    for &(_, site) in &active[start + 1..] {
-                        diagnostic = diagnostic
-                            .with_label(site, Some(LabelDraftMessage::DependencyCycleParticipant));
-                    }
-                    return Some(diagnostic.with_label(
-                        declaration_span,
-                        Some(LabelDraftMessage::DependencyCycleParticipant),
-                    ));
-                }
-                if let Some(prerequisites) = ordering.prerequisites.get(&path) {
-                    remaining.extend(prerequisites.iter().rev().copied());
-                }
-            }
+            .get(&(receiver.clone(), method_name))
+            .copied()?;
+        // Valid same-file pending methods travel with the receiver value across files.
+        // Wrong-file pending declarations stay visible only in their declaring file or when
+        // explicitly imported into file visibility.
+        let same_file_owner = matches!(receiver, ReceiverKey::Custom(path)
+            if preparation
+                .nominal_source_by_path
+                .as_deref()
+                .and_then(|sources| sources.get(path))
+                == Some(&pending.source_file));
+        if same_file_owner || self.source_file_scope.as_ref() == Some(&pending.source_file) {
+            return Some(pending);
         }
-        Some(
-            calls_data::invalid_receiver_call(
-                InvalidReceiverCallReason::ConstSignatureDependencyUnresolved,
-                None,
-                Some(method_name),
-                None,
-                None,
-                span,
-            )
-            .with_label(declaration_span, None),
-        )
+        let visible = self
+            .file_visibility
+            .as_ref()
+            .and_then(|visibility| visibility.visible_receiver_methods.get(&method_name))
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.target.local_path() == &pending.path)
+            });
+        visible.then_some(pending)
     }
 
     /// Returns the value-carried receiver method for `receiver` and `method_name`.

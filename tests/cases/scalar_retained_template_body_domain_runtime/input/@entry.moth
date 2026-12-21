@@ -15,4 +15,5 @@ render_inner {  -> String:
 }
 
 rendered = render_outer()
-~[:[rendered]]
+$runtime
+[:[rendered]]

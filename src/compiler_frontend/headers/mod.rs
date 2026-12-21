@@ -7,6 +7,7 @@
 pub(crate) mod binding_environment;
 mod const_fragments;
 mod constant_dependencies;
+pub(crate) use constant_dependencies::hint_span_order_range;
 mod dependency_canonicalization;
 pub(crate) use dependency_canonicalization::{
     VisibleNamedTypeResolution, resolve_visible_named_type_path,
@@ -30,9 +31,11 @@ mod start_capture;
 mod symbol_collection;
 pub(crate) mod synthetic_content_header;
 mod top_level_classifier;
+pub(crate) use top_level_classifier::starts_custom_members;
 mod trait_headers;
 mod types;
 pub(crate) use types::SyntheticContentPayload;
 pub(crate) use types::{
-    ExternalPackageDeclaration, HeaderParseFailure, SourceTokenOwner, SourceTokenOwners,
+    ExternalPackageDeclaration, HeaderParseFailure, RequiredDependency, SourceTokenOwner,
+    SourceTokenOwners,
 };

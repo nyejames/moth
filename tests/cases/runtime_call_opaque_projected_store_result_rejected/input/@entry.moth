@@ -1,4 +1,4 @@
-Link = |items [I32]|
+Link = (items [I32])
 
 store_items {items [I32]  -> Link:
     holder ~= Link([0])
@@ -14,4 +14,5 @@ probe {  -> I32:
     return result.items.length() * 10 + observer.items.length()
 }
 
-~[:[probe()]]
+$runtime
+[:[probe()]]

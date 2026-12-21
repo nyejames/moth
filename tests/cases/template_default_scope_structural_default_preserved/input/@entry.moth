@@ -1,3 +1,4 @@
-card #= [:<img src="[$slot image = @assets/icon.svg]" alt="icon">[$slot]]
-page #= [:[card:Intro]<main>[$slot]</main>]
-~[page:Body]
+card #= [:<img src="[from image = @assets/icon.svg]" alt="icon">[from]]
+page #= [:[card:Intro]<main>[from]</main>]
+$runtime
+[page:Body]

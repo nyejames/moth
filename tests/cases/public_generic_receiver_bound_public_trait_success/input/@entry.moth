@@ -2,4 +2,5 @@
 @impl Label, Box
 
 result = combine(Box(Label("payload")))
-~[:result=[result]]
+$runtime
+[:result=[result]]

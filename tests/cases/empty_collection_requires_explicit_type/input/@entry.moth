@@ -1,3 +1,4 @@
 values ~= []
 
-~[:should not compile]
+$runtime
+[:should not compile]

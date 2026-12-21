@@ -9,6 +9,7 @@
 //! its own [`Module`], so its module-local `ResourceId` values are always resolved through the
 //! sidecar's paired resource table.
 
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplatePiece,
@@ -21,7 +22,7 @@ use crate::compiler_frontend::public_interface::{
     PublicConstantSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicSemanticInterface,
 };
-use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, StablePackageIdentity};
 use crate::compiler_frontend::source::SourceSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -180,6 +181,7 @@ pub(crate) fn append_exported_interface_resources(
     union: &mut ResourceOriginUnion,
     interface: &PublicSemanticInterface,
 ) -> Result<(), InfrastructureFailure> {
+    let mut pending = Vec::new();
     for binding in &interface.export_bindings {
         let origin = binding.origin();
         let declaration = interface.declaration(origin).ok_or_else(|| {
@@ -189,9 +191,60 @@ pub(crate) fn append_exported_interface_resources(
             )
         })?;
         append_exported_declaration_resources(union, declaration);
+        enqueue_hidden_member_types(declaration, &mut pending);
+    }
+
+    // Hidden records are part of the selected type's surface, even when a required sibling
+    // prevents its parent field from having a folded default of its own.
+    let mut seen = FxHashSet::default();
+    while let Some(origin) = pending.pop() {
+        if !seen.insert(origin.clone()) {
+            continue;
+        }
+        let declaration = interface.declaration(&origin).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                format!("hidden member {origin:?} has no matching public declaration"),
+            )
+        })?;
+        append_exported_declaration_resources(union, declaration);
+        enqueue_hidden_member_types(declaration, &mut pending);
     }
 
     Ok(())
+}
+
+fn enqueue_hidden_member_types(
+    declaration: &PublicDeclarationRecord,
+    pending: &mut Vec<OriginDeclarationId>,
+) {
+    let mut enqueue = |identity: &CanonicalTypeIdentity| {
+        identity.visit(&mut |nested| {
+            let origin = match nested {
+                CanonicalTypeIdentity::SourceNominal(origin) => origin,
+                CanonicalTypeIdentity::GenericInstance { base, .. } => base,
+                _ => return,
+            };
+            if !origin.member_route().is_empty() || origin.const_site().is_some() {
+                pending.push(OriginDeclarationId::Type(origin.clone()));
+            }
+        });
+    };
+    match &declaration.semantics {
+        PublicDeclarationSemantics::Custom(custom) => {
+            for field in custom.fields.iter().chain(
+                custom
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload_fields),
+            ) {
+                enqueue(&field.type_identity);
+            }
+        }
+        PublicDeclarationSemantics::Constant(constant) => enqueue(&constant.type_identity),
+        PublicDeclarationSemantics::TransparentAlias(alias) => enqueue(&alias.target_type_identity),
+        PublicDeclarationSemantics::Function(_) | PublicDeclarationSemantics::Trait(_) => {}
+    }
 }
 
 fn append_exported_declaration_resources(
@@ -206,29 +259,18 @@ fn append_exported_declaration_resources(
                 }
             }
         }
-        PublicDeclarationSemantics::Struct(structure) => {
-            for field in &structure.fields {
+        PublicDeclarationSemantics::Custom(custom) => {
+            for field in custom.fields.iter().chain(
+                custom
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload_fields),
+            ) {
                 if let Some(default) = &field.folded_default {
                     append_public_folded_value(union, default);
                 }
             }
-            for method in &structure.receiver_methods {
-                for parameter in &method.parameters {
-                    if let Some(default) = &parameter.folded_default {
-                        append_public_folded_value(union, default);
-                    }
-                }
-            }
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            for variant in &choice.variants {
-                for field in &variant.payload_fields {
-                    if let Some(default) = &field.folded_default {
-                        append_public_folded_value(union, default);
-                    }
-                }
-            }
-            for method in &choice.receiver_methods {
+            for method in &custom.receiver_methods {
                 for parameter in &method.parameters {
                     if let Some(default) = &parameter.folded_default {
                         append_public_folded_value(union, default);
@@ -256,6 +298,12 @@ pub(crate) fn append_public_folded_value(
         PublicFoldedValue::Collection(values) => {
             for value in values {
                 append_public_folded_value(union, value);
+            }
+        }
+        PublicFoldedValue::Map(entries) => {
+            for entry in entries {
+                append_public_folded_value(union, &entry.key);
+                append_public_folded_value(union, &entry.value);
             }
         }
         PublicFoldedValue::Record(fields) => {
@@ -306,9 +354,6 @@ fn for_each_resource(string: &OwnedFoldedString, mut visit: impl FnMut(&StableRe
 
 fn append_public_const_template(union: &mut ResourceOriginUnion, template: &PublicConstTemplate) {
     append_public_const_template_pieces(union, &template.pieces);
-    for wrapper in &template.conditional_child_wrappers {
-        append_public_const_template(union, wrapper);
-    }
 }
 
 fn append_public_const_template_pieces(
@@ -320,11 +365,20 @@ fn append_public_const_template_pieces(
             PublicConstTemplatePiece::Text(string) => append_owned_folded_string(union, string),
             PublicConstTemplatePiece::Provenance(_) => {}
             PublicConstTemplatePiece::Slot(slot) => append_public_const_template_slot(union, slot),
-            // Both boundaries retain resources the consuming application can render.
-            PublicConstTemplatePiece::InsertChild { body, .. }
-            | PublicConstTemplatePiece::SuppliedGuard { body, .. } => {
+            PublicConstTemplatePiece::Splice(value) => append_public_folded_value(union, value),
+            // Every boundary retains resources the consuming application can render.
+            PublicConstTemplatePiece::InsertChild { body }
+            | PublicConstTemplatePiece::SuppliedGuard { body, .. }
+            | PublicConstTemplatePiece::Member { body, .. }
+            | PublicConstTemplatePiece::Group { body, .. } => {
                 append_public_const_template_pieces(union, body);
             }
+            PublicConstTemplatePiece::SlotLoop { source, body, .. } => {
+                append_public_const_template_pieces(union, source);
+                append_public_const_template_pieces(union, body);
+            }
+            PublicConstTemplatePiece::LoopItem { .. }
+            | PublicConstTemplatePiece::LoopIndex { .. } => {}
         }
     }
 }
@@ -334,13 +388,7 @@ fn append_public_const_template_slot(
     slot: &PublicConstTemplateSlot,
 ) {
     if let Some(default) = &slot.default {
-        append_owned_folded_string(union, default);
-    }
-    for wrapper in &slot.applied_child_wrappers {
-        append_public_const_template(union, wrapper);
-    }
-    for wrapper in &slot.child_wrappers {
-        append_public_const_template(union, wrapper);
+        append_public_folded_value(union, &default.value);
     }
 }
 

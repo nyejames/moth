@@ -2,8 +2,8 @@
 
 maybe_name String? = exported_keep("Ana")
 
-if maybe_name is "Ana":
+if maybe_name is "Ana" {
     io.line("optional generic ok")
-else
+else:
     io.line("optional generic failed")
-;
+}

@@ -8,5 +8,5 @@ code = "MOTH-RULE-0053"
 reason = "compile_time_evaluation_error.integer_overflow"
 path = "input/@entry.moth"
 line = 7
-column = 27
+column = 30
 count = 1

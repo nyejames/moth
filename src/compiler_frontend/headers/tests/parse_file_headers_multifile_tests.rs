@@ -1,11 +1,14 @@
 use super::*;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
+    InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
+};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 #[test]
 fn multi_file_parsing_aggregates_headers_const_fragments_and_runtime_count() {
     let sources = vec![
         (
-            "~[runtime1]\n[const1]\n~[runtime2]\n".to_owned(),
+            "$runtime\n[runtime1]\n[const1]\n$runtime\n[runtime2]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -43,85 +46,67 @@ fn multi_file_parsing_aggregates_headers_const_fragments_and_runtime_count() {
 }
 
 #[test]
-fn multi_file_parsing_aggregates_warnings_from_all_files() {
+fn multi_file_parsing_aggregates_naming_errors_from_all_files() {
     let sources = vec![
         (
-            "Status_type :: bad_variant;\n".to_owned(),
+            "Status_type = (: bad_variant)\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
-            "Helper_type :: other_variant;\n".to_owned(),
+            "Helper_type = (: other_variant)\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
 
-    let (result, warnings, _string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
 
-    assert!(result.is_ok(), "expected successful header parsing");
-    assert_eq!(
-        warnings.len(),
-        4,
-        "expected four naming-convention warnings (two from each file)"
-    );
-    assert!(
-        warnings.views().all(|warning| {
-            diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&warning)
-        }),
-        "all warnings should be naming convention warnings"
-    );
+    let errors = compact_bag_for_test(result.err().expect("both files must fail"), None);
+    assert_eq!(errors.len(), 2);
+    assert!(errors.views().all(|error| {
+        diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&error)
+    }));
 }
 
 #[test]
-fn multi_file_parsing_preserves_warnings_before_later_parse_error() {
-    // The helper file emits naming warnings, then fails on a later duplicate declaration.
-    // Those file-local warnings must still be merged even though the file contributes no output.
+fn multi_file_parsing_stops_at_the_first_naming_error_in_a_file() {
     let sources = vec![
         (
             "io.line([: [\"hello\"]])\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
-            "Status_type :: bad_variant;\ndup { :\n}\ndup { :\n}\n".to_owned(),
+            "Status_type = (: bad_variant)\ndup { :\n}\ndup { :\n}\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
 
-    let (result, warnings, _string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
 
     assert!(
         result.is_err(),
         "expected header parsing to fail due to duplicate declaration"
     );
 
-    assert_eq!(
-        warnings.len(),
-        2,
-        "expected two naming-convention warnings from the failing helper file to be preserved"
-    );
-    assert!(
-        warnings.views().all(|warning| {
-            diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&warning)
-        }),
-        "all warnings should be naming convention warnings"
-    );
+    let errors = compact_bag_for_test(result.err().expect("invalid name"), None);
+    assert!(errors.views().any(|error| {
+        diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&error)
+    }));
 }
 
 #[test]
-fn per_file_fork_merge_produces_correct_headers_and_warnings_for_multiple_files() {
+fn per_file_fork_merge_produces_correct_headers_for_multiple_files() {
     let sources = [
         (
-            "FooA #= \"a\"\nBarA #= \"b\"\n".to_owned(),
+            "foo_a #= \"a\"\nbar_a #= \"b\"\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
-            "FooB #= \"c\"\nBarB #= \"d\"\n".to_owned(),
+            "foo_b #= \"c\"\nbar_b #= \"d\"\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
 
-    let (result, warnings, string_table, path_fork) =
+    let (result, string_table, path_fork) =
         parse_multi_file_headers_with_path(&sources, "src/@entry.moth");
 
     let headers = result.expect("headers should parse");
@@ -143,23 +128,10 @@ fn per_file_fork_merge_produces_correct_headers_and_warnings_for_multiple_files(
         })
         .collect();
 
-    assert!(constant_names.contains(&"src/@entry.moth/FooA".to_owned()));
-    assert!(constant_names.contains(&"src/@entry.moth/BarA".to_owned()));
-    assert!(constant_names.contains(&"src/helper.moth/FooB".to_owned()));
-    assert!(constant_names.contains(&"src/helper.moth/BarB".to_owned()));
-
-    // PascalCase top-level constant names should produce naming warnings.
-    assert_eq!(
-        warnings.len(),
-        4,
-        "expected four naming convention warnings for PascalCase constants"
-    );
-    assert!(
-        warnings.views().all(|warning| {
-            diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&warning)
-        }),
-        "all warnings should be naming convention warnings"
-    );
+    assert!(constant_names.contains(&"src/@entry.moth/foo_a".to_owned()));
+    assert!(constant_names.contains(&"src/@entry.moth/bar_a".to_owned()));
+    assert!(constant_names.contains(&"src/helper.moth/foo_b".to_owned()));
+    assert!(constant_names.contains(&"src/helper.moth/bar_b".to_owned()));
 }
 
 #[test]
@@ -169,28 +141,20 @@ fn per_file_fork_merge_remaps_non_identity_strings_across_multiple_files() {
     // that local ID past the first file's generated string in the module table.
     let sources = [
         (
-            "Foo #= \"a\"\n[:[public_surface_fragment]]\n".to_owned(),
+            "foo #= \"a\"\n[:[public_surface_fragment]]\n".to_owned(),
             "src/helper_a.moth".to_owned(),
         ),
         (
-            "Bar #= \"b\"\n[:[const_fragment]]\n".to_owned(),
+            "bar #= \"b\"\n[:[const_fragment]]\n".to_owned(),
             "src/helper.moth".to_owned(),
         ),
     ];
 
-    let (result, warnings, string_table) =
-        parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let (result, string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
 
     assert!(
         result.is_err(),
         "expected header parsing to fail due to deferred header features"
-    );
-
-    // PascalCase constants produce naming warnings before the errors.
-    assert_eq!(
-        warnings.len(),
-        2,
-        "expected two naming convention warnings before errors"
     );
 
     let errors = result.err().expect("expected errors");
@@ -504,7 +468,7 @@ fn non_selected_module_root_prepare_output_has_normal_role() {
     let file_path = PathBuf::from("src/@mod.moth");
     let entry_file_path = PathBuf::from("src/@entry.moth");
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "Button = | label String |\n",
+        "Button = ( label String )\n",
         &file_path,
         &entry_file_path,
         &mut string_table,
@@ -560,7 +524,7 @@ fn api_only_support_root_exports_declarations_without_synthesizing_start() {
         output
             .headers
             .iter()
-            .all(|header| !matches!(header.kind, HeaderKind::StartFunction)),
+            .all(|header| !matches!(header.kind, HeaderKind::StartFunction { .. })),
         "API-only roots must not synthesize start"
     );
     assert_eq!(output.runtime_fragment_count, 0);
@@ -601,7 +565,7 @@ fn api_only_active_roots_reject_every_root_activity_form() {
         ModuleRootRole::Support,
         ModuleRootRole::SyntheticProjectContext,
     ] {
-        for source in ["value = 1\n", "[3]\n", "~[3]\n"] {
+        for source in ["value = 1\n", "[3]\n", "$runtime\n[3]\n"] {
             let mut string_table = StringTable::new();
             let mut path_fork = PathInternerFork::empty();
             let file_path = PathBuf::from("src/styles/@package.moth");
@@ -630,9 +594,19 @@ fn api_only_active_roots_reject_every_root_activity_form() {
             let diagnostic = diagnostic_bag
                 .first()
                 .expect("API-only root diagnostic should compact");
-            assert!(diagnostic_has_family::<
-                names_declarations::InvalidTopLevelRuntimeStatementView,
-            >(&diagnostic));
+            if source.starts_with("$runtime") {
+                let facts = diagnostic
+                    .family_view::<InvalidTemplateDirectiveView>()
+                    .expect("expected runtime directive placement facts");
+                assert_eq!(
+                    facts.reason,
+                    InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
+                );
+            } else {
+                assert!(diagnostic_has_family::<
+                    names_declarations::InvalidTopLevelRuntimeStatementView,
+                >(&diagnostic));
+            }
         }
     }
 }
@@ -675,7 +649,7 @@ fn ordinary_source_file_is_assigned_normal_role() {
 fn support_package_root_file_accepts_export_directives() {
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(
-            "$export\nButton = | label String |\n",
+            "$export\nButton = ( label String )\n",
             "src/styles/@package.moth",
             "src/@entry.moth",
         ),
@@ -683,6 +657,7 @@ fn support_package_root_file_accepts_export_directives() {
     );
 
     assert!(headers.headers.iter().any(|header| {
-        matches!(header.kind, HeaderKind::Struct { .. }) && header.export_mode.is_public()
+        matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())
+            && header.export_mode.is_public()
     }));
 }

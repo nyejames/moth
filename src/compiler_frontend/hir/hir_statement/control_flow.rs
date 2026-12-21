@@ -18,16 +18,14 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidMatchGuardReason;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
-use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirVariantCarrier, ValueKind};
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::{HirBuilder, LoopTargets};
-use crate::compiler_frontend::hir::hir_statement::match_captures::substitute_local_expressions;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern, HirRelationalPatternOp};
+use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::terminators::{
     HirJumpArgument, HirTerminator, NO_MATCH_RUNTIME_FAILURE_MESSAGE, RuntimeFailureKind,
@@ -45,19 +43,14 @@ fn lower_relational_pattern_op(op: RelationalPatternOp) -> HirRelationalPatternO
     }
 }
 
-#[derive(Clone, Copy)]
-enum CfgMatchGuardRoute {
-    CurrentBlock,
-    PureDefinitions,
-}
-
 struct CfgMatchGuardLowering<'a> {
     arm: &'a MatchArm,
     guard: ExpressionView<'a>,
-    route: CfgMatchGuardRoute,
     capture_locals: &'a [LocalId],
     scrutinee_hir: HirValueId,
-    scrutinee_ast: ExpressionView<'a>,
+    protects_tag: bool,
+    scrutinee_place: HirPlace,
+    scrutinee_type: TypeId,
     guard_block: BlockId,
     arm_body_block: BlockId,
     next_dispatch: BlockId,
@@ -276,14 +269,8 @@ impl<'a> HirBuilder<'a> {
         self.lower_while_statement_impl(expressions, condition, body, span, authored_span)
     }
 
-    /// Lower an AST match statement into explicit CFG blocks and a `Match` terminator.
-    ///
-    /// WHAT: creates a block per arm (plus optional default and merge blocks), emits
-    /// the `HirTerminator::Match`, then lowers each arm body and wires non-terminal
-    /// arms to a shared merge block.
-    /// WHY: HIR represents control flow as a flat block graph, so structured match
-    /// syntax must be decomposed here. Lazy merge-block creation avoids empty blocks
-    /// when every arm terminates explicitly.
+    /// Unguarded arms share one dispatch. With any guard, each pattern hit enters its own
+    /// guard or body; a failed guard resumes at the next pattern without replaying effects.
     #[allow(
         clippy::too_many_arguments,
         reason = "match dispatch keeps the mutable builder, scrutinee, arms, default, exhaustiveness and spans separate"
@@ -300,229 +287,23 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<(), HirConstructionFailure> {
         self.validate_match_exhaustiveness_contract(exhaustiveness, default)?;
 
-        for (index, arm) in arms.iter().enumerate() {
-            if let Some((guard, route)) = self.cfg_match_guard(expressions, arm)? {
-                return self.lower_match_statement_with_cfg_guards(
-                    expressions,
-                    scrutinee,
-                    arms,
-                    default,
-                    exhaustiveness,
-                    span,
-                    authored_span,
-                    (index, guard, route),
-                );
-            }
-        }
-
-        self.lower_match_statement_with_inline_guards(
-            expressions,
-            scrutinee,
-            arms,
-            default,
-            exhaustiveness,
-            span,
-            authored_span,
-        )
-    }
-
-    fn validate_match_exhaustiveness_contract(
-        &self,
-        exhaustiveness: MatchExhaustiveness,
-        default: Option<&[AstNode]>,
-    ) -> Result<(), HirConstructionFailure> {
-        match exhaustiveness {
-            MatchExhaustiveness::HasDefault if default.is_none() => {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Match marked as having a default arm but no default body was provided",
-                )
-                .into());
-            }
-            MatchExhaustiveness::ExhaustiveChoice if default.is_some() => {
-                return Err(InfrastructureFailure::hir_transformation(
-                    "Match marked as exhaustive choice but also provided a default arm",
-                )
-                .into());
-            }
-            _ => {}
-        }
-
-        Ok(())
-    }
-
-    fn cfg_match_guard<'expr>(
-        &self,
-        expressions: &'expr ExpressionStore,
-        arm: &MatchArm,
-    ) -> Result<Option<(ExpressionView<'expr>, CfgMatchGuardRoute)>, HirConstructionFailure> {
-        let Some(guard) = arm.guard else {
-            return Ok(None);
-        };
-        let guard = expressions.view(guard)?;
-        let route = if self.expression_needs_current_block_lowering(guard) {
-            CfgMatchGuardRoute::CurrentBlock
-        } else if self.match_guard_needs_pure_definitions(guard)? {
-            CfgMatchGuardRoute::PureDefinitions
+        let value = self.lower_expression_value_to_current_block(scrutinee)?;
+        let compact_dispatch = arms.iter().all(|arm| arm.guard.is_none());
+        let has_captures = arms.iter().any(|arm| match &arm.pattern {
+            MatchPattern::Custom { captures, .. } => !captures.is_empty(),
+            MatchPattern::OptionPresentCapture { .. } => true,
+            _ => false,
+        });
+        let (scrutinee_value, scrutinee_place) = if compact_dispatch && !has_captures {
+            (value, None)
         } else {
-            return Ok(None);
+            let (value, place) = self.match_subject_place(value, scrutinee.span())?;
+            (value, Some(place))
         };
-        Ok(Some((guard, route)))
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "inline guard lowering keeps the mutable builder, scrutinee, arms, default, exhaustiveness and spans separate"
-    )]
-    fn lower_match_statement_with_inline_guards(
-        &mut self,
-        expressions: &ExpressionStore,
-        scrutinee: ExpressionView<'_>,
-        arms: &[MatchArm],
-        default: Option<&[AstNode]>,
-        exhaustiveness: MatchExhaustiveness,
-        span: &Option<SourceSpan>,
-        authored_span: Option<SourceSpan>,
-    ) -> Result<(), HirConstructionFailure> {
-        let scrutinee_value = self.lower_expression_value_to_current_block(scrutinee)?;
-        let current_block = self.current_block_id_or_error()?;
-
-        let parent_region = self.current_region_or_error()?;
-        let mut arm_blocks = Vec::with_capacity(arms.len());
-        for _ in arms {
-            let arm_region = self.create_child_region(parent_region);
-            arm_blocks.push(self.create_block(arm_region, span, "match-arm"));
-        }
-
-        // AST owns exhaustiveness validation; HIR only lowers the contract it receives.
-        let default_block = match exhaustiveness {
-            MatchExhaustiveness::HasDefault => {
-                let default_region = self.create_child_region(parent_region);
-                Some(self.create_block(default_region, span, "match-default"))
-            }
-            MatchExhaustiveness::ExhaustiveChoice => None,
-        };
-        let mut merge_block = None;
-
-        // Register capture locals and lower each arm's pattern/guard together.
-        // WHY: guards are lowered into dense HIR rows here, but evaluated at runtime in the parent
-        // block context. Capture locals must be in `locals_by_name` during guard lowering so
-        // variable references resolve. Registering per-arm prevents later arms from overwriting
-        // earlier capture bindings before their guards are lowered.
-        let mut arm_capture_locals: Vec<Vec<LocalId>> = Vec::with_capacity(arms.len());
-        let mut hir_arms = Vec::with_capacity(arms.len() + 1);
-        for (index, arm) in arms.iter().enumerate() {
-            let arm_block = arm_blocks[index];
-            self.set_current_block(arm_block)?;
-            let locals = self.register_match_arm_capture_locals(arm, scrutinee, span)?;
-            arm_capture_locals.push(locals);
-
-            let lowered_pattern =
-                self.lower_match_pattern(expressions, &arm.pattern, scrutinee.value_type_id()?)?;
-            let lowered_guard = self.lower_inline_match_guard(
-                expressions,
-                arm,
-                &arm_capture_locals[index],
-                scrutinee,
-                scrutinee_value,
-                span,
-            )?;
-
-            hir_arms.push(HirMatchArm {
-                pattern: lowered_pattern,
-                guard: lowered_guard,
-                body: arm_block,
-            });
-        }
-
-        if let Some(default_block_id) = default_block {
-            hir_arms.push(HirMatchArm {
-                pattern: HirPattern::Wildcard,
-                guard: None,
-                body: default_block_id,
-            });
-        }
-
-        let scrutinee_for_captures = scrutinee_value;
-
-        self.emit_terminator_with_span(
-            current_block,
-            HirTerminator::Match {
-                scrutinee: scrutinee_value,
-                arms: hir_arms,
-            },
-            span,
-            authored_span,
-        )?;
-
-        let mut terminated_anchor: Option<BlockId> = None;
-
-        // Emit capture extraction assignments at the start of each arm block, then lower the body.
-        for (index, arm) in arms.iter().enumerate() {
-            let arm_block = arm_blocks[index];
-            self.set_current_block(arm_block)?;
-
-            self.lower_match_arm_body(
-                expressions,
-                arm,
-                &arm_capture_locals[index],
-                scrutinee_for_captures,
-                scrutinee,
-                span,
-                true,
-            )?;
-
-            let arm_tail_block = self.current_block_id_or_error()?;
-            let arm_terminated = self.block_has_explicit_terminator(arm_tail_block)?;
-            if arm_terminated {
-                if terminated_anchor.is_none() {
-                    terminated_anchor = Some(arm_tail_block);
-                }
-            } else {
-                let merge_target =
-                    self.ensure_match_merge_block(parent_region, span, &mut merge_block);
-                self.emit_jump_to(arm_tail_block, merge_target, span, "match.arm.merge")?;
-            }
-        }
-
-        self.lower_match_default_body(
-            expressions,
-            default_block,
-            default,
-            parent_region,
-            span,
-            &mut merge_block,
-            &mut terminated_anchor,
-        )?;
-
-        self.finish_match_lowering(merge_block, terminated_anchor, "Match lowering")
-    }
-
-    /// Lower a match whose guards need active CFG mutation before arm selection completes.
-    ///
-    /// WHAT: expands the match into a sequence of tiny pattern-dispatch `Match` terminators. A
-    /// pattern hit for a CFG guard enters its guard block, then branches to the arm body or the
-    /// next dispatch block. Pure guard preludes buffer and check definitions before emission.
-    /// WHY: fallible guard expressions such as `value if check()! =>` contain error edges.
-    /// Those edges cannot be hidden inside the pure guard expression stored on a `Match`
-    /// terminator, and evaluating the guard before pattern dispatch would run side effects for
-    /// arms that did not match.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "fallible guard lowering keeps the mutable builder, scrutinee, arms, default, exhaustiveness and spans separate"
-    )]
-    fn lower_match_statement_with_cfg_guards(
-        &mut self,
-        expressions: &ExpressionStore,
-        scrutinee: ExpressionView<'_>,
-        arms: &[MatchArm],
-        default: Option<&[AstNode]>,
-        exhaustiveness: MatchExhaustiveness,
-        span: &Option<SourceSpan>,
-        authored_span: Option<SourceSpan>,
-        first_cfg_guard: (usize, ExpressionView<'_>, CfgMatchGuardRoute),
-    ) -> Result<(), HirConstructionFailure> {
-        let scrutinee_value = self.lower_expression_value_to_current_block(scrutinee)?;
+        let scrutinee_type = scrutinee.value_type_id()?;
         let mut dispatch_block = self.current_block_id_or_error()?;
+        let mut compact_arms =
+            Vec::with_capacity(if compact_dispatch { arms.len() + 1 } else { 0 });
         let parent_region = self.current_region_or_error()?;
 
         let default_block = match exhaustiveness {
@@ -532,7 +313,7 @@ impl<'a> HirBuilder<'a> {
             }
             MatchExhaustiveness::ExhaustiveChoice => None,
         };
-        let no_match_block = if default_block.is_none() {
+        let no_match_block = if default_block.is_none() && !compact_dispatch {
             Some(self.create_block(parent_region, span, "match-no-match"))
         } else {
             None
@@ -544,73 +325,74 @@ impl<'a> HirBuilder<'a> {
         for (index, arm) in arms.iter().enumerate() {
             let arm_region = self.create_child_region(parent_region);
             let arm_body_block = self.create_block(arm_region, span, "match-arm");
-            let cfg_guard = match index.cmp(&first_cfg_guard.0) {
-                std::cmp::Ordering::Less => None,
-                std::cmp::Ordering::Equal => Some((first_cfg_guard.1, first_cfg_guard.2)),
-                std::cmp::Ordering::Greater => self.cfg_match_guard(expressions, arm)?,
-            };
+            let cfg_guard = arm.guard.map(|guard| expressions.view(guard)).transpose()?;
             let guard_block = if cfg_guard.is_some() {
                 Some(self.create_block(arm_region, span, "match-guard"))
             } else {
                 None
             };
             let matched_block = guard_block.unwrap_or(arm_body_block);
-            let next_dispatch = self.next_match_dispatch_block(
-                index,
-                arms.len(),
-                parent_region,
-                default_block,
-                no_match_block,
-                span,
-            )?;
-
-            let capture_registration_block = guard_block.unwrap_or(arm_body_block);
-            self.set_current_block(capture_registration_block)?;
-            let capture_locals = self.register_match_arm_capture_locals(arm, scrutinee, span)?;
-            let pattern =
-                self.lower_match_pattern(expressions, &arm.pattern, scrutinee.value_type_id()?)?;
-            let inline_guard = if cfg_guard.is_some() {
-                None
+            let next_dispatch = if compact_dispatch {
+                dispatch_block
             } else {
-                self.lower_inline_match_guard(
-                    expressions,
-                    arm,
-                    &capture_locals,
-                    scrutinee,
-                    scrutinee_value,
+                self.next_match_dispatch_block(
+                    index,
+                    arms.len(),
+                    parent_region,
+                    default_block,
+                    no_match_block,
                     span,
                 )?
             };
 
-            self.emit_terminator_with_span(
-                dispatch_block,
-                HirTerminator::Match {
-                    scrutinee: scrutinee_value,
-                    arms: vec![
-                        HirMatchArm {
-                            pattern,
-                            guard: inline_guard,
-                            body: matched_block,
-                        },
-                        HirMatchArm {
-                            pattern: HirPattern::Wildcard,
-                            guard: None,
-                            body: next_dispatch,
-                        },
-                    ],
-                },
-                span,
-                authored_span,
-            )?;
+            let capture_registration_block = guard_block.unwrap_or(arm_body_block);
+            self.set_current_block(capture_registration_block)?;
+            // Guard locals are readonly. Only the successful edge installs authored body aliases.
+            let guard_locals = if cfg_guard.is_some() {
+                self.register_pattern_capture_locals(&arm.pattern, super::CapturePhase::Guard)?
+            } else {
+                Vec::new()
+            };
+            let pattern = self.lower_match_pattern(expressions, &arm.pattern, scrutinee_type)?;
+            // A common-only pattern consults only its captured fields. Every other
+            // decision observes the subject's discriminant or scalar value as well.
+            let protects_tag = !matches!(pattern, HirPattern::Wildcard);
 
-            if let (Some(guard_block), Some((guard, route))) = (guard_block, cfg_guard) {
+            let hit = HirMatchArm {
+                pattern,
+                body: matched_block,
+            };
+            if compact_dispatch {
+                compact_arms.push(hit);
+            } else {
+                self.emit_terminator_with_span(
+                    dispatch_block,
+                    HirTerminator::Match {
+                        scrutinee: scrutinee_value,
+                        arms: vec![
+                            hit,
+                            HirMatchArm {
+                                pattern: HirPattern::Wildcard,
+                                body: next_dispatch,
+                            },
+                        ],
+                    },
+                    span,
+                    authored_span,
+                )?;
+            }
+
+            if let (Some(guard_block), Some(guard)) = (guard_block, cfg_guard) {
                 self.lower_cfg_match_guard(CfgMatchGuardLowering {
                     arm,
                     guard,
-                    route,
-                    capture_locals: &capture_locals,
+                    capture_locals: &guard_locals,
                     scrutinee_hir: scrutinee_value,
-                    scrutinee_ast: scrutinee,
+                    protects_tag,
+                    scrutinee_place: scrutinee_place.ok_or_else(|| {
+                        InfrastructureFailure::hir_transformation("Guard subject has no place")
+                    })?,
+                    scrutinee_type,
                     guard_block,
                     arm_body_block,
                     next_dispatch,
@@ -619,15 +401,23 @@ impl<'a> HirBuilder<'a> {
             }
 
             self.set_current_block(arm_body_block)?;
-            self.lower_match_arm_body(
-                expressions,
-                arm,
-                &capture_locals,
-                scrutinee_value,
-                scrutinee,
-                span,
-                cfg_guard.is_none(),
-            )?;
+            let capture_locals =
+                self.register_pattern_capture_locals(&arm.pattern, super::CapturePhase::Body)?;
+            if !capture_locals.is_empty() {
+                let place = scrutinee_place.ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation("Capture subject has no place")
+                })?;
+                self.emit_pattern_capture_assignments(
+                    &arm.pattern,
+                    &capture_locals,
+                    place,
+                    scrutinee_type,
+                    None,
+                )?;
+            }
+            self.with_pattern_capture_bindings(&arm.pattern, &capture_locals, |builder| {
+                builder.lower_statement_sequence(expressions, &arm.body)
+            })?;
 
             let arm_tail_block = self.current_block_id_or_error()?;
             let arm_terminated = self.block_has_explicit_terminator(arm_tail_block)?;
@@ -642,6 +432,24 @@ impl<'a> HirBuilder<'a> {
             }
 
             dispatch_block = next_dispatch;
+        }
+
+        if compact_dispatch {
+            if let Some(default_block) = default_block {
+                compact_arms.push(HirMatchArm {
+                    pattern: HirPattern::Wildcard,
+                    body: default_block,
+                });
+            }
+            self.emit_terminator_with_span(
+                dispatch_block,
+                HirTerminator::Match {
+                    scrutinee: scrutinee_value,
+                    arms: compact_arms,
+                },
+                span,
+                authored_span,
+            )?;
         }
 
         self.lower_match_default_body(
@@ -764,10 +572,11 @@ impl<'a> HirBuilder<'a> {
         let CfgMatchGuardLowering {
             arm,
             guard,
-            route,
             capture_locals,
             scrutinee_hir,
-            scrutinee_ast,
+            protects_tag,
+            scrutinee_place,
+            scrutinee_type,
             guard_block,
             arm_body_block,
             next_dispatch,
@@ -776,24 +585,28 @@ impl<'a> HirBuilder<'a> {
 
         self.set_current_block(guard_block)?;
 
-        self.with_arm_capture_bindings(arm, capture_locals, |builder| {
-            builder.emit_match_arm_capture_assignments(
-                arm,
+        self.with_pattern_capture_bindings(&arm.pattern, capture_locals, |builder| {
+            let mut captures = Vec::with_capacity(capture_locals.len());
+            builder.emit_pattern_capture_assignments(
+                &arm.pattern,
                 capture_locals,
-                scrutinee_hir,
-                scrutinee_ast,
-                span,
+                scrutinee_place,
+                scrutinee_type,
+                Some(&mut captures),
             )?;
 
-            let guard_value = match route {
-                CfgMatchGuardRoute::CurrentBlock => {
-                    builder.lower_match_guard_value_to_current_block(guard)?
-                }
-                CfgMatchGuardRoute::PureDefinitions => {
-                    builder.lower_pure_match_guard_value_to_current_block(guard)?
-                }
-            };
+            // Both successors and any enclosing handlers already exist. Only the
+            // guard's own continuations extend the selection beyond its entry.
+            let first_continuation = builder.module.blocks.len();
+            let guard_value = builder.lower_match_guard_value_to_current_block(guard)?;
             let guard_tail_block = builder.current_block_id_or_error()?;
+            builder.side_table.record_guard_selection(
+                guard_block,
+                scrutinee_hir,
+                protects_tag,
+                captures,
+                &builder.module.blocks[first_continuation..],
+            );
             // Authored guard branch carries the guard expression span.
             builder.emit_terminator_with_span(
                 guard_tail_block,
@@ -808,104 +621,6 @@ impl<'a> HirBuilder<'a> {
             builder.log_control_flow_edge(guard_tail_block, next_dispatch, "match.guard.false");
             Ok(())
         })
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "arm body lowering keeps the mutable builder, HIR and AST scrutinee, capture locals, span and flag separate"
-    )]
-    fn lower_match_arm_body(
-        &mut self,
-        expressions: &ExpressionStore,
-        arm: &MatchArm,
-        capture_locals: &[LocalId],
-        scrutinee_hir: HirValueId,
-        scrutinee_ast: ExpressionView<'_>,
-        span: &Option<SourceSpan>,
-        emit_capture_assignments: bool,
-    ) -> Result<(), HirConstructionFailure> {
-        self.with_arm_capture_bindings(arm, capture_locals, |builder| {
-            if emit_capture_assignments {
-                builder.emit_match_arm_capture_assignments(
-                    arm,
-                    capture_locals,
-                    scrutinee_hir,
-                    scrutinee_ast,
-                    span,
-                )?;
-            }
-
-            builder.lower_statement_sequence(expressions, &arm.body)
-        })
-    }
-
-    fn lower_inline_match_guard(
-        &mut self,
-        expressions: &ExpressionStore,
-        arm: &MatchArm,
-        capture_locals: &[LocalId],
-        scrutinee_ast: ExpressionView<'_>,
-        scrutinee_hir: HirValueId,
-        span: &Option<SourceSpan>,
-    ) -> Result<Option<HirValueId>, HirConstructionFailure> {
-        let Some(guard) = &arm.guard else {
-            return Ok(None);
-        };
-
-        let guard_expr = self.lower_match_guard_expression(expressions.view(*guard)?)?;
-        if let MatchPattern::ChoiceVariant { captures, .. } = &arm.pattern {
-            if !captures.is_empty() && !capture_locals.is_empty() {
-                return Ok(Some(self.substitute_match_guard_captures(
-                    guard_expr,
-                    arm,
-                    capture_locals,
-                    scrutinee_ast,
-                    scrutinee_hir,
-                    span,
-                )?));
-            }
-        } else if matches!(arm.pattern, MatchPattern::OptionPresentCapture { .. })
-            && !capture_locals.is_empty()
-        {
-            let capture_local = capture_locals[0];
-            let MatchPattern::OptionPresentCapture {
-                inner_type_id,
-                binding_span: authored_binding_span,
-                ..
-            } = &arm.pattern
-            else {
-                crate::compiler_bug!(
-                    CompilerStage::HirConstruction,
-                    "OptionPresentCapture was matched immediately above; the inner destructure cannot fail"
-                )
-            };
-            let binding_span = (*authored_binding_span).or(*span);
-            let field_ty = self.lower_type_id(*inner_type_id)?;
-            let region = self.current_region_or_error()?;
-            let payload_get = self.make_expression(
-                &binding_span,
-                HirExpressionKind::VariantPayloadGet {
-                    carrier: HirVariantCarrier::Option,
-                    source: scrutinee_hir,
-                    variant_index:
-                        crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX,
-                    field_index: 0,
-                },
-                field_ty,
-                ValueKind::RValue,
-                region,
-            )?;
-            let mut substitutions = rustc_hash::FxHashMap::default();
-            substitutions.insert(capture_local, payload_get);
-            return Ok(Some(substitute_local_expressions(
-                &mut self.module.expressions,
-                &mut self.side_table,
-                guard_expr,
-                &substitutions,
-            )?));
-        }
-
-        Ok(Some(guard_expr))
     }
 
     /// Validate and lower a match arm pattern, rejecting non-literal expressions.
@@ -1020,59 +735,46 @@ impl<'a> HirBuilder<'a> {
                     value: lowered_value,
                 })
             }
-            MatchPattern::ChoiceVariant {
-                nominal_path,
-                tag,
-                span,
-                ..
-            } => {
-                let choice_id =
-                    self.choice_id_for_scrutinee_type(nominal_path, scrutinee_type_id, span)?;
-                Ok(HirPattern::ChoiceVariant {
-                    choice_id,
-                    variant_index: *tag,
-                })
+            MatchPattern::Custom { tag, .. } => {
+                if let Some(variant_index) = tag {
+                    let choice_id = self.choice_id_for_type(scrutinee_type_id)?;
+                    Ok(HirPattern::ChoiceVariant {
+                        choice_id,
+                        variant_index: *variant_index,
+                    })
+                } else {
+                    Ok(HirPattern::Wildcard)
+                }
             }
         }
     }
 
-    /// Lower a match arm guard and ensure it remains a pure boolean expression.
-    fn lower_match_guard_expression(
-        &mut self,
-        guard: ExpressionView<'_>,
-    ) -> Result<HirValueId, HirConstructionFailure> {
-        let lowered_guard = self.lower_expression(guard)?;
-        if !lowered_guard.prelude.is_empty() {
-            return Err(choices_control_flow::invalid_match_guard(
-                InvalidMatchGuardReason::SideEffectingPrelude,
-                guard.span(),
-            )
-            .into());
+    fn validate_match_exhaustiveness_contract(
+        &self,
+        exhaustiveness: MatchExhaustiveness,
+        default: Option<&[AstNode]>,
+    ) -> Result<(), HirConstructionFailure> {
+        match exhaustiveness {
+            MatchExhaustiveness::HasDefault if default.is_none() => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "Match marked as having a default arm but no default body was provided",
+                )
+                .into());
+            }
+            MatchExhaustiveness::ExhaustiveChoice if default.is_some() => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "Match marked as exhaustive choice but also provided a default arm",
+                )
+                .into());
+            }
+            _ => {}
         }
 
-        self.assert_match_guard_bool(lowered_guard.value);
-
-        Ok(lowered_guard.value)
+        Ok(())
     }
 
-    fn lower_pure_match_guard_value_to_current_block(
-        &mut self,
-        guard: ExpressionView<'_>,
-    ) -> Result<HirValueId, HirConstructionFailure> {
-        let lowered = self.lower_pure_match_guard_non_emitting(guard)?;
-        self.assert_match_guard_bool(lowered.value);
-        for definition in lowered.prelude {
-            self.emit_statement_to_current_block(definition)?;
-        }
-        Ok(lowered.value)
-    }
-
-    /// Lower a match arm guard when a preceding pattern dispatch has already selected the arm.
-    ///
-    /// WHAT: emits any required guard CFG, including fallible propagation, into the active guard
-    /// block and returns the boolean value used by the guard's final `If` terminator.
-    /// WHY: guards that contain `expr!` or short-circuit control flow cannot stay embedded in a
-    /// `Match` terminator expression, but they still must run only after their pattern matches.
+    /// Only a pattern hit enters this guard. Its short-circuit or fallible edges can move the
+    /// current block before the final branch chooses the body or the next dispatch.
     fn lower_match_guard_value_to_current_block(
         &mut self,
         guard: ExpressionView<'_>,
@@ -1254,7 +956,6 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
         authored_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
-        self.reject_direct_match_guard_emission()?;
         self.log_terminator_emitted(block_id, &terminator, span);
         self.set_block_terminator(block_id, terminator, span)?;
         if let Some(authored_span) = authored_span {

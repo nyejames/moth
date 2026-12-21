@@ -54,16 +54,16 @@ use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::source_packages::root_file::file_name_is_config_file;
 use crate::compiler_frontend::style_directives::{
-    SourceDirectiveAnnotation, SourceDirectiveKind, SourceDirectiveOperand, SourceModifierOperand,
-    SourceOperandCaptureError, StyleDirectiveRegistry, capture_source_directive_operand,
-    source_modifier_contract,
+    PreparedEntryRun, SourceDirectiveAnnotation, SourceDirectiveKind, SourceDirectiveOperand,
+    SourceModifierOperand, SourceOperandCaptureError, StyleDirectiveRegistry,
+    capture_source_directive_operand, source_modifier_contract,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
-use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::utilities::token_scan::RetainedDelimiters;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
@@ -114,7 +114,7 @@ fn export_mode_for(
             }
             Some(route)
         }
-        SourceDirectiveOperand::Expression(_) => {
+        SourceDirectiveOperand::Expression(_) | SourceDirectiveOperand::RegionLabel { .. } => {
             crate::compiler_bug!(
                 CompilerStage::HeaderParsing,
                 "`$export` retained an expression operand though its contract accepts only a public route",
@@ -164,11 +164,8 @@ fn record_start_body_token_from_source(
 
 /// Records a statement-attached directive run into the entry body.
 ///
-/// WHAT: carries the run's authored tokens up to the target token, where the AST statement parser
-///       owns attachment.
-/// WHY: top-level executable statements are re-parsed from the synthesized entry body. Rejecting
-///      their directives at the header walk would make `$todo` unusable on the only source that
-///      can own entry runtime statements.
+/// Keep the prepared annotations in source order alongside the start sequence. Their
+/// authored range includes the separator but excludes the immediate statement target.
 fn record_pending_run_for_statement(
     canonical: &SourceTokens,
     state: &mut HeaderFileParseState,
@@ -185,6 +182,10 @@ fn record_pending_run_for_statement(
                 format!("source-directive run did not form a valid token range: {error:?}"),
             ))
         })?;
+    state.entry_runs.push(PreparedEntryRun {
+        range,
+        annotations: pending.annotations,
+    });
     state
         .record_start_body_source_range_from_source_tokens(range, canonical)
         .map_err(HeaderParseFailure::Infrastructure)
@@ -283,6 +284,10 @@ fn source_directive_allowed_in_file(
         | SourceDirectiveKind::FastMath
         | SourceDirectiveKind::SafeMath
         | SourceDirectiveKind::Infallible => true,
+        SourceDirectiveKind::Region => !context.is_config_file,
+        SourceDirectiveKind::Runtime => {
+            !context.is_config_file && context.file_role == FileRole::ActiveEntryRoot
+        }
         SourceDirectiveKind::Export => {
             !context.is_config_file && context.file_role.is_export_capable()
         }
@@ -332,12 +337,12 @@ fn header_accepts_source_directive(kind: &HeaderKind, directive: SourceDirective
                         && !matches!(declaration.type_annotation, ParsedTypeRef::Inferred)
             )
         }
+        SourceDirectiveKind::Region | SourceDirectiveKind::Runtime => false,
         SourceDirectiveKind::Export => kind.is_authored_public_export_declaration(),
         SourceDirectiveKind::Doc | SourceDirectiveKind::Todo => matches!(
             kind,
             HeaderKind::Function { .. }
-                | HeaderKind::Struct { .. }
-                | HeaderKind::Choice { .. }
+                | HeaderKind::Custom { .. }
                 | HeaderKind::TypeAlias { .. }
                 | HeaderKind::Trait { .. }
                 | HeaderKind::Constant { .. }
@@ -361,14 +366,14 @@ fn dependency_accepts_source_directive(directive: SourceDirectiveKind) -> bool {
 
 /// Whether the AST statement owner may validate this directive against a following statement.
 ///
-/// WHAT: documentation, TODO and the three lexical constraints travel into the entry body for
+/// WHAT: documentation, TODO, region labels and lexical constraints travel into the entry body for
 ///       statement attachment; export and config never do.
 /// WHY: the header walk must keep rejecting declaration-only directives at the header boundary
 ///       while leaving runtime root statements to the one statement parser that owns them.
 fn source_directive_may_target_statement(directive: SourceDirectiveKind) -> bool {
     matches!(
         directive,
-        SourceDirectiveKind::Doc | SourceDirectiveKind::Todo
+        SourceDirectiveKind::Doc | SourceDirectiveKind::Todo | SourceDirectiveKind::Region
     ) || directive.is_source_constraint()
 }
 
@@ -408,15 +413,9 @@ fn parse_headers_in_file_inner(
         ));
     }
 
-    // A declaration consumes its retained boundary as a unit, including a callable's `}`.
-    // Track only executable tokens left to the entry walk, never a callable signature colon.
-    let mut runtime_nesting = NestingDepth::default();
-    // `:` opens one executable control or value-producing block in the entry body; its matching
-    // `;` closes it. Header parsing sees direct templates before the AST statement owner, so it
-    // must keep a template inside such a block in the runtime body instead of promoting it to
-    // unconditional const metadata. Parentheses, collections and braces already live in
-    // `runtime_nesting`, so only top-level colons and semicolons update this counter.
-    let mut executable_block_depth = 0usize;
+    // Declarations consume their own complete ranges. A brace opened in the retained
+    // entry body keeps every nested declaration, directive and template in that body.
+    let mut runtime_delimiters = RetainedDelimiters::default();
     // One source-modifier run awaiting the next eligible top-level declaration or dependency
     // clause.
     let mut pending_source_directive: Option<PendingSourceDirectiveRun> = None;
@@ -429,7 +428,7 @@ fn parse_headers_in_file_inner(
             ))
         })?;
         let current_tag = current.tag();
-        if !runtime_nesting.is_top_level() && current_tag != TokenTag::EOF {
+        if !runtime_delimiters.is_top_level() && current_tag != TokenTag::EOF {
             if current_tag == TokenTag::TEMPLATE_HEAD {
                 // A rejected foreign-root body has no AST consumer, so validate nested template
                 // balance here.
@@ -439,13 +438,14 @@ fn parse_headers_in_file_inner(
                 state
                     .record_start_body_source_range_from_source_tokens(range, canonical)
                     .map_err(HeaderParseFailure::Infrastructure)?;
+                runtime_delimiters.record_bracket_operand();
                 continue;
             }
             state
                 .record_start_body_token_ref(current)
                 .map_err(HeaderParseFailure::Infrastructure)?;
-            runtime_nesting.step_tag(current_tag);
             cursor.advance();
+            runtime_delimiters.step(current, *cursor);
             continue;
         }
         let follower_index = current_index.index().checked_add(1).ok_or_else(|| {
@@ -457,18 +457,6 @@ fn parse_headers_in_file_inner(
         let follower = TokenIndex::try_from_index(follower_index)
             .and_then(|index| canonical.token(index).ok());
         let current_span = current.source_span();
-        if runtime_nesting.is_top_level() {
-            match current_tag {
-                TokenTag::COLON => {
-                    executable_block_depth = executable_block_depth.saturating_add(1);
-                }
-                TokenTag::END => {
-                    executable_block_depth = executable_block_depth.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        let classified_item = classify_current_item_ref(canonical, current, follower);
         let item = if current_tag == TokenTag::STYLE_DIRECTIVE
             && pending_source_directive.is_some()
             && let Some(name_id) = current.string_id()
@@ -476,25 +464,8 @@ fn parse_headers_in_file_inner(
             // A same-line directive continues the pending run even though it is not a fresh
             // statement boundary. The duplicate check still runs in the directive arm.
             HeaderFileItem::StyleDirective(name_id)
-        } else if executable_block_depth > 0
-            && matches!(
-                classified_item,
-                HeaderFileItem::DirectBracketFragment
-                    | HeaderFileItem::RuntimeBracketFragment
-                    | HeaderFileItem::Symbol(_)
-                    | HeaderFileItem::StyleDirective(_)
-                    | HeaderFileItem::Dependency
-                    | HeaderFileItem::BuiltinTypeConformanceTarget(_)
-                    | HeaderFileItem::ReservedTraitSyntax
-            )
-        {
-            // A template, directive run or declaration inside `if`/`loop`/`choice`/`catch`
-            // belongs to that statement body. The AST statement owner decides attachment and
-            // whether the authored form is valid there; the header walk must not register a
-            // nested local as a module header.
-            HeaderFileItem::StartBodyToken
         } else {
-            classified_item
+            classify_current_item_ref(canonical, current, follower)
         };
 
         if let Some(pending) = pending_source_directive.as_ref() {
@@ -570,16 +541,9 @@ fn parse_headers_in_file_inner(
                 // Declaration kinds that cannot accept a directive are still real targets, so
                 // attachment reports a wrong target rather than a missing one.
                 HeaderFileItem::BuiltinTypeConformanceTarget(_) => {}
-                HeaderFileItem::DirectBracketFragment => {
-                    return Err(diagnostic_failure(wrong_target_source_directive(
-                        pending
-                            .first()
-                            .expect("a pending source directive run is never empty"),
-                    )));
-                }
-                HeaderFileItem::RuntimeBracketFragment
-                | HeaderFileItem::StartBodyToken
-                | HeaderFileItem::ReservedTraitSyntax => {
+                // The bracket owner below selects the role and validates its companion directives.
+                HeaderFileItem::DirectBracketFragment => {}
+                HeaderFileItem::StartBodyToken | HeaderFileItem::ReservedTraitSyntax => {
                     if let Some(annotation) = pending
                         .annotations
                         .iter()
@@ -668,49 +632,39 @@ fn parse_headers_in_file_inner(
             }
 
             HeaderFileItem::DirectBracketFragment => {
-                handle_direct_bracket_fragment(
-                    cursor,
-                    file_id,
-                    source_file,
-                    state,
-                    context,
-                    current_span,
-                )?;
+                if let Some(run) = pending_source_directive.take() {
+                    let runtime = run
+                        .annotations
+                        .iter()
+                        .any(|directive| directive.kind == SourceDirectiveKind::Runtime);
+                    for annotation in &run.annotations {
+                        let allowed = matches!(
+                            annotation.kind,
+                            SourceDirectiveKind::Runtime | SourceDirectiveKind::Todo
+                        ) || annotation.kind.is_source_constraint();
+                        if !runtime || !allowed {
+                            return Err(diagnostic_failure(wrong_target_source_directive(
+                                annotation,
+                            )));
+                        }
+                    }
+                    record_pending_run_for_statement(canonical, state, Some(run), current_index)?;
+                    handle_runtime_bracket_fragment(cursor, file_id, state, context, current)?;
+                } else {
+                    handle_direct_bracket_fragment(
+                        cursor,
+                        file_id,
+                        source_file,
+                        state,
+                        context,
+                        current_span,
+                    )?;
+                }
                 require_root_fragment_line_end(cursor, context.file_role)?;
             }
 
             HeaderFileItem::ReservedTraitSyntax => {
                 handle_trait_keyword_header_item(current_tag, current_span)?;
-            }
-
-            HeaderFileItem::RuntimeBracketFragment => {
-                let opening = cursor.current().ok_or_else(|| {
-                    HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::HeaderParsing,
-                        "runtime template marker exceeded its source token owner",
-                    ))
-                })?;
-                if opening.tag() != TokenTag::TEMPLATE_HEAD {
-                    return Err(HeaderParseFailure::Infrastructure(
-                        InfrastructureFailure::internal(
-                            CompilerStage::HeaderParsing,
-                            format!(
-                                "runtime template marker was not followed by a template opening: {:?}",
-                                opening.tag().descriptor().text()
-                            ),
-                        ),
-                    ));
-                }
-                cursor.advance();
-                handle_runtime_bracket_fragment(
-                    cursor,
-                    file_id,
-                    state,
-                    context,
-                    opening,
-                    current_index,
-                )?;
-                require_root_fragment_line_end(cursor, context.file_role)?;
             }
 
             HeaderFileItem::StyleDirective(name_id) => {
@@ -799,7 +753,7 @@ fn parse_headers_in_file_inner(
             }
 
             HeaderFileItem::StartBodyToken => {
-                runtime_nesting.step_tag(current_tag);
+                runtime_delimiters.step(current, *cursor);
                 record_start_body_token_from_source(state, canonical, file_id, current_index)?;
             }
         }
@@ -854,16 +808,12 @@ fn handle_symbol_item(
         .tag();
 
     if let Some(first_span) = state.encountered_symbols.get(&name_id) {
-        // Treat `must:` as a duplicate definition. Leave other `must` forms to the declaration
-        // parser so it can accept metadata or diagnose malformed syntax.
         let start = classify_symbol_statement_start_at_source(canonical, follower_index.index());
-        let is_conformance_declaration = match start {
-            SymbolStatementStart::Trait => cursor
-                .peek_next()
-                .is_none_or(|token| token.tag() != TokenTag::COLON),
-            SymbolStatementStart::SpecializedGenericConformance => true,
-            _ => false,
-        };
+        let is_conformance_declaration = matches!(
+            start,
+            SymbolStatementStart::TraitRelation
+                | SymbolStatementStart::SpecializedGenericConformance
+        );
 
         if !is_conformance_declaration && start.starts_header_declaration() {
             return Err(diagnostic_failure(
@@ -890,7 +840,6 @@ fn handle_symbol_item(
 
     let mut pending_defaults = Vec::new();
     let mut build_context = HeaderBuildContext {
-        warnings: &mut state.warnings,
         pending_defaults: &mut pending_defaults,
         source_file,
         file_dependency_clauses: &state.file_dependency_clauses,
@@ -922,7 +871,6 @@ fn handle_symbol_item(
                 .map(|directive| directive.span),
         },
         &mut build_context,
-        context.span_builder,
     )?;
 
     if let Some(directive) = source_directives
@@ -955,7 +903,7 @@ fn handle_symbol_item(
     }
 
     match &header.kind {
-        HeaderKind::StartFunction => {
+        HeaderKind::StartFunction { .. } => {
             record_start_body_token_from_source(
                 state,
                 cursor.source_tokens(),
@@ -1112,7 +1060,6 @@ fn handle_direct_bracket_fragment(
         })?;
 
     let mut build_context = HeaderBuildContext {
-        warnings: &mut state.warnings,
         pending_defaults: &mut Vec::new(),
         source_file,
         file_dependency_clauses: &state.file_dependency_clauses,
@@ -1166,7 +1113,6 @@ fn handle_runtime_bracket_fragment(
     state: &mut HeaderFileParseState,
     context: &mut HeaderParseContext<'_>,
     opening: TokenRef<'_>,
-    marker_index: TokenIndex,
 ) -> FileParserResult<()> {
     // Runtime top-level templates stay in the start-function body and are evaluated in source
     // order by the compiler-owned entry. The runtime fragment count lets later const fragments
@@ -1181,14 +1127,6 @@ fn handle_runtime_bracket_fragment(
         ));
     }
     let range = capture_entry_bracket_range(opening, cursor, file_id, context.string_table)?;
-    // The body dispatcher needs the authored `~` marker to distinguish the runtime fragment from
-    // compile-time page metadata, so the retained start range begins at the marker.
-    let range = TokenRange::new(file_id, marker_index, range.end()).ok_or_else(|| {
-        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-            CompilerStage::HeaderParsing,
-            "runtime template marker range was reversed",
-        ))
-    })?;
     state
         .record_start_body_source_range_from_source_tokens(range, canonical)
         .map_err(HeaderParseFailure::Infrastructure)?;
@@ -1336,10 +1274,7 @@ pub(super) fn finish_file_output(
         context.string_table,
         context.path_fork,
     ) {
-        return Err(FileFrontendPrepareFailure::from_header_parse(
-            failure,
-            output.warnings,
-        ));
+        return Err(FileFrontendPrepareFailure::from_header_parse(failure));
     }
     if let Some(dependencies) = context.config_dependencies.take() {
         output.external_package_declarations = dependencies.into_declarations();
@@ -1567,10 +1502,7 @@ fn dependency_generic_parameter_collision(
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => generic_parameters,
             _ => continue,

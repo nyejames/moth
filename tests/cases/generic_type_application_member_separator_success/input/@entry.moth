@@ -1,31 +1,31 @@
 Count as I32
 
-Box type Value = |
+Box type Value = (
     value Value,
-|
+)
 
-Pair type Name, Amount = |
+Pair type Name, Amount = (
     name Name,
     amount Amount,
-|
+)
 
-Grid type Item = |
+Grid type Item = (
     values [Item],
     last_index I32,
-|
+)
 
-Holder = |
+Holder = (
     pair Pair of String, Count,
     box Box of String,
     amount Count,
-|
+)
 
-Compact = | box Box of String, amount Count |
+Compact = ( box Box of String, amount Count )
 
-Lookup ::
-    Present | box Box of String, amount Count |,
+Lookup = (:
+    Present = ( box Box of String, amount Count ),
     Missing,
-;
+)
 
 at type Item {this Grid of Item, index I32  -> Item, Error!:
     return this.values.get(index)!
@@ -60,9 +60,10 @@ pair_label = describe_pair(holder.pair, ~index)
 box_label = describe_box(holder.box, holder.amount)
 compact_label = describe_box(compact.box, compact.amount)
 int_pair_label = describe_int_pair(int_pair, "number")
-choice_label = if choice is:
-    Present(box, amount) => then [: [box.value]:[amount]]
-    Missing => then "missing"
-;
+choice_label = if choice {
+    case Present |box, amount|: then [: [box.value]:[amount]]
+    case Missing: then "missing"
+}
 
-~[: generic-type-application-member-separator [second]|[pair_label]|[box_label]|[compact_label]|[int_pair_label]|[choice_label]]
+$runtime
+[: generic-type-application-member-separator [second]|[pair_label]|[box_label]|[compact_label]|[int_pair_label]|[choice_label]]

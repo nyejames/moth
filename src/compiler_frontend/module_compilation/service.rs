@@ -17,9 +17,7 @@ use crate::compiler_frontend::ast::AstBuildResult;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
-use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDraft, PreparedFailure,
-};
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
 #[cfg(feature = "boracle")]
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::owned_folded_string_from_const_string;
@@ -116,7 +114,6 @@ pub(crate) struct BoracleModuleInput {
 pub(crate) fn compile_module(
     context: &ModuleCompilationContext<'_>,
     prepared: PreparedModuleInput,
-    preparation_warnings: Vec<DiagnosticDraft>,
     known_generated: KnownGeneratedFunctions<'_>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<ModuleCompilationOutcome, Box<InfrastructureErrors>> {
@@ -172,7 +169,6 @@ pub(crate) fn compile_module(
         &mut compiler,
         context,
         known_generated,
-        preparation_warnings,
         SemanticStageInputs {
             facade_surface_roots,
             candidate_source_ids,
@@ -243,7 +239,6 @@ pub(crate) fn compile_module(
 pub(crate) fn compile_module_for_boracle(
     context: &ModuleCompilationContext<'_>,
     prepared: PreparedModuleInput,
-    preparation_warnings: Vec<DiagnosticDraft>,
     known_generated: KnownGeneratedFunctions<'_>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<BoracleModuleInput, PreparedFailure> {
@@ -293,7 +288,6 @@ pub(crate) fn compile_module_for_boracle(
         &mut compiler,
         context,
         known_generated,
-        preparation_warnings,
         SemanticStageInputs {
             prepared_header_syntax,
             facade_surface_roots,
@@ -391,7 +385,6 @@ fn run_semantic_stages(
     compiler: &mut CompilerFrontend<'_>,
     context: &ModuleCompilationContext<'_>,
     known_generated: KnownGeneratedFunctions<'_>,
-    mut warnings: Vec<DiagnosticDraft>,
     inputs: SemanticStageInputs<'_>,
     request: SemanticStageRequest,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
@@ -550,17 +543,20 @@ fn run_semantic_stages(
     // projection input carries the resolved receiver-method catalog and public type-root
     // table that joins with the pre-AST `DirectExportSeed` to build the post-AST
     // `CallableSeed` table, the one receiver and callable identity owner.
-    let module_ast_build = build_ast_with_registered_types(
-        context,
-        compiler,
-        sorted,
-        module_anchor_path,
-        synthesizes_entry_start,
-        capacity_estimate,
-        &mut warnings,
-        resolved_file_references,
-        Some(module_origin.clone()),
-        std::sync::Arc::clone(&public_source_trait_origins),
+    let module_ast_build = compiler.headers_to_ast(
+        AstBuildRequest {
+            sorted,
+            module_anchor_path,
+            synthesizes_entry_start,
+            capacity_estimate,
+            resolved_file_references,
+            module_origin: Some(module_origin.clone()),
+            source_module_origins: Some(source_module_origins),
+            public_source_trait_origins: Arc::clone(&public_source_trait_origins),
+            build_config_values: Arc::clone(&context.build_config_values),
+            builder_root_slots: context.builder_root_slots,
+            provider_materialisations: Some(context.provider_materialisations),
+        },
         #[cfg(feature = "timers")]
         timing_context,
     )?;
@@ -578,6 +574,7 @@ fn run_semantic_stages(
         assertion_validation_generic_requests,
         exact_never_proofs,
     } = module_ast_build;
+    let mut warning_bag = DiagnosticBag::from_diagnostics(std::mem::take(&mut module_ast.warnings));
 
     let module_resources = module_resources.unwrap_or_else(|| {
         crate::compiler_bug!(
@@ -665,10 +662,9 @@ fn run_semantic_stages(
                 return Err(error.into());
             }
             Err(PublicInterfaceDraftBuildFailure::Diagnostic(diagnostic)) => {
-                let mut diagnostic_drafts = std::mem::take(&mut warnings);
-                diagnostic_drafts.push(diagnostic);
+                warning_bag.push(diagnostic);
                 let batch = match PreparedDiagnosticBatch::capture_with_required_paths(
-                    DiagnosticBag::from_diagnostics(diagnostic_drafts),
+                    warning_bag,
                     compiler.string_table.take_for_handoff(),
                     Some(&module_ast.type_environment),
                     || Some(Arc::new(compiler.path_fork.shared_table())),
@@ -893,7 +889,6 @@ fn run_semantic_stages(
         }
     };
 
-    let mut warning_bag = DiagnosticBag::from_diagnostics(std::mem::take(&mut warnings));
     // 6. Lower AST to Higher-level Intermediate Representation (HIR).
     let hir_lowering = timed_stage_attributed!(
         crate::timing::TimingMetric::FrontendHir,
@@ -1226,54 +1221,6 @@ fn sort_headers(
     compiler.sort_headers(module_headers, resolved_file_references)
 }
 
-// The timing context is a cfg-gated parameter that disappears from
-// no-timer builds; bundling it would add a context struct for one field.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "AST construction keeps module context, mutable frontend and warnings, owned sorted headers and resolved references, module anchor, entry-start fact, arena estimate, module origin and the timers-only context separate"
-)]
-fn build_ast_with_registered_types(
-    context: &ModuleCompilationContext<'_>,
-    compiler: &mut CompilerFrontend<'_>,
-    sorted: SortedHeaders,
-    module_anchor_path: &Path,
-    synthesizes_entry_start: bool,
-    capacity_estimate: FrontendArenaCapacityEstimate,
-    warnings: &mut Vec<DiagnosticDraft>,
-    resolved_file_references: ResolvedFileReferenceTable,
-    module_origin: Option<StableModuleOriginIdentity>,
-    public_source_trait_origins: std::sync::Arc<
-        rustc_hash::FxHashMap<
-            crate::compiler_frontend::symbols::path_interner::PathId,
-            crate::compiler_frontend::semantic_identity::OriginTraitId,
-        >,
-    >,
-    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
-) -> Result<AstBuildResult, PreparedFailure> {
-    match compiler.headers_to_ast(
-        AstBuildRequest {
-            sorted,
-            module_anchor_path,
-            synthesizes_entry_start,
-            capacity_estimate,
-            resolved_file_references,
-            module_origin,
-            public_source_trait_origins,
-            build_config_values: Arc::clone(&context.build_config_values),
-            builder_root_slots: context.builder_root_slots,
-            provider_materialisations: Some(context.provider_materialisations),
-        },
-        #[cfg(feature = "timers")]
-        timing_context,
-    ) {
-        Ok(mut build_result) => {
-            warnings.extend(std::mem::take(&mut build_result.ast.warnings));
-            Ok(build_result)
-        }
-        Err(failure) => Err(failure),
-    }
-}
-
 fn record_header_counters(headers: &BoundModuleHeaders) {
     add_frontend_counter(FrontendCounter::HeaderCount, headers.headers.len());
 
@@ -1285,8 +1232,7 @@ fn record_header_counters(headers: &BoundModuleHeaders) {
                 header.kind,
                 HeaderKind::Function { .. }
                     | HeaderKind::Constant { .. }
-                    | HeaderKind::Struct { .. }
-                    | HeaderKind::Choice { .. }
+                    | HeaderKind::Custom { .. }
                     | HeaderKind::TypeAlias { .. }
             )
         })

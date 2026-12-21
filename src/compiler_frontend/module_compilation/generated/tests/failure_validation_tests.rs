@@ -23,24 +23,24 @@ fn inactive_failure_query_reopens_only_the_recursive_owner_and_its_handler_route
     let source = "selected #= false
 
 probe {value I32, again Bool  -> I32:
-    if selected:
-        if again:
+    if selected {
+        if again {
             return helper(value) catch then -7
-        ;
+        }
         return ALTERNATE_ORIGIN
-    else
+    else:
         return SELECTED_ORIGIN
-    ;
+    }
 }
 
 helper {value I32  -> I32:
-    matches = probe(value, false) is probe(value, false) catch:
+    matches = probe(value, false) is probe(value, false) catch {
         product = value * 3
         then product is 0
-    ;
-    if matches:
+    }
+    if matches {
         return value
-    ;
+    }
     return 0
 }
 
@@ -67,21 +67,21 @@ result = probe(3, true)
 fn inactive_failure_query_closes_through_exact_generated_trait_dispatch() {
     let source = "selected #= false
 
-NUMERIC must:
-    calculate |This, operand I32, again Bool| -> I32
-;
+NUMERIC = {
+    calculate {This, operand I32, again Bool -> I32}
+}
 
-Scale = |factor I32|
+Scale = (factor I32)
 
 calculate {this Scale, operand I32, again Bool  -> I32:
-    if selected:
-        if again:
+    if selected {
+        if again {
             return process(this, operand, false) catch then -7
-        ;
+        }
         return ALTERNATE_ORIGIN
-    else
+    else:
         return SELECTED_ORIGIN
-    ;
+    }
 }
 
 Scale must NUMERIC
@@ -114,7 +114,7 @@ fn inactive_failure_query_preserves_mixed_catch_labels_and_assertion_site() {
     check_source(
         "selected #= false
 
-DomainError :: Missing;
+DomainError = (: Missing)
 
 multiply type T {marker T, operand I32  -> I32:
     return operand * 2
@@ -131,15 +131,15 @@ as_domain_value {value I32  -> I32, DomainError!:
 
 recover {value I32  -> I32:
     matched ~= 0
-    if value is:
-        1 => ~matched = 11
-        1 => ~matched = 12
-        else => ~matched = 13
-    ;
-    if selected:
+    if value {
+        case 1: ~matched = 11
+        case 1: ~matched = 12
+        else: ~matched = 13
+    }
+    if selected {
         assert(true, message(true, value))
         return as_domain_value(multiply(true, matched)) catch then 0
-    ;
+    }
     return matched
 }
 
@@ -175,9 +175,9 @@ right type T {value T  -> T:
 }
 
 recover {value I32  -> I32:
-    if selected:
+    if selected {
         return left(value) catch then 0
-    ;
+    }
     return value
 }
 

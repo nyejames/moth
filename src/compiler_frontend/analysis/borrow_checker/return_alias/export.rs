@@ -129,6 +129,7 @@ pub(super) struct BoundaryExport<'a, 'hir> {
     pub(super) entry_allocations: &'a FxHashMap<AllocId, PortId>,
     pub(super) entry_views: &'a EntryValueViews,
     pub(super) retained: FxHashMap<AllocId, typed::ObjectRef>,
+    pub(super) retained_cells: FxHashMap<CellId, (typed::ObjectRef, CallField)>,
     pub(super) loans: Vec<(LoanValue, state::DependencySet)>,
     pub(super) post: typed::Post,
 }
@@ -238,7 +239,7 @@ impl BoundaryExport<'_, '_> {
         )];
         while let Some((ty, value, route)) = pending.pop() {
             let mut exact_scalar = false;
-            for id in value.deps.iter().flat_map(|dep| dep.entries.as_slice()) {
+            for id in value.deps.iter().flat_map(|dep| dep.entries()) {
                 if let Some(port) = self.state.entry_scalar_source(*id).map(PortId) {
                     sources.dependencies.push(OpaqueSource::Value(port));
                     if self
@@ -418,7 +419,7 @@ impl BoundaryExport<'_, '_> {
                 let mut scalar_sources: Vec<_> = value
                     .deps
                     .iter()
-                    .flat_map(|dep| dep.entries.as_slice())
+                    .flat_map(|dep| dep.entries())
                     .filter_map(|&id| self.state.entry_scalar_source(id).map(PortId))
                     .collect();
                 if let PayloadKind::Allocation(value) = kind
@@ -481,8 +482,43 @@ impl BoundaryExport<'_, '_> {
         use typed::ObjectRef;
         let mut dependencies = Vec::new();
         for dep in loans {
+            match dep {
+                state::ReceiverDependency::Selection(cell) => {
+                    let mut found = false;
+                    for (port, entry) in self.entries {
+                        if entry
+                            .address
+                            .as_ref()
+                            .is_some_and(|address| address.cells().contains(cell))
+                        {
+                            dependencies.push(typed::ReceiverDependency::Selection(*port));
+                            found = true;
+                        }
+                    }
+                    if let Some((object, selector)) = self.retained_cells.get(cell) {
+                        dependencies.push(typed::ReceiverDependency::SelectionRetained(
+                            object.clone(),
+                            *selector,
+                        ));
+                        found = true;
+                    }
+                    // A non-entry local cannot be replaced by a caller. An
+                    // unrepresented entry projection still needs conservative protection.
+                    if !found
+                        && matches!(cell, CellId::Projected(holder, _) if self.entry_allocations.contains_key(holder))
+                    {
+                        dependencies.push(typed::ReceiverDependency::SelectionUnknown);
+                    }
+                    continue;
+                }
+                state::ReceiverDependency::SelectionUnknown => {
+                    dependencies.push(typed::ReceiverDependency::SelectionUnknown);
+                    continue;
+                }
+                state::ReceiverDependency::Lookup { .. } => {}
+            }
             let mut receivers = Vec::new();
-            for &id in dep.entries.as_slice() {
+            for &id in dep.entries() {
                 if self.state.entry_scalar_source(id).is_some() {
                     continue;
                 }
@@ -559,6 +595,7 @@ impl BoundaryExport<'_, '_> {
         let state = self.state;
         for (selector, key, child) in children {
             let cell = state::allocation_layer::identity::CellId::Projected(id, key);
+            self.retained_cells.insert(cell, (object.clone(), selector));
             let values = state.value_cell(cell);
             let group = state.retained_edge_group(id, key);
             if selector.is_collapsed() {

@@ -4,18 +4,17 @@
 //! converts routed TIR nodes into deterministic source plans.
 //!
 //! WHY: Source plans describe authored contribution work that HIR should lower
-//! exactly once. Wrapper-local child-wrapper and `$fresh` behavior belongs to
-//! site planning so repeated placeholders can replay the same source safely.
+//! exactly once. Site planning replays the same source at every repeated
+//! placeholder.
 
-use super::types::{RuntimeSlotContributionSourceDraft, RuntimeSlotContributionSourceId};
+use super::types::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::{
-    ContributionShape, TemplateIrNode, TemplateIrNodeKind, TemplateIrStore,
-    TemplateSlotContributionSourcePlan, TirCopyState, TirSlotContributions, TirSlotSchema,
-    classify_tir_contribution_node, copy_tir_subtree_with_active_slot_plan,
-    tir_node_is_const_evaluable_value, tir_node_is_control_flow_root,
+    TemplateIrNode, TemplateIrNodeKind, TemplateIrStore, TemplateSlotContributionSourcePlan,
+    TirCopyState, TirSlotContributions, TirSlotSchema, copy_tir_subtree_with_active_slot_plan,
+    tir_node_is_const_evaluable_value,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -45,7 +44,7 @@ pub(in crate::compiler_frontend::ast::templates) fn tir_contributions_need_runti
     Ok(false)
 }
 
-/// Builds contribution source drafts from TIR-native routed contributions.
+/// Builds source plans from routed contributions.
 ///
 /// Real nodes keep authored evaluation order, independent of the wrapper's site order.
 /// A routed empty target still gets one neutral presence source so its occurrence defaults
@@ -56,7 +55,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
     string_table: &StringTable,
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
-) -> Result<Vec<RuntimeSlotContributionSourceDraft>, TemplateError> {
+) -> Result<Vec<TemplateSlotContributionSourcePlan>, TemplateError> {
     let mut sources = Vec::new();
     let receiving_output = |target| {
         schema
@@ -84,19 +83,12 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
 
         // A contribution's own new slots must survive independently of the receiver's plan.
         let render_root = copy_tir_subtree_with_active_slot_plan(node_id, None, store, copy_state)?;
-        let shape = classify_tir_contribution_node(store, node_id)?;
-        let control_flow = tir_node_is_control_flow_root(store, render_root)?;
-
-        sources.push(RuntimeSlotContributionSourceDraft {
-            source: TemplateSlotContributionSourcePlan {
-                source: id,
-                target: *target,
-                output: receiving_output(*target)?,
-                render_root,
-                span: source_span,
-            },
-            shape,
-            control_flow,
+        sources.push(TemplateSlotContributionSourcePlan {
+            source: id,
+            target: *target,
+            output: receiving_output(*target)?,
+            render_root,
+            span: source_span,
         });
     }
 
@@ -109,16 +101,12 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
                 None,
             ));
             let id = RuntimeSlotContributionSourceId(sources.len());
-            sources.push(RuntimeSlotContributionSourceDraft {
-                source: TemplateSlotContributionSourcePlan {
-                    output: receiving_output(target)?,
-                    source: id,
-                    target,
-                    render_root,
-                    span: None,
-                },
-                shape: ContributionShape::Other,
-                control_flow: false,
+            sources.push(TemplateSlotContributionSourcePlan {
+                output: receiving_output(target)?,
+                source: id,
+                target,
+                render_root,
+                span: None,
             });
         }
     }

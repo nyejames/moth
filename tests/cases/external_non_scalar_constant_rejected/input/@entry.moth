@@ -1,4 +1,4 @@
-@builder/test/pkg-b TEST_NON_SCALAR_CONST
+@builder/test/pkg-b test_non_scalar_const
 
-bad #= TEST_NON_SCALAR_CONST
+bad #= test_non_scalar_const
 io.line([: [bad]])

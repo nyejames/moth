@@ -3,5 +3,5 @@ local_binding {  -> I32:
     return ACTIVE
 }
 
-ACTIVE must:
-;
+ACTIVE = {
+}

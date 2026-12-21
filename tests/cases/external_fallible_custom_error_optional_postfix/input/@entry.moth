@@ -6,11 +6,11 @@ wrap {  -> String, PkgError?!:
     return value
 }
 
-value = wrap() catch |err|:
-    if err is not none:
+value = wrap() catch |err| {
+    if err is not none {
         io.line("optional_custom_error_present")
-    ;
+    }
     then "fallback"
-;
+}
 
 io.line([: [value]])

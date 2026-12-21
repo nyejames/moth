@@ -6,9 +6,9 @@ fast_generic type T {value T  -> I32:
 
 probe type T {value T  -> I32:
     $safe_math
-    result I32 = 1 + 1 catch |error|:
+    result I32 = 1 + 1 catch |error| {
         return fast_generic(value)
-    ;
+    }
     return result
 }
 

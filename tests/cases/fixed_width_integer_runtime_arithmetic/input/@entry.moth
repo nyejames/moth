@@ -87,31 +87,31 @@ signed_folded #I16 = signed_left + signed_right
 signed_matches_folded = signed_sum is signed_folded
 
 i64_min #I64 = -9223372036854775808
-i64_next = increment_i64(i64_min) catch:
+i64_next = increment_i64(i64_min) catch {
     then 0
-;
+}
 i64_expected #I64 = i64_min + 1
 
 a_u64_max #U64 = 18446744073709551615
-u64_previous = decrement_u64(a_u64_max) catch:
+u64_previous = decrement_u64(a_u64_max) catch {
     then 0
-;
+}
 
-negative_quotient = divide_by_three(-7) catch:
+negative_quotient = divide_by_three(-7) catch {
     then 0
-;
-negative_remainder = remainder_by_three(-7) catch:
+}
+negative_remainder = remainder_by_three(-7) catch {
     then 0
-;
-positive_quotient = divide_by_negative_three(7) catch:
+}
+positive_quotient = divide_by_negative_three(7) catch {
     then 0
-;
-positive_remainder = remainder_by_negative_three(7) catch:
+}
+positive_remainder = remainder_by_negative_three(7) catch {
     then 0
-;
-fixed_quotient = divide_fixed(7) catch:
+}
+fixed_quotient = divide_fixed(7) catch {
     then 0.0
-;
+}
 
 mixed_equal = equal_u8_i64(255, 255)
 negative_i64_less = less_i64_u64(-1, a_u64_max)
@@ -138,4 +138,5 @@ positive_quotient_text String = cast positive_quotient
 positive_remainder_text String = cast positive_remainder
 fixed_quotient_text String = cast fixed_quotient
 
-~[:fixed integer runtime u8=[u8_text] wide=[u8_matches_folded] signed=[signed_text] mixed-domain=[signed_matches_folded] i64=[i64_text] u64=[u64_text] signed-div=[negative_quotient_text]/[negative_remainder_text]/[positive_quotient_text]/[positive_remainder_text] fixed-div=[fixed_quotient_text] mixed=[mixed_equal]/[negative_i64_less]/[u32_less] exact-comparison=[minimum_below_zero]/[minimum_below_maximum]/[maximum_below_maximum]/[maximum_above_zero]/[adjacent_signed_above]/[adjacent_unsigned_above]/[zero_equal]/[maximum_equal]/[signed_full_range]/[unsigned_full_range]]
+$runtime
+[:fixed integer runtime u8=[u8_text] wide=[u8_matches_folded] signed=[signed_text] mixed-domain=[signed_matches_folded] i64=[i64_text] u64=[u64_text] signed-div=[negative_quotient_text]/[negative_remainder_text]/[positive_quotient_text]/[positive_remainder_text] fixed-div=[fixed_quotient_text] mixed=[mixed_equal]/[negative_i64_less]/[u32_less] exact-comparison=[minimum_below_zero]/[minimum_below_maximum]/[maximum_below_maximum]/[maximum_above_zero]/[adjacent_signed_above]/[adjacent_unsigned_above]/[zero_equal]/[maximum_equal]/[signed_full_range]/[unsigned_full_range]]

@@ -31,8 +31,8 @@ distinct identities.
   collection. Select an anonymous variant explicitly.
 - An exported anonymous constant preserves its identity. It does not
   expose an unrelated private type or give the hidden type a source name.
-- A standalone hidden type cannot be named as an alias, conformance
-  target or arbitrary type argument. An isolated anonymous value cannot
+- A standalone hidden type cannot be named as an alias or arbitrary
+  type argument. An isolated anonymous value cannot
   establish an inferred element type for a collection or map.
 - A callback gets its signature from a parameter or a declared field,
   including a field in an anonymous child or a variant. A nested callback

@@ -2,14 +2,14 @@
 -- Template system stress test:
 -- - Deeply nested template composition (10+ levels)
 -- - Heavy slot usage (positional, named, default, repeated replay)
--- - Complex before/after wrapper chains
+-- - Wrapper chains built from slot loops and explicit nesting
 -- - Multiple formatter directives ($md, $css, $html, $raw, $escape_html)
--- - $fresh opt-out patterns
+-- - Slot loops beside explicitly composed unwrapped content
 -- - Large compile-time template folding
 -- - Runtime template construction in loops
 
 page_title #= "Template System Stress Test"
-[$in title:[page_title]]
+[in title:[page_title]]
 base_color #= "hsl(280, 70%, 50%)"
 accent_a #= "hsl(200, 80%, 55%)"
 accent_b #= "hsl(40, 90%, 60%)"
@@ -30,57 +30,57 @@ level_1 #= [: <div class="l1">[level_2]</div> ]
 
 -- Template with multiple named slots
 multi_slot #= [:
-    <header data-slot="header">[$slot header]</header>
-    <nav data-slot="nav">[$slot nav]</nav>
-    <main data-slot="main">[$slot main]</main>
-    <aside data-slot="aside">[$slot aside]</aside>
-    <footer data-slot="footer">[$slot footer]</footer>
-    <div data-slot="default">[$slot]</div>
+    <header data-slot="header">[from header]</header>
+    <nav data-slot="nav">[from nav]</nav>
+    <main data-slot="main">[from main]</main>
+    <aside data-slot="aside">[from aside]</aside>
+    <footer data-slot="footer">[from footer]</footer>
+    <div data-slot="default">[from]</div>
 ]
 
 -- Positional slot templates
 pos_slot #= [:
-    <span data-pos="1">[$slot 1]</span>
-    <span data-pos="2">[$slot 2]</span>
-    <span data-pos="3">[$slot 3]</span>
-    <div data-default>[$slot]</div>
+    <span data-pos="1">[from 1]</span>
+    <span data-pos="2">[from 2]</span>
+    <span data-pos="3">[from 3]</span>
+    <div data-default>[from]</div>
 ]
 
 -- Named insert helpers
-header_insert #= [$in header:
+header_insert #= [in header:
     <h1>Template Stress Test Header</h1>
 ]
-nav_insert #= [$in nav:
+nav_insert #= [in nav:
     <ul><li>Nav item 1</li><li>Nav item 2</li><li>Nav item 3</li></ul>
 ]
-main_insert #= [$in main:
+main_insert #= [in main:
     <p>Main content area with substantial text for template folding tests.</p>
 ]
-aside_insert #= [$in aside:
+aside_insert #= [in aside:
     <div class="sidebar">Sidebar content here</div>
 ]
-footer_insert #= [$in footer:
+footer_insert #= [in footer:
     <p>Footer text with copyright info</p>
 ]
 
--- Before/after wrapper chains
-wrapper_1 #= [$before [:<div class="w1">], $after [:</div>]:
-    <section class="section-1">[$slot]</section>
+-- Slot-loop wrapper chains
+wrapper_1 #String = [:
+    <section class="section-1">[loop from [String] |item|:<div class="w1">[item]</div>]</section>
 ]
-wrapper_2 #= [$before [:<span class="w2">], $after [:</span>]:
-    <div class="section-2">[$slot]</div>
+wrapper_2 #String = [:
+    <div class="section-2">[loop from [String] |item|:<span class="w2">[item]</span>]</div>
 ]
-wrapper_3 #= [$before [:<em class="w3">], $after [:</em>]:
-    <article class="section-3">[$slot]</article>
+wrapper_3 #String = [:
+    <article class="section-3">[loop from [String] |item|:<em class="w3">[item]</em>]</article>
 ]
 
--- Nested before/after wrappers
-nested_wrapper #= [$before [:<div class="outer-wrap">], $after [:</div>]:
-    [$before [:<div class="inner-wrap">], $after [:</div>]:
-        [$before [:<span class="core-wrap">], $after [:</span>]:
-            <div class="deepest">[$slot]</div>
-        ]
-    ]
+-- Nested explicit wrappers around a slot loop
+nested_wrapper #String = [:
+    <div class="outer-wrap">[:
+        <div class="inner-wrap">[:
+            <div class="deepest">[loop from [String] |item|:<span class="core-wrap">[item]</span>]</div>
+        ]</div>
+    ]</div>
 ]
 
 -- Formatter directive templates
@@ -137,24 +137,24 @@ escape_block #= [$escape_html:
     <div onmouseover="alert('xss')">Escaped div</div>
 ]
 
--- $fresh opt-out patterns
-fresh_parent #= [$before [:<li class="wrapped">], $after [:</li>]:
-    <ul class="fresh-test">[$slot]</ul>
+-- Slot loop beside explicitly composed unwrapped content
+list_parent #String = [:
+    <ul class="loop-test">[loop from [String] |item|:<li class="wrapped">[item]</li>][from unwrapped]</ul>
 ]
 
-fresh_child_normal #= [: Normal wrapped item ]
-fresh_child_fresh #= [$fresh: [: Fresh unwrapped item ]]
+list_child_normal #= [: Normal wrapped item ]
+list_child_unwrapped #= [in unwrapped:[: Unwrapped item ]]
 
 -- Repeated slot replay
 replay_template #= [:
-    <div>First: [$slot replay]</div>
-    <div>Second: [$slot replay]</div>
-    <div>Third: [$slot replay]</div>
-    <div>Fourth: [$slot replay]</div>
-    <div>Fifth: [$slot replay]</div>
+    <div>First: [from replay]</div>
+    <div>Second: [from replay]</div>
+    <div>Third: [from replay]</div>
+    <div>Fourth: [from replay]</div>
+    <div>Fifth: [from replay]</div>
 ]
 
-replay_content #= [$in replay: Replayed content]
+replay_content #= [in replay: Replayed content]
 
 -- Large compile-time template
 large_template #= [:
@@ -193,16 +193,16 @@ large_template #= [:
 ]
 
 -- Runtime template construction
-TemplateConfig = |
+TemplateConfig = (
     title String,
     sections I32,
     depth I32,
-|
+)
 
 build_nested {depth I32  -> String:
-    if depth is 0:
+    if depth is 0 {
         return [: <span class="leaf">leaf</span> ]
-    ;
+    }
     inner = build_nested(depth - 1)
     return [: <div class="level-[depth]">[inner]</div> ]
 }
@@ -210,9 +210,9 @@ build_nested {depth I32  -> String:
 build_repeated_slots {count I32  -> String:
     result ~= [: <div class="repeated">]
     
-    loop 0 to count |i|:
+    loop 0 to count |i| {
         ~result = [: [result]<span class="slot-[i]">item [i]</span>]
-    ;
+    }
     
     ~result = [: [result]</div> ]
     return result
@@ -221,17 +221,17 @@ build_repeated_slots {count I32  -> String:
 build_fresh_mix {  -> String:
     result ~= [: <div class="fresh-mix">]
     
-    loop 0 to 8 |i|:
-        if i % 3 is 0:
+    loop 0 to 8 |i| {
+        if i % 3 is 0 {
             ~result = [: [result][: wrapped [i]]]
-        ;
-        if i % 3 is 1:
-            ~result = [: [result][$fresh: [: fresh [i]]]]
-        ;
-        if i % 3 is 2:
+        }
+        if i % 3 is 1 {
+            ~result = [: [result][: unwrapped [i]]]
+        }
+        if i % 3 is 2 {
             ~result = [: [result][: mixed [i]]]
-        ;
-    ;
+        }
+    }
     
     ~result = [: [result]</div> ]
     return result
@@ -286,16 +286,16 @@ shell #= [:
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>[$slot title]</title>
-    <style>[$slot style]</style>
+    <title>[from title]</title>
+    <style>[from style]</style>
 </head>
 <body>
-    [$slot]
+    [from]
 </body>
 </html>
 ]
 
-shell_style #= [$in style:
+shell_style #= [in style:
     body {
         background: [bg_dark];
         color: [text_light];
@@ -333,8 +333,9 @@ run_tests { :
 }
 
 -- Final output
-~[shell, shell_style:
-    [$in title:
+$runtime
+[shell, shell_style:
+    [in title:
         [page_title]
     ]
     
@@ -342,10 +343,9 @@ run_tests { :
     [large_template]
     [heavy_interpolation]
     [replay_template, replay_content:]
-    [fresh_parent:
-        [fresh_child_normal]
-        [fresh_child_fresh]
-        [fresh_child_normal]
+    [list_parent, list_child_unwrapped:
+        [list_child_normal]
+        [list_child_normal]
     ]
     [nested_wrapper:
         [: nested content ]

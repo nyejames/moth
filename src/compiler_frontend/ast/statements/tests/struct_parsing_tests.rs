@@ -18,8 +18,9 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span, parse_single_file_ast,
-    parse_single_file_ast_build_result, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    ast_first_error_rendered_message, parse_single_file_ast, parse_single_file_ast_build_result,
+    parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -80,7 +81,7 @@ fn constant_payload_of<'a>(ast: &'a Ast, view: ExpressionView<'a>) -> &'a ConstV
 #[test]
 fn parses_struct_definitions_with_field_defaults() {
     let (ast, path_fork, string_table) =
-        parse_single_file_ast("Point = |\n    x I32,\n    y I32 = 2,\n|\n");
+        parse_single_file_ast("Point = (\n    x I32,\n    y I32 = 2,\n)\n");
 
     let struct_node = ast
         .nodes
@@ -118,7 +119,7 @@ fn parses_struct_definitions_with_field_defaults() {
 #[test]
 fn optional_present_default_preserves_struct_field_type() {
     let (ast, path_fork, mut string_table) = parse_single_file_ast(
-        "Label = |\n    text String? = \"fallback\",\n    required String?,\n|\n",
+        "Label = (\n    text String? = \"fallback\",\n    required String?,\n)\n",
     );
     let struct_node = ast
         .nodes
@@ -180,7 +181,7 @@ fn optional_present_default_preserves_struct_field_type() {
 #[test]
 fn parses_struct_construction_and_field_access_in_declarations() {
     let (ast, _, _) = parse_single_file_ast(
-        "Point = |\n    x I32,\n    y I32,\n|\n\npoint = Point(1, 2)\nvalue = point.x\n",
+        "Point = (\n    x I32,\n    y I32,\n)\n\npoint = Point(1, 2)\nvalue = point.x\n",
     );
 
     let body = start_function_body(&ast);
@@ -256,6 +257,98 @@ fn parses_builtin_error_with_default_code_field() {
 }
 
 #[test]
+fn choice_payload_and_unknown_member_diagnostics_follow_declared_fields() {
+    let declaration = "Response = (code I32 : Failed = (message I32), Ready)\n";
+    let cases = [
+        (
+            "failure = Response::Failed(1, 2)\nvalue = failure.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "failure #= Response::Failed(1, 2)\nvalue = failure.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "failure ~= Response::Failed(1, 2)\n~failure.message = 3\n",
+            "invalid_field_access.choice_payload_mutation",
+        ),
+        (
+            "failure = Response::Failed(1, 2)\nvalue = failure.cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "failure = Response::Failed(1, 2)\nvalue = failure.missing\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "make {value U64 -> Response: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "make {value U64 -> Response: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+    ];
+    for (source, reason) in cases {
+        let failure = parse_single_file_ast_diagnostic(&format!("{declaration}{source}"));
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0048", Some(reason));
+        let message = ast_first_error_rendered_message(&failure);
+        if reason == "invalid_field_access.choice_payload_mutation" {
+            assert!(message.contains("mutable capture"), "{message}");
+        } else if reason == "invalid_field_access.choice_payload_projection" {
+            assert!(message.contains("Match the variant"), "{message}");
+        } else {
+            assert!(message.contains("not found"), "{message}");
+        }
+    }
+
+    let generic_declaration = "Response type T = (code T : Failed = (message T), Ready)\n";
+    for (source, reason) in [
+        (
+            "failure Response of I32 = Response::Failed(1, 2)\nvalue = failure.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.message()\n",
+            "invalid_field_access.unknown_member",
+        ),
+        (
+            "make {value U64 -> Response of I32: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).message\n",
+            "invalid_field_access.choice_payload_projection",
+        ),
+        (
+            "make {value U64 -> Response of I32: return Response::Failed(1, 2) }\n\
+             count = 7\nvalue = make(count).cod\n",
+            "invalid_field_access.unknown_member",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{generic_declaration}{source}"));
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0048", Some(reason));
+    }
+
+    let typo = format!("{declaration}failure = Response::Failed(1, 2)\nvalue = failure.ready\n");
+    let failure = parse_single_file_ast_diagnostic(&typo);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0048",
+        Some("invalid_field_access.unknown_member"),
+    );
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(message.contains("Available: [code]"), "{message}");
+}
+
+#[test]
 fn rejects_removed_builtin_error_fields() {
     let failure = parse_single_file_ast_diagnostic("err = Error(\"bad\")\nvalue = err.kind\n");
     assert_ast_diagnostic(
@@ -268,10 +361,10 @@ fn rejects_removed_builtin_error_fields() {
 #[test]
 fn generic_struct_conflict_keeps_argument_and_expected_type_evidence_labels() {
     let failure = parse_single_file_ast_diagnostic(
-        "Pair type T = |\n\
+        "Pair type T = (\n\
              left T,\n\
              right T,\n\
-         |\n\
+         )\n\
          bad Pair of I32 = Pair(\"two\", 1)\n",
     );
     let diagnostic = assert_ast_diagnostic(
@@ -301,12 +394,44 @@ fn generic_struct_conflict_keeps_argument_and_expected_type_evidence_labels() {
 }
 
 #[test]
+fn pending_omissions_share_one_declaration_evaluation() {
+    let (ast, _, _) = parse_single_file_ast(concat!(
+        "first #= Box()\nsecond #= Box()\n",
+        "Box = (n I32 = make())\n",
+        "make #{ -> I32: return 3}\n",
+        "assert(first.n is 3)\nassert(second.n is 3)\n",
+    ));
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
+}
+
+#[test]
+fn unused_forward_default_checks_the_published_constant_type() {
+    use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TypeMismatchView;
+    for declaration in [
+        "Box = (n I32 = width)",
+        "State = (: Ready = (n I32 = width), Empty)",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!("{declaration}\nwidth #= true\n"));
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+        assert_eq!(
+            diagnostic
+                .family_view::<TypeMismatchView>()
+                .unwrap()
+                .context,
+            TypeMismatchContext::StructFieldDefault
+        );
+    }
+
+    // A published I32 operand makes `or` itself invalid, even when it short-circuits.
+    let failure =
+        parse_single_file_ast_diagnostic("Box = (enabled Bool = true or width)\nwidth #= 3\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0003", None);
+}
+
+#[test]
 fn optional_present_default_preserves_constant_struct_field_type() {
-    let source = "FALLBACK_TEXT #= \"fallback\"\n\
-Label = |\n\
-    text String? = FALLBACK_TEXT,\n\
-    required String?,\n\
-|\n";
+    let source = "Label = (text String? = fallback_text, required String?)\nfallback_text #= \"fallback\"\nlate #= Label(required = none)\n";
     let (ast, path_fork, mut string_table) = parse_single_file_ast(source);
     let struct_node = ast
         .nodes
@@ -374,13 +499,13 @@ Label = |\n\
 
 #[test]
 fn optional_present_default_survives_nested_nominal_field_publication() {
-    let source = "INNER_LABEL #= \"nested\"\n\
-Inner = |\n\
-    label String? = INNER_LABEL,\n\
-|\n\
-Outer = |\n\
+    let source = "inner_label #= \"nested\"\n\
+Inner = (\n\
+    label String? = inner_label,\n\
+)\n\
+Outer = (\n\
     child Inner = Inner(),\n\
-|\n\
+)\n\
 outer = Outer()\n";
     let (ast, path_fork, mut string_table) = parse_single_file_ast(source);
     let inner_node = ast
@@ -519,11 +644,11 @@ outer = Outer()\n";
 
 #[test]
 fn optional_present_default_does_not_supply_generic_nominal_type_argument() {
-    let source = "FALLBACK_TEXT #= \"generic\"\n\
-Box type T = |\n\
+    let source = "fallback_text #= \"generic\"\n\
+Box type T = (\n\
     value T,\n\
-    label String? = FALLBACK_TEXT,\n\
-|\n\
+    label String? = fallback_text,\n\
+)\n\
 boxed = Box(value = 7)\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result(source).expect("generic nominal default should resolve");
@@ -571,10 +696,10 @@ boxed = Box(value = 7)\n";
 
 #[test]
 fn optional_present_default_numeric_payloads_keep_declared_types() {
-    let source = "NumericDefaults = |\n\
+    let source = "NumericDefaults = (\n\
     octet U8? = 255,\n\
     amount Dec2? = 1.20,\n\
-|\n";
+)\n";
     let (ast, path_fork, mut string_table) = parse_single_file_ast(source);
     let struct_node = ast
         .nodes

@@ -1,7 +1,7 @@
 //! Declaration shell parsing for constants and variables.
 //!
 //! WHAT: parses the structural components of a declaration (mutability marker, type annotation,
-//! initializer token slice, and initializer reference hints) into `DeclarationSyntax` and
+//! and initializer token range) into `DeclarationSyntax` and
 //! `BindingTargetSyntax` shells.
 //! WHY: header parsing stores these shells so that dependency sorting can see initializer
 //! references, while AST resolves the full expression semantics later.
@@ -115,10 +115,9 @@ pub fn parse_declaration_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     name: StringId,
     string_table: &mut StringTable,
-    span_builder: &mut crate::compiler_frontend::source::ExtendedSpanBuilder,
     config_input_span: Option<SourceSpan>,
 ) -> DeclarationShellResult<DeclarationSyntax> {
-    let target = parse_binding_target_syntax(name, token_stream, string_table, span_builder)?;
+    let target = parse_binding_target_syntax(name, token_stream, string_table)?;
     // The marker lets its target omit an initializer. Only an explicitly typed compile-time
     // binding becomes a contract; any other marked shape is a wrong-target attachment that the
     // header walk reports after this shell is parsed.
@@ -127,7 +126,7 @@ pub fn parse_declaration_syntax(
             && !matches!(&target.type_annotation, ParsedTypeRef::Inferred)
     });
 
-    let (initializer_range, initializer_references) = match token_stream.current_tag() {
+    let initializer_range = match token_stream.current_tag() {
         TokenTag::ASSIGN => {
             if let Some(diagnostic) = separator_equality_mistake(
                 token_stream.current_token_ref(),
@@ -145,7 +144,7 @@ pub fn parse_declaration_syntax(
                 token_stream.refresh();
                 result
             };
-            let (range, references) = result.map_err(|failure| match failure {
+            let range = result.map_err(|failure| match failure {
                 TokenScanFailure::Diagnostic(diagnostic) => {
                     HeaderParseFailure::Diagnostic(diagnostic)
                 }
@@ -162,13 +161,11 @@ pub fn parse_declaration_syntax(
                     ),
                 ));
             }
-            (Some(range), references)
+            Some(range)
         }
         // A `$config`-marked binding may omit its initializer: contract resolution supplies either
         // the external input or the declared absence.
-        TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE if config_input_span.is_some() => {
-            (None, Vec::new())
-        }
+        TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE if config_input_span.is_some() => None,
         TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE => {
             return Err(HeaderParseFailure::Diagnostic(
                 names_declarations::missing_declaration_initializer(
@@ -210,7 +207,7 @@ pub fn parse_declaration_syntax(
         type_annotation: target.type_annotation,
         config_contract,
         initializer_range,
-        initializer_references,
+        initializer_references: Vec::new(),
         span: target.span,
     })
 }
@@ -219,20 +216,15 @@ pub fn parse_binding_target_syntax(
     name: StringId,
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
-    span_builder: &mut crate::compiler_frontend::source::ExtendedSpanBuilder,
 ) -> DeclarationShellResult<BindingTargetSyntax> {
     let target_span = current_source_span(token_stream);
 
     let binding_mode = if token_stream.current_tag() == TokenTag::MUTABLE {
-        require_binding_marker_adjacent(token_stream, BindingMode::MutableRuntime, span_builder)?;
+        require_binding_marker_adjacent(token_stream, BindingMode::MutableRuntime)?;
         token_stream.advance();
         BindingMode::MutableRuntime
     } else if token_stream.current_tag() == TokenTag::HASH {
-        require_binding_marker_adjacent(
-            token_stream,
-            BindingMode::CompileTimeConstant,
-            span_builder,
-        )?;
+        require_binding_marker_adjacent(token_stream, BindingMode::CompileTimeConstant)?;
         token_stream.advance();
         BindingMode::CompileTimeConstant
     } else {
@@ -257,28 +249,17 @@ pub fn parse_binding_target_syntax(
 // WHAT: checks that a binding-mode marker (`#` or `~`) is immediately adjacent to the token
 // that follows it (`=` for inferred, or the first token of the explicit type annotation).
 //
-// WHY: the language requires `name #= value` and `name ~= value`, rejecting `name # = value`
-// and `name ~ = value`. Exact local byte ranges make the check independent of line/column
-// bookkeeping and UTF-8 character width.
-pub(crate) fn require_binding_marker_adjacent(
+// WHY: the language requires `name #= value` and `name ~= value`. Use the lexer's
+// authored adjacency fact: retained tokens need not have a live span builder.
+fn require_binding_marker_adjacent(
     token_stream: &DeclarationCursor<'_>,
     mode: BindingMode,
-    span_builder: &mut crate::compiler_frontend::source::ExtendedSpanBuilder,
 ) -> DeclarationShellResult<()> {
     let cursor = token_stream.canonical_cursor();
     let Some(current_token) = cursor.current() else {
         return Ok(());
     };
-    let Some(next_token) = cursor.peek_next() else {
-        return Ok(());
-    };
-
-    let resolver = span_builder.resolver();
-    let current_range = current_token.span().resolve_with(resolver);
-    let next_range = next_token.span().resolve_with(resolver);
-    let adjacent = current_range.end() == next_range.start();
-
-    if !adjacent {
+    if cursor.peek_next().is_some() && !current_token.shape().binding_marker_is_attached() {
         let reason = match mode {
             BindingMode::MutableRuntime => CommonSyntaxMistakeReason::InvalidMutableBindingSpacing,
             BindingMode::CompileTimeConstant => {

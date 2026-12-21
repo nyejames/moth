@@ -1,4 +1,4 @@
-Settings = |value I32|
+Settings = (value I32)
 settings #= Settings(1)
 
 one #{value I32 -> I32:
@@ -13,9 +13,9 @@ use {value I32 = one
         3,
     flag Bool = true and false or true
     -> I32:
-    if flag:
+    if flag {
         return value + power - 8
-    ;
+    }
     return 0
 }
 

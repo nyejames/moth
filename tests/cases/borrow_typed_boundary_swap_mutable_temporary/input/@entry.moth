@@ -7,4 +7,5 @@ o ~= [0, 0]
 l ~= o
 p ~= [1, 1, 1]
 f(~l, ~p)
-~[:[o.length()],[p.length()]]
+$runtime
+[:[o.length()],[p.length()]]

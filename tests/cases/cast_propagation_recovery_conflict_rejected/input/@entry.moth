@@ -1,6 +1,6 @@
 run {  -> I32, Error!:
-    value I32 = cast! "42" catch:
+    value I32 = cast! "42" catch {
         then 0
-    ;
+    }
     return value
 }

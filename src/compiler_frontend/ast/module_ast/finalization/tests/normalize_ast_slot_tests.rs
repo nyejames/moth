@@ -1,6 +1,16 @@
+//! Checks that resolved slots publish as text while reusable templates
+//! preserve occurrence defaults and structural resources across projection.
+
 use super::*;
 use crate::compiler_frontend::ast::const_eval::FoldServices;
-use crate::compiler_frontend::ast::const_values::store::ConstValueMetadata;
+use crate::compiler_frontend::ast::const_values::store::{ConstValueMetadata, StoredConstTemplate};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
+use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::folded_template::{ConstTemplatePattern, LocalLeaves, TemplatePiece};
+use crate::compiler_frontend::folded_value::{
+    FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicConstTemplate,
+    convert_const_value_to_folded_value,
+};
 
 // ------------------------------
 //  Slot-bearing template classification uses effective view
@@ -54,7 +64,6 @@ fn build_resolved_slot_template_store() -> (Template, Rc<RefCell<TemplateIrStore
     let context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(slot_overlay_id),
-        wrapper_context: None,
     };
 
     let template = Template {
@@ -175,64 +184,82 @@ fn const_template_projection_keeps_per_occurrence_public_defaults() {
         None,
     )
     .expect("defaulted template should project");
-    let public = projected
-        .public
-        .expect("foldable defaulted template should have a public projection");
+    let pattern = projected
+        .pattern
+        .expect("foldable defaulted template should publish a pattern");
 
-    let [
-        PublicConstTemplatePiece::Slot(first),
-        PublicConstTemplatePiece::Slot(second),
-    ] = public.pieces.as_slice()
+    let [TemplatePiece::Slot(first), TemplatePiece::Slot(second)] = pattern.pieces.as_slice()
     else {
-        panic!("public projection must retain both occurrences");
+        panic!("the published pattern must retain both occurrences");
     };
+    let first = first
+        .default
+        .as_ref()
+        .expect("the first occurrence keeps a fallback");
+    let second = second
+        .default
+        .as_ref()
+        .expect("the second occurrence keeps a fallback");
     assert_eq!(
-        first.default,
-        Some(OwnedFoldedString::Text("first".to_owned())),
-        "the first occurrence keeps its own fallback"
-    );
-    assert_eq!(
-        second.default,
-        Some(OwnedFoldedString::Text("second".to_owned())),
+        (first.value, second.value),
+        (first_default, second_default),
         "repeated occurrences of one key keep independent fallbacks"
     );
     assert_eq!(
-        first.default_provenance.members(),
+        first.provenance.members(),
         &[member],
         "the first occurrence keeps its default constant's stable provenance"
     );
     assert!(
-        second.default_provenance.is_empty(),
+        second.provenance.is_empty(),
         "an occurrence default with no synthetic dependency keeps empty provenance"
     );
+}
 
-    let mut consumer = ConstTemplateProjectionMaterializer::new();
-    let mut consumer_strings = StringTable::new();
-    let mut consumer_constants = ConstValueStore::default();
-    let imported = materialize_public_folded_value(
-        &mut consumer,
-        &PublicFoldedValue::ConstTemplate {
-            template: public.clone(),
-            folded: None,
-        },
-        builtin_type_ids::STRING,
-        &mut consumer_constants,
-        &mut consumer_strings,
-        location,
-    )
-    .expect("consumer const-template materialization should succeed");
-    let Some(ConstValuePayload::Template {
-        template: imported_template,
-        ..
-    }) = consumer_constants.payload(imported)
-    else {
-        panic!("consumer const-template materialization should keep the template payload");
-    };
-    assert_eq!(
-        imported_template.portable(),
-        Some(&public),
-        "import projection must keep occurrence defaults and their stable provenance intact"
+/// Exports one projected pattern through the public folded-value boundary.
+fn export_projected(
+    pattern: ConstTemplatePattern<LocalLeaves>,
+    const_values: &mut ConstValueStore,
+    strings: &StringTable,
+    resources: &ModuleResourceTable,
+) -> PublicConstTemplate {
+    let value = const_values
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Template {
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(pattern),
+                    authored_insert: None,
+                    sites: None,
+                },
+                folded: None,
+            },
+            None,
+        )
+        .expect("projected template inserts");
+    let types = TypeEnvironment::new();
+    let registry = ExternalPackageRegistry::new();
+    let projection = CanonicalTypeProjectionContext::new(
+        &types,
+        &FoldedValueGenericParameterResolver,
+        &registry,
     );
+    let paths = PathInternerFork::empty();
+    let PublicFoldedValue::ConstTemplate { template, .. } = convert_const_value_to_folded_value(
+        const_values,
+        value,
+        &FoldedValueProjectionContext {
+            type_environment: &types,
+            string_table: strings,
+            projection_context: &projection,
+            resources: Some(resources),
+            path_fork: &paths,
+        },
+    )
+    .expect("projected template exports") else {
+        panic!("a stored pattern exports as a public template");
+    };
+    *template
 }
 
 #[test]
@@ -292,22 +319,27 @@ fn const_template_projection_keeps_structural_default_resource_identity() {
         &mut const_values,
         FoldServices::new(&mut strings, None, None),
         DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
-        Some(&producer_resources),
+        None,
     )
     .expect("structural default should project");
-    let public = projected
-        .public
-        .expect("defaulted template should have a public projection");
+    let public = export_projected(
+        projected
+            .pattern
+            .expect("defaulted template should publish a pattern"),
+        &mut const_values,
+        &strings,
+        &producer_resources,
+    );
 
     let [PublicConstTemplatePiece::Slot(slot)] = public.pieces.as_slice() else {
-        panic!("public projection must retain the defaulted occurrence");
+        panic!("the public template must retain the defaulted occurrence");
     };
     assert_eq!(
-        slot.default,
-        Some(OwnedFoldedString::Pieces(vec![
+        slot.default.as_ref().map(|default| &default.value),
+        Some(&PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Resource(resource_origin),
             OwnedFoldedStringPiece::SiteRoot,
-        ])),
+        ]))),
         "the occurrence fallback must keep its structural resource identity"
     );
 }
@@ -388,12 +420,17 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
         &mut const_values,
         FoldServices::new(&mut producer_strings, None, None),
         DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
-        Some(&producer_resources),
+        None,
     )
     .expect("structural const-template projection should succeed");
-    let public = projected
-        .public
-        .expect("foldable structural template should have a public projection");
+    let public = export_projected(
+        projected
+            .pattern
+            .expect("foldable structural template should publish a pattern"),
+        &mut const_values,
+        &producer_strings,
+        &producer_resources,
+    );
     assert_eq!(
         public.pieces,
         vec![
@@ -407,10 +444,6 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
                 crate::compiler_frontend::folded_value::PublicConstTemplateSlot {
                     key: crate::compiler_frontend::folded_value::PublicTemplateSlotKey::Default,
                     default: None,
-                    default_provenance: SyntheticInterfaceProvenance::empty(),
-                    applied_child_wrappers: vec![],
-                    child_wrappers: vec![],
-                    skip_parent_child_wrappers: false,
                 }
             ),
         ],
@@ -423,7 +456,7 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
     let imported = materialize_public_folded_value(
         &mut consumer,
         &PublicFoldedValue::ConstTemplate {
-            template: public.clone(),
+            template: Box::new(public.clone()),
             folded: None,
         },
         builtin_type_ids::STRING,
@@ -439,28 +472,12 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
     else {
         panic!("consumer const-template materialization should keep the template payload");
     };
-    assert_eq!(
-        imported_template.portable(),
-        Some(&public),
-        "consumer materialization must keep the structural template intact",
-    );
-
     let [
-        PublicConstTemplatePiece::Text(structural_run),
-        PublicConstTemplatePiece::Slot(_),
-    ] = public.pieces.as_slice()
+        TemplatePiece::Text(ConstStringValue::Pieces(pieces)),
+        TemplatePiece::Slot(_),
+    ] = imported_template.pattern().pieces.as_slice()
     else {
-        panic!("projection should keep the structural content as one owned text run");
-    };
-    let ConstStringValue::Pieces(pieces) =
-        materialize_owned_folded_string(structural_run, &mut consumer_strings, |origin| {
-            Ok(consumer
-                .module_resources
-                .intern_origin(origin.clone(), location))
-        })
-        .expect("consumer structural string materialization should succeed")
-    else {
-        panic!("structural owned text should rebuild as structural string content");
+        panic!("import should keep the structural content as one string run");
     };
     let [
         ConstStringPiece::Text(consumer_before),

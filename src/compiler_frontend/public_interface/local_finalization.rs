@@ -120,27 +120,11 @@ impl PublicInterfaceDraft {
                         }
                     }
                 }
-                PublicDeclarationSemantics::Struct(semantics) => {
+                PublicDeclarationSemantics::Custom(semantics) => {
                     let OriginDeclarationId::Type(receiver_origin) = &record.origin else {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
-                            "public-interface finalization found struct semantics under a non-type declaration origin",
-                        ));
-                    };
-                    finalize_receiver_method_summaries(
-                        receiver_origin,
-                        &semantics.receiver_methods,
-                        &mut summaries_by_origin,
-                        &mut expected_origins,
-                        borrow_analysis,
-                        hir_module,
-                    )?;
-                }
-                PublicDeclarationSemantics::Choice(semantics) => {
-                    let OriginDeclarationId::Type(receiver_origin) = &record.origin else {
-                        return Err(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "public-interface finalization found choice semantics under a non-type declaration origin",
+                            "public-interface finalization found custom semantics under a non-type declaration origin",
                         ));
                     };
                     finalize_receiver_method_summaries(

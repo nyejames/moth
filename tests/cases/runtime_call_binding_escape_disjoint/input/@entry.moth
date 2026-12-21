@@ -22,4 +22,5 @@ seed_one(~one)
 seed_one(~two)
 other_call = two
 ~one = 9
-~[:seen=[observed] first=[first] separate_calls=[other_call],[one]]
+$runtime
+[:seen=[observed] first=[first] separate_calls=[other_call],[one]]

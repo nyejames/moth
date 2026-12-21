@@ -788,21 +788,10 @@ impl<'a> HirDisplayContext<'a> {
                 };
                 format!("variant_construct({carrier_label}, tag={variant_index}){fields_str}")
             }
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                source,
-                variant_index,
-                field_index,
-            } => {
-                let carrier_label = self.variant_carrier_label(carrier);
-                format!(
-                    "variant_payload_get({}, tag={}, field={}) from {}",
-                    carrier_label,
-                    variant_index,
-                    field_index,
-                    self.render_expression(expressions, *source)
-                )
-            }
+            HirExpressionKind::OptionPayloadGet { source } => format!(
+                "option_payload_get from {}",
+                self.render_expression(expressions, *source)
+            ),
         }
     }
 
@@ -817,6 +806,14 @@ impl<'a> HirDisplayContext<'a> {
                 HirProjection::Field(field) => {
                     let _ = write!(out, ".{}", self.field_label(*field));
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let _ = write!(out, ".payload({choice:?}, {variant}, {field})");
+                }
+                HirProjection::OptionInner => out.push_str(".some"),
                 HirProjection::Index(index) => {
                     let _ = write!(out, "[{}]", self.render_expression(expressions, *index));
                 }
@@ -882,10 +879,6 @@ impl<'a> HirDisplayContext<'a> {
         let mut out = String::new();
         out.push_str(&self.render_pattern(&arm.pattern, expressions));
 
-        if let Some(guard) = arm.guard {
-            let _ = write!(out, " if {}", self.render_expression(expressions, guard));
-        }
-
         let _ = write!(out, " => {}", self.block_label(arm.body));
         out
     }
@@ -945,6 +938,9 @@ impl<'a> HirDisplayContext<'a> {
 
         if ty == type_environment.builtins().string {
             return "String".to_owned();
+        }
+        if type_environment.is_const_site_type(ty) {
+            return "anonymous Custom Type".to_owned();
         }
 
         let Some(definition) = type_environment.get(ty) else {
@@ -1083,10 +1079,6 @@ impl<'a> HirDisplayContext<'a> {
                     format!("{name}<{args}>")
                 }
             }
-
-            // The compile-time-only anonymous const-record marker never lowers; HIR debug
-            // rendering names it without implying a struct.
-            TypeDefinition::AnonymousConstRecordMarker => "anonymous const record".to_owned(),
         }
     }
 

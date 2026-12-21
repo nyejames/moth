@@ -1,13 +1,14 @@
 -- Relational pattern on choice should fail
 
-Status :: Ready, Loading;
+Status = (: Ready, Loading)
 
 value ~= Status::Ready
 result ~= ""
 
-if value is:
-    < Status::Loading => ~result = "bad"
-    else => ~result = "fallback"
-;
+if value {
+    case < Status::Loading: ~result = "bad"
+    else: ~result = "fallback"
+}
 
-~[:should_not_reach=[result]]
+$runtime
+[:should_not_reach=[result]]

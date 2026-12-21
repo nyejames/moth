@@ -2,9 +2,9 @@
 @html-components content as components_advanced
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager, sidebar, sync_navigation, sidebar_id
 
-[$in title:HTML components]
-[$in description:Compose reusable HTML, styles and dependencies using ordinary Moth values.]
-[$in head:[language_theme_head]]
+[in title:HTML components]
+[in description:Compose reusable HTML, styles and dependencies using ordinary Moth values.]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -22,9 +22,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:html-components]
-        [$in title:Composing HTML parts]
-        [$in advanced:[components_advanced]]
+        [in key:html-components]
+        [in title:Composing HTML parts]
+        [in advanced:[components_advanced]]
 
         [components_basic]
     ]
@@ -32,9 +32,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../websites/]
-        [$in previous_title:Website structure]
-        [$in next_path:../browser-behaviour/]
-        [$in next_title:Browser behaviour]
+        [in previous_path:../websites/]
+        [in previous_title:Website structure]
+        [in next_path:../browser-behaviour/]
+        [in next_title:Browser behaviour]
     ]
 ]

@@ -23,25 +23,24 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 // --------------------------
 
 pub(crate) use catch_handler::{
-    DeferredCatchHandler, FallibleSuccessContract, complete_deferred_catch_handler,
-    constrain_protected_by_fallbacks, raw_protected_result_shape,
+    CatchHandlerFrame, DeferredCatchHandler, FallibleSuccessContract, InlineCatchHandlerFrame,
+    NumericCatchFrame, complete_deferred_catch_handler, constrain_protected_by_fallbacks,
+    raw_protected_result_shape, resume_deferred_catch_handler,
 };
 /// In-crate lowering tests build catch shapes directly, so the wrapper stays reachable to them.
 #[cfg(test)]
 pub(crate) use parser::wrap_catch_expression;
 pub(crate) use parser::{
-    CastCatchSite, FallibleCallSite, FallibleHostCallSite, HandledFallibleCall,
-    HandledFallibleHostCall, ParsedFallibleSuffix, apply_completed_handling_suffix,
-    compatible_expression_error_type, fallible_catch_allowed_in_context,
+    CastCatchSite, CatchExpressionFrame, FallibleCallSite, FallibleHostCallSite,
+    HandledFallibleCall, HandledFallibleHostCall, ParsedFallibleSuffix,
+    apply_completed_handling_suffix, compatible_expression_error_type,
+    fallible_catch_allowed_in_context, incompatible_catch_producers,
     non_fallible_call_handler_diagnostic, parse_cast_catch_handling_suffix,
     parse_completed_expression_catch, parse_fallible_handling_suffix_for_call_expression,
     parse_fallible_handling_suffix_for_expression,
     parse_fallible_handling_suffix_for_host_call_expression, parse_fragment_handling_suffix,
-    retain_pending_catch_handler, validate_postfix_propagation_contract,
+    resume_catch_expression, retain_pending_catch_handler, validate_postfix_propagation_contract,
 };
-
-pub(crate) const FUNCTION_CALL_STAGE: &str = "Function Call Parsing";
-pub(crate) const EXPRESSION_STAGE: &str = "Expression Parsing";
 
 /// Returns whether the current token starts explicit typed propagation.
 ///

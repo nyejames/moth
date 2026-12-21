@@ -1,7 +1,7 @@
-card #= [:P[$slot]Q]
+card #= [:P[from]Q]
 holder #= (wrap = card)
 file_alias #= @article.mtf
-fill #= [$in who:X]
+fill #= [in who:X]
 
 bare { -> String:
     out #= [:[1][holder.wrap, if true:raw]]

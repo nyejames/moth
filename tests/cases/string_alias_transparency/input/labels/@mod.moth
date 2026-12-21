@@ -2,9 +2,9 @@ $export
 ExportText as [Char]
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
 duplicate type T {value [T] -> [T]:

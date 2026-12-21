@@ -1,4 +1,7 @@
 use super::*;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 #[test]
@@ -23,8 +26,8 @@ fn entry_runtime_fragment_count_is_zero_for_const_only_templates() {
 
 #[test]
 fn entry_runtime_fragment_count_reflects_runtime_template_count() {
-    // `~[...]` marks a runtime fragment; a bare direct `[...]` would be const metadata.
-    let headers = parse_single_file_headers("~[3]\n");
+    // `$runtime` marks a runtime fragment; a bare direct `[...]` would be const metadata.
+    let headers = parse_single_file_headers("$runtime\n[3]\n");
     assert_eq!(
         headers.entry_runtime_fragment_count, 1,
         "one runtime top-level template should yield runtime fragment count of 1"
@@ -32,8 +35,20 @@ fn entry_runtime_fragment_count_reflects_runtime_template_count() {
 }
 
 #[test]
+fn retired_tilde_prefix_does_not_mark_runtime_fragments() {
+    for source in ["~[1]\n", "~[:text]\n"] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0047",
+            Some("invalid_receiver_call.mutable_marker_on_non_receiver_call"),
+        );
+    }
+}
+
+#[test]
 fn entry_runtime_fragment_count_accumulates_across_multiple_runtime_templates() {
-    let headers = parse_single_file_headers("~[1]\n~[2]\n~[3]\n");
+    let headers = parse_single_file_headers("$runtime\n[1]\n$runtime\n[2]\n$runtime\n[3]\n");
     assert_eq!(
         headers.entry_runtime_fragment_count, 3,
         "three runtime top-level templates should yield runtime fragment count of 3"
@@ -43,13 +58,36 @@ fn entry_runtime_fragment_count_accumulates_across_multiple_runtime_templates() 
 #[test]
 fn entry_runtime_fragment_count_ignores_assigned_templates() {
     let headers = parse_single_file_headers(
-        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = [\n[:nested collection]\n]\ngrouped = (\n[:nested group]\n)\n~[:fragment]\n",
+        "buffer ~= [:initial content]\n~buffer = [:updated content]\nvalues = [\n[:nested collection]\n]\ngrouped = (\n[:nested group]\n)\nif grouped\n    is values {\n    { local #= 1 }\n    [:this nested statement is not a page fragment]\n}\n[:direct const fragment]\n$runtime\n[:direct runtime fragment]\n",
     );
 
     assert_eq!(
         headers.entry_runtime_fragment_count, 1,
-        "only the direct top-level template should count as an entry runtime fragment"
+        "only the direct top-level runtime template should count as an entry runtime fragment"
     );
+    assert_eq!(headers.const_fragment_count, 1);
+    assert!(
+        headers
+            .headers
+            .iter()
+            .all(|header| !matches!(header.kind, HeaderKind::Constant { .. })),
+        "the nested local constant belongs to the entry body"
+    );
+}
+
+#[test]
+fn range_loop_continuation_cannot_register_its_operand_as_a_header() {
+    let (headers, strings) = parse_single_file_headers_with_table(
+        "limit #= 5\n\
+         loop 0 to\n\
+             limit {}\n\
+         loop 0 through\n\
+             limit {}\n\
+         loop 0 to 3 by\n\
+             limit {}\n\
+         next {:}\n",
+    );
+    assert_eq!(declared_header_names(&headers, &strings), ["limit", "next"]);
 }
 
 #[test]
@@ -88,7 +126,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
                        icon = (\n\
                            @assets/icon.svg\n\
                        )\n\
-                       Status :: Ready | value I32 |,;\n";
+                       Status = (: Ready = (value I32),)\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source_text);
     assert_eq!(headers.headers.len(), 4);
     assert!(
@@ -102,7 +140,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
         headers
             .headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Choice { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())),
         "the choice after the grouped file expression must remain a declaration"
     );
     let start_header = start_function_header(&headers);
@@ -198,7 +236,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
         "segmented start syntax must retain the source EOF sentinel"
     );
 
-    let duplicate_source = format!("{source_text}Status :: Other,;\n");
+    let duplicate_source = format!("{source_text}Status = (: Other,)\n");
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(
             &duplicate_source,
@@ -217,23 +255,30 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
 }
 
 #[test]
-fn runtime_marker_accepts_horizontal_space_before_the_template() {
-    let headers = parse_single_file_headers("~ [3]\n");
+fn runtime_directive_attaches_across_comments_but_not_blank_lines() {
+    let headers = parse_single_file_headers("$runtime\n-- selected\n[3]\n");
     assert_eq!(headers.entry_runtime_fragment_count, 1);
     assert_eq!(headers.const_fragment_count, 0);
-}
-
-#[test]
-fn runtime_marker_requires_the_template_on_the_same_line() {
-    let source = "value = 1\n~\n[:value]\n";
-    let failure =
-        crate::compiler_frontend::tests::parse_support::parse_single_file_ast_diagnostic(source);
-    let diagnostic = crate::compiler_frontend::tests::parse_support::first_ast_error_view(&failure);
-    assert_eq!(
-        diagnostic.descriptor().code,
-        "MOTH-RULE-0047",
-        "a newline-separated marker must be rejected by ordinary syntax"
-    );
+    let headers = parse_single_file_headers("$todo \"note\"\n$runtime\n[3]\n");
+    assert_eq!(headers.entry_runtime_fragment_count, 1);
+    assert_eq!(headers.const_fragment_count, 0);
+    for source in [
+        "$runtime [3]\n",
+        "$runtime\n\n[3]\n",
+        "$runtime $runtime\n[3]\n",
+        "$runtime\nvalue = [3]\n",
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
+            "invalid runtime attachment",
+        );
+        assert!(
+            errors
+                .diagnostics
+                .views()
+                .any(|diagnostic| diagnostic.descriptor().code == "MOTH-SYNTAX-0021")
+        );
+    }
 }
 
 /// Code after a root fragment on the same line is rejected at its first token.
@@ -246,11 +291,11 @@ fn runtime_marker_requires_the_template_on_the_same_line() {
 fn code_after_a_root_fragment_on_its_line_is_rejected() {
     for (source, follower, occurrence) in [
         ("[1] [2]\n", "[", 1),
-        ("~[1] ~[2]\n", "~", 1),
-        ("[1] ~[2]\n", "~", 0),
-        ("~[1] [2]\n", "[", 1),
+        ("$runtime\n[1] $runtime\n[2]\n", "$runtime", 1),
+        ("[1] $runtime\n[2]\n", "$runtime", 0),
+        ("$runtime\n[1] [2]\n", "[", 1),
         ("[1] value = 1\n", "value", 0),
-        ("~[1] io.line(\"after\")\n", "io", 0),
+        ("$runtime\n[1] io.line(\"after\")\n", "io", 0),
     ] {
         let errors = expect_header_error(
             parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
@@ -280,11 +325,15 @@ fn code_after_a_root_fragment_on_its_line_is_rejected() {
 #[test]
 fn root_fragment_line_end_accepts_every_line_ending() {
     for (source, const_fragments, runtime_fragments) in [
-        ("[:[1]] -- static\n~[:[2]]   \n~[:[3]] -- runtime\n", 1, 2),
-        ("[:[1]]\r\n~[:[2]]\r\n", 1, 1),
-        ("[1]\r~[2]\r", 1, 1),
-        ("[:one\n]\n~[:[2]]", 1, 1),
-        ("~[1]", 0, 1),
+        (
+            "[:[1]] -- static\n$runtime\n[:[2]]   \n$runtime\n[:[3]] -- runtime\n",
+            1,
+            2,
+        ),
+        ("[:[1]]\r\n$runtime\n[:[2]]\r\n", 1, 1),
+        ("[1]\r$runtime\n[2]\r", 1, 1),
+        ("[:one\n]\n$runtime\n[:[2]]", 1, 1),
+        ("$runtime\n[1]", 0, 1),
     ] {
         let headers = parse_single_file_headers(source);
         assert_eq!(headers.const_fragment_count, const_fragments, "{source:?}");
@@ -301,7 +350,11 @@ fn root_fragment_line_end_accepts_every_line_ending() {
 #[test]
 fn non_entry_runtime_fragment_pair_reports_the_role_restriction() {
     let errors = expect_header_error(
-        parse_single_file_headers_with_entry("~[1] ~[2]\n", "src/lib.moth", "src/@entry.moth"),
+        parse_single_file_headers_with_entry(
+            "$runtime\n[1] $runtime\n[2]\n",
+            "src/lib.moth",
+            "src/@entry.moth",
+        ),
         "an ordinary file cannot own runtime fragments",
     );
     let diagnostic = errors
@@ -309,31 +362,23 @@ fn non_entry_runtime_fragment_pair_reports_the_role_restriction() {
         .views()
         .next()
         .expect("the header walk reports one diagnostic");
-    assert!(
-        diagnostic
-            .family_view::<names_declarations::InvalidTopLevelRuntimeStatementView>()
-            .is_some(),
-        "expected the top-level runtime restriction, found {}",
-        diagnostic.descriptor().code
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_template_directive.directive_not_allowed_here")
     );
 }
 
-/// A declaration-shaped token after a closer on the same line stays entry-body syntax.
-///
-/// WHAT: `if x: a(); Status :: A;` must not register `Status` as a top-level choice header.
-/// WHY: the closer ends a scope, not a statement boundary. Treating `END` as a declaration
-///      boundary would hide the authored trailing content from AST and accept two constructs on
-///      one physical line.
+/// A closer does not allow a same-line sibling to escape the entry parser's layout check.
 #[test]
 fn declaration_shaped_tokens_after_a_closer_stay_in_the_entry_body() {
-    let source = "if x: a(); Status :: A;\n";
+    let source = "if x { a() } Status = (: A)\n";
     let (headers, string_table) = parse_single_file_headers_with_table(source);
 
     assert!(
         !headers
             .headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Choice { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())),
         "`Status` after a scope closer must not become a module declaration header"
     );
 

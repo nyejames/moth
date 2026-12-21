@@ -1,7 +1,7 @@
 use super::super::overlap::{AccessFootprint, Overlap, PlaceUse, overlap};
 use super::OperandAccessIndex;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::{
-    AllocId, CellId, FieldKey,
+    AllocId, CellId, FieldKey, WrapperId,
 };
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::places::{
     AddressSet, ResolvedPlace,
@@ -31,6 +31,76 @@ fn projected_replacement(holder: AllocId, field: FieldKey) -> AccessFootprint {
         AddressSet::from_cells([CellId::Projected(holder, field)], Coverage::Complete),
         PlaceUse::Replace,
     )
+}
+
+#[test]
+fn partial_projected_addresses_remain_disjoint_only_from_known_slots() {
+    let (state, [holder]) = parameter_allocations::<1>();
+    let mut holders = ResolvedPlace::from_values(
+        &[StoredValue {
+            id: holder,
+            writable: true,
+        }],
+        Vec::new(),
+    );
+    holders.coverage = Coverage::Partial;
+    let projected = AccessFootprint::cells(
+        state.project_addresses(&holders, FieldKey::Elem),
+        PlaceUse::Read,
+    );
+    let slot = AccessFootprint::cells(
+        AddressSet::from_cells([CellId::Slot(WrapperId::current(0))], Coverage::Complete),
+        PlaceUse::Replace,
+    );
+    let unknown = AccessFootprint::cells(
+        AddressSet::from_cells(
+            [CellId::Projected(holder, FieldKey::Elem)],
+            Coverage::Partial,
+        ),
+        PlaceUse::Read,
+    );
+    let projected_write = projected_replacement(holder, FieldKey::Elem);
+
+    assert_eq!(overlap(&state, &slot, &projected), Overlap::No);
+    assert_eq!(overlap(&state, &slot, &unknown), Overlap::Unknown);
+    assert_eq!(overlap(&state, &projected_write, &projected), Overlap::Yes);
+}
+
+#[test]
+fn discriminant_and_payload_reads_protect_only_selected_storage() {
+    let (state, [subject, other]) = parameter_allocations::<2>();
+    let payload = FieldKey::Payload {
+        variant: 0,
+        field: 0,
+    };
+    let sibling = FieldKey::Field(0);
+    let selected = graph_access(subject, vec![], PlaceUse::ReadDiscriminant);
+    let selected_payload = AccessFootprint::cells(
+        AddressSet::from_cells([CellId::Projected(subject, payload)], Coverage::Complete),
+        PlaceUse::Read,
+    );
+    let replace_payload = projected_replacement(subject, payload);
+    let replace_sibling = projected_replacement(subject, sibling);
+    let replace_other = graph_access(other, vec![], PlaceUse::Mutate { deep: true });
+    let replace_subject = graph_access(subject, vec![], PlaceUse::Mutate { deep: true });
+
+    assert_eq!(overlap(&state, &replace_subject, &selected), Overlap::Yes);
+    assert_eq!(overlap(&state, &replace_other, &selected), Overlap::No);
+    assert_eq!(overlap(&state, &replace_sibling, &selected), Overlap::No);
+    assert_eq!(
+        overlap(&state, &replace_payload, &selected_payload),
+        Overlap::Yes
+    );
+    assert_eq!(
+        overlap(&state, &replace_sibling, &selected_payload),
+        Overlap::No
+    );
+
+    let child = state.alloc_child(subject, payload);
+    let payload_graph = graph_access(child, vec![], PlaceUse::Read);
+    let mutate_child = graph_access(child, vec![], PlaceUse::Mutate { deep: true });
+    assert_eq!(overlap(&state, &mutate_child, &payload_graph), Overlap::Yes);
+    assert_eq!(overlap(&state, &mutate_child, &selected), Overlap::No);
 }
 
 #[test]

@@ -1,16 +1,16 @@
-LOCAL_DISPLAY must:
-    display |This| -> String
-;
+LOCAL_DISPLAY = {
+    display {This -> String}
+}
 
 $export
-PUBLIC_LABEL must:
-    label |This| -> String
-;
+PUBLIC_LABEL = {
+    label {This -> String}
+}
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
 outer type T {value T  -> String:

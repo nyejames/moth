@@ -5,8 +5,8 @@ absent_text {  -> String?:
 }
 
 result = absent_text()
-if result is |text|:
+if result is |text| {
     io.line("unexpected some")
-else
+else:
     io.line("external_optional_absent_success none")
-;
+}

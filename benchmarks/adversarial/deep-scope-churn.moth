@@ -87,61 +87,61 @@ level_9 {p1 I32, p2 I32, p3 I32, p4 I32, p5 I32, p6 I32, p7 I32, p8 I32, p9 I32 
 -- Many nested local scopes inside a single function.
 nested_block_churn {seed I32  -> I32:
     l0 = seed + a0
-    if l0 > 0:
+    if l0 > 0 {
         l1 = l0 + a1
-        if l1 > 0:
+        if l1 > 0 {
             l2 = l1 + a2
-            if l2 > 0:
+            if l2 > 0 {
                 l3 = l2 + a3
-                if l3 > 0:
+                if l3 > 0 {
                     l4 = l3 + a4
-                    if l4 > 0:
+                    if l4 > 0 {
                         l5 = l4 + a5
-                        if l5 > 0:
+                        if l5 > 0 {
                             l6 = l5 + a6
-                            if l6 > 0:
+                            if l6 > 0 {
                                 l7 = l6 + a7
-                                if l7 > 0:
+                                if l7 > 0 {
                                     l8 = l7 + a8
-                                    if l8 > 0:
+                                    if l8 > 0 {
                                         l9 = l8 + a9
                                         return l9
-                                    ;
+                                    }
                                     return l8
-                                ;
+                                }
                                 return l7
-                            ;
+                            }
                             return l6
-                        ;
+                        }
                         return l5
-                    ;
+                    }
                     return l4
-                ;
+                }
                 return l3
-            ;
+            }
             return l2
-        ;
+        }
         return l1
-    ;
+    }
     return l0
 }
 
 -- Dense loop body scope churn.
 loop_scope_churn {  -> I32:
     accumulator ~= 0
-    loop 0 to 20 |i|:
+    loop 0 to 20 |i| {
         local_a = i + a0
         local_b = i * a1
         local_c = local_a + local_b
-        if local_c > 10:
+        if local_c > 10 {
             local_d = local_c - a2
             ~accumulator = accumulator + local_d
-        ;
-        if local_c <= 10:
+        }
+        if local_c <= 10 {
             local_e = local_c + a3
             ~accumulator = accumulator + local_e
-        ;
-    ;
+        }
+    }
     return accumulator
 }
 

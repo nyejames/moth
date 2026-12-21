@@ -11,8 +11,9 @@ check_count {value I32  -> String, Error!:
     return "unreachable"
 }
 
-result = check_count(count) catch:
+result = check_count(count) catch {
     then "caught"
-;
+}
 
-~[: [result]]
+$runtime
+[: [result]]

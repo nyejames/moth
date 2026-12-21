@@ -24,4 +24,5 @@ minus_one_i64 I64 = -1
 minimum_remainder_i32 = format_i32(remainder_i32(minimum_i32, minus_one_i32))
 minimum_remainder_i64 = format_i64(remainder_i64(minimum_i64, minus_one_i64))
 
-~[:minimum-remainder i32=[minimum_remainder_i32] i64=[minimum_remainder_i64]]
+$runtime
+[:minimum-remainder i32=[minimum_remainder_i32] i64=[minimum_remainder_i64]]

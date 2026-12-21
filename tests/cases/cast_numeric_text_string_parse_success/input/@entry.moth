@@ -1,6 +1,7 @@
-parsed #U8 = cast "255" catch:
+parsed #U8 = cast "255" catch {
     then 0
-;
+}
 n #I32 = cast parsed
 
-~[: parsed text: [n]]
+$runtime
+[: parsed text: [n]]

@@ -2,4 +2,5 @@
 
 value #= 42
 
-~[:[value]]
+$runtime
+[:[value]]

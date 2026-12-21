@@ -1,4 +1,4 @@
-Holder = |values [I32]|
+Holder = (values [I32])
 
 invalid #{input [I32]  -> I32:
     holder ~= Holder(input)
@@ -7,4 +7,5 @@ invalid #{input [I32]  -> I32:
 }
 
 result #I32 = invalid([1])
-~[: [result]]
+$runtime
+[: [result]]

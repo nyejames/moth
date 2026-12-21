@@ -35,7 +35,7 @@ report_defaults #= (
     prefix = "Team",
     show_problems = true,
 )
-list_item #= [$html:<li>[$slot]</li>]
+list_item #= [$html:<li>[from]</li>]
 
 Task = (
     id I32,
@@ -84,8 +84,6 @@ summary {
     person = if this.assignee is |assigned| then assigned else "unassigned"
     return [:[this.id]. [this.title] - [state_text] - [person] - [attention]]
 }
-
-Task must SUMMARY
 
 Item = SUMMARY
 

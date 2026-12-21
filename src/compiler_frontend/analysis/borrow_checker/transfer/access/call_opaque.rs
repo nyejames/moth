@@ -1323,15 +1323,15 @@ pub(super) fn capture_native_post(
         let inputs = lane.opaque_inputs(slot);
         if let Some(ty) = result_type(input, dest)? {
             let opaque = opaque_inputs(&mut opaque, input, actuals, inputs)?;
-            let mut values = opaque.values(ty);
+            value = opaque.capture(ty);
             if opaque.has_inputs()
                 || multiple
                 || matches!(dest, HirLocalDestination::Update(_))
                 || !heap_children(input.context, ty)?.is_empty()
             {
-                values.extend(opaque.add_result_type(input, ty, outcome, &mut post.edits)?);
+                let fresh = opaque.add_result_type(input, ty, outcome, &mut post.edits)?;
+                merge_capture(&mut value, CapturedValue::new(fresh, Vec::new()));
             }
-            value = CapturedValue::new(values, Vec::new());
             opaque.add_uncertain_dependencies(&mut value, false);
         } else if input.state.has_value_alternatives() {
             let opaque = opaque_inputs(&mut opaque, input, actuals, inputs)?;
@@ -1454,7 +1454,7 @@ fn possible_dependencies(
 /// nonsingular node per call site and type; opaque results in that class may share it.
 #[derive(Default)]
 struct OpaqueInputs {
-    inputs: FxHashMap<TypeId, Vec<StoredValue>>,
+    inputs: FxHashMap<TypeId, CapturedValue>,
     dependencies: DependencySet,
     built: FxHashSet<TypeId>,
     scope: u32,
@@ -1490,9 +1490,11 @@ impl OpaqueInputs {
 
     fn add_uncertain_dependencies(&self, value: &mut CapturedValue, scalar: bool) {
         if !self.dependencies.is_empty() {
-            value
-                .alternatives
-                .extend(value.values.iter().copied().map(allocation_alt));
+            if value.alternatives.is_empty() {
+                value
+                    .alternatives
+                    .extend(value.values.iter().copied().map(allocation_alt));
+            }
             if scalar {
                 value
                     .alternatives
@@ -1509,7 +1511,7 @@ impl OpaqueInputs {
         !self.inputs.is_empty()
     }
 
-    fn values(&self, ty: TypeId) -> Vec<StoredValue> {
+    fn capture(&self, ty: TypeId) -> CapturedValue {
         self.inputs.get(&ty).cloned().unwrap_or_default()
     }
 
@@ -1517,17 +1519,25 @@ impl OpaqueInputs {
         &mut self,
         input: &CallTransferContext<'_, '_, '_, '_, '_, '_>,
         ty: TypeId,
-        mut values: CapturedValue,
+        values: CapturedValue,
         active: &mut FxHashSet<TypeId>,
     ) -> Result<(), BorrowCheckError> {
         let seen = self.inputs.entry(ty).or_default();
-        values.values.retain(|value| {
-            if seen.contains(value) {
-                return false;
-            }
-            seen.push(*value);
-            true
+        let mut newly_seen = values.clone();
+        newly_seen.values.retain(|value| {
+            !seen.values.contains(value)
+                || values.alternatives.iter().any(|alt| {
+                    matches!(alt.kind, PayloadKind::Allocation(stored) if stored.id == value.id)
+                        && !seen.alternatives.contains(alt)
+                })
         });
+        newly_seen.alternatives.retain(|alt| match alt.kind {
+            PayloadKind::Allocation(value) => newly_seen.values.iter().any(|v| v.id == value.id),
+            _ => true,
+        });
+        merge_capture(seen, values);
+        canonicalise_capture(seen);
+        let values = newly_seen;
         if values.values.is_empty() {
             return Ok(());
         }
@@ -1568,10 +1578,22 @@ impl OpaqueInputs {
                 let fresh = unknown
                     .next()
                     .expect("every opaque type has a fresh alternative");
-                edits.push(opaque_child_store(detached, key, fresh));
+                edits.push(opaque_child_store(
+                    detached,
+                    key,
+                    CapturedValue::new(vec![fresh], Vec::new()),
+                ));
                 if self.has_inputs() {
-                    for value in self.values(child).into_iter().chain([fresh]).chain(unknown) {
-                        edits.push(opaque_child_store(connected, key, value));
+                    let capture = self.capture(child);
+                    if !capture.is_empty() {
+                        edits.push(opaque_child_store(connected, key, capture));
+                    }
+                    for value in std::iter::once(fresh).chain(unknown) {
+                        edits.push(opaque_child_store(
+                            connected,
+                            key,
+                            CapturedValue::new(vec![value], Vec::new()),
+                        ));
                     }
                 }
             }
@@ -1590,8 +1612,7 @@ impl OpaqueInputs {
     }
 }
 
-fn opaque_child_store(holder: AllocId, key: FieldKey, value: StoredValue) -> CapturedEdit {
-    let value = CapturedValue::new(vec![value], Vec::new());
+fn opaque_child_store(holder: AllocId, key: FieldKey, value: CapturedValue) -> CapturedEdit {
     let store = if matches!(key, FieldKey::Elem | FieldKey::MapKey) {
         TypedStore::Family {
             receivers: SmallSet::One(holder),

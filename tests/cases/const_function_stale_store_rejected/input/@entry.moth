@@ -1,4 +1,4 @@
-Box = |values [I32]|
+Box = (values [I32])
 
 stale #{  -> I32:
     values ~= [1]
@@ -9,4 +9,5 @@ stale #{  -> I32:
 }
 
 result #I32 = stale()
-~[:result=[result]]
+$runtime
+[:result=[result]]

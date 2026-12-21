@@ -1,6 +1,6 @@
-Box = |text String|
-Pair = |left String, right String|
-Retained = |text String, list [String], map [I32 = String]|
+Box = (text String)
+Pair = (left String, right String)
+Retained = (text String, list [String], map [I32 = String])
 
 const_pair #{text String -> String:
     pair = Pair(text, text)
@@ -21,8 +21,8 @@ runtime_retained_values {text String -> String:
     ~list.push(text)
 
     map ~[I32 = String] = [0 = text]
-    ~map.set(1, text) catch:
-    ;
+    ~map.set(1, text) catch {
+    }
     graph = Retained(text, list, map)
     cloned ~= copy graph
     ~cloned.text.push('!')
@@ -38,19 +38,19 @@ constant #{start String -> String:
     edit ~= box.text
     original = copy edit
     ~edit.push('!')
-    ~edit.set(1, '🙂') catch:
-    ;
+    ~edit.set(1, '🙂') catch {
+    }
     removed = ~edit.remove(2) catch then '?'
     view = box.text
-    ~edit.set(99, 'X') catch:
-    ;
+    ~edit.set(99, 'X') catch {
+    }
     bad = ~edit.remove(99) catch then '-'
     item = view.get(1) catch then '?'
     missing = view.get(99) catch then '-'
     scanned ~= ""
-    loop view |scalar|:
+    loop view |scalar| {
         ~scanned.push(scalar)
-    ;
+    }
     return [:[scanned]/[item]/[missing]/[removed]/[bad]/[original]/[view.length()]]
 }
 
@@ -59,19 +59,19 @@ runtime {start String -> String:
     edit ~= box.text
     original = copy edit
     ~edit.push('!')
-    ~edit.set(1, '🙂') catch:
-    ;
+    ~edit.set(1, '🙂') catch {
+    }
     removed = ~edit.remove(2) catch then '?'
-    ~edit.set(99, 'X') catch:
-    ;
+    ~edit.set(99, 'X') catch {
+    }
     bad = ~edit.remove(99) catch then '-'
     current = box.text
     item = current.get(1) catch then '?'
     missing = current.get(99) catch then '-'
     reverse ~= ""
-    loop current by -2 |scalar|:
+    loop current by -2 |scalar| {
         ~reverse.push(scalar)
-    ;
+    }
     return [:[current]/[item]/[missing]/[removed]/[bad]/[original]/[current.length()]/[reverse]]
 }
 
@@ -100,14 +100,15 @@ through_body String = [:[fixed]]
 keys ~[String = I32] = [letters = 1]
 lookup = keys.get(through_spread) catch then -1
 before = lookup + 0
-~keys.set(through_body, 2) catch:
-;
-~keys.set("new", 3) catch:
-;
+~keys.set(through_body, 2) catch {
+}
+~keys.set("new", 3) catch {
+}
 after = keys.get("A🙂é") catch then -1
 new = keys.get("new") catch then -1
 absent = keys.get("missing") catch then -1
-~[:[folded]|[runtime("A🙂é")]|[before]/[after]/[new]/[absent]|[duplicate("Hi")]|[same]|[eager]|[shifted]|[paired]|[runtime_pair("Hi")]|[runtime_retained_values("Hi")]]
+$runtime
+[:[folded]|[runtime("A🙂é")]|[before]/[after]/[new]/[absent]|[duplicate("Hi")]|[same]|[eager]|[shifted]|[paired]|[runtime_pair("Hi")]|[runtime_retained_values("Hi")]]
 
 const_pass #{text String -> String:
     return text
@@ -143,7 +144,8 @@ runtime_returns {text String -> String:
     return [:[direct.right]/[chained.right]/[text]]
 }
 const_returned #String = const_returns("Hi")
-~[:[const_returned]|[runtime_returns("Hi")]]
+$runtime
+[:[const_returned]|[runtime_returns("Hi")]]
 
 const_snapshot #{flag Bool, left String, right String -> String:
     selected = if flag then left else right
@@ -192,9 +194,9 @@ runtime_writer {source String -> String:
     return [:[cloned.left]/[cloned.right]/[source]]
 }
 fallible_pass {text String, success Bool -> String, Error!:
-    if success:
+    if success {
         return text
-    ;
+    }
     return! Error("boom")
 }
 fallible_return {text String, success Bool -> String:
@@ -211,9 +213,12 @@ snapshot_false #String = const_snapshot(false, "Hi", "different")
 writer_folded #String = const_writer("Hi")
 const_first, const_second = const_twice("Hi")
 first, second = runtime_twice("Hi")
-~[:[eager_named]|[snapshot_true]|[runtime_snapshot(true, "Hi", "different")]|[snapshot_false]|[runtime_snapshot(false, "Hi", "different")]]
-~[:[observe_pair(const_first, const_second)]|[observe_pair(first, second)]|[writer_folded]|[runtime_writer("Hi")]]
-~[:[fallible_return("Hi", true)]|[fallible_return("Hi", false)]|[authored_error("boom")]]
+$runtime
+[:[eager_named]|[snapshot_true]|[runtime_snapshot(true, "Hi", "different")]|[snapshot_false]|[runtime_snapshot(false, "Hi", "different")]]
+$runtime
+[:[observe_pair(const_first, const_second)]|[observe_pair(first, second)]|[writer_folded]|[runtime_writer("Hi")]]
+$runtime
+[:[fallible_return("Hi", true)]|[fallible_return("Hi", false)]|[authored_error("boom")]]
 
 const_box_result #{input String -> String, Box:
     source = [..input]
@@ -232,10 +237,10 @@ runtime_optional_result {input String -> String, String?:
     return source, source
 }
 fallible_optional_result {input String, succeeds Bool -> String, String?, Error!:
-    if succeeds:
+    if succeeds {
         source = [..input]
         return source, source
-    ;
+    }
     return! Error("missing")
 }
 aliased_return {input String -> String, Box:
@@ -256,8 +261,10 @@ fallback_text, fallback_value = fallible_optional_result("HiX", false) catch the
 aliased, aliased_box = aliased_return("Hi")
 record #Box = Box("A🙂")
 field_folded #String = [loop record.text |ch|:[ch]]
-~[:[observe_pair(const_direct, const_boxed.text)]|[observe_pair(direct, boxed.text)]|[observe_pair(aliased, aliased_box.text)]|[field_folded]]
-~[:[observe_optional(const_unwrapped, const_optional)]|[observe_optional(unwrapped, optional)]|[observe_optional(fallible_unwrapped, fallible_optional)]|[observe_optional(fallback_text, fallback_value)]]
+$runtime
+[:[observe_pair(const_direct, const_boxed.text)]|[observe_pair(direct, boxed.text)]|[observe_pair(aliased, aliased_box.text)]|[field_folded]]
+$runtime
+[:[observe_optional(const_unwrapped, const_optional)]|[observe_optional(unwrapped, optional)]|[observe_optional(fallible_unwrapped, fallible_optional)]|[observe_optional(fallback_text, fallback_value)]]
 
 replace_literal {out ~String -> String:
     ~out = "new"
@@ -281,16 +288,16 @@ const_match #{-> String:
     text ~= "a"
     ~text.push('b')
     present String? = text
-    direct = if text is:
-        "ab" => then "live"
-        "a" => then "stale"
-        else => then "unexpected"
-    ;
-    optional = if present is:
-        "ab" => then "live"
-        "a" => then "stale"
-        else => then "unexpected"
-    ;
+    direct = if text {
+        case "ab": then "live"
+        case "a": then "stale"
+        else: then "unexpected"
+    }
+    optional = if present {
+        case "ab": then "live"
+        case "a": then "stale"
+        else: then "unexpected"
+    }
     return [:[direct]/[optional]]
 }
 empty_child {-> Bool:
@@ -300,7 +307,8 @@ empty_child {-> Bool:
 }
 rewritten_folded #String = folded_rewritten()
 match_folded #String = const_match()
-~[:[rewritten_folded]|[literal_rewritten("old")]|[match_folded]|[empty_child()]]
+$runtime
+[:[rewritten_folded]|[literal_rewritten("old")]|[match_folded]|[empty_child()]]
 
 wrap_box {text String -> Box:
     return Box(text)
@@ -351,44 +359,44 @@ const_nested_returns #{seed String -> String:
 }
 runtime_builtin_error {index I32 -> Bool:
     available = "A"
-    value = available.get(index) catch |error|:
+    value = available.get(index) catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 const_builtin_error #{index I32 -> Bool:
     available = "A"
-    value = available.get(index) catch |error|:
+    value = available.get(index) catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 runtime_cast_error {text String -> Bool:
-    value I32 = cast text catch |error|:
+    value I32 = cast text catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 const_cast_error #{text String -> Bool:
-    value I32 = cast text catch |error|:
+    value I32 = cast text catch |error| {
         pair = Pair(error.message, error.message)
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 runtime_error_write_through {index I32 -> Bool:
-    value = "A".get(index) catch |error|:
+    value = "A".get(index) catch |error| {
         box ~= Box("old")
         writer ~= box.text
         ~writer = error.message
@@ -396,11 +404,11 @@ runtime_error_write_through {index I32 -> Bool:
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
 const_error_write_through #{index I32 -> Bool:
-    value = "A".get(index) catch |error|:
+    value = "A".get(index) catch |error| {
         box ~= Box("old")
         writer ~= box.text
         ~writer = error.message
@@ -408,10 +416,10 @@ const_error_write_through #{index I32 -> Bool:
         cloned ~= copy pair
         ~cloned.left.push('!')
         return cloned.left is cloned.right and cloned.left is not error.message
-    ;
+    }
     return false
 }
-KeyGraph = |text String, table [String = I32]|
+KeyGraph = (text String, table [String = I32])
 last_map_use {seed String -> String:
     key = [..seed]
     graph = KeyGraph(key, [key = 1])
@@ -429,11 +437,15 @@ scalar_key_value {seed I32 -> Bool:
 folded_nested #String = const_nested_returns("Hi")
 folded_builtin #Bool = const_builtin_error(99)
 folded_cast #Bool = const_cast_error("bad")
-~[:[folded_nested]]
-~[:[runtime_nested_returns("Hi")]]
-~[:[folded_builtin]|[runtime_builtin_error(99)]|[folded_cast]|[runtime_cast_error("bad")]|[last_map_use("Hi")]|[scalar_key_value(7)]]
+$runtime
+[:[folded_nested]]
+$runtime
+[:[runtime_nested_returns("Hi")]]
+$runtime
+[:[folded_builtin]|[runtime_builtin_error(99)]|[folded_cast]|[runtime_cast_error("bad")]|[last_map_use("Hi")]|[scalar_key_value(7)]]
 folded_write_through #Bool = const_error_write_through(99)
-~[:[folded_write_through]|[runtime_error_write_through(99)]]
+$runtime
+[:[folded_write_through]|[runtime_error_write_through(99)]]
 
 count_after_edit {seed String -> String:
     key = [..seed]
@@ -450,7 +462,7 @@ clear_after_edit {seed String -> String:
     ~owned.table.clear()
     return [:[owned.table.contains(seed)]/[owned.table.length]/[owned.text]]
 }
-CountedGraph = |text String, count ~I32, table [String = I32]|
+CountedGraph = (text String, count I32, table [String = I32])
 increment_count {graph ~CountedGraph:
     ~graph.count += 1
 }
@@ -461,7 +473,8 @@ read_after_disjoint_call {seed String -> String:
     increment_count(~owned)
     return [:[owned.table.contains(seed)]/[owned.count]/[owned.text]]
 }
-~[:[count_after_edit("Hi")]|[clear_after_edit("Hi")]|[read_after_disjoint_call("Hi")]]
+$runtime
+[:[count_after_edit("Hi")]|[clear_after_edit("Hi")]|[read_after_disjoint_call("Hi")]]
 
 inline_map_pair {text String -> String:
     pair = ["entry" = Pair(text, text)].get("entry") catch then Pair("missing", "missing")
@@ -469,4 +482,5 @@ inline_map_pair {text String -> String:
     ~cloned.left.push('!')
     return [:[cloned.left]/[cloned.right]/[text]]
 }
-~[:[inline_map_pair("Hi")]]
+$runtime
+[:[inline_map_pair("Hi")]]

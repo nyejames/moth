@@ -1,11 +1,11 @@
-SmallError = |
+SmallError = (
     message String,
-|
+)
 
 inner {fail Bool  -> I32, SmallError!:
-    if fail:
+    if fail {
         return! SmallError("inner failed")
-    ;
+    }
 
     return 42
 }
@@ -15,14 +15,15 @@ outer {fail Bool  -> I32, SmallError?!:
     return value
 }
 
-ok = outer(false) catch:
+ok = outer(false) catch {
     then 0
-;
-fallback = outer(true) catch |err|:
-    if err is not none:
+}
+fallback = outer(true) catch |err| {
+    if err is not none {
         io.line("wrapped optional error")
-    ;
+    }
     then -1
-;
+}
 
-~[:ok=[ok] fallback=[fallback]]
+$runtime
+[:ok=[ok] fallback=[fallback]]

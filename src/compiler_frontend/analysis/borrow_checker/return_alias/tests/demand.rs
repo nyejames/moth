@@ -18,7 +18,7 @@ fn production_entry_routes_do_not_query_reaching_writers() {
 
     let fixture = ResultFixture::new(
         r#"
-Cell = |items [I32]|
+Cell = (items [I32])
 relay {holder ~Cell, value [I32]  -> [I32]:
     ~holder.items = value
     return holder.items
@@ -65,6 +65,39 @@ relay {holder ~Cell, value [I32]  -> [I32]:
             input: Box::new([]),
         }]),
     );
+}
+
+#[test]
+fn mixed_variant_result_routes_common_and_payload_to_distinct_inputs() {
+    use super::ResultSource;
+
+    let fixture = ResultFixture::new(
+        r#"
+Envelope = (common [I32], : Ready = (payload [I32]))
+
+make {common [I32], payload [I32] -> Envelope:
+    return Envelope::Ready(common, payload)
+}
+"#,
+    );
+    let (checker, indices) = fixture.indexed();
+    let function = named_function(&checker, "make");
+    let sources = &indices[&function.id].boundary_sources[&StructuralOutput::Result((false, 0))].0;
+    let common = [CallField::Field(0)];
+    let payload = [CallField::Payload {
+        variant: 0,
+        field: 0,
+    }];
+    for (path, parameter) in [(&common[..], 0), (&payload[..], 1)] {
+        assert_eq!(
+            sources.get(path),
+            Some(&BTreeSet::from([ResultSource {
+                parameter,
+                input: Box::new([]),
+            }])),
+            "{path:?}",
+        );
+    }
 }
 
 #[test]
@@ -130,9 +163,9 @@ fn repeated_observation_enrols_each_typed_place_in_the_same_support() {
 #[test]
 fn resultless_projected_write_through_call_result_keeps_descendant_provenance() {
     let fixture = ResultFixture::new(
-        r#"Leaf = |value I32|
-Source = |inner Leaf|
-Target = |item Leaf|
+        r#"Leaf = (value I32)
+Source = (inner Leaf)
+Target = (item Leaf)
 borrow_dst {dst ~Target  -> Target:
     return dst
 }
@@ -177,7 +210,7 @@ fn routing_only_holder_does_not_erase_exact_written_selector_guard() {
 
     let mut fixture = ResultFixture::new(
         r#"
-Holder = |items [I32]|
+Holder = (items [I32])
 
 provider {spare [Holder] :
     unused = spare
@@ -280,19 +313,19 @@ fn local_cycle_saturates_the_named_child_below_a_collapsed_selector() {
 
     let fixture = ResultFixture::new(
         r#"
-Holder = |items [I32], sibling [I32]|
+Holder = (items [I32], sibling [I32])
 
 even {again Bool, holders [Holder], fallback [I32]  -> [I32]:
     return odd(again, holders, fallback)
 }
 
 odd {again Bool, holders [Holder], fallback [I32]  -> [I32]:
-    if again:
+    if again {
         return even(false, holders, fallback)
-    ;
-    holder = holders.get(0) catch:
+    }
+    holder = holders.get(0) catch {
         return fallback
-    ;
+    }
     return holder.items
 }
 "#,
@@ -348,9 +381,9 @@ fn recursive_relay_rebases_reaching_sources_at_each_dispatch() {
     let fixture = ResultFixture::new(
         r#"
 first {steps I32, left [I32], right [I32]  -> [I32]:
-    if steps <= 0:
+    if steps <= 0 {
         return left
-    ;
+    }
     return second(steps - 1, left, right)
 }
 second {steps I32, left [I32], right [I32]  -> [I32]:
@@ -412,9 +445,9 @@ fn two_member_cycle_has_the_same_canonical_rows_in_both_worklist_orders() {
     let fixture = ResultFixture::new(
         r#"
 first {steps I32, left [I32], right [I32]  -> [I32]:
-    if steps <= 0:
+    if steps <= 0 {
         return left
-    ;
+    }
     return second(steps - 1, left, right)
 }
 
@@ -470,16 +503,16 @@ fn mixed_recursive_and_acyclic_rows_settle_in_either_schedule() {
     let fixture = ResultFixture::new(
         r#"
 first {done Bool, left [I32], right [I32]  -> [I32]:
-    if done:
+    if done {
         return right
-    ;
+    }
     return second(done, left, [1])
 }
 
 second {done Bool, left [I32], right [I32]  -> [I32]:
-    if done:
+    if done {
         return left
-    ;
+    }
     return first(done, left, right)
 }
 
@@ -532,10 +565,10 @@ fn recursive_effectful_relay_agrees_with_one_unrolled_step() {
     let fixture = ResultFixture::new(
         r#"
 recursive {stop Bool, output ~I32, value String  -> String:
-    if stop:
+    if stop {
         ~output = 1
         return value
-    ;
+    }
     return recursive(true, ~output, value)
 }
 
@@ -545,10 +578,10 @@ finish {output ~I32, value String  -> String:
 }
 
 unrolled {stop Bool, output ~I32, value String  -> String:
-    if stop:
+    if stop {
         ~output = 1
         return value
-    ;
+    }
     return finish(~output, value)
 }
 "#,
@@ -594,9 +627,9 @@ fn local_dispatch_keeps_coupled_scalar_results_in_one_witness() {
     let fixture = ResultFixture::new(
         r#"
 provider {take_left Bool, left I32, right I32  -> I32, I32:
-    if take_left:
+    if take_left {
         return left, right
-    ;
+    }
     return right, 0
 }
 
@@ -641,8 +674,8 @@ fn dispatched_fresh_result_and_projected_store_share_one_retained_object() {
 
     let fixture = ResultFixture::new(
         r#"
-Link = |items [I32]|
-Holder = |child Link|
+Link = (items [I32])
+Holder = (child Link)
 build {items [I32]  -> Link:
     return Link(items)
 }
@@ -696,23 +729,23 @@ relay {holder ~Holder, items [I32]  -> Link:
 #[test]
 fn sparse_supports_couple_shared_control_without_merging_independent_diamonds() {
     let source = r#"
-LeftHolder = |items [I32]|
-RightHolder = |items [I32]|
+LeftHolder = (items [I32])
+RightHolder = (items [I32])
 
 shared_choice {left ~LeftHolder, right ~RightHolder, take Bool :
-    if take:
+    if take {
         ~left.items = [1]
         ~right.items = [2]
-    ;
+    }
 }
 
 independent_choices {left ~LeftHolder, right ~RightHolder, take_left Bool, take_right Bool :
-    if take_left:
+    if take_left {
         ~left.items = [1]
-    ;
-    if take_right:
+    }
+    if take_right {
         ~right.items = [2]
-    ;
+    }
 }
 "#;
     let fixture = ResultFixture::new(source);
@@ -733,19 +766,19 @@ independent_choices {left ~LeftHolder, right ~RightHolder, take_left Bool, take_
 #[test]
 fn sparse_collection_get_preserves_the_selected_tail_and_receiver() {
     let source = r#"
-Item = |item [I32], count I32|
+Item = (item [I32], count I32)
 
 read_item {items [Item]  -> [I32]:
-    selected = items.get(0) catch:
+    selected = items.get(0) catch {
         return [0]
-    ;
+    }
     return selected.item
 }
 
 read_count {items [Item]  -> I32:
-    selected = items.get(0) catch:
+    selected = items.get(0) catch {
         return 0
-    ;
+    }
     return selected.count
 }
 "#;
@@ -769,8 +802,8 @@ read_count {items [Item]  -> I32:
 #[test]
 fn sparse_ordinary_call_results_preserve_a_selected_path_through_actuals() {
     let source = r#"
-Saved = |item I32, count I32|
-Envelope = |saved Saved|
+Saved = (item I32, count I32)
+Envelope = (saved Saved)
 
 relay {saved Saved  -> Saved:
     return saved
@@ -837,8 +870,8 @@ read_count {wrapped Envelope  -> I32:
 #[test]
 fn sparse_selected_results_follow_fresh_constructor_fields_to_the_right_actual() {
     let source = r#"
-Saved = |item I32, count I32|
-Envelope = |saved Saved, spare Saved|
+Saved = (item I32, count I32)
+Envelope = (saved Saved, spare Saved)
 
 wrap {saved Saved, spare Saved  -> Envelope:
     return Envelope(saved, spare)
@@ -885,8 +918,8 @@ read_count {saved Saved, spare Saved  -> I32:
 fn nested_actual_parameter_paths_substitute_without_root_widening() {
     with_results(
         r#"
-Pair = |left [I32], right [I32]|
-Outer = |pair Pair|
+Pair = (left [I32], right [I32])
+Outer = (pair Pair)
 
 make_pair {left [I32], right [I32]  -> Pair:
     return Pair(left, right)
@@ -910,8 +943,8 @@ forward {outer Outer  -> Pair:
 fn only_projected_writes_reachable_from_a_result_change_its_sources() {
     with_results(
         r#"
-Link = |items [I32]|
-Outer = |link Link|
+Link = (items [I32])
+Outer = (link Link)
 
 unreturned_scratch {incoming [I32]  -> Link:
     child ~= [0]

@@ -10,4 +10,5 @@ probe {  -> I32:
     return dead
 }
 
-~[: probe=[probe()] ]
+$runtime
+[: probe=[probe()] ]

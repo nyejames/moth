@@ -591,13 +591,13 @@ fn frontend_execution_uses_public_api_and_rejects_clean_warnings() {
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    else: ~result = \"other\"
+}
 ",
     )
     .expect("warning fixture should be written");

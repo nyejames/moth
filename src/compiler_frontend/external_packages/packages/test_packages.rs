@@ -165,7 +165,7 @@ pub(crate) fn register_test_packages_for_integration(registry: &mut ExternalPack
             pkg_b_id,
             ExternalConstantId(1002),
             ExternalConstantDef {
-                name: "TEST_NON_SCALAR_CONST".to_owned(),
+                name: "test_non_scalar_const".to_owned(),
                 data_type: ExternalAbiType::Utf8Str.into(),
                 value: ExternalConstantValue::StringSlice("test"),
             },

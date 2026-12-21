@@ -1,13 +1,13 @@
-fill #= [$in who:X]
-card #= [:P[$slot]Q]
+fill #= [in who:X]
+card #= [:P[from]Q]
 
 insert { -> String:
-    out #= [$fresh, (fill)]
+    out #= [(fill)]
     return out
 }
 
 wrapper { -> String:
-    out #= [$fresh, ((card))]
+    out #= [((card))]
     return out
 }
 

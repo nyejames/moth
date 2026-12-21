@@ -1,0 +1,11 @@
+Palette = (
+    red String = "red",
+    green String = "green",
+)
+
+palette #= Palette()
+
+select_red {value Palette -> String: return value.red}
+
+$runtime
+[:[select_red(palette)]]

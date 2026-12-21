@@ -277,9 +277,9 @@ fn project_facade_rejects_own_project_globals_dependency_before_semantic_use() {
     // reachability analysis to reject the facade's self-dependency.
     fs::write(
         dir.join("@package.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
-    .expect("should write project facade with a header naming warning");
+    .expect("should write project facade");
 
     let mut config = Config::new(dir.clone());
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -296,7 +296,7 @@ fn project_facade_rejects_own_project_globals_dependency_before_semantic_use() {
     assert_eq!(
         reports.counts().warnings,
         0,
-        "the facade precheck must not include discarded preparation warnings"
+        "the facade precheck must report only the dependency error"
     );
     let matching = reports
         .iter()
@@ -336,19 +336,19 @@ fn project_facade_rejects_own_project_globals_dependency_for_paired_root_surface
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project entry");
     fs::write(
         dir.join("@package.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
     .expect("should write paired project facade");
     fs::create_dir_all(dir.join("components")).expect("should create nested support directory");
     fs::write(
         dir.join("components/@package.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
     .expect("should write unrelated nested support module");
     fs::create_dir_all(dir.join("pages")).expect("should create nested normal directory");
     fs::write(
         dir.join("pages/@mod.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
     .expect("should write unrelated nested normal module");
 
@@ -1206,7 +1206,7 @@ fn dormant_dependency_root_grouped_delimiters_report_eof_in_child_source() {
     // The entry is HTML-selected by its authored root fragment and imports the public value.
     fs::write(
         dir.join("src/@entry.moth"),
-        "@components label\n~[:[label]]\n",
+        "@components label\n$runtime\n[:[label]]\n",
     )
     .expect("should write entry page");
 

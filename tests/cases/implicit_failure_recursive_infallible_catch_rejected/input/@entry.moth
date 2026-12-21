@@ -1,11 +1,12 @@
 recursive {value I32, again Bool  -> I32:
-    if again:
+    if again {
         return recursive(value, false)
-    ;
+    }
     return value
 }
 recover {value I32  -> I32:
     return recursive(value, true) catch then 0
 }
 
-~[: eligibility]
+$runtime
+[: eligibility]

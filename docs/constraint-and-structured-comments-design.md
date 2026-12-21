@@ -10,8 +10,8 @@ This design separates three roles: directives configure a construct, constraints
 | --- | --- |
 | `$name` | Compiler-owned source modifier or template-head directive |
 | `must CONTRACT` | Statically checked obligation |
-| `-- text` | Ordinary single-line code comment |
-| `--[...]` | Structured documentation or discarded TODO comment |
+| `-- text` | Line comment in code or a template head |
+| `--[...]` | Structured documentation at the start of a code line |
 | `UPPER_CASE` | Named contracts, including traits and builtin constraints. Existing numeric-family names retain their own meaning. |
 
 Keep `$export`, `$config`, `$fast_math`, `$runtime` and `$region name` in their existing source-modifier positions with their existing operands and attachment rules. Future `$test`, `$layout`, `$feature` and other directive proposals keep their own delivery and design boundaries. Keep template-head directives and comma-separated head syntax. Do not introduce `$:`, a grouped directive list, another sigil, a new control-flow head or a new arithmetic mode.
@@ -84,8 +84,6 @@ SAFE_OPERATIONS = {
     add {This, a I8, b U8 -> I16},
     subtract {This, a I8, b U8 -> I16},
 }
-
-Calculator must SAFE_OPERATIONS
 ```
 
 A trait may declare constraints as a prefix in its comma-separated requirement list. Each applies to every directly declared callable requirement. Individual head-only requirements may add constraints:
@@ -99,13 +97,13 @@ DATA_SOURCE = {
 }
 ```
 
-The effective guarantee set is the union of the trait-wide and requirement-local sets. Reject duplicates within either list. Overlap across the two distinct levels is an idempotent union, not a change in meaning. A trait-wide guarantee applies to method invocation, not unrelated methods of the type or the nested callback signatures of its parameters. A trait with constraints needs at least one actual method requirement. Ordinary empty marker traits stay valid. Do not introduce inheritance, aliases, standalone constraint-set declarations or type-wide execution guarantees.
+The effective guarantee set is the union of the trait-wide and requirement-local sets. Reject duplicates within either list. Overlap across the two distinct levels is an idempotent union, not a change in meaning. A trait-wide guarantee applies to method invocation, not unrelated methods of the type or the nested callback signatures of its parameters. A trait with constraints needs at least one actual method requirement. Field requirements carry no execution guarantees. An empty list declares an unrestricted generic. Do not introduce inheritance, aliases, standalone constraint-set declarations or type-wide execution guarantees.
 
-Conformance remains explicit and same-file, with the exact existing receiver, input, result and error shape rules. The implementing method need not repeat a required guarantee if the existing mandatory verifier proves it. The conformance does not configure the method's arithmetic mode. A method that cannot prove the obligation rejects conformance with the required guarantee's site and a useful implementation witness. Stronger proven guarantees can satisfy a weaker requirement.
+Structural matching checks exact receiver, input, result and error shapes at each demand. The implementing method need not repeat a required guarantee if the existing mandatory verifier proves it. The conformance does not configure the method's arithmetic mode. A method that cannot prove the obligation rejects conformance with the required guarantee's site and a useful implementation witness. Stronger proven guarantees can satisfy a weaker requirement.
 
-Retain the existing materialisation-based policy for executable generic instances. A dormant generic template is not a completed effect summary. Record its declared obligations and the resolved trait requirements, and validate the relevant concrete method/instance before its conformance evidence is used as a settled executable guarantee or a successful consumer is published. For concrete non-generic methods, check all declared conformances, not merely those reached by entry output. Do not narrow a generic limit, inspect candidate implementations to choose a type or treat an unused template as a proof of every instance.
+Retain the existing materialisation-based policy for executable generic instances. A dormant generic template is not a completed effect summary. Record its declared obligations and the resolved trait requirements, and validate the relevant concrete method/instance before its conformance evidence is used as a settled executable guarantee or a successful consumer is published. Check every demanded concrete obligation, including in validated unused source. Ordinary methods have no obligations from unrelated traits. Do not narrow a generic limit, inspect candidate implementations to choose a type or treat an unused template as a proof of every instance.
 
-`Label must DISPLAY_TEXT` and `TEXT must not FALLIBLE_TEXT` retain their existing grammar and exact meaning. Neither admits builtin constraints in place of traits. A builtin constraint is not a type, trait, generic limit, runtime value or standalone callable. See [traits](docs/traits/trait-declarations.mtf), [requirements](docs/traits/trait-requirements.mtf), [conformance](docs/traits/conformance.mtf) and [generic limits](docs/generics/generic-limits.mtf).
+No source declaration asserts or forbids trait conformance. The compiler owns [conversion conflicts](docs/traits/conversion-conflicts.mtf) separately from execution guarantees. A builtin constraint is not a type, trait, generic limit, runtime value or standalone callable. See [traits](docs/traits/trait-declarations.mtf), [requirements](docs/traits/trait-requirements.mtf), [conformance](docs/traits/conformance.mtf) and [generic limits](docs/generics/generic-limits.mtf).
 
 ## 4. Callback contracts and closures
 
@@ -139,21 +137,21 @@ The grammar and retained constraints can be delivered before closure execution. 
 
 ## 5. Exact semantic reservation and evidence ownership
 
-Protect the exact Moth source names `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` in semantic name resolution, analogous to `ANY`. Do not place them in the shared lexical keyword/reserved-word inventory. A user cannot redefine, shadow, import or alias a declaration to one of these exact names. Do not create a case-insensitive or leading-underscore reservation. `not_fail`, `NotFail` and `_NOT_FAIL` remain available in Moth subject to ordinary category and lexical rules. All exact and variant spellings remain available as MON names. Do not reserve future candidate names.
+Protect the exact Moth source names `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` in semantic name resolution. Do not place them in the shared lexical keyword/reserved-word inventory. A user cannot redefine, shadow, import or alias a declaration to one of these exact names. Do not create a case-insensitive or leading-underscore reservation. `not_fail`, `NotFail` and `_NOT_FAIL` remain available in Moth subject to ordinary category and lexical rules. All exact and variant spellings remain available as MON names. Do not reserve future candidate names.
 
-Use one compiler-owned exact-name classifier/identity for the three constraints. For this migration, in a head or prefix obligation position, `must` selects this builtin vocabulary. At a type/trait conformance site, use the existing trait resolver and reject a builtin constraint as the wrong contract kind. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait lookup or value lookup. User-defined and imported constraint identities remain a separate future design.
+Use one compiler-owned exact-name classifier/identity for the three constraints. For this migration, in a head or prefix obligation position, `must` selects this builtin vocabulary. Reject a builtin constraint used as a trait limit. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait lookup or value lookup. User-defined and imported constraint identities remain a separate future design.
 
 Keep authored required contracts, resolved callable effects and discharged evidence distinct. A declaration or assumed initial state is not proof. A compact finite set and source spans suffice for current requirements. Consume existing fast-use, escaping-error, trap and eventual suspension facts through the existing summary convergence. Do not store another summary or add general effect parameters, a registry of executable proof hooks, a new solver or a new fingerprint domain. Declaration-only requirements belong to signature/trait metadata, with method/statement verification consuming the existing semantic owners. Retain canonical constraint identities and declared nested requirements across interfaces, re-exports, generic materialisation and compatible invocation. Do not send donor-local IDs or spans as semantic identity.
 
 Public contracts that differ in required guarantees must not compare equal. Use existing canonical interface comparison and fingerprint owners, including resolved effect summaries when they change. For a given executable, optional proofs and profile-specific optimisation cannot change accepted constraints or erase required evidence. A trusted foreign implementation supplies closed per-callable facts, not blanket trust. A missing or provisional fact never proves an absence.
 
-## 6. Structured documentation and TODOs
+## 6. Structured documentation and template head comments
 
 ```moth
 --[$md:
     Adds two bytes using wrapping arithmetic.
 
-    [$todo: Add an overflow example.]
+    [-- TODO: Add an overflow example.]
 ]
 $export
 $fast_math
@@ -165,18 +163,18 @@ add {
 }
 ```
 
-Replace `$doc value` with a documentation template in code comment syntax. Exactly `--[` with no whitespace between dashes and bracket starts the structured form at the start of a logical code line, after optional indentation. Ordinary `--`, `-- [` and a trailing comment after executable code retain single-line comment behaviour. In raw template text, .mtf text, quoted data and embedded languages, the sequence retains its host meaning. A structured comment ends at its matching template closer, which may span lines. The inner template uses ordinary nested delimiter, text and formatter semantics. A missing or malformed closer receives the ordinary source diagnostic with the opening site. Only whitespace or an ordinary trailing comment follows the closer on that logical line.
+Replace `$doc value` with a documentation template in code comment syntax. Exactly `--[` with no whitespace between dashes and bracket starts the structured form at the start of a logical code line after optional indentation, outside a template head. Ordinary `--`, `-- [` and a trailing comment after executable code retain single-line comment behaviour. In raw template text, .mtf text, quoted data and embedded languages, the sequence retains its host meaning. A structured comment ends at its matching template closer, which may span lines. The inner template uses ordinary nested delimiter, text and formatter semantics. A missing or malformed closer receives the ordinary source diagnostic with the opening site. Only whitespace or an ordinary trailing comment follows the closer on that logical line.
 
 A documentation template receives `String` and uses ordinary compile-time construction and folding. It may use constants, expressions, completed wrappers, nested templates and explicit `$md`. It must fully resolve to eligible documentation text and cannot require runtime evaluation, expose an unresolved slot/helper, publish a builder slot or create an executable fragment. Preserve the old documentation operand's text/resource restrictions. No implicit Markdown mode is introduced in .moth. Use the existing declaring environment and visibility/ordering rules, not the target's parameter or body scope. File documentation uses the owning file's top-level environment and existing compile-time dependency rules. Structural dependencies needed for evaluated documentation follow the normal graph, visibility and invalidation rules. Documentation and its dependencies do not create runtime calls, assets or entry fragments merely by being documented.
 
-Documentation attaches to the next eligible declaration (including existing eligible local declarations) across its prefix modifiers and intervening ordinary or standalone TODO comment-only lines. A TODO contributes no attachment of its own and cannot satisfy a missing target. A blank physical line after the comment breaks attachment. The target must start on a later line. Allow one document per target. Missing, duplicate or unsuitable targets are diagnosed, never searched past. A structured comment can also document its file: an initial documentation template before the first source item, separated by a blank line or EOF, is file documentation. Permit leading ordinary comments, standalone TODO comments and whitespace, and only one such file document. An initial template immediately followed by its eligible declaration (possibly via modifiers) documents that declaration instead. Blank lines inside a balanced documentation body are content, not attachment boundaries. File metadata is keyed by its owning logical source. It does not manufacture a declaration or change file roles.
+Documentation attaches to the next eligible declaration (including existing eligible local declarations) across its prefix modifiers and intervening ordinary comment-only lines. A blank physical line after the comment breaks attachment. The target must start on a later line. Allow one document per target. Missing, duplicate or unsuitable targets are diagnosed, never searched past. A structured comment can also document its file: an initial documentation template before the first source item, separated by a blank line or EOF, is file documentation. Permit leading ordinary comments and whitespace, and only one such file document. An initial template immediately followed by its eligible declaration (possibly via modifiers) documents that declaration instead. Blank lines inside a balanced documentation body are content, not attachment boundaries. File metadata is keyed by its owning logical source. It does not manufacture a declaration or change file roles.
 
 ```moth
 --[$md:
     Utilities for processing counters.
 ]
 
---[$todo: Improve the counter API.]
+-- TODO: Improve the counter API.
 
 --[: Resets the current counter.]
 reset {:
@@ -184,11 +182,27 @@ reset {:
 }
 ```
 
-Replace source `$todo value` with a discarded template comment directive. `[$todo: ...]` is valid as a child of a template body or the whole structured source comment `--[$todo: ...]`. It requires a balanced body and occupies the entire head, like `$note`. Its body is skipped without evaluation, name lookup, type checking, dependency discovery or output. No attachment to a target is necessary. A standalone TODO is not file or declaration documentation. Nested TODOs do not emit an empty value, satisfy a slot or establish a receiving type. Allow unfinished code or ideas subject to balanced delimiters. No TODO registry, compiler warning or automatic task tool is required. Editors can identify its authored syntax later. Ordinary `$note` retains its existing child-only placement. No standalone `[$todo: ...]` value or direct entry fragment is accepted.
+### Comments in template heads
 
-This deliberately changes the old TODO's compile-time validation. It also gives a previously ordinary comment spelling a new meaning. A comment command must insert `-- ` when commenting out bracket-led source. Migrate old comments that accidentally begin with `--[` by semantic intent. No compatibility parse or automatic production source rewrite.
+Use ordinary line comments for notes and tasks. Remove source `$todo` and template `$note`. There is no template `$todo`. The word `TODO` is ordinary text that an editor can highlight. It has no attachment, type, evaluation or metadata.
 
-Reuse the ordinary lexer and template parser/formatter/TIR preparation. Retain the structured comment as an authored non-executable metadata occurrence, with source-owned token ranges and exact spans. Header and statement owners attach it without reparsing source. Reuse the existing folded documentation metadata owner and documentation fingerprint, adding file ownership only where needed. TODO discard should reuse the note's balanced-body skip, not add another template evaluator or scan. No documentation/TODO node enters HIR or runtime fragment assembly. Update the Moth highlighter and editor comment command without changing other language profiles or MON comment semantics.
+```moth
+message = [:Ready[-- Old wording used [old_name].]!]
+label = [$md, -- Keep this condition last.
+    if visible:Ready]
+```
+
+In a template head, `--` starts a line comment even before an adjacent `[`. It ends at the physical newline or just before the head's closing `]`, whichever comes first. Balance square brackets within the comment on that line. An inner `]` closes a commented `[`. The first unmatched `]` belongs to the enclosing head. Leave it for the normal delimiter owner. Reset comment depth at the newline. Comment text is opaque, including colons, commas, quotes and unknown names. Outside comments, quoted data keeps its normal lexical rules.
+
+The first example produces `Ready!`. A nested head containing only comments and layout disappears before contribution routing. It supplies no slot, output, type evidence or dependency. Preserve surrounding text. Do not turn an ordinary empty collection `[]` into a comment or allow a comment to satisfy a missing operand. A comment by itself cannot serve as a value or entry fragment. In a nonempty head, resume ordinary parsing after the comment. Use one comment per line for longer notes.
+
+Keep `--` literal in template body text, including the implicit body of a `.mtf` file. With `--[`, the dashes stay text and the bracket follows existing body rules. Never recognise documentation there. Literal code listings and embedded languages keep their own rules.
+
+### Migration and ownership
+
+An editor commenting out bracket-led source must insert `-- ` with a space. Check earlier `--[` lines by intent. Rewrite tasks as ordinary comments and migrate multiline notes without exposing old content as executable code or body text. Remove the previous validation of source TODO operands. Reject retired directives without a compatibility grammar.
+
+Reuse the lexer and ordinary template construction for documentation. Keep source-owned ranges and exact spans. Header and statement owners attach each document once. Reuse the existing folded documentation metadata and fingerprint owners, adding file ownership where needed. Skip line comments lexically. Neither form creates a HIR node or runtime fragment. Update the Moth highlighter and editor comment command. Preserve other language profiles and MON comment semantics.
 
 ## 7. Future whole-proof constraints (pending design)
 

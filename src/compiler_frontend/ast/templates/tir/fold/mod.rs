@@ -2,8 +2,8 @@
 //!
 //! The fold entry points and shared reducer state live here as a small local
 //! subsystem. `reducer.rs` owns node dispatch and output assembly,
-//! `control_flow.rs` owns branch and loop semantics, `wrappers.rs` owns virtual
-//! slot and aggregate insertion and `estimate.rs` owns reservation estimates.
+//! `control_flow.rs` owns branch and loop semantics, `wrappers.rs` owns aggregate
+//! insertion and child-result appending and `estimate.rs` owns reservation estimates.
 //! These consumers deliberately remain TIR-specific rather than becoming a
 //! general-purpose TIR visitor.
 

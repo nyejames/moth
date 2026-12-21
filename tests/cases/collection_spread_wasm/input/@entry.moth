@@ -3,4 +3,5 @@ make {values [Bool] -> [Bool]:
 }
 
 items = make([true])
-~[:spread reachable]
+$runtime
+[:spread reachable]

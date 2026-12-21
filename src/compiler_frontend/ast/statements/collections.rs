@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::const_eval::{ConstStringRequirement, require_concrete_text};
+use crate::compiler_frontend::ast::const_eval::{
+    ConstStringRequirement, concrete_payload_text, require_concrete_text,
+};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
@@ -18,20 +20,22 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::{
     create_complete_expression_until, create_expression_with_trailing_newline_policy,
+    fragment_typed_error_summary,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources, OrderedLiteralReceiver,
+    ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
+    OrderedLiteralContext, OrderedLiteralReceiver,
 };
 use crate::compiler_frontend::ast::fixed_capacity::check_exact_capacity;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredCollectionLiteral, DeferredExpression, DeferredExpressionCompletion,
-    DeferredExpressionSuffix, DeferredLiteralValue, DeferredMapEntry, DeferredMapLiteral,
-    DeferredNumericExpression, IncompleteBracketEntries, IncompleteBracketLiteral,
-    deferred_numeric_expression,
+    DeferredCollectionLiteral, DeferredCollectionReceiver, DeferredExpression,
+    DeferredExpressionCompletion, DeferredExpressionSuffix, DeferredLiteralValue, DeferredMapEntry,
+    DeferredMapLiteral, DeferredNumericExpression, IncompleteBracketEntries,
+    IncompleteBracketLiteral, deferred_numeric_expression,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
-    KnownShape, KnownShapeId, fragment_shape, materialise_known_shape, register_shape_witness,
-    shape_has_forward_leaf, shapes_join_refused, union_shape_classes,
+    KnownShape, KnownShapeId, fragment_shape, register_open_literal_shape_hint,
+    register_shape_witness, shape_has_forward_leaf, shapes_join_refused, union_shape_classes,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::source_directive_wrong_target_error;
 use crate::compiler_frontend::ast::statements::fallible_handling::apply_completed_handling_suffix;
@@ -40,6 +44,7 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::validate_map_key_type;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, templates, token_lexical, types_borrows_targets,
 };
@@ -57,8 +62,8 @@ use crate::compiler_frontend::syntax_errors::expression_position::check_expressi
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
-    CastTargetContext, ExpectedCollectionContext, ExpectedMapContext, ExpectedType,
-    cast_target_context_for_type_id, parse_expectation_for_type_id,
+    CastDestination, CastTargetContext, ExpectedCollectionContext, ExpectedMapContext,
+    ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
 use crate::compiler_frontend::utilities::token_scan::{BracketHead, classify_ast_bracket};
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -78,8 +83,41 @@ pub(crate) enum BracketLiteral {
     Incomplete(IncompleteBracketLiteral),
 }
 
-pub(crate) fn missing_literal_type_error(span: SourceSpan) -> ExpressionParseError {
-    types_borrows_targets::empty_collection_type_ambiguity(Some(span)).into()
+fn missing_literal_type_error(span: SourceSpan) -> ExpressionParseError {
+    types_borrows_targets::empty_literal_error(
+        types_borrows_targets::EmptyLiteralProblem::MissingType,
+        Some(span),
+    )
+    .into()
+}
+
+impl IncompleteBracketLiteral {
+    /// Only the expression boundary knows that no enclosing literal can
+    /// still supply a peer. Never expose a slot's own shape to those joins.
+    pub(crate) fn into_ordered_splice(
+        self,
+        mismatch_context: TypeMismatchContext,
+        value_mode: ValueMode,
+    ) -> CollectionParseResult<DeferredExpression> {
+        let IncompleteBracketEntries::Collection {
+            elements,
+            pending_splice: Some(element_shape),
+        } = self.entries
+        else {
+            return Err(missing_literal_type_error(self.missing_element_span));
+        };
+        Ok(DeferredExpression::Collection(Box::new(
+            DeferredCollectionLiteral {
+                shape: None,
+                element_shape,
+                elements,
+                receiver: None,
+                mismatch_context,
+                span: Some(self.span),
+                value_mode,
+            },
+        )))
+    }
 }
 
 pub(crate) fn classify_value_bracket(
@@ -155,7 +193,7 @@ pub(crate) fn check_entry_bracket(
             },
             &head,
             TypeMismatchContext::General,
-            false,
+            NumericFragmentRetention::UnresolvedOnly,
             None,
         )?
     {
@@ -188,9 +226,14 @@ pub(crate) fn parse_bracket_literal(
     mut resources: ExpressionParseResources<'_, '_, '_>,
     head: &BracketHead,
     mismatch_context: TypeMismatchContext,
-    retain: bool,
-    ordered: Option<OrderedLiteralReceiver>,
+    retain: NumericFragmentRetention,
+    ordered: Option<OrderedLiteralContext>,
 ) -> CollectionParseResult<BracketLiteral> {
+    let (ordered, pending_member) = match ordered {
+        Some(OrderedLiteralContext::Ready(receiver)) => (Some(receiver), None),
+        Some(OrderedLiteralContext::PendingMember(member)) => (None, Some(member)),
+        Some(OrderedLiteralContext::PendingScalar(_)) | None => (None, None),
+    };
     let token_stream = &mut *resources.token_stream;
     let expected = match *resources.expected_type {
         ExpectedType::Known(type_id) => Some(type_id),
@@ -234,12 +277,35 @@ pub(crate) fn parse_bracket_literal(
             expected.and_then(map_context),
         )
     };
+    // A concrete opposite receiver rules out this spelling, not just its inferred type.
+    if head.is_empty && ordered.is_none() {
+        use types_borrows_targets::EmptyLiteralProblem;
+        let problem = match head.direct_assignment.is_some() {
+            false if map.is_some() => Some(EmptyLiteralProblem::ExpectedMap),
+            true if collection
+                .as_ref()
+                .is_some_and(|row| row.fixed_capacity.is_some()) =>
+            {
+                Some(EmptyLiteralProblem::ExpectedFixedSequence)
+            }
+            true if collection.is_some() => Some(EmptyLiteralProblem::ExpectedSequence),
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            return Err(types_borrows_targets::empty_literal_error(
+                problem,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+    }
     let supplies_literal_shape = if head.direct_assignment.is_some() {
         map.is_some()
     } else {
         collection.is_some() || candidates.is_some()
     };
     let site = LiteralSite {
+        pending_member,
         opening_span: token_stream.current_span(),
         mismatch_context: if supplies_literal_shape
             && ordered.is_some_and(|receiver| receiver.named_slot)
@@ -263,12 +329,55 @@ pub(crate) fn parse_bracket_literal(
     let result = if head.direct_assignment.is_some() {
         parse_map_literal(&mut resources, map, site, retain)
     } else {
-        parse_collection_literal(&mut resources, collection, candidates, site, retain)
+        parse_collection_literal(
+            &mut resources,
+            collection,
+            candidates,
+            site,
+            if pending_member.is_some() {
+                NumericFragmentRetention::AllPending
+            } else {
+                retain
+            },
+        )
     };
     if let Some(previous_limit) = previous_limit {
         resources.token_stream.restore_limit(previous_limit);
     }
     result
+}
+
+/// Only a fresh, unconstrained literal leaf can borrow the slot's numeric
+/// width. A row can store or splice, so peel a layer on both sides before
+/// deciding which member receives the leaf. Never join it to the receiver.
+fn ordered_literal_target<'env>(
+    session: &mut impl DeferredExpressionCompletion<'env>,
+    mut leaf: KnownShapeId,
+    mut member: KnownShapeId,
+) -> Option<(KnownShapeId, KnownShapeId)> {
+    {
+        let services = session.session_services();
+        let mut state = services.context.numeric_state_mut();
+        while let KnownShape::Collection { element, .. } = state.shape(leaf) {
+            let KnownShape::Collection { element: inner, .. } = state.shape(member) else {
+                return None;
+            };
+            leaf = element;
+            member = inner;
+        }
+        let KnownShape::Numeric(class) = state.shape(leaf) else {
+            return None;
+        };
+        if state.class_pinned_family(class).is_some()
+            || !state.class_accepts_template_literal_hint(class)
+        {
+            return None;
+        }
+        if let KnownShape::Collection { element, .. } = state.shape(member) {
+            member = element;
+        }
+    }
+    Some((leaf, member))
 }
 
 /// Finishes a retained collection literal once its element type is known.
@@ -286,8 +395,7 @@ pub(crate) fn complete_deferred_collection<'env>(
         shape: _,
         element_shape,
         elements,
-        collection_context,
-        collection_candidates,
+        receiver,
         mismatch_context,
         span,
         value_mode,
@@ -296,59 +404,67 @@ pub(crate) fn complete_deferred_collection<'env>(
     let element_mismatch_context =
         literal_entry_mismatch_context(mismatch_context, ValueReceiverContext::CollectionElement);
 
-    let explicit_element = collection_context.map(|expected| expected.element_type_id);
-    let elements = elements
-        .into_iter()
-        .map(|element| {
-            complete_forward_value(
-                session,
-                element,
-                explicit_element,
-                ValueReceiverContext::CollectionElement,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let materialised_element = materialise_side(session, element_shape)?;
-    let selected_candidate = collection_candidates.and_then(|candidates| {
-        let services = session.session_services();
-        select_collection_candidate(
-            candidates,
-            materialised_element,
-            services.type_interner.environment(),
-        )
-    });
-    if let (Some(candidate), Some(span)) = (selected_candidate, span) {
-        check_exact_capacity(candidate.fixed_capacity, elements.len(), span)?;
-    }
-    let element_type_id = match selected_candidate {
-        Some(candidate) => candidate.element_type_id,
-        None => optional_collection_element(session, destination, materialised_element),
+    let (collection_context, collection_candidates) = match receiver {
+        Some(DeferredCollectionReceiver::Exact(value)) => (Some(value), None),
+        Some(DeferredCollectionReceiver::StoreOrSplice(candidates)) => (None, Some(candidates)),
+        Some(DeferredCollectionReceiver::PendingMember(member)) => {
+            if let Some((leaf, target)) = ordered_literal_target(session, element_shape, member) {
+                match session.materialise_shape(target) {
+                    Ok(target_type) => {
+                        let services = session.session_services();
+                        register_open_literal_shape_hint(
+                            &mut services.context.numeric_state_mut(),
+                            services.type_interner.environment(),
+                            leaf,
+                            target_type,
+                            span,
+                        );
+                    }
+                    Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                        wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                            NumericCollectionFrame::PendingMember {
+                                literal: DeferredCollectionLiteral {
+                                    shape: None,
+                                    element_shape,
+                                    elements,
+                                    receiver,
+                                    mismatch_context,
+                                    span,
+                                    value_mode,
+                                },
+                                destination,
+                                member: target,
+                            },
+                        )));
+                        return Err(ExpressionParseError::DirectiveOperand(wait));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            (None, None)
+        }
+        None => (None, None),
     };
-    let collection_context = collection_context.or(selected_candidate);
-    let mut items = Vec::with_capacity(elements.len());
-    for element in elements {
-        items.push(
-            complete_entry_value(
-                session,
-                element,
-                element_type_id,
-                ValueReceiverContext::CollectionElement,
-                element_mismatch_context,
-            )?
-            .id(),
-        );
-    }
-
-    let services = session.session_services();
-    build_collection_expression(
-        items,
-        element_type_id,
-        collection_context,
-        span,
-        value_mode,
-        services.type_interner,
-        services.expression_builder,
+    let entry_count = elements.len();
+    finish_numeric_literal(
+        NumericLiteralProgress {
+            kind: NumericLiteralKind::Collection {
+                element_shape,
+                context: collection_context,
+                candidates: collection_candidates,
+            },
+            destination,
+            mismatch_context: element_mismatch_context,
+            span,
+            value_mode,
+            remaining: NumericLiteralRemaining::Values(elements.into_iter()),
+            forwarded: Vec::with_capacity(entry_count),
+            completed: Vec::new(),
+            known_keys: HashMap::new(),
+            phase: NumericLiteralPhase::Forward,
+        },
+        None,
+        session,
     )
 }
 
@@ -374,86 +490,466 @@ pub(crate) fn complete_deferred_map<'env>(
         value_mode,
     } = literal;
 
-    let key_mismatch_context =
-        literal_entry_mismatch_context(mismatch_context, ValueReceiverContext::MapKey);
-    let value_mismatch_context =
-        literal_entry_mismatch_context(mismatch_context, ValueReceiverContext::MapValue);
+    let entry_count = entries.len() * 2;
+    finish_numeric_literal(
+        NumericLiteralProgress {
+            kind: NumericLiteralKind::Map {
+                key_shape,
+                value_shape,
+                context: map_context,
+            },
+            destination,
+            mismatch_context,
+            span,
+            value_mode,
+            remaining: NumericLiteralRemaining::Map {
+                entries: entries.into_iter(),
+                value: None,
+            },
+            forwarded: Vec::with_capacity(entry_count),
+            completed: Vec::new(),
+            known_keys: HashMap::new(),
+            phase: NumericLiteralPhase::Forward,
+        },
+        None,
+        session,
+    )
+}
 
-    let (explicit_key, explicit_value) = match &map_context {
-        Some(context) => (Some(context.key_type_id), Some(context.value_type_id)),
-        None => (None, None),
-    };
-    let entries = entries
-        .into_iter()
-        .map(|entry| -> Result<DeferredMapEntry, ExpressionParseError> {
-            Ok(DeferredMapEntry {
-                key: complete_forward_value(
-                    session,
-                    entry.key,
-                    explicit_key,
-                    ValueReceiverContext::MapKey,
-                )?,
-                value: complete_forward_value(
-                    session,
-                    entry.value,
-                    explicit_value,
-                    ValueReceiverContext::MapValue,
-                )?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+// Each frame owns only unfinished work. Child frames remain underneath it on the
+// directive stack, so neither completed entries nor numeric producers are replayed.
+pub(crate) enum NumericCollectionFrame {
+    Literal(NumericLiteralProgress, NumericChild),
+    Shape(NumericLiteralProgress, KnownShapeId),
+    PendingMember {
+        literal: DeferredCollectionLiteral,
+        destination: Option<TypeId>,
+        member: KnownShapeId,
+    },
+    Fragment(DeferredExpressionSuffix),
+    Entry(
+        TypeId,
+        ValueReceiverContext,
+        TypeMismatchContext,
+        NumericChild,
+    ),
+    Forward(ValueReceiverContext, Option<KnownShapeId>, NumericChild),
+    Incomplete(TypeId, TypeMismatchContext),
+}
 
-    let materialised_key = materialise_side(session, key_shape)?;
-    let materialised_value = materialise_side(session, value_shape)?;
-    let (key_type_id, value_type_id) =
-        optional_map_sides(session, destination, materialised_key, materialised_value);
+#[derive(Clone, Copy)]
+pub(crate) enum NumericChild {
+    Fragment,
+    Forward,
+    Collection,
+}
 
-    let mut known_keys: KnownMapKeys = HashMap::new();
-    let mut built_entries = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let key = complete_entry_value(
-            session,
-            entry.key,
-            key_type_id,
-            ValueReceiverContext::MapKey,
-            key_mismatch_context,
-        )?;
-        let value = complete_entry_value(
-            session,
-            entry.value,
-            value_type_id,
-            ValueReceiverContext::MapValue,
-            value_mismatch_context,
-        )?;
+enum NumericLiteralKind {
+    Collection {
+        element_shape: KnownShapeId,
+        context: Option<ExpectedCollectionContext>,
+        candidates: Option<[ExpectedCollectionContext; 2]>,
+    },
+    Map {
+        key_shape: KnownShapeId,
+        value_shape: KnownShapeId,
+        context: Option<ExpectedMapContext>,
+    },
+}
 
+#[derive(Clone, Copy)]
+enum NumericLiteralPhase {
+    Forward,
+    Entries {
+        first: TypeId,
+        second: Option<TypeId>,
+    },
+}
+
+enum NumericLiteralRemaining {
+    Values(std::vec::IntoIter<DeferredLiteralValue>),
+    Map {
+        entries: std::vec::IntoIter<DeferredMapEntry>,
+        value: Option<DeferredLiteralValue>,
+    },
+}
+
+impl NumericLiteralRemaining {
+    fn next(&mut self) -> Option<DeferredLiteralValue> {
+        match self {
+            Self::Values(values) => values.next(),
+            Self::Map { entries, value } => {
+                if value.is_some() {
+                    return value.take();
+                }
+                let entry = entries.next()?;
+                *value = Some(entry.value);
+                Some(entry.key)
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Values(values) => values.len(),
+            Self::Map { entries, value } => entries.len() * 2 + usize::from(value.is_some()),
+        }
+    }
+}
+
+pub(crate) struct NumericLiteralProgress {
+    kind: NumericLiteralKind,
+    destination: Option<TypeId>,
+    mismatch_context: TypeMismatchContext,
+    span: Option<SourceSpan>,
+    value_mode: ValueMode,
+    remaining: NumericLiteralRemaining,
+    forwarded: Vec<DeferredLiteralValue>,
+    completed: Vec<ExprId>,
+    known_keys: KnownMapKeys,
+    phase: NumericLiteralPhase,
+}
+
+fn resume_numeric_child<'env>(
+    session: &mut impl DeferredExpressionCompletion<'env>,
+    child: NumericChild,
+) -> CollectionParseResult<OwnedExpr> {
+    let nested = session
+        .session_services()
+        .context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::NumericCollection(_)));
+    if let Some(DirectiveFrame::NumericCollection(frame)) = nested {
+        return resume_deferred_collection(*frame, session);
+    }
+    match child {
+        NumericChild::Fragment => session.resume_fragment(),
+        NumericChild::Forward => session.resume_forward_producer(),
+        NumericChild::Collection => Err(DirectiveFrame::wrong_owner().into()),
+    }
+}
+
+pub(crate) fn resume_deferred_collection<'env>(
+    frame: NumericCollectionFrame,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> CollectionParseResult<OwnedExpr> {
+    match frame {
+        NumericCollectionFrame::Literal(progress, child) => {
+            match resume_numeric_child(session, child) {
+                Ok(expression) => finish_numeric_literal(progress, Some(expression), session),
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                        NumericCollectionFrame::Literal(progress, child),
+                    )));
+                    Err(ExpressionParseError::DirectiveOperand(wait))
+                }
+                Err(error) => Err(error),
+            }
+        }
+        NumericCollectionFrame::Shape(progress, shape) => {
+            match session.resume_settle_forward_producers(shape) {
+                Ok(()) => finish_numeric_literal(progress, None, session),
+                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                    wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                        NumericCollectionFrame::Shape(progress, shape),
+                    )));
+                    Err(ExpressionParseError::DirectiveOperand(wait))
+                }
+                Err(error) => Err(error),
+            }
+        }
+        NumericCollectionFrame::PendingMember {
+            literal,
+            destination,
+            member,
+        } => match session.resume_settle_forward_producers(member) {
+            Ok(()) => complete_deferred_collection(literal, destination, session),
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                    NumericCollectionFrame::PendingMember {
+                        literal,
+                        destination,
+                        member,
+                    },
+                )));
+                Err(ExpressionParseError::DirectiveOperand(wait))
+            }
+            Err(error) => Err(error),
+        },
+        NumericCollectionFrame::Fragment(suffix) => {
+            let result = resume_numeric_child(session, NumericChild::Fragment);
+            let expression = DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Fragment(
+                    suffix,
+                )))
+            })?;
+            let services = session.session_services();
+            apply_completed_handling_suffix(
+                expression,
+                suffix,
+                services.context,
+                services.type_interner,
+                services.expression_builder,
+            )
+        }
+        NumericCollectionFrame::Entry(side_type, receiver, mismatch, child) => {
+            let result = resume_numeric_child(session, child);
+            let expression = DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Entry(
+                    side_type, receiver, mismatch, child,
+                )))
+            })?;
+            finish_completed_entry(session, expression, side_type, receiver, mismatch)
+        }
+        NumericCollectionFrame::Forward(receiver, shape, child) => {
+            let result = resume_numeric_child(session, child);
+            let expression = DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Forward(
+                    receiver, shape, child,
+                )))
+            })?;
+            finish_forward_expression(session, expression, receiver, shape)?;
+            Ok(expression)
+        }
+        NumericCollectionFrame::Incomplete(side_type, mismatch) => {
+            let result = resume_numeric_child(session, NumericChild::Collection);
+            let expression = DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Incomplete(
+                    side_type, mismatch,
+                )))
+            })?;
+            let services = session.session_services();
+            Ok(coerce_expression_to_explicit_type_boundary(
+                expression,
+                side_type,
+                services.type_interner.environment(),
+                mismatch,
+                services.expression_builder,
+            )?)
+        }
+    }
+}
+
+fn finish_numeric_literal<'env>(
+    mut progress: NumericLiteralProgress,
+    resumed: Option<OwnedExpr>,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> CollectionParseResult<OwnedExpr> {
+    if let Some(expression) = resumed {
+        match progress.phase {
+            NumericLiteralPhase::Forward => progress
+                .forwarded
+                .push(DeferredLiteralValue::Ready(expression.id())),
+            NumericLiteralPhase::Entries { first, second } => {
+                progress.completed.push(expression.id());
+                validate_completed_map_key(&mut progress, first, second, session)?;
+            }
+        }
+    }
+    loop {
+        if let Some(value) = progress.remaining.next() {
+            let position = match progress.phase {
+                NumericLiteralPhase::Forward => progress.forwarded.len(),
+                NumericLiteralPhase::Entries { .. } => progress.completed.len(),
+            };
+            let map_key =
+                matches!(&progress.kind, NumericLiteralKind::Map { .. }) && position % 2 == 0;
+            let receiver = match &progress.kind {
+                NumericLiteralKind::Collection { .. } => ValueReceiverContext::CollectionElement,
+                NumericLiteralKind::Map { .. } if map_key => ValueReceiverContext::MapKey,
+                NumericLiteralKind::Map { .. } => ValueReceiverContext::MapValue,
+            };
+            match progress.phase {
+                NumericLiteralPhase::Forward => {
+                    let explicit = match &progress.kind {
+                        NumericLiteralKind::Collection { context, .. } => {
+                            context.map(|c| c.element_type_id)
+                        }
+                        NumericLiteralKind::Map { context, .. } => context.as_ref().map(|c| {
+                            if map_key {
+                                c.key_type_id
+                            } else {
+                                c.value_type_id
+                            }
+                        }),
+                    };
+                    let child = match &value {
+                        DeferredLiteralValue::Forward { .. } => NumericChild::Forward,
+                        _ => NumericChild::Fragment,
+                    };
+                    match complete_forward_value(session, value, explicit, receiver) {
+                        Ok(value) => progress.forwarded.push(value),
+                        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                            wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                                NumericCollectionFrame::Literal(progress, child),
+                            )));
+                            return Err(ExpressionParseError::DirectiveOperand(wait));
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                NumericLiteralPhase::Entries { first, second } => {
+                    let side_type = if map_key {
+                        first
+                    } else {
+                        second.unwrap_or(first)
+                    };
+                    let mismatch = if second.is_some() {
+                        literal_entry_mismatch_context(progress.mismatch_context, receiver)
+                    } else {
+                        progress.mismatch_context
+                    };
+                    let child = match &value {
+                        DeferredLiteralValue::Forward { .. } => NumericChild::Forward,
+                        DeferredLiteralValue::Incomplete(_) => NumericChild::Collection,
+                        _ => NumericChild::Fragment,
+                    };
+                    match complete_entry_value(session, value, side_type, receiver, mismatch) {
+                        Ok(value) => {
+                            progress.completed.push(value.id());
+                            validate_completed_map_key(&mut progress, first, second, session)?;
+                        }
+                        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                            wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                                NumericCollectionFrame::Literal(progress, child),
+                            )));
+                            return Err(ExpressionParseError::DirectiveOperand(wait));
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            continue;
+        }
+
+        if matches!(progress.phase, NumericLiteralPhase::Forward) {
+            let (first_shape, second_shape) = match &progress.kind {
+                NumericLiteralKind::Collection { element_shape, .. } => (*element_shape, None),
+                NumericLiteralKind::Map {
+                    key_shape,
+                    value_shape,
+                    ..
+                } => (*key_shape, Some(*value_shape)),
+            };
+            for shape in [Some(first_shape), second_shape].into_iter().flatten() {
+                match session.settle_forward_producers(shape) {
+                    Ok(()) => {}
+                    Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                        wait.frames.push(DirectiveFrame::NumericCollection(Box::new(
+                            NumericCollectionFrame::Shape(progress, shape),
+                        )));
+                        return Err(ExpressionParseError::DirectiveOperand(wait));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            let (first, second) = match &mut progress.kind {
+                NumericLiteralKind::Collection {
+                    element_shape,
+                    context,
+                    candidates,
+                } => {
+                    let materialised = session.materialise_shape(*element_shape)?;
+                    let selected = candidates.and_then(|candidates| {
+                        let services = session.session_services();
+                        select_collection_candidate(
+                            candidates,
+                            materialised,
+                            services.type_interner.environment(),
+                        )
+                    });
+                    if let (Some(candidate), Some(span)) = (selected, progress.span) {
+                        check_exact_capacity(
+                            candidate.fixed_capacity,
+                            progress.forwarded.len(),
+                            span,
+                        )?;
+                    }
+                    let element = selected.map_or_else(
+                        || optional_collection_element(session, progress.destination, materialised),
+                        |candidate| candidate.element_type_id,
+                    );
+                    *context = (*context).or(selected);
+                    (element, None)
+                }
+                NumericLiteralKind::Map {
+                    key_shape,
+                    value_shape,
+                    ..
+                } => {
+                    let key = session.materialise_shape(*key_shape)?;
+                    let value = session.materialise_shape(*value_shape)?;
+                    let (key, value) =
+                        optional_map_sides(session, progress.destination, key, value);
+                    (key, Some(value))
+                }
+            };
+            progress.remaining = NumericLiteralRemaining::Values(
+                std::mem::take(&mut progress.forwarded).into_iter(),
+            );
+            progress.completed = Vec::with_capacity(progress.remaining.len());
+            progress.phase = NumericLiteralPhase::Entries { first, second };
+            continue;
+        }
+        let NumericLiteralPhase::Entries { first, second } = progress.phase else {
+            unreachable!()
+        };
+        let services = session.session_services();
+        return match progress.kind {
+            NumericLiteralKind::Collection { context, .. } => build_collection_expression(
+                progress.completed,
+                first,
+                context,
+                progress.span,
+                progress.value_mode,
+                services.type_interner,
+                services.expression_builder,
+            ),
+            NumericLiteralKind::Map { context, .. } => {
+                let value_type = second
+                    .ok_or_else(|| internal_literal_error("map literal lost its value type"))?;
+                let mut entries = Vec::with_capacity(progress.completed.len() / 2);
+                let mut values = progress.completed.into_iter();
+                while let Some(key) = values.next() {
+                    let value = values
+                        .next()
+                        .ok_or_else(|| internal_literal_error("map literal lost its value"))?;
+                    entries.push(MapEntry { key, value });
+                }
+                build_map_expression(
+                    entries,
+                    first,
+                    value_type,
+                    context,
+                    progress.span,
+                    progress.value_mode,
+                    services.type_interner,
+                    services.expression_builder,
+                )
+            }
+        };
+    }
+}
+
+fn validate_completed_map_key<'env>(
+    progress: &mut NumericLiteralProgress,
+    key_type: TypeId,
+    value_type: Option<TypeId>,
+    session: &mut impl DeferredExpressionCompletion<'env>,
+) -> CollectionParseResult<()> {
+    if value_type.is_some() && progress.completed.len().is_multiple_of(2) {
+        let key = progress.completed[progress.completed.len() - 2];
         let services = session.session_services();
         validate_map_key_entry(
-            services.expression_builder.view_owned(key)?,
-            key_type_id,
+            services.expression_builder.view(key)?,
+            key_type,
             services.context,
             services.type_interner,
             services.const_values,
             services.string_table,
-            &mut known_keys,
+            &mut progress.known_keys,
         )?;
-
-        built_entries.push(MapEntry {
-            key: key.id(),
-            value: value.id(),
-        });
     }
-
-    let services = session.session_services();
-    build_map_expression(
-        built_entries,
-        key_type_id,
-        value_type_id,
-        map_context,
-        span,
-        value_mode,
-        services.type_interner,
-        services.expression_builder,
-    )
+    Ok(())
 }
 
 /// Returns the collection element a consumer destination asks a raw entry to take.
@@ -603,7 +1099,7 @@ struct EntryExpectation {
     cast_target_context: CastTargetContext,
     expected_types: Vec<TypeId>,
     mismatch_context: TypeMismatchContext,
-    ordered: Option<OrderedLiteralReceiver>,
+    ordered: Option<OrderedLiteralContext>,
 }
 
 impl EntryExpectation {
@@ -652,7 +1148,7 @@ fn parse_literal_entry(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     expectation: &mut EntryExpectation,
     end: EntryEnd,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<DeferredLiteralValue> {
     let ExpressionParseResources {
         token_stream,
@@ -701,7 +1197,11 @@ fn parse_literal_entry(
     };
     // A whole bracket operand needs no expression operators or postfix handling.
     // Its receiving literal can keep an incomplete row without a numeric deferral.
-    if (matches!(*resources.expected_type, ExpectedType::Infer) || expectation.ordered.is_some())
+    if (matches!(*resources.expected_type, ExpectedType::Infer)
+        || expectation
+            .ordered
+            .as_ref()
+            .is_some_and(OrderedLiteralContext::accepts_bracket))
         && let Some((opening, end)) = whole_literal_entry(resources.token_stream)
     {
         let start = resources.token_stream.position();
@@ -755,12 +1255,8 @@ fn parse_literal_entry(
     input.ordered_literal_receiver = expectation.ordered;
     // The literal owns each complete entry. Nested producers must retain their own syntax before
     // the entry can retain the whole value, so a non-owning child deferral still propagates.
-    let input = input.with_numeric_deferral_owner();
-    let input = if retain {
-        input.with_retained_pending_numeric_fragment()
-    } else {
-        input
-    };
+    let mut input = input.with_numeric_deferral_owner();
+    input.numeric_retention = retain;
 
     let parsed = match end {
         EntryEnd::ItemOrKey => create_complete_expression_until(
@@ -826,6 +1322,7 @@ fn receiving_literal_type(environment: &TypeEnvironment, type_id: TypeId) -> Typ
 }
 
 struct LiteralSite {
+    pending_member: Option<KnownShapeId>,
     opening_span: SourceSpan,
     mismatch_context: TypeMismatchContext,
     value_mode: ValueMode,
@@ -1072,7 +1569,7 @@ fn join_side_shape(
 fn nested_incomplete_map_key(entries: &IncompleteBracketEntries) -> Option<KnownShapeId> {
     match entries {
         IncompleteBracketEntries::Map { key_shape, .. } => Some(*key_shape),
-        IncompleteBracketEntries::Collection(elements) => {
+        IncompleteBracketEntries::Collection { elements, .. } => {
             elements.iter().find_map(|element| match element {
                 DeferredLiteralValue::Incomplete(inner) => {
                     nested_incomplete_map_key(&inner.entries)
@@ -1286,10 +1783,16 @@ fn settle_side_value(
             // natural result before any literal default chooses the class's type.
             match forward_class {
                 Some(class) => {
+                    let mut typed_errors =
+                        fragment_typed_error_summary(expression_builder, &fragment.items)?;
+                    typed_errors.record_suffix(fragment.suffix);
                     let producer = context
                         .numeric_state_mut()
                         .register_forward_producer(class, incoming, fragment)?;
-                    Ok(DeferredLiteralValue::Forward(producer))
+                    Ok(DeferredLiteralValue::Forward {
+                        producer,
+                        typed_errors,
+                    })
                 }
                 None => Ok(DeferredLiteralValue::Joined {
                     fragment,
@@ -1298,7 +1801,7 @@ fn settle_side_value(
                 }),
             }
         }
-        DeferredLiteralValue::Joined { .. } | DeferredLiteralValue::Forward(_) => Err(
+        DeferredLiteralValue::Joined { .. } | DeferredLiteralValue::Forward { .. } => Err(
             internal_literal_error("numeric literal entry reached settlement already joined"),
         ),
     }
@@ -1330,22 +1833,6 @@ fn side_shape_or_concrete(
             "retained literal side has neither a shape nor a known type",
         )),
     }
-}
-
-/// Materialises one side's shape into a concrete type at completion.
-fn materialise_side<'env>(
-    session: &mut impl DeferredExpressionCompletion<'env>,
-    shape: KnownShapeId,
-) -> Result<TypeId, ExpressionParseError> {
-    // A pending forward producer connected to this shape completes before the shape materialises.
-    session.settle_forward_producers(shape)?;
-    let services = session.session_services();
-    let mut state = services.context.numeric_state_mut();
-    materialise_known_shape(
-        &mut state,
-        services.type_interner.environment_mut_for_derived_types(),
-        shape,
-    )
 }
 
 /// Completes one retained entry against its side's materialised type.
@@ -1380,17 +1867,45 @@ fn complete_entry_value<'env>(
             .session_services()
             .expression_builder
             .own(expression),
-        DeferredLiteralValue::Forward(producer) => session.take_forward_producer(producer, None)?,
+        DeferredLiteralValue::Forward { producer, .. } => {
+            let result = session.take_forward_producer(producer, None);
+            DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Entry(
+                    side_type,
+                    receiver,
+                    mismatch_context,
+                    NumericChild::Forward,
+                )))
+            })?
+        }
         DeferredLiteralValue::Fragment(fragment)
         | DeferredLiteralValue::Joined { fragment, .. } => {
             let expected = {
                 let services = session.session_services();
                 parse_expectation_for_type_id(side_type, services.type_interner.environment())
             };
-            complete_fragment_expression(session, fragment, expected)?
+            let result = complete_fragment_expression(session, fragment, expected);
+            DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Entry(
+                    side_type,
+                    receiver,
+                    mismatch_context,
+                    NumericChild::Fragment,
+                )))
+            })?
         }
     };
 
+    finish_completed_entry(session, expression, side_type, receiver, mismatch_context)
+}
+
+fn finish_completed_entry<'env>(
+    session: &mut impl DeferredExpressionCompletion<'env>,
+    expression: OwnedExpr,
+    side_type: TypeId,
+    receiver: ValueReceiverContext,
+    mismatch_context: TypeMismatchContext,
+) -> CollectionParseResult<OwnedExpr> {
     let services = session.session_services();
     services
         .expression_builder
@@ -1421,37 +1936,38 @@ fn complete_incomplete_numeric_entry<'env>(
     let missing_type = || missing_literal_type_error(literal.missing_element_span);
     let span = Some(literal.span);
     let expression = match literal.entries {
-        IncompleteBracketEntries::Collection(elements) => {
+        IncompleteBracketEntries::Collection { elements, .. } => {
             let shape = environment
                 .collection_shape(receiver)
                 .ok_or_else(missing_type)?;
             check_exact_capacity(shape.fixed_capacity, elements.len(), literal.span)?;
             let element_shape = intern_concrete_shape(services.context, shape.element_type, span)?;
-            let shape_id =
-                services
-                    .context
-                    .numeric_state_mut()
-                    .intern_shape(KnownShape::Collection {
-                        element: element_shape,
-                        fixed_capacity: shape.fixed_capacity,
-                    })?;
-            complete_deferred_collection(
-                DeferredCollectionLiteral {
-                    shape: shape_id,
-                    element_shape,
-                    elements,
-                    collection_context: Some(ExpectedCollectionContext {
-                        collection_type_id: receiver,
-                        element_type_id: shape.element_type,
-                        fixed_capacity: shape.fixed_capacity,
-                    }),
-                    collection_candidates: None,
-                    mismatch_context,
-                    span,
-                    value_mode: ValueMode::ImmutableOwned,
+            DirectiveFrame::retain(
+                complete_deferred_collection(
+                    DeferredCollectionLiteral {
+                        shape: None,
+                        element_shape,
+                        elements,
+                        receiver: Some(DeferredCollectionReceiver::Exact(
+                            ExpectedCollectionContext {
+                                collection_type_id: receiver,
+                                element_type_id: shape.element_type,
+                                fixed_capacity: shape.fixed_capacity,
+                            },
+                        )),
+                        mismatch_context,
+                        span,
+                        value_mode: ValueMode::ImmutableOwned,
+                    },
+                    Some(receiver),
+                    session,
+                ),
+                || {
+                    DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Incomplete(
+                        side_type,
+                        mismatch_context,
+                    )))
                 },
-                Some(receiver),
-                session,
             )?
         }
         IncompleteBracketEntries::Map { entries, .. } => {
@@ -1465,23 +1981,31 @@ fn complete_incomplete_numeric_entry<'env>(
                     key: key_shape,
                     value: value_shape,
                 })?;
-            complete_deferred_map(
-                DeferredMapLiteral {
-                    shape: shape_id,
-                    key_shape,
-                    value_shape,
-                    entries,
-                    map_context: Some(ExpectedMapContext {
-                        key_type_id: shape.key_type,
-                        value_type_id: shape.value_type,
-                        map_type_id: Some(receiver),
-                    }),
-                    mismatch_context,
-                    span,
-                    value_mode: ValueMode::ImmutableOwned,
+            DirectiveFrame::retain(
+                complete_deferred_map(
+                    DeferredMapLiteral {
+                        shape: shape_id,
+                        key_shape,
+                        value_shape,
+                        entries,
+                        map_context: Some(ExpectedMapContext {
+                            key_type_id: shape.key_type,
+                            value_type_id: shape.value_type,
+                            map_type_id: Some(receiver),
+                        }),
+                        mismatch_context,
+                        span,
+                        value_mode: ValueMode::ImmutableOwned,
+                    },
+                    Some(receiver),
+                    session,
+                ),
+                || {
+                    DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Incomplete(
+                        side_type,
+                        mismatch_context,
+                    )))
                 },
-                Some(receiver),
-                session,
             )?
         }
     };
@@ -1515,7 +2039,7 @@ fn complete_non_numeric_entry(
     let receiver = receiving_literal_type(type_interner.environment(), side_type);
     let missing_type = || missing_literal_type_error(literal.missing_element_span);
     let expression = match literal.entries {
-        IncompleteBracketEntries::Collection(elements) => {
+        IncompleteBracketEntries::Collection { elements, .. } => {
             let shape = type_interner
                 .environment()
                 .collection_shape(receiver)
@@ -1624,7 +2148,10 @@ fn complete_fragment_expression<'env>(
     let value_mode = fragment.value_mode;
     let suffix = fragment.suffix;
 
-    let resolved = session.resolve_fragment(items, expected, &value_mode)?;
+    let result = session.resolve_fragment(items, expected, &value_mode);
+    let resolved = DirectiveFrame::retain(result, || {
+        DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Fragment(suffix)))
+    })?;
 
     let services = session.session_services();
     apply_completed_handling_suffix(
@@ -1652,14 +2179,17 @@ fn complete_forward_value<'env>(
     receiver: ValueReceiverContext,
 ) -> Result<DeferredLiteralValue, ExpressionParseError> {
     match value {
-        DeferredLiteralValue::Forward(producer) => {
+        DeferredLiteralValue::Forward { producer, .. } => {
             let expected = forward_entry_expectation(session, explicit_type);
-            let expression = session.take_forward_producer(producer, expected)?;
-            session
-                .session_services()
-                .expression_builder
-                .view_owned(expression)?
-                .require_single(receiver)?;
+            let result = session.take_forward_producer(producer, expected);
+            let expression = DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Forward(
+                    receiver,
+                    None,
+                    NumericChild::Forward,
+                )))
+            })?;
+            finish_forward_expression(session, expression, receiver, None)?;
             Ok(DeferredLiteralValue::Ready(expression.id()))
         }
         DeferredLiteralValue::Joined {
@@ -1677,27 +2207,42 @@ fn complete_forward_value<'env>(
 
             let expected =
                 forward_entry_expectation(session, explicit_type).unwrap_or(ExpectedType::Infer);
-            let expression = complete_fragment_expression(session, fragment, expected)?;
-            let (view_type, view_span) = {
-                let services = session.session_services();
-                let view = services.expression_builder.view_owned(expression)?;
-                view.require_single(receiver)?;
-                (view.value_type_id()?, view.span())
-            };
-
-            let services = session.session_services();
-            let mut state = services.context.numeric_state_mut();
-            register_shape_witness(
-                &mut state,
-                services.type_interner.environment(),
-                shape,
-                view_type,
-                view_span,
-            );
+            let result = complete_fragment_expression(session, fragment, expected);
+            let expression = DirectiveFrame::retain(result, || {
+                DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Forward(
+                    receiver,
+                    Some(shape),
+                    NumericChild::Fragment,
+                )))
+            })?;
+            finish_forward_expression(session, expression, receiver, Some(shape))?;
             Ok(DeferredLiteralValue::Ready(expression.id()))
         }
         other => Ok(other),
     }
+}
+
+fn finish_forward_expression<'env>(
+    session: &mut impl DeferredExpressionCompletion<'env>,
+    expression: OwnedExpr,
+    receiver: ValueReceiverContext,
+    shape: Option<KnownShapeId>,
+) -> CollectionParseResult<()> {
+    let services = session.session_services();
+    let view = services.expression_builder.view_owned(expression)?;
+    view.require_single(receiver)?;
+    if let Some(shape) = shape {
+        let view_type = view.value_type_id()?;
+        let view_span = view.span();
+        register_shape_witness(
+            &mut services.context.numeric_state_mut(),
+            services.type_interner.environment(),
+            shape,
+            view_type,
+            view_span,
+        );
+    }
+    Ok(())
 }
 
 /// The explicit type a forward entry completes against, when the side authored one.
@@ -1739,14 +2284,25 @@ fn parse_collection_literal(
     collection_context: Option<ExpectedCollectionContext>,
     candidates: Option<[ExpectedCollectionContext; 2]>,
     site: LiteralSite,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<BracketLiteral> {
     if site.is_empty && collection_context.is_none() {
+        // A scalar member leaves only splice. A collection member might
+        // instead store one row; keep that choice open for sibling evidence.
+        let pending_splice = site.pending_member.filter(|&member| {
+            matches!(
+                resources.scope_context.numeric_state().shape(member),
+                KnownShape::Numeric(_)
+            )
+        });
         return Ok(BracketLiteral::Incomplete(IncompleteBracketLiteral {
             span: site.opening_span,
             missing_element_span: site.opening_span,
             needs_numeric_completion: false,
-            entries: IncompleteBracketEntries::Collection(Vec::new()),
+            entries: IncompleteBracketEntries::Collection {
+                elements: Vec::new(),
+                pending_splice,
+            },
         }));
     }
     let known_element = collection_context.map(|expected| expected.element_type_id);
@@ -1772,7 +2328,7 @@ fn parse_collection_literal(
         &mut build,
         candidates,
         retain,
-        site.opening_span,
+        &site,
         &mut position,
     ) {
         Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
@@ -1824,11 +2380,18 @@ fn finish_collection_literal(
             })?;
         return Ok(BracketLiteral::Retained(DeferredExpression::Collection(
             Box::new(DeferredCollectionLiteral {
-                shape,
+                shape: Some(shape),
                 element_shape,
                 elements: build.entries.into_deferred(),
-                collection_context,
-                collection_candidates,
+                receiver: collection_context
+                    .map(DeferredCollectionReceiver::Exact)
+                    .or_else(|| {
+                        collection_candidates.map(DeferredCollectionReceiver::StoreOrSplice)
+                    })
+                    .or_else(|| {
+                        site.pending_member
+                            .map(DeferredCollectionReceiver::PendingMember)
+                    }),
                 mismatch_context: site.mismatch_context,
                 span: Some(site.opening_span),
                 value_mode: site.value_mode,
@@ -1838,11 +2401,30 @@ fn finish_collection_literal(
     if build.element.known_type.is_none()
         && let Some(missing_element_span) = build.element.first_empty_collection
     {
+        let elements = build.entries.into_deferred();
+        // A child can disambiguate the rank without becoming an exact peer.
+        let pending_splice = site.pending_member.filter(|_| {
+            elements.iter().any(|entry| {
+                matches!(
+                    entry,
+                    DeferredLiteralValue::Incomplete(IncompleteBracketLiteral {
+                        entries: IncompleteBracketEntries::Collection {
+                            pending_splice: Some(_),
+                            ..
+                        },
+                        ..
+                    })
+                )
+            })
+        });
         return Ok(BracketLiteral::Incomplete(IncompleteBracketLiteral {
             span: site.opening_span,
             missing_element_span,
             needs_numeric_completion: build.element.has_incomplete_numeric_entry,
-            entries: IncompleteBracketEntries::Collection(build.entries.into_deferred()),
+            entries: IncompleteBracketEntries::Collection {
+                elements,
+                pending_splice,
+            },
         }));
     }
 
@@ -1879,17 +2461,20 @@ fn parse_collection_entries(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut CollectionBuild,
     candidates: Option<[ExpectedCollectionContext; 2]>,
-    retain: bool,
-    opening_span: SourceSpan,
+    retain: NumericFragmentRetention,
+    site: &LiteralSite,
     position: &mut usize,
 ) -> CollectionParseResult<()> {
+    let pending = site
+        .pending_member
+        .map(|member| OrderedLiteralContext::pending_entry(resources.scope_context, member));
     let mut awaiting_item = true;
 
     while resources.token_stream.position() < resources.token_stream.length() {
         match resources.token_stream.current_tag() {
             TokenTag::TEMPLATE_CLOSE => return Ok(()),
             TokenTag::EOF | TokenTag::CLOSE_CURLY => {
-                return Err(unclosed_literal(resources, opening_span));
+                return Err(unclosed_literal(resources, site.opening_span));
             }
 
             TokenTag::NEWLINE => {
@@ -1935,7 +2520,13 @@ fn parse_collection_entries(
                             resources.path_fork,
                         );
                     }
-                    expectation.ordered = Some(ordered);
+                    expectation.ordered = Some(OrderedLiteralContext::Ready(ordered));
+                } else if let Some((entry, nested)) = pending {
+                    // A peer is not the cast's destination. The slot was selected
+                    // before the literal and its receiver finishes before replay.
+                    expectation.cast_target_context =
+                        CastTargetContext::Target(CastDestination::PendingOrderedEntry(entry));
+                    expectation.ordered = Some(nested);
                 }
                 let parsed_item =
                     parse_literal_entry(resources, &mut expectation, EntryEnd::ItemOrKey, retain)?;
@@ -1954,7 +2545,7 @@ fn parse_collection_entries(
         }
     }
 
-    Err(unclosed_literal(resources, opening_span))
+    Err(unclosed_literal(resources, site.opening_span))
 }
 
 // ------------------------
@@ -1978,23 +2569,20 @@ enum KnownMapKey {
 type KnownMapKeys = HashMap<KnownMapKey, Option<SourceSpan>>;
 
 /// Attempt to extract a `KnownMapKey` from a coerced key view so duplicate-key detection runs
-/// for literal scalars without cloning declaration content.
+/// for folded and named constant keys without cloning declaration content.
 fn try_extract_known_map_key(
-    key: ExpressionView<'_>,
-    const_values: &ConstValueStore,
+    payload: Option<&ConstValuePayload>,
+    span: Option<SourceSpan>,
     string_table: &mut StringTable,
 ) -> Option<KnownMapKey> {
-    let ExpressionOperationView::Constant(id) = key.operation() else {
-        return None;
-    };
-    let known_key = match const_values.payload(id) {
-        Some(ConstValuePayload::String(_)) => {
+    let known_key = match payload {
+        Some(payload @ ConstValuePayload::String(_)) => {
             // A key whose final text is still unresolved is simply not knowable here, exactly like
             // a runtime operand. The constant-context check above owns the refusal, so duplicate
             // detection must not raise a second one from this collector.
-            let Ok(Some(id)) = require_concrete_text(
-                key,
-                const_values,
+            let Ok(Some(id)) = concrete_payload_text(
+                payload,
+                span,
                 ConstStringRequirement::DuplicateKeyValidation,
                 string_table,
             ) else {
@@ -2044,19 +2632,21 @@ fn validate_compile_time_map_key(
 
 fn record_known_map_key(
     known_keys: &mut KnownMapKeys,
-    key: ExpressionView<'_>,
-    const_values: &ConstValueStore,
+    payload: Option<&ConstValuePayload>,
+    span: Option<SourceSpan>,
     string_table: &mut StringTable,
 ) -> Result<(), DiagnosticDraft> {
-    let Some(known_key) = try_extract_known_map_key(key, const_values, string_table) else {
+    let Some(known_key) = try_extract_known_map_key(payload, span, string_table) else {
         return Ok(());
     };
 
-    if known_keys.insert(known_key, key.span()).is_some() {
+    if let Some(earlier) = known_keys.insert(known_key, span) {
+        // A named or imported key does not show its value, so point at the entry it repeats.
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::DuplicateKnownKey,
-            key.span(),
-        ));
+            span,
+        )
+        .with_label(earlier, Some(LabelDraftMessage::EarlierMapKey)));
     }
     Ok(())
 }
@@ -2075,8 +2665,8 @@ fn validate_map_key_entry(
     validate_compile_time_map_key(key, const_values, context, string_table)?;
     Ok(record_known_map_key(
         known_keys,
-        key,
-        const_values,
+        const_values.folded_payload(key),
+        key.span(),
         string_table,
     )?)
 }
@@ -2088,9 +2678,20 @@ pub(crate) fn check_completed_map_keys<'a>(
     constants: &ConstValueStore,
     strings: &mut StringTable,
 ) -> Result<(), DiagnosticDraft> {
+    check_map_key_payloads(
+        keys.map(|key| (constants.folded_payload(key), key.span())),
+        strings,
+    )
+}
+
+/// Validate concrete keys at the execution boundary without allocating replacement AST nodes.
+pub(crate) fn check_map_key_payloads<'a>(
+    keys: impl Iterator<Item = (Option<&'a ConstValuePayload>, Option<SourceSpan>)>,
+    strings: &mut StringTable,
+) -> Result<(), DiagnosticDraft> {
     let mut known = KnownMapKeys::default();
-    for key in keys {
-        record_known_map_key(&mut known, key, constants, strings)?;
+    for (key, span) in keys {
+        record_known_map_key(&mut known, key, span, strings)?;
     }
     Ok(())
 }
@@ -2173,13 +2774,14 @@ fn parse_map_literal(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     map_context: Option<ExpectedMapContext>,
     site: LiteralSite,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<BracketLiteral> {
     if site.is_empty {
         if map_context.is_none() {
-            return Err(types_borrows_targets::empty_collection_type_ambiguity(Some(
-                site.opening_span,
-            ))
+            return Err(types_borrows_targets::empty_literal_error(
+                types_borrows_targets::EmptyLiteralProblem::MissingType,
+                Some(site.opening_span),
+            )
             .into());
         }
         resources.token_stream.advance();
@@ -2321,7 +2923,7 @@ fn finish_map_literal(
 fn parse_map_entries(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     build: &mut MapBuild,
-    retain: bool,
+    retain: NumericFragmentRetention,
     opening_span: SourceSpan,
     position: &mut usize,
 ) -> CollectionParseResult<()> {
@@ -2394,7 +2996,7 @@ fn finish_map_entry(
     build: &mut MapBuild,
     key: DeferredLiteralValue,
     mut value_expectation: EntryExpectation,
-    retain: bool,
+    retain: NumericFragmentRetention,
 ) -> CollectionParseResult<()> {
     let parsed_value =
         match parse_literal_entry(resources, &mut value_expectation, EntryEnd::Value, retain) {
@@ -2440,6 +3042,13 @@ fn build_collection_expression(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
 ) -> CollectionParseResult<OwnedExpr> {
+    if collection_context.is_none()
+        && type_interner
+            .environment()
+            .exposes_anonymous_type(element_type_id)
+    {
+        return Err(names_declarations::anonymous_type_boundary(span).into());
+    }
     let (collection_type_id, fixed_capacity) = match collection_context {
         Some(expected) => (Some(expected.collection_type_id), expected.fixed_capacity),
         None => (None, None),
@@ -2473,6 +3082,13 @@ fn build_map_expression(
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
 ) -> CollectionParseResult<OwnedExpr> {
+    if map_context.is_none()
+        && [key_type_id, value_type_id]
+            .into_iter()
+            .any(|ty| type_interner.environment().exposes_anonymous_type(ty))
+    {
+        return Err(names_declarations::anonymous_type_boundary(span).into());
+    }
     let map_type_id = map_context.and_then(|context| context.map_type_id);
     Ok(expression_builder.map_literal_with_type_id(
         expression_builder.own_slice(&entries),

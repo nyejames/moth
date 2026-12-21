@@ -234,7 +234,7 @@ fn receiver_method_receiver_name(
 
     let annotation = match &first_parameter.kind {
         SignatureMemberKind::DeclaredType(annotation) => annotation,
-        SignatureMemberKind::Callback(_) => return None,
+        SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return None,
     };
     match annotation {
         ParsedTypeRef::Named { name, .. } => Some(*name),
@@ -306,7 +306,7 @@ fn register_header_symbol(
             }
         }
 
-        HeaderKind::Struct {
+        HeaderKind::Custom {
             generic_parameters, ..
         } => {
             register_declared_symbol(
@@ -323,32 +323,11 @@ fn register_header_symbol(
                 module_symbols,
                 header,
                 generic_parameters,
-                GenericDeclarationKind::Struct,
+                GenericDeclarationKind::Custom,
             );
         }
 
-        HeaderKind::Choice {
-            generic_parameters, ..
-        } => {
-            register_declared_symbol(
-                module_symbols,
-                &header.declaration_path,
-                &source_file,
-                is_dependency_bindable_for_symbol_collection(header),
-                path_fork,
-            );
-            module_symbols
-                .nominal_type_paths
-                .insert(header.declaration_path.to_owned());
-            register_generic_declaration_kind(
-                module_symbols,
-                header,
-                generic_parameters,
-                GenericDeclarationKind::Choice,
-            );
-        }
-
-        HeaderKind::StartFunction => {
+        HeaderKind::StartFunction { .. } => {
             // Entry assembly owns this synthetic callable. Stage 3 retains its declaration
             // separately, so it must not enter source binding or name-collision inventories.
         }
@@ -420,8 +399,8 @@ fn register_builtin_symbols(
         .resolved_struct_fields_by_path
         .extend(builtin_manifest.resolved_struct_fields_by_path);
     module_symbols
-        .struct_source_by_path
-        .extend(builtin_manifest.struct_source_by_path);
+        .nominal_source_by_path
+        .extend(builtin_manifest.nominal_source_by_path);
     module_symbols
         .folded_defaults_by_field_path
         .extend(builtin_manifest.folded_defaults_by_field_path);

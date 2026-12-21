@@ -110,19 +110,8 @@ fn collect_public_callable_origins(
                     ),
                 )?;
             }
-            PublicDeclarationSemantics::Struct(struct_semantics) => {
-                insert_receiver_callable_origins(
-                    &mut callables,
-                    origin,
-                    &struct_semantics.receiver_methods,
-                )?;
-            }
-            PublicDeclarationSemantics::Choice(choice_semantics) => {
-                insert_receiver_callable_origins(
-                    &mut callables,
-                    origin,
-                    &choice_semantics.receiver_methods,
-                )?;
+            PublicDeclarationSemantics::Custom(custom) => {
+                insert_receiver_callable_origins(&mut callables, origin, &custom.receiver_methods)?;
             }
             PublicDeclarationSemantics::TransparentAlias(_)
             | PublicDeclarationSemantics::Constant(_)

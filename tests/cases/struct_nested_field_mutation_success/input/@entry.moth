@@ -1,10 +1,10 @@
-Inner = |
+Inner = (
     value I32,
-|
+)
 
-Outer = |
+Outer = (
     inner Inner,
-|
+)
 
 render_nested_mutation {  -> String:
     wrapper ~= Outer(Inner(1))
@@ -12,4 +12,5 @@ render_nested_mutation {  -> String:
     return [:struct_nested_field_mutation_success value=[wrapper.inner.value]]
 }
 
-~[:[render_nested_mutation()]]
+$runtime
+[:[render_nested_mutation()]]

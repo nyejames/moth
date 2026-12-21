@@ -2,4 +2,5 @@
 @impl identity
 
 result = identity(Label(text = "free"))
-~[:result=[result]]
+$runtime
+[:result=[result]]

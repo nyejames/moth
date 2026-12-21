@@ -1,3 +1,4 @@
 @facade Box
 
-~[:imported box]
+$runtime
+[:imported box]

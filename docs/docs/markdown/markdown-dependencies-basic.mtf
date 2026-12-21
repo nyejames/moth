@@ -1,15 +1,10 @@
-Bind a `.md` file the same way as any other source file.
-
-### Bind and use
+Save the Markdown in `docs/intro.md`. To display it on a page, write
+the following in `@entry.moth`.
 
 [codeblock, $code "moth":
-    @docs/intro content as intro_html
-
-    [..intro_html]
+    intro #= @docs/intro.md::Content
+    [..intro]
 ]
 
-The `content` constant is the rendered HTML string.
-
-### Do not include the extension
-
-`@docs/intro.md content` is rejected. Use `@docs/intro content`.
+The first line renders the document. The second puts its characters on
+the page. Without `::Content` the path gives you a download link.

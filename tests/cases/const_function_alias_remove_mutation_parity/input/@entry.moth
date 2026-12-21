@@ -1,14 +1,14 @@
-Removed = |
+Removed = (
     length I32,
     removed I32,
-|
+)
 
 remove_case #{  -> Removed:
     values ~= [1, 2]
     writer ~= values
-    removed = ~writer.remove(0) catch:
+    removed = ~writer.remove(0) catch {
         then 0
-    ;
+    }
     return Removed(
         length = values.length(),
         removed = removed,
@@ -18,16 +18,16 @@ remove_case #{  -> Removed:
 runtime_remove {  -> Removed:
     values ~= [1, 2]
     writer ~= values
-    removed = ~writer.remove(0) catch:
+    removed = ~writer.remove(0) catch {
         then 0
-    ;
+    }
     return Removed(
         length = values.length(),
         removed = removed,
     )
 }
 -- Removing an aggregate detaches its collection edge, not the shared child allocation.
-Owner = |items [I32]|
+Owner = (items [I32])
 
 const_detached #{  -> I32:
     child ~= [1]
@@ -50,20 +50,20 @@ runtime_detached {  -> I32:
 const_shrinking #{  -> I32:
     values ~= [1, 2, 3]
     visits ~= 0
-    loop values:
+    loop values {
         ~visits += 1
         removed = ~values.remove(0) catch then 0
-    ;
+    }
     return visits * 10 + values.length()
 }
 
 runtime_shrinking {  -> I32:
     values ~= [1, 2, 3]
     visits ~= 0
-    loop values:
+    loop values {
         ~visits += 1
         removed = ~values.remove(0) catch then 0
-    ;
+    }
     return visits * 10 + values.length()
 }
 
@@ -74,5 +74,6 @@ c = const_detached()
 d = runtime_detached()
 e = const_shrinking()
 f = runtime_shrinking()
-~[: const_length=[a.length] const_removed=[a.removed] runtime_length=[b.length] runtime_removed=[b.removed] const_detached=[c] runtime_detached=[d] const_visits=[e] runtime_visits=[f]]
+$runtime
+[: const_length=[a.length] const_removed=[a.removed] runtime_length=[b.length] runtime_removed=[b.removed] const_detached=[c] runtime_detached=[d] const_visits=[e] runtime_visits=[f]]
 entry = "."

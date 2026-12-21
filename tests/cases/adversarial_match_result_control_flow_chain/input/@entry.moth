@@ -1,7 +1,7 @@
 read_value {n I32  -> I32, Error!:
-    if n is 2:
+    if n is 2 {
         return! Error("bad value")
-    ;
+    }
 
     return n + 1
 }
@@ -10,24 +10,25 @@ i ~= 0
 sum ~= 0
 label ~= "unset"
 
-loop i < 5:
-    current = read_value(i) catch:
+loop i < 5 {
+    current = read_value(i) catch {
         then -10
-    ;
-    if current is:
-        1 => ~sum = sum + 100
-        3 => ~sum = sum + 30
-        5 if i > 2 => ~sum = sum + 5
-        else => ~sum = sum + current
-    ;
+    }
+    if current {
+        case 1: ~sum = sum + 100
+        case 3: ~sum = sum + 30
+        case 5 if i > 2: ~sum = sum + 5
+        else: ~sum = sum + current
+    }
 
-    if sum > 50:
+    if sum > 50 {
         ~label = "high"
-    else
+    else:
         ~label = "low"
-    ;
+    }
 
     ~i = i + 1
-;
+}
 
-~[:adversarial_match_result_control_flow_chain sum=[sum] label=[label]]
+$runtime
+[:adversarial_match_result_control_flow_chain sum=[sum] label=[label]]

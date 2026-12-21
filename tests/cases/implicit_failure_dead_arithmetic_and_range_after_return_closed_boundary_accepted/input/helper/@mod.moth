@@ -6,9 +6,9 @@ dead_arithmetic {value I32  -> I32:
 
 dead_range {value I32  -> I32:
     return 5
-    loop 0 to value:
+    loop 0 to value {
         marker = 0
-    ;
+    }
     return value
 }
 

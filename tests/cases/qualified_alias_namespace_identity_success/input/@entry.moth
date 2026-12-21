@@ -6,10 +6,10 @@ LeftAlias as left.Alias
 RightAlias as right.Alias
 FixedAlias as limits.Fixed
 
-Holder = |
+Holder = (
     left left.Alias,
     right right.Alias,
     fixed FixedAlias,
-|
+)
 
 io.line("qualified alias identity")

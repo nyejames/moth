@@ -1,8 +1,8 @@
 @docs_styles navbar, section, language_theme_head, doc_pager, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Core packages"]]
-[$in description:["Overview of Moth Core packages and the capabilities they use."]]
-[$in head:[language_theme_head]]
+[in title:["Core packages"]]
+[in description:["Overview of Moth Core packages and the capabilities they use."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -50,9 +50,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../]
-        [$in previous_title:Packages and dependencies]
-        [$in next_path:../../memory/]
-        [$in next_title:Memory and lifetimes]
+        [in previous_path:../]
+        [in previous_title:Packages and dependencies]
+        [in next_path:../../memory/]
+        [in next_title:Memory and lifetimes]
     ]
 ]

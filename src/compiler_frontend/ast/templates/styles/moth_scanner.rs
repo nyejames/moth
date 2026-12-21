@@ -13,8 +13,8 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
-use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
-use crate::compiler_frontend::tokenizer::tokens::{BracketHeadCatch, TemplateBodyMode, TokenTag};
+use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_with_underscores_name;
+use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 use moth_lexical::identifier::is_identifier_continue;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::words::{SourceWordClass, classify_source_word};
@@ -33,8 +33,8 @@ pub(super) enum ContractListKind {
 
 /// Bounded contract-list state for the Moth heuristic.
 ///
-/// WHAT: remembers whether the next uppercase-constant identifier is a
-///       contract name and which kind of list expects it. An expectation
+/// WHAT: remembers whether the next trait-shaped identifier is a contract
+///       name and which kind of list expects it. An expectation
 ///       armed by a conformance comma survives a newline; every other
 ///       expectation dies at declaration boundaries.
 /// WHY: casing alone must never decide the Contract role, so the scanner
@@ -72,7 +72,6 @@ pub(super) struct TemplateFrame {
     head_depth: usize,
     in_body: bool,
     body_mode: TemplateBodyMode,
-    catch: BracketHeadCatch,
 }
 
 impl<'source> CodeScanner<'source> {
@@ -82,22 +81,13 @@ impl<'source> CodeScanner<'source> {
             .filter(|frame| !frame.in_body && frame.head_depth == self.moth_delimiter_closers.len())
     }
 
-    pub(super) fn observe_bracket_head_catch(&mut self, tag: TokenTag) {
-        if let Some(frame) = self.ungrouped_template_head_mut() {
-            frame.catch.observe(tag);
-        }
-    }
-
     /// Bracket heads need matched groups to recognise their body colon. Outside
     /// brackets, recover declaration roles even after a mismatched closer.
     pub(super) fn update_moth_delimiters(&mut self) {
         let delimiter = self.bytes[self.index];
         match delimiter {
             b'(' => self.moth_delimiter_closers.push(b')'),
-            b'{' => {
-                self.observe_bracket_head_catch(TokenTag::OPEN_CURLY);
-                self.moth_delimiter_closers.push(b'}');
-            }
+            b'{' => self.moth_delimiter_closers.push(b'}'),
             b')' | b'}'
                 if self.template_frames.is_empty()
                     || self.moth_delimiter_closers.last() == Some(&delimiter) =>
@@ -111,7 +101,6 @@ impl<'source> CodeScanner<'source> {
                     head_depth: self.moth_delimiter_closers.len(),
                     in_body: false,
                     body_mode: TemplateBodyMode::Normal,
-                    catch: BracketHeadCatch::default(),
                 });
             }
             b']' => {
@@ -122,10 +111,7 @@ impl<'source> CodeScanner<'source> {
                 }
             }
             b':' => {
-                let after_else = self.previous_moth_else;
-                if let Some(frame) = self.ungrouped_template_head_mut()
-                    && !frame.catch.owns_colon(after_else)
-                {
+                if let Some(frame) = self.ungrouped_template_head_mut() {
                     frame.in_body = true;
                     self.dependency_state = DependencyHighlightState::None;
                 }
@@ -232,7 +218,7 @@ impl<'source> CodeScanner<'source> {
 
             // Word-level contract-list transitions.
             match word {
-                "case" | "into" => self.reset_declaration_context(),
+                "case" | "when" | "into" => self.reset_declaration_context(),
                 "type" => {
                     self.generic_declaration = true;
                     self.contract_state = ContractState::None;
@@ -294,11 +280,8 @@ impl<'source> CodeScanner<'source> {
             return Some(CodeHighlightRole::Type);
         }
 
-        // Contract names follow the compiler's uppercase-constant policy so
-        // single letters, digits and underscores classify exactly as traits do
-        // in Moth. The policy applies only in contract context; ordinary `A`,
-        // `E` and digit-bearing constants keep their nominal/plain fallback.
-        if is_uppercase_constant_name(word) {
+        // Trait highlighting is contextual; casing alone does not make a contract.
+        if is_uppercase_with_underscores_name(word) {
             let in_contract_context = self.contract_state != ContractState::None
                 || self.source[next..]
                     .strip_prefix('=')
@@ -313,14 +296,11 @@ impl<'source> CodeScanner<'source> {
 
                 return Some(CodeHighlightRole::Contract);
             }
-
-            // Outside contract context the compiler policy does not apply:
-            // `A` and `E` keep their nominal fallback below, while all-caps
-            // constants such as `PI` and `MAX_SIZE` stay plain.
-            self.contract_state = ContractState::None;
         }
 
-        if is_pascal_case_word(word) {
+        if word.chars().next().is_some_and(|ch| ch.is_uppercase())
+            && word.chars().all(char::is_alphanumeric)
+        {
             self.contract_state = ContractState::None;
             return Some(CodeHighlightRole::Nominal);
         }
@@ -737,12 +717,10 @@ impl<'source> CodeScanner<'source> {
     }
 }
 
-/// Listings follow accepted syntax ahead of the compiler's grammar cutover.
-/// Keep this delta local so presentation cannot change source-name reservation.
+/// Channel types are highlighted independently of declaration lookup. All other words use the
+/// shared lexical inventory.
 fn final_moth_word_class(word: &str) -> Option<SourceWordClass> {
     match word {
-        "case" | "into" | "select" | "through" => Some(SourceWordClass::Keyword),
-        "async" | "yield" | "checked" => None,
         "Channel" | "ChannelReader" | "ChannelWriter" => Some(SourceWordClass::BuiltinType),
         _ => classify_source_word(word).map(|word| word.class()),
     }
@@ -759,33 +737,4 @@ fn consume_while(bytes: &[u8], mut index: usize, predicate: impl Fn(u8) -> bool)
 /// True when `byte` may continue a tolerant Moth dependency/resource path run.
 fn is_moth_path_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'.' | b'-')
-}
-
-/// True for ALL_CAPS identifiers with at least two letters.
-///
-/// WHY: single uppercase letters act as generic parameter names and stay
-///      nominal, while `PI`, `TAU` and `DISPLAY_TEXT` use the all-caps shape.
-///      This is the presentation split for the nominal fallback; contract
-///      eligibility reuses the compiler's `is_uppercase_constant_name`
-///      policy, so `A`, `TRAIT2` and `HTTP_2` classify as traits in contract
-///      context.
-fn is_all_caps_word(word: &str) -> bool {
-    let mut letter_count = 0usize;
-
-    for ch in word.chars() {
-        if ch == '_' {
-            continue;
-        }
-        if !ch.is_uppercase() {
-            return false;
-        }
-        letter_count += 1;
-    }
-
-    letter_count >= 2
-}
-
-/// True for PascalCase identifiers that are not all-caps.
-fn is_pascal_case_word(word: &str) -> bool {
-    word.chars().next().is_some_and(|ch| ch.is_uppercase()) && !is_all_caps_word(word)
 }

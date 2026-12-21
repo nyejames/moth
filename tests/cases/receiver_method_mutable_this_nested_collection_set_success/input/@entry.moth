@@ -1,10 +1,10 @@
-Bucket = |
+Bucket = (
     inner Container,
-|
+)
 
-Container = |
+Container = (
     values [I32],
-|
+)
 
 set_seven {this ~Bucket  -> Error!:
     ~this.inner.values.set(0, 7)!
@@ -21,4 +21,5 @@ run {  -> String, Error!:
     return [:[value]]
 }
 
-~[:[run()!]]
+$runtime
+[:[run()!]]

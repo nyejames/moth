@@ -1,0 +1,5 @@
+Event = (tries I32 : Open = (id I32))
+mark {value ~I32 -> Bool: ~value += 1
+    return false }
+event ~= Event::Open(1, 2)
+if event is Open |tries| if mark(~event.tries) { io.line([:[tries]]) }

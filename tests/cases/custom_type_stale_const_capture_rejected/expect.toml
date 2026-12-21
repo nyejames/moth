@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-BORROW-0010", "MOTH-BORROW-0010"]

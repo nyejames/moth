@@ -1,9 +1,9 @@
 @docs_styles navbar, section, theme_head, highlight, codeblock, sidebar, sync_navigation, sidebar_id
 @core/html img, div
 
-[$in title:["What is Moth?"]]
-[$in description:["Introduction to the Moth language and toolchain."]]
-[$in head:[theme_head]]
+[in title:["What is Moth?"]]
+[in description:["Introduction to the Moth language and toolchain."]]
+[in head:[theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -18,7 +18,7 @@ listed = sync_navigation(sidebar_id)!
         ]
 
         [img, @assets/moth-brown.png:
-            [$in style, $css "inline": max-width: 100px;]
+            [in style, $css "inline": max-width: 100px;]
         ]
     ]
 

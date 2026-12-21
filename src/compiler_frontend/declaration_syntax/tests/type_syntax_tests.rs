@@ -861,7 +861,6 @@ fn alias_expanded_nested_optional_type_is_rejected() {
         generic_declarations_by_path: None,
         generic_parameters: None,
         generic_substitutions: None,
-        resolved_struct_fields_by_path: None,
         type_environment: &mut type_environment,
         visible_namespace_records: None,
         trait_environment: None,
@@ -912,7 +911,7 @@ fn resolves_named_types_recursively_in_composite_types() {
         type_id: point_type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableOwned,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: None,
         config_contract: None,
     }];
@@ -975,12 +974,12 @@ fn resolves_generic_instance_base_to_canonical_nominal_path() {
         type_id: box_type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableOwned,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: None,
         config_contract: None,
     }];
     let mut generic_declarations = FxHashMap::default();
-    generic_declarations.insert(box_path.to_owned(), GenericDeclarationKind::Struct);
+    generic_declarations.insert(box_path.to_owned(), GenericDeclarationKind::Custom);
 
     let declaration_table = Rc::new(TopLevelDeclarationTable::new(declarations, &path_fork));
     let mut resolution_context = TypeResolutionContext {
@@ -994,7 +993,6 @@ fn resolves_generic_instance_base_to_canonical_nominal_path() {
         generic_declarations_by_path: Some(&generic_declarations),
         generic_parameters: None,
         generic_substitutions: None,
-        resolved_struct_fields_by_path: None,
         type_environment: &mut type_environment,
         visible_namespace_records: None,
         trait_environment: None,
@@ -1085,12 +1083,12 @@ fn generic_instance_resolution_rejects_wrong_arity() {
         type_id: box_type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableOwned,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: None,
         config_contract: None,
     }];
     let mut generic_declarations = FxHashMap::default();
-    generic_declarations.insert(box_path, GenericDeclarationKind::Struct);
+    generic_declarations.insert(box_path, GenericDeclarationKind::Custom);
 
     let declaration_table = Rc::new(TopLevelDeclarationTable::new(declarations, &path_fork));
     let mut resolution_context = TypeResolutionContext {
@@ -1104,7 +1102,6 @@ fn generic_instance_resolution_rejects_wrong_arity() {
         generic_declarations_by_path: Some(&generic_declarations),
         generic_parameters: None,
         generic_substitutions: None,
-        resolved_struct_fields_by_path: None,
         type_environment: &mut type_environment,
         visible_namespace_records: None,
         trait_environment: None,
@@ -1161,12 +1158,12 @@ fn bare_generic_type_name_requires_type_arguments() {
         type_id: box_type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableOwned,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: None,
         config_contract: None,
     }];
     let mut generic_declarations = FxHashMap::default();
-    generic_declarations.insert(box_path, GenericDeclarationKind::Struct);
+    generic_declarations.insert(box_path, GenericDeclarationKind::Custom);
 
     let declaration_table = Rc::new(TopLevelDeclarationTable::new(declarations, &path_fork));
     let mut resolution_context = TypeResolutionContext {
@@ -1180,7 +1177,6 @@ fn bare_generic_type_name_requires_type_arguments() {
         generic_declarations_by_path: Some(&generic_declarations),
         generic_parameters: None,
         generic_substitutions: None,
-        resolved_struct_fields_by_path: None,
         type_environment: &mut type_environment,
         visible_namespace_records: None,
         trait_environment: None,
@@ -1286,12 +1282,12 @@ fn unresolved_generic_argument_does_not_intern_instance() {
         type_id: box_type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableOwned,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: None,
         config_contract: None,
     }];
     let mut generic_declarations = FxHashMap::default();
-    generic_declarations.insert(box_path, GenericDeclarationKind::Struct);
+    generic_declarations.insert(box_path, GenericDeclarationKind::Custom);
     let declaration_table = Rc::new(TopLevelDeclarationTable::new(declarations, &path_fork));
     let const_values = ConstValueStore::default();
     let mut resolution_context = TypeResolutionContext {
@@ -1305,7 +1301,6 @@ fn unresolved_generic_argument_does_not_intern_instance() {
         generic_declarations_by_path: Some(&generic_declarations),
         generic_parameters: None,
         generic_substitutions: None,
-        resolved_struct_fields_by_path: None,
         type_environment: &mut type_environment,
         visible_namespace_records: None,
         trait_environment: None,

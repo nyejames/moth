@@ -1,13 +1,13 @@
 @helpers as helpers
 @helpers imported_pattern
 
-card #= [:<h1>[$slot title]</h1><p>[$slot]</p>]
-pattern #= (nested = (title = [$in title:local record]))
+card #= [:<h1>[from title]</h1><p>[from]</p>]
+pattern #= (nested = (title = [in title:local record]))
 folded #= [card:[pattern.nested.title -- projected insert
 ]constant]
 
 local {body String  -> String:
-    insert #= [$in title:function local]
+    insert #= [in title:function local]
     return [card
     :[insert
     ][body]]
@@ -21,57 +21,69 @@ qualified {body String  -> String:
     return [card:[helpers.module_insert][body]]
 }
 
+defaulted {value String = [card:[helpers.module_insert]default] -> String:
+    return value
+}
+
 $safe_math
 inactive {  -> String:
     $fast_math
-    if false:
-        insert #String = [$in title:[1 + 2]]
-    ;
+    if false {
+        insert #String = [in title:[1 + 2]]
+    }
     return "selected"
 }
 
-~[:[folded][local("local")][projected("projected")][qualified("qualified")][inactive()]]
-~[card:[helpers.module_insert -- namespaced insert
+$runtime
+[:[folded][local("local")][projected("projected")][qualified("qualified")][inactive()]]
+$runtime
+[card:[helpers.module_insert -- namespaced insert
 ]fragment]
 
-row #String = [$before "{", $after "}":[$slot cell = "absent"][$supplied cell:!]]
-pair #String = [$in cell, $before "<", $after ">":["a"]["b"]]
-plain #String = [$in cell:["a"]["b"]]
-skip #String = [$in cell, $fresh, $before "<", $after ">":["a"]["b"]]
-empty #String = [$in cell:[if false:X][""]]
-parts #= (pair = pair, plain = plain, skip = skip, empty = empty)
-inline #String = [row:[$in cell, $before "<", $after ">":["a"]["b"]]]
+row #String = [:[loop from cell [String] |item|:{[item]}][if from cell:{!}]]
+pair #String = [in cell:["<a>"]["<b>"]]
+plain #String = [in cell:["a"]["b"]]
+empty #String = [in cell:[if false:["X"]][""]]
+parts #= (pair = pair, plain = plain, empty = empty)
+inline #String = [row:[in cell:["<a>"]["<b>"]]]
 stored #String = [row:[pair]]
 projected_pair #String = [row:[parts.pair]]
-grouped #String = [row:[$in cell, $before "<", $after ">":[:["a"]["b"]]]]
-formatted #String = [$in cell, $md, $before "{", $after "}":["x"]]
+imported_pair_row #String = [row:[helpers.pair]]
+grouped #String = [row:[in cell:["<ab>"]]]
+formatted #String = [in cell, $md:["{x}"]]
 formatted_parts #= (cell = formatted)
-text #String = [:[$slot cell]]
+text #String = [:[from cell]]
+text_row #String = [:[from cell][if from cell:{!}]]
 render {a String, b String -> String:
-    return [row:[$in cell, $before "<", $after ">":[a][b]]]
+    return [text_row:[in cell:{<[a]>}][in cell:{<[b]>}]]
 }
 
-~[:[inline]|[stored]|[projected_pair]|[row:[helpers.pair]]|[render("a", "b")]|[grouped]]
-~[:[row:[parts.plain]]|[row:[$in cell, $fresh:["a"]["b"]]]|[row:[skip]]|[row:[parts.skip]]|[row:[helpers.fresh_pair]]|[row:[parts.empty]]]
-~[:[text:[$in cell, $md, $before "{", $after "}":["x"]]]|[text:[formatted]]|[text:[formatted_parts.cell]]]
+$runtime
+[:[inline]|[stored]|[projected_pair]|[imported_pair_row]|[render("a", "b")]|[grouped]]
+$runtime
+[:[row:[parts.plain]]|[row:[parts.empty]]]
+$runtime
+[:[text:[in cell, $md:["{x}"]]]|[text:[formatted]]|[text:[formatted_parts.cell]]]
 
-cell #String = [$before "{", $after "}":[$slot cell = "missing"]]
-conditional #String = [$in cell, if true:["a"]["b"]]
-twice #String = [$in cell, loop 0 to 2:["a"]["b"]]
-zero #String = [$in cell, loop 0 to 0:["a"]]
-guarded #String = [$in cell, $before "<", $after ">":[$supplied live, $html:X]]
-empty_guard #String = [$in cell, $before "<", $after ">":[$supplied live, $html:]]
+cell #String = [:[loop from cell [String] |item|:{[item]}]]
+conditional #String = [in cell:[:[if true:["a"]["b"]]]]
+twice #String = [in cell:[:[loop 0 to 2:["a"]["b"]]]]
+zero #String = [in cell, loop 0 to 0:["a"]]
+guarded #String = [in cell:[if from live:["<X>"]]]
+empty_guard #String = [in cell:[if from live:["<>"]]]
 controls #= (conditional = conditional, twice = twice, zero = zero, guarded = guarded, empty = empty_guard)
 relay #String = [cell:[controls.guarded]]
 relay_empty #String = [cell:[controls.empty]]
 relay_import #String = [cell:[helpers.guarded]]
-~[:[cell:[$in cell, if true:["a"]["b"]]]|[cell:[controls.conditional]]|[cell:[$in cell, loop 0 to 2:["a"]["b"]]]|[cell:[controls.twice]]|[cell:[helpers.loop_pair]]|[cell:[controls.zero]]|[relay:[$in live:]]|[relay_empty:[$in live:]]|[relay_import:[$in live:]]|[relay:]end]
+$runtime
+[:[cell:[in cell:[:[if true:["a"]["b"]]]]]|[cell:[controls.conditional]]|[cell:[in cell:[:[loop 0 to 2:["a"]["b"]]]]]|[cell:[controls.twice]]|[cell:[helpers.loop_pair]]|[cell:[controls.zero]]|[relay:[in live:]]|[relay_empty:[in live:]]|[relay_import:[in live:]]|[relay:]end]
 
--- The insert decorator declares lead for the next application, not for row.
-letter_frame #String = [:[$slot cell]]
-letter_part #String = [$in cell, $before [$html:<[$slot lead = "D"]>]:["X"]]
+-- The explicit wrapper body declares lead for the next application, not for row.
+letter_frame #String = [:[from cell]]
+letter_part #String = [in cell:[:<[from lead = "D"]>X]]
 letters #= (part = letter_part)
 letter_at_run {letter String -> String:
-    return [[letter_frame:[letter_part]]:[$in lead:[letter]]]
+    return [[letter_frame:[letter_part]]:[in lead:[letter]]]
 }
-~[:[[letter_frame:[$in cell, $before [$html:<[$slot lead = "D"]>]:["X"]]]:[$in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[$in lead:Y]]|[letter_at_run("R")]]
+$runtime
+[:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]|[defaulted()]]

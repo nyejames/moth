@@ -11,4 +11,5 @@ probe {value I32  -> I32:
     return keep(value // make_names().length())
 }
 
-~[: [probe(8)]]
+$runtime
+[: [probe(8)]]

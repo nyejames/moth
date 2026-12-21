@@ -1,12 +1,12 @@
 outer = true
 inner = false
 
-if outer:
-    if not inner:
+if outer {
+    if not inner {
         io.line("nested true")
-    else
+    else:
         io.line("nested false")
-    ;
-else
+    }
+else:
     io.line("outer false")
-;
+}

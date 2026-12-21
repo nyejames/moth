@@ -1,6 +1,5 @@
--- A region declared inside a function body keeps its own ';' before the deferred-feature report.
-work { :
-    request:
-        value = 1
-    ;
+work {:
+    -- One label on a runtime scope.
+    $region request
+    { value = 1 }
 }

@@ -1,0 +1,5 @@
+$export
+nested #{-> [[String = I32]]:
+    rows #[[String = I32]] = [["Huw" = 3]]
+    return rows
+}

@@ -11,10 +11,10 @@
 //! beside the module rather than an end-to-end case.
 
 use super::super::{
-    PublicCallableReturnContract, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicFunctionCategory, PublicFunctionSemantics, PublicGenericTemplateDescriptor,
-    PublicInterfaceDraft, PublicParameterTypeSlot, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics, PublicStructSemantics,
+    PublicCallableReturnContract, PublicCustomSemantics, PublicDeclarationRecord,
+    PublicDeclarationSemantics, PublicFunctionCategory, PublicFunctionSemantics,
+    PublicGenericTemplateDescriptor, PublicInterfaceDraft, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
 };
 use super::test_support::{module_origin, struct_origin};
 
@@ -118,9 +118,10 @@ fn receiver_draft_record_with_template(
     PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(receiver_origin),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: vec![],
             fields: vec![],
+            variants: vec![],
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
@@ -326,7 +327,7 @@ fn generic_receiver_template_has_no_base_concrete_summary() {
     .finalize_after_borrow_validation(&BorrowAnalysis::default(), &HirModule::new())
         .expect("generic receiver templates remain declaration categories until R5 generated sidecars exist");
 
-    let PublicDeclarationSemantics::Struct(receiver) = &draft.draft.declarations[0].semantics
+    let PublicDeclarationSemantics::Custom(receiver) = &draft.draft.declarations[0].semantics
     else {
         panic!("expected generic receiver declaration record");
     };

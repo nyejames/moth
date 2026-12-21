@@ -1,10 +1,10 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-Label = |
+Label = (
     text String,
-|
+)
 
 display {this Label  -> String:
     return this.text
@@ -20,9 +20,9 @@ wrap type T is DISPLAY_TEXT {value T  -> String:
     return identity(value)
 }
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 render type T is DISPLAY_TEXT {this Box of T  -> String:
     return identity(this.value)

@@ -20,14 +20,14 @@
 -- Deterministic pattern; regenerate the whole series rather than hand editing.
 
 -- Generic constructors: one parameter and two parameters.
-Cell type T = |
+Cell type T = (
     value T,
-|
+)
 
-Pair type A, B = |
+Pair type A, B = (
     first A,
     second B,
-|
+)
 
 -- Generic functions. Each parameter shape wraps one generic application in a
 -- different structural nest, so substitution recurses to a different depth.
@@ -54,85 +54,85 @@ right type A, B {pair Pair of A, B  -> B:
 -- 20 distinct concrete types: each one is a distinct type argument, so
 -- every generic call site below presents a mapping the substitution cache
 -- has not seen.
-Kind0000 = |
+Kind0000 = (
     slot I32,
-|
+)
 
-Kind0001 = |
+Kind0001 = (
     slot I32,
-|
+)
 
-Kind0002 = |
+Kind0002 = (
     slot I32,
-|
+)
 
-Kind0003 = |
+Kind0003 = (
     slot I32,
-|
+)
 
-Kind0004 = |
+Kind0004 = (
     slot I32,
-|
+)
 
-Kind0005 = |
+Kind0005 = (
     slot I32,
-|
+)
 
-Kind0006 = |
+Kind0006 = (
     slot I32,
-|
+)
 
-Kind0007 = |
+Kind0007 = (
     slot I32,
-|
+)
 
-Kind0008 = |
+Kind0008 = (
     slot I32,
-|
+)
 
-Kind0009 = |
+Kind0009 = (
     slot I32,
-|
+)
 
-Kind0010 = |
+Kind0010 = (
     slot I32,
-|
+)
 
-Kind0011 = |
+Kind0011 = (
     slot I32,
-|
+)
 
-Kind0012 = |
+Kind0012 = (
     slot I32,
-|
+)
 
-Kind0013 = |
+Kind0013 = (
     slot I32,
-|
+)
 
-Kind0014 = |
+Kind0014 = (
     slot I32,
-|
+)
 
-Kind0015 = |
+Kind0015 = (
     slot I32,
-|
+)
 
-Kind0016 = |
+Kind0016 = (
     slot I32,
-|
+)
 
-Kind0017 = |
+Kind0017 = (
     slot I32,
-|
+)
 
-Kind0018 = |
+Kind0018 = (
     slot I32,
-|
+)
 
-Kind0019 = |
+Kind0019 = (
     slot I32,
-|
+)
 
 -- Instantiation churn: one small driver per concrete type, so statements
 -- per function stay constant and only the type count grows.

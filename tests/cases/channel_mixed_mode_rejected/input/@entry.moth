@@ -1,0 +1,4 @@
+if {
+    when << reader: io.line(1)
+    case true: io.line(2)
+}

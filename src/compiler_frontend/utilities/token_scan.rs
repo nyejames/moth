@@ -18,16 +18,22 @@ use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, CompilerStage, SourceScopeConstruct,
 };
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
-use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_binding_target_syntax;
+use crate::compiler_frontend::declaration_syntax::declaration_shell::{
+    BindingTargetSyntax, parse_binding_target_syntax,
+};
+use crate::compiler_frontend::declaration_syntax::type_syntax::{
+    ParsedNamedTypeReference, for_each_named_type_in_parsed_ref, token_can_start_type_atom,
+};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
-use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
+use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
-    INSERT_DIRECTIVE_NAME, SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME,
+    SourceModifierOperand, StyleDirectiveRegistry, source_modifier_contract,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::{
     c_family_operator, spread_typo_token_span, tokens_are_adjacent,
 };
+use crate::compiler_frontend::tokenizer::line_scanning::tag_continues_into_next_line;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRangeError, TokenRef, TokenShape,
     TokenTag,
@@ -143,8 +149,8 @@ pub(crate) fn scanned_symbol_is_qualified_selection(
 /// Scan short-lived scanned facts for symbol-shaped references.
 ///
 /// WHAT: produces `InitializerReference` hints for every bare symbol that is not a
-/// dot/namespace accessor, an assignment target, preceded by a dot/double-colon, a direct
-/// `$slot`/`$in` target, or the selected symbol of a preceding qualified path.
+/// dot/namespace accessor, an assignment target, preceded by a dot/double-colon, a slot
+/// target after `from`/`in`, or the selected symbol of a preceding qualified path.
 /// WHY: both contiguous and segmented callers use the same forward scan without copying a window.
 pub(crate) fn collect_scanned_symbol_references(
     tokens: TokenFactView<'_>,
@@ -165,10 +171,28 @@ pub(crate) fn collect_cursor_symbol_references(
     string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     collect_symbol_references(
-        std::iter::from_fn(|| cursor.advance().map(|token| (token.shape(), token.span()))),
+        // A full cursor parks on its EOF sentinel instead of advancing past it.
+        std::iter::from_fn(|| cursor.advance())
+            .take_while(|token| token.tag() != TokenTag::EOF)
+            .map(|token| (token.shape(), token.span())),
         source_id,
         string_table,
     )
+}
+
+/// Position inside a slot-loop source `loop from key [T]`.
+///
+/// The `from` keyword, its slot key and its collection type name a slot and a type, never a
+/// value, so none of them is a dependency of the enclosing constant. A capacity constant inside
+/// the type stays a dependency. As in the template and type parsers, newlines are skipped and a
+/// symbol opening a collection type is a capacity only before a type. A non-positive position is
+/// not checked here because the parser rejects that loop whichever way `from` is read.
+#[derive(Clone, Copy)]
+enum SlotLoopSourceScan {
+    Outside,
+    AwaitingKey,
+    AfterKey,
+    InType { depth: usize },
 }
 
 fn collect_symbol_references(
@@ -182,20 +206,74 @@ fn collect_symbol_references(
     let mut next = tokens.next();
     let mut previous = None;
     let mut static_slot_target = false;
+    let mut slot_loop_source = SlotLoopSourceScan::Outside;
+    let mut pending_capacity = None;
+    let mut last_meaningful = None;
+    let mut directive_registry = None;
+    let mut label_operand = false;
     while let Some((shape, span)) = next {
         next = tokens.next();
         let token = ScannedToken::from_shape(shape, span);
         let preceding = previous.replace(token);
+        // Only the immediate token belongs to a required label; a newline or another
+        // directive ends that operand, and expression operands remain value references.
+        let skip_as_label = std::mem::take(&mut label_operand);
+        if token.tag == TokenTag::STYLE_DIRECTIVE
+            && let Some(name) = shape.string_id()
+        {
+            let registry = directive_registry.get_or_insert_with(StyleDirectiveRegistry::built_ins);
+            label_operand = registry
+                .find(string_table.resolve(name))
+                .and_then(source_modifier_contract)
+                .is_some_and(|(_, operand)| operand == SourceModifierOperand::RequiredLabel);
+        }
         let skip_as_slot_target = static_slot_target;
-        // Template slot-name parsers skip authored newlines before a static target.
+        let mut holds_capacity = false;
         if token.tag != TokenTag::NEWLINE {
-            static_slot_target = token.tag == TokenTag::STYLE_DIRECTIVE
-                && shape.string_id().is_some_and(|id| {
-                    matches!(
-                        string_table.resolve(id),
-                        SLOT_DIRECTIVE_NAME | SUPPLIED_DIRECTIVE_NAME | INSERT_DIRECTIVE_NAME
-                    )
-                });
+            let before = last_meaningful.replace(token.tag);
+            if let Some(capacity) = pending_capacity.take()
+                && token_can_start_type_atom(token.tag)
+            {
+                references.push(capacity);
+            }
+            slot_loop_source = match slot_loop_source {
+                SlotLoopSourceScan::Outside => {
+                    if before == Some(TokenTag::LOOP) && token.tag == TokenTag::FROM {
+                        SlotLoopSourceScan::AwaitingKey
+                    } else {
+                        SlotLoopSourceScan::Outside
+                    }
+                }
+                SlotLoopSourceScan::AwaitingKey => match token.tag {
+                    TokenTag::TEMPLATE_HEAD => SlotLoopSourceScan::InType { depth: 1 },
+                    TokenTag::SYMBOL | TokenTag::NUMERIC_LITERAL => SlotLoopSourceScan::AfterKey,
+                    _ => SlotLoopSourceScan::Outside,
+                },
+                SlotLoopSourceScan::AfterKey if token.tag == TokenTag::TEMPLATE_HEAD => {
+                    SlotLoopSourceScan::InType { depth: 1 }
+                }
+                SlotLoopSourceScan::AfterKey => SlotLoopSourceScan::Outside,
+                SlotLoopSourceScan::InType { depth } => match token.tag {
+                    TokenTag::TEMPLATE_HEAD => SlotLoopSourceScan::InType { depth: depth + 1 },
+                    TokenTag::TEMPLATE_CLOSE if depth == 1 => SlotLoopSourceScan::Outside,
+                    TokenTag::TEMPLATE_CLOSE => SlotLoopSourceScan::InType { depth: depth - 1 },
+                    _ => slot_loop_source,
+                },
+            };
+            // The `from` and `in` keywords introduce one static slot key when they are not
+            // the slot-loop marker. Authored newlines between the keyword and key keep the
+            // pending target, matching the head parsers.
+            static_slot_target = match token.tag {
+                TokenTag::FROM if before != Some(TokenTag::LOOP) => true,
+                TokenTag::IN => true,
+                _ => false,
+            };
+            holds_capacity = matches!(slot_loop_source, SlotLoopSourceScan::InType { .. })
+                && token.tag == TokenTag::SYMBOL
+                && before == Some(TokenTag::TEMPLATE_HEAD);
+            if !holds_capacity && !matches!(slot_loop_source, SlotLoopSourceScan::Outside) {
+                continue;
+            }
         }
 
         let Some(name) = token.symbol else {
@@ -211,7 +289,7 @@ fn collect_symbol_references(
             continue;
         }
 
-        if skip_as_slot_target {
+        if skip_as_slot_target || skip_as_label {
             continue;
         }
 
@@ -232,19 +310,54 @@ fn collect_symbol_references(
             None
         };
 
-        references.push(InitializerReference {
+        let reference = InitializerReference {
             name,
             dot_member,
             span: Some(SourceSpan::new(source_id, token.span)),
             followed_by_call: next == Some(TokenTag::OPEN_PARENTHESIS),
             followed_by_choice_namespace: next == Some(TokenTag::DOUBLE_COLON),
-        });
+        };
+        if holds_capacity {
+            pending_capacity = Some(reference);
+        } else {
+            references.push(reference);
+        }
     }
 
     references
 }
 
-/// Collect every local binding name declared in one const-function body token view.
+#[derive(Default)]
+pub(crate) struct BodyLocalBindings {
+    pub(crate) names: FxHashSet<StringId>,
+    type_reference_spans: FxHashSet<SourceSpan>,
+}
+
+impl BodyLocalBindings {
+    fn record(&mut self, target: BindingTargetSyntax, update: bool) {
+        if !update {
+            self.names.insert(target.name);
+        }
+        for_each_named_type_in_parsed_ref(&target.type_annotation, &mut |reference| {
+            let span = match reference {
+                ParsedNamedTypeReference::Bare { span, .. }
+                | ParsedNamedTypeReference::Qualified { span, .. } => span,
+            };
+            if let Some(span) = span {
+                self.type_reference_spans.insert(span);
+            }
+        });
+    }
+
+    pub(crate) fn filters_reference(&self, reference: &InitializerReference) -> bool {
+        self.names.contains(&reference.name)
+            || reference
+                .span
+                .is_some_and(|span| self.type_reference_spans.contains(&span))
+    }
+}
+
+/// Collect local declarations and type-name occurrences from one const body.
 ///
 /// WHAT: recognizes explicit declaration targets with the shared declaration-shell grammar, plus
 ///       loop/catch bindings, multi-bind targets and match payload bindings.
@@ -252,135 +365,183 @@ fn collect_symbol_references(
 ///      forbids shadowing, so a body-local spelling is never a reference to a top-level
 ///      declaration; filtering these names prevents false graph edges and false cycles without a
 ///      second expression parser.
-pub(crate) fn collect_body_local_binding_names(
+pub(crate) fn collect_body_local_bindings(
     tokens: TokenFactView<'_>,
     string_table: &mut StringTable,
-) -> Result<FxHashSet<StringId>, InfrastructureFailure> {
-    let mut names = FxHashSet::default();
+) -> Result<BodyLocalBindings, InfrastructureFailure> {
+    let mut bindings = BodyLocalBindings::default();
     let mut index = 0usize;
     let mut parenthesis_depth = 0usize;
-    let mut brace_depth = 0usize;
-    while index < tokens.len() {
-        let Some(token) = tokens.get(index) else {
-            break;
-        };
+    let mut bracket_depth = 0usize;
+    let mut at_statement_start = true;
+    let mut previous = None;
+    while let Some(token) = tokens.get(index) {
         match token.tag {
             TokenTag::OPEN_PARENTHESIS => parenthesis_depth += 1,
             TokenTag::CLOSE_PARENTHESIS => {
                 parenthesis_depth = parenthesis_depth.saturating_sub(1);
             }
-            TokenTag::OPEN_CURLY => brace_depth += 1,
-            TokenTag::CLOSE_CURLY => {
-                brace_depth = brace_depth.saturating_sub(1);
-            }
+            TokenTag::TEMPLATE_HEAD => bracket_depth += 1,
+            TokenTag::TEMPLATE_CLOSE => bracket_depth = bracket_depth.saturating_sub(1),
             _ => {}
         }
-        let statement_level = parenthesis_depth == 0 && brace_depth == 0;
-        if token.tag == TokenTag::TYPE_PARAMETER_BRACKET && statement_level {
-            index = collect_bar_bindings(tokens, index, |name| {
-                names.insert(name);
-            });
+
+        let statement_level = parenthesis_depth == 0 && bracket_depth == 0;
+        if token.tag == TokenTag::NEWLINE {
+            // The same significant token follows every newline in this run.
+            index += 1;
+            while tokens
+                .get(index)
+                .is_some_and(|token| token.tag == TokenTag::NEWLINE)
+            {
+                index += 1;
+            }
+            if statement_level && !at_statement_start {
+                let next = tokens.get(index).map(|token| token.tag);
+                at_statement_start = !logical_line_continues(previous, next);
+            }
             continue;
         }
-        if token.tag == TokenTag::SYMBOL
-            && let Some(name) = token.symbol
-        {
-            // Multi-bind and declaration targets are statement forms. Restrict them to the
-            // statement-level token context so map entries, named arguments and field writes
-            // cannot make their spellings look like local declarations.
-            if statement_level
-                && let Some(next) =
-                    collect_binding_target_names(tokens, index, name, string_table, &mut names)?
-            {
-                index = next;
+
+        // Executable braces and arm colons can open a statement on their own line.
+        // Elsewhere a bare assignment is not a declaration target: named arguments,
+        // map entries and an authored `~name` write must not hide external reads.
+        let starts_statement = statement_level && at_statement_start;
+        at_statement_start = statement_level
+            && matches!(
+                token.tag,
+                TokenTag::MODULE_START | TokenTag::OPEN_CURLY | TokenTag::COLON
+            );
+        previous = Some(token.tag);
+        if parenthesis_depth == 0 {
+            if token.tag == TokenTag::TYPE_PARAMETER_BRACKET {
+                index = collect_bar_bindings(tokens, index, |name| {
+                    bindings.names.insert(name);
+                });
                 continue;
             }
-            if statement_level {
-                // The payload scan walks its own parentheses; ordinary scanning can resume
-                // at the next token.
-                collect_match_payload_names(tokens, index, &mut names);
+            if starts_statement {
+                if token.tag == TokenTag::WHEN
+                    && let Some(name) = tokens
+                        .get(index + 1)
+                        .filter(|name| name.tag == TokenTag::SYMBOL)
+                        .and_then(|name| name.symbol)
+                    && tokens
+                        .get(index + 2)
+                        .is_some_and(|token| token.tag == TokenTag::ASSIGN)
+                    && tokens
+                        .get(index + 3)
+                        .is_some_and(|token| token.tag == TokenTag::CHANNEL_RECEIVE)
+                {
+                    bindings.names.insert(name);
+                }
+
+                let target_index = if token.tag == TokenTag::MUTABLE {
+                    index + 1
+                } else {
+                    index
+                };
+                if let Some(target) = tokens.get(target_index)
+                    && target.tag == TokenTag::SYMBOL
+                    && let Some(name) = target.symbol
+                    && let Some(next) = collect_binding_targets(
+                        tokens,
+                        target_index,
+                        name,
+                        token.tag == TokenTag::MUTABLE,
+                        string_table,
+                        &mut bindings,
+                    )?
+                {
+                    previous = Some(TokenTag::ASSIGN);
+                    index = next;
+                    continue;
+                }
             }
         }
         index += 1;
     }
-    Ok(names)
+    Ok(bindings)
 }
 
-/// Collect the name or names declared by one statement-level binding target.
+/// Collect the facts declared by one statement-level binding target.
 ///
-/// WHAT: parses the target grammar once, then extends the same parse across a comma-separated
-///       multi-bind list until its `=` separator.
-/// WHY: one parse of the shared binding-target grammar yields both the single target and the comma
-///      list, so the collected name set and the resume index cannot disagree. A malformed first
-///      target contributes no local names and ends the scan.
-fn collect_binding_target_names(
+/// The shared target parser retains each annotation and distinguishes targets from expressions.
+/// The `=` confirms a declaration even when the target has no marker or type annotation.
+fn collect_binding_targets(
     tokens: TokenFactView<'_>,
     index: usize,
     name: StringId,
+    first_is_update: bool,
     string_table: &mut StringTable,
-    names: &mut FxHashSet<StringId>,
+    bindings: &mut BodyLocalBindings,
 ) -> Result<Option<usize>, InfrastructureFailure> {
     let mut declaration_cursor = DeclarationCursor::new(tokens.cursor_at(index + 1)?);
     let initial_position = declaration_cursor.position();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let Ok(first_target) = parse_binding_target_syntax(
-        name,
-        &mut declaration_cursor,
-        string_table,
-        &mut span_builder,
-    ) else {
+    let Ok(first_target) = parse_binding_target_syntax(name, &mut declaration_cursor, string_table)
+    else {
         return Ok(None);
     };
     let consumed = declaration_cursor
         .position()
         .saturating_sub(initial_position);
     let mut cursor = index + 1 + consumed;
-    let mut pending = vec![name];
+    let mut pending = Vec::new();
 
     while let Some(separator) = tokens.get(cursor) {
         match separator.tag {
             TokenTag::COMMA => {
-                let Some(next) = tokens.get(cursor + 1) else {
+                cursor += 1;
+                while tokens
+                    .get(cursor)
+                    .is_some_and(|token| token.tag == TokenTag::NEWLINE)
+                {
+                    cursor += 1;
+                }
+                let update = tokens
+                    .get(cursor)
+                    .is_some_and(|token| token.tag == TokenTag::MUTABLE);
+                if update {
+                    cursor += 1;
+                }
+                let Some(next) = tokens.get(cursor) else {
                     break;
                 };
                 let Some(next_name) = next.symbol.filter(|_| next.tag == TokenTag::SYMBOL) else {
                     break;
                 };
                 // Each multi-bind target may carry its own annotation or marker after its name.
-                let Some(after_name) = tokens.cursor_at(cursor + 2).ok() else {
+                let Some(after_name) = tokens.cursor_at(cursor + 1).ok() else {
                     break;
                 };
-                pending.push(next_name);
                 let mut declaration_cursor = DeclarationCursor::new(after_name);
                 let initial_position = declaration_cursor.position();
-                let mut span_builder = ExtendedSpanBuilder::new();
-                let _ = parse_binding_target_syntax(
-                    next_name,
-                    &mut declaration_cursor,
-                    string_table,
-                    &mut span_builder,
-                );
+                let Ok(target) =
+                    parse_binding_target_syntax(next_name, &mut declaration_cursor, string_table)
+                else {
+                    break;
+                };
+                pending.push((target, update));
                 let consumed = declaration_cursor
                     .position()
                     .saturating_sub(initial_position);
-                let Some(next_cursor) = (cursor + 2).checked_add(consumed) else {
+                let Some(next_cursor) = (cursor + 1).checked_add(consumed) else {
                     break;
                 };
                 cursor = next_cursor;
             }
-            TokenTag::ASSIGN if pending.len() > 1 => {
-                names.extend(pending);
+            TokenTag::ASSIGN => {
+                bindings.record(first_target, first_is_update);
+                for (target, update) in pending {
+                    bindings.record(target, update);
+                }
                 return Ok(Some(cursor + 1));
             }
             _ => break,
         }
     }
 
-    if !first_target.declares_explicitly() {
-        return Ok(None);
-    }
-    names.insert(name);
-    Ok(Some(index + 1 + consumed))
+    Ok(None)
 }
 
 pub(crate) fn collect_bar_bindings(
@@ -403,76 +564,25 @@ pub(crate) fn collect_bar_bindings(
             && token.tag == TokenTag::SYMBOL
             && let Some(name) = token.symbol
         {
-            bind(name);
+            // In `field as local`, the field spelling selects a projection. Only
+            // the alias introduces a new binding.
+            let mut next = index + 1;
+            while tokens
+                .get(next)
+                .is_some_and(|token| token.tag == TokenTag::NEWLINE)
+            {
+                next += 1;
+            }
+            if tokens
+                .get(next)
+                .is_none_or(|token| token.tag != TokenTag::AS)
+            {
+                bind(name);
+            }
         }
         index += 1;
     }
     index
-}
-
-fn collect_match_payload_names(
-    tokens: TokenFactView<'_>,
-    index: usize,
-    names: &mut FxHashSet<StringId>,
-) {
-    // Match arms are line-oriented. Reusing that boundary keeps a guard call such as
-    // `Failed(x) if positive(threshold) =>` from looking like a payload pattern of its own.
-    if index > 0
-        && !tokens
-            .get(index - 1)
-            .is_some_and(|token| token.tag == TokenTag::NEWLINE)
-    {
-        return;
-    }
-    let Some(open) = tokens.get(index + 1) else {
-        return;
-    };
-    if open.tag != TokenTag::OPEN_PARENTHESIS {
-        return;
-    }
-    let mut depth = 1usize;
-    let mut cursor = index + 2;
-    let mut payload_names = Vec::new();
-    while cursor < tokens.len() {
-        let Some(token) = tokens.get(cursor) else {
-            break;
-        };
-        match token.tag {
-            TokenTag::OPEN_PARENTHESIS => depth += 1,
-            TokenTag::CLOSE_PARENTHESIS => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    let Some(arrow) = tokens.get(cursor + 1) else {
-                        return;
-                    };
-                    if arrow.tag != TokenTag::FAT_ARROW {
-                        return;
-                    }
-                    names.extend(payload_names);
-                    return;
-                }
-            }
-            TokenTag::SYMBOL => {
-                let previous = cursor
-                    .checked_sub(1)
-                    .and_then(|previous| tokens.get(previous))
-                    .map(|token| token.tag);
-                let next = tokens.get(cursor + 1).map(|token| token.tag);
-                if previous != Some(TokenTag::DOT)
-                    && previous != Some(TokenTag::DOUBLE_COLON)
-                    && next != Some(TokenTag::OPEN_PARENTHESIS)
-                    && next != Some(TokenTag::AS)
-                    && let Some(name) = token.symbol
-                {
-                    // `field as local` names the field before `as`; only the renamed local is a
-                    // body binding.
-                    payload_names.push(name);
-                }
-            }
-            _ => {}
-        }
-        cursor += 1;
-    }
 }
 
 /// One short-lived scanned token fact for tag-based shared scanners.
@@ -643,12 +753,8 @@ impl NestingDepth {
         self.bracket != 0
     }
 
-    pub(crate) fn has_open_bracket_outside_braces(self) -> bool {
-        self.bracket != 0 && self.brace == 0
-    }
-
-    pub(crate) fn in_brace_groups_only(self) -> bool {
-        self.brace != 0 && self.parenthesis == 0 && self.bracket == 0
+    pub(crate) fn in_brace_or_bracket(self) -> bool {
+        self.brace != 0 || self.in_bracket()
     }
 
     pub(crate) fn step_tag(&mut self, tag: TokenTag) {
@@ -666,6 +772,80 @@ impl NestingDepth {
             self.bracket = self.bracket.saturating_sub(1);
         }
     }
+}
+
+/// Find the first requested delimiter at the control's own depth and logical line.
+///
+/// A nested call, closure or complete bracket owns its internal punctuation. The
+/// caller decides which delimiter is valid and retains ownership of consuming it.
+pub(crate) fn scan_control_header_boundary(
+    cursor: &AstCursor<'_>,
+    end_tags: &[TokenTag],
+) -> Result<Option<(usize, TokenTag)>, InfrastructureFailure> {
+    let mut cursor = cursor.subcursor_window(cursor.position(), cursor.length())?;
+    let mut depth = NestingDepth::default();
+    // A guard's `if` belongs to this window. The control's own introducer does not.
+    let mut previous = None;
+
+    while !cursor.is_at_end() {
+        let tag = cursor.current_tag();
+        if tag == TokenTag::EOF {
+            return Ok((depth.is_top_level() && end_tags.contains(&tag))
+                .then_some((cursor.position(), tag)));
+        }
+        cursor.validate_current_payload()?;
+        if depth.is_top_level() {
+            if tag != TokenTag::NEWLINE && end_tags.contains(&tag) {
+                return Ok(Some((cursor.position(), tag)));
+            }
+
+            if matches!(
+                tag,
+                TokenTag::OPEN_CURLY
+                    | TokenTag::CLOSE_CURLY
+                    | TokenTag::CLOSE_PARENTHESIS
+                    | TokenTag::TEMPLATE_CLOSE
+                    | TokenTag::CASE
+                    | TokenTag::WHEN
+                    | TokenTag::ELSE
+                    | TokenTag::THEN
+                    | TokenTag::COLON
+                    | TokenTag::END
+            ) {
+                return Ok(None);
+            }
+
+            if tag == TokenTag::NEWLINE {
+                let newline_index = cursor.position();
+                cursor.skip_newlines();
+                let next = cursor.current_tag();
+                let continues =
+                    previous == Some(TokenTag::IF) || logical_line_continues(previous, Some(next));
+
+                if !continues {
+                    return Ok(end_tags
+                        .contains(&TokenTag::NEWLINE)
+                        .then_some((newline_index, TokenTag::NEWLINE)));
+                }
+                continue;
+            }
+        }
+
+        if tag == TokenTag::TEMPLATE_HEAD && cursor.skip_current_bracket()? {
+            previous = Some(TokenTag::TEMPLATE_CLOSE);
+            continue;
+        }
+
+        depth.step_tag(tag);
+        if tag != TokenTag::NEWLINE {
+            previous = Some(tag);
+        }
+        cursor.advance();
+    }
+
+    // Retained initializers end at a window boundary, without a physical EOF row.
+    Ok((depth.is_top_level() && end_tags.contains(&TokenTag::EOF))
+        .then_some((cursor.position(), TokenTag::EOF)))
 }
 
 #[derive(Clone, Copy)]
@@ -702,7 +882,6 @@ pub(crate) fn template_body_directive_form(
         .map_or_else(|| strings.try_resolve(id), |source| source.try_resolve(id))?;
     match name {
         "note" => Some(TemplateBodyChildForm::Note),
-        SUPPLIED_DIRECTIVE_NAME => Some(TemplateBodyChildForm::Supplied),
         _ => None,
     }
 }
@@ -760,8 +939,6 @@ fn scan_bracket_head<'a>(
     let mut ordinary_item = true;
     let mut item_has_assignment = false;
     let mut seen_unkeyed_item = false;
-    let mut source_scope_depth = 0usize;
-    let mut previous = None;
     let mut first_non_newline = None;
     let mut has_multiple_tokens = false;
     let mut first_control = None;
@@ -771,24 +948,10 @@ fn scan_bracket_head<'a>(
         if tag == TokenTag::EOF {
             break;
         }
-        if depth.is_top_level() {
-            if tag == TokenTag::COLON && previous != Some(TokenTag::ELSE) {
-                // A lexical code colon, not START_TEMPLATE_BODY, owns a `;` scope.
-                source_scope_depth += 1;
-                continue;
-            }
-            if tag == TokenTag::END && source_scope_depth != 0 {
-                source_scope_depth -= 1;
-                continue;
-            }
-        }
         if tag != TokenTag::NEWLINE && !has_multiple_tokens {
             has_multiple_tokens = first_non_newline.replace(tag).is_some();
         }
-        if tag != TokenTag::NEWLINE {
-            previous = Some(tag);
-        }
-        if depth.is_top_level() && source_scope_depth == 0 {
+        if depth.is_top_level() {
             match tag {
                 TokenTag::TEMPLATE_CLOSE | TokenTag::CLOSE_CURLY => break,
                 TokenTag::START_TEMPLATE_BODY => {
@@ -834,13 +997,32 @@ fn scan_bracket_head<'a>(
                 head.body_child_form = form;
             }
             if item_start {
-                let control = matches!(tag, TokenTag::IF | TokenTag::LOOP);
-                if control {
-                    first_control.get_or_insert(index - 1);
+                let starts_from_guard = tag == TokenTag::IF && {
+                    let mut lookahead = index;
+                    loop {
+                        match token_at(lookahead).map(|token| token.tag()) {
+                            Some(TokenTag::NEWLINE) => lookahead += 1,
+                            Some(next) => break next == TokenTag::FROM,
+                            None => break false,
+                        }
+                    }
+                };
+                if starts_from_guard {
+                    head.body_child_form = TemplateBodyChildForm::Supplied;
+                    ordinary_item = false;
+                    head.structural_item = true;
+                    item_start = false;
+                } else {
+                    let control = matches!(tag, TokenTag::IF | TokenTag::LOOP);
+                    if control {
+                        first_control.get_or_insert(index - 1);
+                    }
+                    let structural_keyword = matches!(tag, TokenTag::FROM | TokenTag::IN);
+                    ordinary_item =
+                        tag != TokenTag::STYLE_DIRECTIVE && !control && !structural_keyword;
+                    head.structural_item |= !ordinary_item;
+                    item_start = false;
                 }
-                ordinary_item = tag != TokenTag::STYLE_DIRECTIVE && !control;
-                head.structural_item |= !ordinary_item;
-                item_start = false;
             }
             if ordinary_item && tag == TokenTag::ASSIGN {
                 let assign = index - 1;
@@ -922,16 +1104,15 @@ fn classify_ast_head<'a>(
     body_directive: impl Fn(TokenRef<'a>) -> Option<TemplateBodyChildForm>,
 ) -> BracketHead {
     let source = token_stream.source_tokens();
-    let opening = token_stream.token_ref_at(position);
-    let closing = opening.and_then(|token| source.bracket_closer(token.index()));
+    let closer = token_stream.bracket_closer_at(position);
     let mut head = scan_bracket_head(
         source,
-        closing,
+        closer.map(|(index, _)| index),
         position + 1,
         |index| token_stream.token_ref_at(index),
         body_directive,
     );
-    head.closing_position = token_stream.bracket_closer_position(position);
+    head.closing_position = closer.and_then(|(_, position)| position);
     head.is_empty &= head.closing_position.is_some();
     head
 }
@@ -1001,61 +1182,240 @@ fn item_at_offset_is_named(token_stream: &AstCursor, offset: usize) -> bool {
             == Some(TokenTag::ASSIGN)
 }
 
-/// The innermost open construct tracked by the declaration-initializer scanner.
-///
-/// WHAT: models which construct owns the next expected closing delimiter at EOF.
-/// WHY: the fixed `]` fallback could misreport the delimiter inside a value-producing
-///      block, a catch body, a parenthesis or a collection. Each construct owns its
-///      own terminator and must report it precisely at end-of-file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OpenConstruct {
-    Bracket,
-    Parenthesis,
-    Brace,
-    PipeList,
-    /// A `;`-terminated source scope opened inside the declaration initializer.
-    SourceScope(SourceScopeConstruct),
+/// Shared delimiter ownership for retained code. The brace itself, not the shape of
+/// a control header, determines where the body closes. Header facts only refine EOF labels.
+#[derive(Default)]
+pub(crate) struct RetainedDelimiters<'a> {
+    open: Vec<RetainedOpener<'a>>,
+    control: Option<SourceScopeConstruct>,
+    previous: Option<TokenTag>,
+    statement_start: bool,
+    newline_follower: Option<(TokenIndex, Option<TokenTag>)>,
 }
 
-impl OpenConstruct {
-    fn expected_delimiter(self) -> &'static str {
-        match self {
-            OpenConstruct::Bracket => "]",
-            OpenConstruct::Parenthesis => ")",
-            OpenConstruct::Brace => "}",
-            OpenConstruct::PipeList => "|",
-            OpenConstruct::SourceScope(_) => ";",
+struct RetainedOpener<'a> {
+    token: TokenRef<'a>,
+    scope: Option<SourceScopeConstruct>,
+    outer_control: Option<SourceScopeConstruct>,
+    inner_closer: Option<SourceSpan>,
+}
+
+impl<'a> RetainedDelimiters<'a> {
+    pub(crate) fn function_body(opening: TokenRef<'a>) -> Self {
+        let mut delimiters = Self::default();
+        delimiters.open(opening, Some(SourceScopeConstruct::FunctionBody));
+        delimiters.statement_start = true;
+        delimiters
+    }
+
+    pub(crate) fn is_top_level(&self) -> bool {
+        self.open.is_empty()
+    }
+
+    /// A complete bracket is one operand regardless of its nested code or raw body.
+    pub(crate) fn record_bracket_operand(&mut self) {
+        self.previous = Some(TokenTag::TEMPLATE_CLOSE);
+        self.statement_start = false;
+        self.newline_follower = None;
+    }
+
+    fn open(&mut self, token: TokenRef<'a>, scope: Option<SourceScopeConstruct>) {
+        self.open.push(RetainedOpener {
+            token,
+            scope,
+            outer_control: self.control.take(),
+            inner_closer: None,
+        });
+    }
+
+    fn close(&mut self, token: TokenRef<'a>, expected_opening: TokenTag) {
+        if let Some(opener) = self
+            .open
+            .pop_if(|entry| entry.token.tag() == expected_opening)
+        {
+            self.control = opener.outer_control;
+            if expected_opening == TokenTag::OPEN_CURLY
+                && let Some(parent) = self.open.last_mut()
+            {
+                parent.inner_closer = Some(token.source_span());
+            }
         }
     }
 
-    /// The source construct this opener began, when it closes with `;`.
-    ///
-    /// WHAT: distinguishes a missing source closer from an unrelated expected delimiter.
-    /// WHY: a `;`-terminated block is a source scope, so its truncation must name the construct
-    ///      rather than the delimiter family that an open `(` or `{` still owns.
-    const fn source_scope(self) -> Option<SourceScopeConstruct> {
-        match self {
-            OpenConstruct::SourceScope(construct) => Some(construct),
-            OpenConstruct::Bracket
-            | OpenConstruct::Parenthesis
-            | OpenConstruct::Brace
-            | OpenConstruct::PipeList => None,
+    fn newline_follower(&mut self, rest: TokenCursor<'a>) -> Option<TokenTag> {
+        let position = rest.position();
+        let follower = match self.newline_follower {
+            Some((previous, follower))
+                if position == previous || position.raw() == previous.raw().saturating_add(1) =>
+            {
+                follower
+            }
+            _ => next_significant_tag(rest),
+        };
+        self.newline_follower = Some((position, follower));
+        follower
+    }
+
+    pub(crate) fn step(&mut self, token: TokenRef<'a>, rest: TokenCursor<'a>) {
+        let tag = token.tag();
+        if tag != TokenTag::NEWLINE {
+            self.newline_follower = None;
         }
+        match tag {
+            TokenTag::OPEN_CURLY => {
+                let mut scope = self.control.take();
+                if scope == Some(SourceScopeConstruct::IfBlock)
+                    && self.previous != Some(TokenTag::IF)
+                    && rest
+                        .current()
+                        .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
+                    && next_significant_tag(rest) == Some(TokenTag::CASE)
+                {
+                    scope = Some(SourceScopeConstruct::MatchBlock);
+                }
+                if scope.is_none()
+                    && self.statement_start
+                    && self
+                        .open
+                        .last()
+                        .is_none_or(|entry| entry.token.tag() == TokenTag::OPEN_CURLY)
+                {
+                    scope = Some(SourceScopeConstruct::PlainScope);
+                }
+                self.open(token, scope);
+            }
+            TokenTag::OPEN_PARENTHESIS | TokenTag::TEMPLATE_HEAD => self.open(token, None),
+            TokenTag::CLOSE_CURLY => self.close(token, TokenTag::OPEN_CURLY),
+            TokenTag::CLOSE_PARENTHESIS => self.close(token, TokenTag::OPEN_PARENTHESIS),
+            TokenTag::TEMPLATE_CLOSE => self.close(token, TokenTag::TEMPLATE_HEAD),
+
+            TokenTag::IF if self.control != Some(SourceScopeConstruct::LoopBlock) => {
+                self.control = Some(SourceScopeConstruct::IfBlock);
+            }
+            TokenTag::LOOP => self.control = Some(SourceScopeConstruct::LoopBlock),
+            TokenTag::CATCH => self.control = Some(SourceScopeConstruct::CatchHandler),
+
+            TokenTag::NEWLINE => {
+                let continued_guard = self.control == Some(SourceScopeConstruct::LoopBlock)
+                    && self.previous == Some(TokenTag::IF);
+                if self.previous == Some(TokenTag::COLON)
+                    || (!continued_guard
+                        && !logical_line_continues(self.previous, self.newline_follower(rest)))
+                {
+                    self.control = None;
+                    self.statement_start = true;
+                }
+                return;
+            }
+
+            // Capture lists can contain commas before the body opens.
+            TokenTag::THEN
+            | TokenTag::ELSE
+            | TokenTag::CASE
+            | TokenTag::WHEN
+            | TokenTag::COLON
+            | TokenTag::END => self.control = None,
+            _ => {}
+        }
+        self.statement_start = matches!(
+            tag,
+            TokenTag::MODULE_START | TokenTag::OPEN_CURLY | TokenTag::COLON
+        );
+        self.previous = Some(tag);
+    }
+
+    pub(crate) fn unclosed_diagnostic(
+        &self,
+        source: &SourceTokens,
+        start: TokenIndex,
+        end: TokenIndex,
+        end_span: Option<SourceSpan>,
+        string_table: &mut StringTable,
+    ) -> Option<DiagnosticDraft> {
+        let opener = self.open.last()?;
+        // A completed child bracket was opaque during capture. If the enclosing range is
+        // truncated, a group trapped in that bracket can be the later unmatched opener.
+        let token_at = |index| {
+            (index < end.index())
+                .then(|| TokenIndex::try_from_index(index))
+                .flatten()
+                .and_then(|index| source.token(index).ok())
+        };
+        if let Some(inner) = innermost_unclosed_opener(
+            start.max(opener.token.index()).index()..end.index(),
+            DelimiterBoundary::EndOfFile,
+            token_at,
+        ) && inner.index() > opener.token.index()
+        {
+            return Some(unclosed_delimiter_eof_diagnostic(
+                Some(delimiter_at_opener(source, inner, token_at)),
+                end_span,
+                None,
+                string_table,
+            ));
+        }
+        let span = opener.token.source_span();
+        Some(if let Some(scope) = opener.scope {
+            token_lexical::unclosed_source_scope(scope, end_span, span, opener.inner_closer)
+        } else if opener.token.tag() == TokenTag::TYPE_PARAMETER_BRACKET {
+            token_lexical::unexpected_end_of_file(Some(string_table.intern("|")), end_span)
+                .with_label(
+                    Some(span),
+                    Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
+                )
+        } else {
+            unclosed_delimiter_eof_diagnostic(
+                Some(delimiter_at_opener(source, opener.token, token_at)),
+                end_span,
+                None,
+                string_table,
+            )
+        })
     }
 }
 
-/// The construct an `if` header opened, refined to a match when `is` ends its header.
-///
-/// WHAT: the token before the body colon is the one fact that distinguishes `if cond:` from
-///       `if subject is:` in a declaration initializer.
-/// WHY: both forms open a source scope that closes with `;`, but the report must name the
-///      construct the author wrote.
-fn if_header_construct(previous_meaningful_tag: Option<TokenTag>) -> SourceScopeConstruct {
-    if previous_meaningful_tag == Some(TokenTag::IS) {
-        SourceScopeConstruct::MatchBlock
-    } else {
-        SourceScopeConstruct::IfBlock
+/// The line owning an expression ends only when neither side carries it forward.
+pub(crate) fn logical_line_continues(previous: Option<TokenTag>, next: Option<TokenTag>) -> bool {
+    let is_range_operator = |tag| {
+        matches!(
+            tag,
+            TokenTag::EXCLUSIVE_RANGE | TokenTag::THROUGH | TokenTag::BY
+        )
+    };
+    previous.is_some_and(|tag| tag_continues_into_next_line(tag) || is_range_operator(tag))
+        || next.is_some_and(|tag| {
+            is_range_operator(tag) || (tag != TokenTag::END && tag.continues_expression())
+        })
+}
+
+fn next_significant_tag(mut cursor: TokenCursor<'_>) -> Option<TokenTag> {
+    while let Some(token) = cursor.advance() {
+        if token.tag() != TokenTag::NEWLINE {
+            return Some(token.tag());
+        }
     }
+    None
+}
+
+/// A balanced bracket owns all of its code and literal punctuation. Skip it as
+/// one operand so malformed internal groups cannot alter the enclosing range.
+pub(crate) fn skip_balanced_bracket(
+    cursor: &mut TokenCursor<'_>,
+    opening: TokenRef<'_>,
+) -> Result<bool, TokenRangeError> {
+    let Some(close) = cursor.source_tokens().bracket_closer(opening.index()) else {
+        return Ok(false);
+    };
+    let end = TokenIndex::from_raw(close.raw() + 1);
+    // A parser window can be narrower than the retained source segment.
+    if end > cursor.range().end()
+        || end.index() - cursor.position().index()
+            > cursor.parser_length() - cursor.parser_position()
+    {
+        return Ok(false);
+    }
+    cursor.set_position(end)?;
+    Ok(true)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1194,52 +1554,6 @@ fn record_pipe_action(
         RecordPipeAction::Close
     } else {
         RecordPipeAction::Ignore
-    }
-}
-
-/// One construct the declaration-initializer scanner has opened and not yet closed.
-///
-/// WHAT: pairs the construct kind with the authored opener that owns its closing delimiter.
-/// WHY: the end-of-file diagnostic labels that opener, so the kind and its span travel as one
-///      stack entry. Separate stacks could drift and label the wrong token.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OpenConstructSite {
-    construct: OpenConstruct,
-    opening_span: SourceSpan,
-}
-
-impl OpenConstructSite {
-    const fn new(construct: OpenConstruct, opening_span: SourceSpan) -> Self {
-        Self {
-            construct,
-            opening_span,
-        }
-    }
-}
-
-fn close_open_construct(open_constructs: &mut Vec<OpenConstructSite>, expected: OpenConstruct) {
-    if open_constructs
-        .last()
-        .is_some_and(|site| site.construct == expected)
-    {
-        open_constructs.pop();
-    }
-}
-
-/// Pop the innermost open source scope when a `;` closes it.
-///
-/// WHAT: returns whether a source scope was closed, so the caller can record the closer span.
-/// WHY: the end-of-file report names the last `;` only when it closed a direct child of the
-///      still-open innermost scope.
-fn close_statement_construct(open_constructs: &mut Vec<OpenConstructSite>) -> bool {
-    if open_constructs
-        .last()
-        .is_some_and(|site| site.construct.source_scope().is_some())
-    {
-        open_constructs.pop();
-        true
-    } else {
-        false
     }
 }
 
@@ -1430,464 +1744,139 @@ pub(crate) fn innermost_unclosed_delimiter(
     };
     let opening =
         innermost_unclosed_opener(start.index()..end, DelimiterBoundary::EndOfFile, token_at)?;
+    Some(delimiter_at_opener(source, opening, token_at))
+}
+
+fn delimiter_at_opener<'a>(
+    source: &SourceTokens,
+    opening: TokenRef<'_>,
+    token_at: impl Fn(usize) -> Option<TokenRef<'a>>,
+) -> UnclosedDelimiter {
     let span = opening.source_span();
     match opening.tag() {
-        TokenTag::OPEN_PARENTHESIS => Some(UnclosedDelimiter::Parenthesis(span)),
-        TokenTag::OPEN_CURLY => Some(UnclosedDelimiter::Brace(span)),
+        TokenTag::OPEN_PARENTHESIS => UnclosedDelimiter::Parenthesis(span),
+        TokenTag::OPEN_CURLY => UnclosedDelimiter::Brace(span),
         _ => {
             let head =
                 scan_bracket_head(source, None, opening.index().index() + 1, token_at, |_| {
                     None
                 });
-            Some(if head.uses_template_construction() {
+            if head.uses_template_construction() {
                 UnclosedDelimiter::StructuralBracket(span)
             } else {
                 UnclosedDelimiter::Bracket(span)
-            })
+            }
         }
     }
 }
 
-/// Result type for declaration-initializer token scanning.
-///
-/// Structured unexpected-EOF diagnostics stay in the diagnostic lane while impossible scanner
-/// states remain typed infrastructure failures for the declaration-shell boundary.
-///
-/// Scan one declaration initializer directly through a canonical cursor.
-///
-/// The scan keeps only short-lived tag facts for delimiter decisions. The returned shell retains
-/// the checked source range and derives reference hints from that range, never a cloned token
-/// vector. The cursor remains on the declaration boundary so its caller can continue the outer
-/// parser walk.
+/// Capture one initializer without consuming its declaration boundary. Only module
+/// headers need dependency hints; body-local ranges can carry donor-local strings.
 pub(crate) fn collect_declaration_initializer_range(
-    cursor: &mut crate::compiler_frontend::tokenizer::tokens::TokenCursor<'_>,
+    cursor: &mut TokenCursor<'_>,
     string_table: &mut StringTable,
-) -> Result<(TokenRange, Vec<InitializerReference>), TokenScanFailure> {
-    let source_id = cursor.range().source();
-    let source_tokens = cursor.source_tokens();
+) -> Result<TokenRange, TokenScanFailure> {
+    let source = cursor.source_tokens();
     let start = cursor.position();
-    let mut previous_tag: Option<TokenTag> = None;
-    let mut depth = NestingDepth::default();
-    let mut catch_block_depth = 0usize;
-    let mut catch_header_pending = false;
-    let mut inline_catch_value_pending = false;
-    let mut value_if_block_depth = 0usize;
-    let mut value_if_header_pending = false;
-    // Loops open a statement block as well. Without their own pending flag a `loop:` inside a
-    // value-producing `if` leaves the nested `;` to close the outer block.
-    let mut loop_header_pending = false;
-    let mut inline_value_if_missing_else_depth = 0usize;
-    let mut initializer_closed_by_statement_block = false;
-    let mut open_constructs: Vec<OpenConstructSite> = Vec::new();
-    // The most recent `;` that closed a nested source scope, with the stack depth left behind.
-    // At end of file that depth identifies a direct child of the reported innermost scope.
-    let mut last_inner_closer: Option<(usize, SourceSpan)> = None;
-    let mut record_pipe_depth = 0usize;
-    let mut last_closed_record_pipe = false;
-    // The token before a body colon distinguishes `if cond:` from `if subject is:`.
-    let mut previous_meaningful_tag: Option<TokenTag> = None;
+    let mut delimiters = RetainedDelimiters::default();
+    let mut inline_elses_owed = 0usize;
+    let mut inline_catch_operand = false;
 
-    loop {
-        if initializer_closed_by_statement_block {
-            break;
+    let end = loop {
+        let current = cursor.current();
+        if current.is_none_or(|token| token.tag() == TokenTag::EOF)
+            && let Some(diagnostic) = delimiters.unclosed_diagnostic(
+                source,
+                start,
+                cursor.position(),
+                source
+                    .token(cursor.position())
+                    .ok()
+                    .map(TokenRef::source_span),
+                string_table,
+            )
+        {
+            return Err(TokenScanFailure::Diagnostic(diagnostic));
+        }
+        let Some(token) = current else {
+            break cursor.position();
+        };
+        let tag = token.tag();
+        let mut rest = *cursor;
+        rest.advance();
+        if delimiters.is_top_level() {
+            let boundary = match tag {
+                TokenTag::COMMA | TokenTag::END | TokenTag::EOF | TokenTag::CLOSE_CURLY => true,
+                TokenTag::NEWLINE => {
+                    let next = delimiters.newline_follower(rest);
+                    !(logical_line_continues(delimiters.previous, next)
+                        || inline_elses_owed > 0 && next == Some(TokenTag::ELSE)
+                        || delimiters.control == Some(SourceScopeConstruct::CatchHandler)
+                        || inline_catch_operand)
+                }
+                _ => false,
+            };
+            if boundary {
+                // A malformed inline conditional still owns its missing-result diagnostic at
+                // the authored boundary, rather than at the artificial end of a retained view.
+                break if inline_elses_owed > 0 || delimiters.previous == Some(TokenTag::ELSE) {
+                    TokenIndex::from_raw(token.index().raw() + 1)
+                } else {
+                    token.index()
+                };
+            }
+            match tag {
+                TokenTag::THEN => match delimiters.control {
+                    Some(SourceScopeConstruct::IfBlock) => inline_elses_owed += 1,
+                    Some(SourceScopeConstruct::CatchHandler) => inline_catch_operand = true,
+                    _ => {}
+                },
+                TokenTag::ELSE => inline_elses_owed = inline_elses_owed.saturating_sub(1),
+                TokenTag::NEWLINE => {}
+                _ => inline_catch_operand = false,
+            }
         }
 
-        let Some(current_ref) = cursor.peek() else {
-            break;
-        };
-        let current_tag = current_ref.tag();
-        let inside_record_region = record_pipe_depth > 0;
-        let at_top_level = depth.is_top_level()
-            && catch_block_depth == 0
-            && value_if_block_depth == 0
-            && !inside_record_region;
-
-        // Child brackets own their internal delimiters. Reference hints are recovered from
-        // the complete initializer range after the boundary is found.
-        if current_tag == TokenTag::TEMPLATE_HEAD
-            && let Some(close) = source_tokens.bracket_closer(current_ref.index())
-            && close < cursor.range().end()
+        if tag == TokenTag::TEMPLATE_HEAD
+            && skip_balanced_bracket(cursor, token).map_err(initializer_range_failure)?
         {
-            cursor
-                .set_position(TokenIndex::from_raw(close.raw() + 1))
-                .map_err(|error| {
-                    TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!("initializer bracket exceeded its canonical cursor: {error:?}"),
-                    ))
-                })?;
-            previous_tag = Some(TokenTag::TEMPLATE_CLOSE);
-            previous_meaningful_tag = previous_tag;
-            inline_catch_value_pending = false;
-            last_closed_record_pipe = false;
+            delimiters.record_bracket_operand();
             continue;
         }
-
-        let next_non_newline_tag = {
-            let mut lookahead = *cursor;
-            let _ = lookahead.advance();
-            loop {
-                let Some(next) = lookahead.peek() else {
-                    break None;
-                };
-                if next.tag() != TokenTag::NEWLINE {
-                    break Some(next.tag());
-                }
-                let _ = lookahead.advance();
-            }
-        };
-
-        let continues_multiline_expression = if current_tag == TokenTag::NEWLINE {
-            let previous_continues = if last_closed_record_pipe {
-                false
-            } else {
-                previous_tag.is_some_and(TokenTag::continues_expression)
-            };
-            let next_continues = next_non_newline_tag.is_some_and(TokenTag::continues_expression);
-            let continues_to_authored_else = inline_value_if_missing_else_depth > 0
-                && next_non_newline_tag == Some(TokenTag::ELSE);
-            let continues_to_catch_header = catch_header_pending || inline_catch_value_pending;
-            previous_continues
-                || next_continues
-                || continues_to_authored_else
-                || continues_to_catch_header
-        } else {
-            false
-        };
-
-        let boundary_end = if at_top_level
-            && matches!(current_tag, TokenTag::COMMA | TokenTag::END | TokenTag::EOF)
-        {
-            let include_boundary =
-                inline_value_if_missing_else_depth > 0 || previous_tag == Some(TokenTag::ELSE);
-            Some(if include_boundary {
-                TokenIndex::try_from_index(current_ref.index().index().saturating_add(1))
-                    .ok_or_else(|| {
-                        TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "declaration initializer boundary exceeded its checked token index",
-                        ))
-                    })?
-            } else {
-                current_ref.index()
-            })
-        } else if at_top_level
-            && current_tag == TokenTag::NEWLINE
-            && !continues_multiline_expression
-        {
-            let include_boundary =
-                inline_value_if_missing_else_depth > 0 || previous_tag == Some(TokenTag::ELSE);
-            Some(if include_boundary {
-                TokenIndex::try_from_index(current_ref.index().index().saturating_add(1))
-                    .ok_or_else(|| {
-                        TokenScanFailure::Infrastructure(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "declaration initializer newline boundary exceeded its checked token index",
-                        ))
-                    })?
-            } else {
-                current_ref.index()
-            })
-        } else {
-            None
-        };
-
-        if let Some(end) = boundary_end {
-            let range = TokenRange::try_new_for(source_tokens, start, end).map_err(|error| {
-                TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("declaration initializer range was invalid: {error:?}",),
-                ))
-            })?;
-            let facts =
-                TokenFactView::from_source_range(source_tokens, range).map_err(|error| {
-                    TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!("declaration initializer reference view was invalid: {error:?}",),
-                    ))
-                })?;
-            return Ok((
-                range,
-                collect_scanned_symbol_references(facts, source_id, string_table),
-            ));
-        }
-
-        if current_tag == TokenTag::EOF && (!at_top_level || inside_record_region) {
-            let Some(innermost) = open_constructs.last().copied() else {
-                return Err(TokenScanFailure::Infrastructure(
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "declaration-initializer scanner reported a nested state with no open construct",
-                    ),
-                ));
-            };
-            if innermost.construct == OpenConstruct::Bracket {
-                let unclosed =
-                    innermost_unclosed_delimiter(source_tokens, start, current_ref.index());
-                return Err(TokenScanFailure::Diagnostic(
-                    unclosed_delimiter_eof_diagnostic(
-                        unclosed,
-                        Some(current_ref.source_span()),
-                        Some("]"),
-                        string_table,
-                    ),
-                ));
-            }
-            // A `;`-terminated block names the construct that never closed. Its opener is the
-            // only authored site that explains why the initializer has not ended yet.
-            if let Some(construct) = innermost.construct.source_scope() {
-                // Name the last closer only when it closed a direct child of the reported
-                // innermost scope and nothing has opened above it since.
-                let inner_closer = last_inner_closer
-                    .filter(|(closer_depth, _)| *closer_depth == open_constructs.len())
-                    .map(|(_, closer)| closer);
-                let diagnostic = token_lexical::unclosed_source_scope(
-                    construct,
-                    Some(current_ref.source_span()),
-                    innermost.opening_span,
-                    inner_closer,
-                );
-                return Err(TokenScanFailure::Diagnostic(diagnostic));
-            }
-            let expected_delimiter = Some(
-                string_table.get_or_intern(innermost.construct.expected_delimiter().to_owned()),
-            );
-            return Err(TokenScanFailure::Diagnostic(
-                token_lexical::unexpected_end_of_file(
-                    expected_delimiter,
-                    Some(current_ref.source_span()),
+        if tag == TokenTag::TYPE_PARAMETER_BRACKET {
+            if delimiters
+                .open
+                .last()
+                .is_some_and(|opener| opener.token.tag() == TokenTag::TYPE_PARAMETER_BRACKET)
+            {
+                delimiters.close(token, TokenTag::TYPE_PARAMETER_BRACKET);
+            } else if delimiters.is_top_level()
+                && pipe_opens_member_list_with(
+                    |offset| {
+                        let mut lookahead = *cursor;
+                        for _ in 0..offset {
+                            lookahead.advance()?;
+                        }
+                        lookahead.current().map(PipeMemberFact::of_ref)
+                    },
+                    0,
+                    delimiters.previous.is_none(),
                 )
-                .with_label(
-                    Some(innermost.opening_span),
-                    Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
-                ),
-            ));
-        }
-
-        if depth.is_top_level() {
-            match current_tag {
-                TokenTag::CATCH => {
-                    catch_header_pending = true;
-                    inline_catch_value_pending = false;
-                }
-                TokenTag::IF => value_if_header_pending = true,
-                TokenTag::LOOP => loop_header_pending = true,
-                TokenTag::COLON if catch_header_pending => {
-                    catch_header_pending = false;
-                    value_if_header_pending = false;
-                    loop_header_pending = false;
-                    catch_block_depth = catch_block_depth.saturating_add(1);
-                    open_constructs.push(OpenConstructSite::new(
-                        OpenConstruct::SourceScope(SourceScopeConstruct::CatchHandler),
-                        current_ref.source_span(),
-                    ));
-                }
-                // The catch counter balances every nested colon so the closing `;` pairs with
-                // the same counter that opened it. The pushed site still names the header that
-                // opened this block, so an end-of-file report can name the innermost construct.
-                TokenTag::COLON if catch_block_depth > 0 => {
-                    let construct = if value_if_header_pending {
-                        if_header_construct(previous_meaningful_tag)
-                    } else if loop_header_pending {
-                        SourceScopeConstruct::LoopBlock
-                    } else {
-                        // A colon with no recognised header still belongs to the catch body, so
-                        // the catch remains the innermost scope that can be named.
-                        SourceScopeConstruct::CatchHandler
-                    };
-                    value_if_header_pending = false;
-                    loop_header_pending = false;
-                    catch_block_depth = catch_block_depth.saturating_add(1);
-                    open_constructs.push(OpenConstructSite::new(
-                        OpenConstruct::SourceScope(construct),
-                        current_ref.source_span(),
-                    ));
-                }
-                TokenTag::COLON if value_if_header_pending || loop_header_pending => {
-                    let construct = if value_if_header_pending {
-                        if_header_construct(previous_meaningful_tag)
-                    } else {
-                        SourceScopeConstruct::LoopBlock
-                    };
-                    value_if_header_pending = false;
-                    loop_header_pending = false;
-                    value_if_block_depth = value_if_block_depth.saturating_add(1);
-                    open_constructs.push(OpenConstructSite::new(
-                        OpenConstruct::SourceScope(construct),
-                        current_ref.source_span(),
-                    ));
-                }
-                // A colon without an `if`, `loop` or `catch` header above it cannot open a
-                // block. Match-arm headers such as `1:` or `else:` stay arm syntax, and the arm
-                // parser reports the missing `=>` instead of the scanner swallowing the block's
-                // `;`.
-                TokenTag::THEN if catch_header_pending => {
-                    catch_header_pending = false;
-                    inline_catch_value_pending = true;
-                }
-                TokenTag::THEN if value_if_header_pending => {
-                    value_if_header_pending = false;
-                    inline_value_if_missing_else_depth =
-                        inline_value_if_missing_else_depth.saturating_add(1);
-                }
-                TokenTag::ELSE if inline_value_if_missing_else_depth > 0 => {
-                    inline_value_if_missing_else_depth =
-                        inline_value_if_missing_else_depth.saturating_sub(1);
-                }
-                TokenTag::END if catch_block_depth > 0 => {
-                    let closing_outer_catch_block = catch_block_depth == 1;
-                    catch_block_depth = catch_block_depth.saturating_sub(1);
-                    catch_header_pending = false;
-                    loop_header_pending = false;
-                    initializer_closed_by_statement_block = closing_outer_catch_block;
-                    if close_statement_construct(&mut open_constructs) {
-                        last_inner_closer =
-                            Some((open_constructs.len(), current_ref.source_span()));
-                    }
-                }
-                TokenTag::END if value_if_block_depth > 0 => {
-                    let closing_outer_value_if_block = value_if_block_depth == 1;
-                    value_if_block_depth = value_if_block_depth.saturating_sub(1);
-                    value_if_header_pending = false;
-                    loop_header_pending = false;
-                    initializer_closed_by_statement_block = closing_outer_value_if_block;
-                    if close_statement_construct(&mut open_constructs) {
-                        last_inner_closer =
-                            Some((open_constructs.len(), current_ref.source_span()));
-                    }
-                }
-                // A newline may continue an `if` or `loop` condition, so only the catch header
-                // clears here. `then` and `->` end an inline header, and EOF ends the scan.
-                TokenTag::NEWLINE => {
-                    catch_header_pending = false;
-                }
-                TokenTag::THEN | TokenTag::ARROW | TokenTag::EOF => {
-                    catch_header_pending = false;
-                    value_if_header_pending = false;
-                    loop_header_pending = false;
-                }
-                _ => {}
+            {
+                delimiters.open(token, None);
             }
         }
-        if current_tag != TokenTag::NEWLINE && current_tag != TokenTag::THEN {
-            inline_catch_value_pending = false;
-        }
-
-        match current_tag {
-            TokenTag::OPEN_PARENTHESIS => {
-                open_constructs.push(OpenConstructSite::new(
-                    OpenConstruct::Parenthesis,
-                    current_ref.source_span(),
-                ));
-            }
-            TokenTag::CLOSE_PARENTHESIS => {
-                close_open_construct(&mut open_constructs, OpenConstruct::Parenthesis);
-            }
-            TokenTag::OPEN_CURLY => {
-                open_constructs.push(OpenConstructSite::new(
-                    OpenConstruct::Brace,
-                    current_ref.source_span(),
-                ));
-            }
-            TokenTag::CLOSE_CURLY => {
-                close_open_construct(&mut open_constructs, OpenConstruct::Brace);
-            }
-            TokenTag::TEMPLATE_HEAD => {
-                open_constructs.push(OpenConstructSite::new(
-                    OpenConstruct::Bracket,
-                    current_ref.source_span(),
-                ));
-            }
-            TokenTag::TEMPLATE_CLOSE => {
-                close_open_construct(&mut open_constructs, OpenConstruct::Bracket);
-            }
-            TokenTag::TYPE_PARAMETER_BRACKET => {
-                match classify_canonical_pipe(
-                    cursor,
-                    record_pipe_depth,
-                    depth.is_top_level(),
-                    previous_meaningful_tag.is_none(),
-                ) {
-                    RecordPipeAction::Open => {
-                        open_constructs.push(OpenConstructSite::new(
-                            OpenConstruct::PipeList,
-                            current_ref.source_span(),
-                        ));
-                        record_pipe_depth = record_pipe_depth.saturating_add(1);
-                        last_closed_record_pipe = false;
-                    }
-                    RecordPipeAction::Close => {
-                        close_open_construct(&mut open_constructs, OpenConstruct::PipeList);
-                        record_pipe_depth = record_pipe_depth.saturating_sub(1);
-                        last_closed_record_pipe = true;
-                    }
-                    RecordPipeAction::Ignore => last_closed_record_pipe = false,
-                }
-            }
-            _ => {}
-        }
-
-        if !matches!(
-            current_tag,
-            TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::NEWLINE
-        ) {
-            last_closed_record_pipe = false;
-        }
-        if current_tag != TokenTag::NEWLINE {
-            previous_meaningful_tag = Some(current_tag);
-        }
-        depth.step_tag(current_tag);
-        previous_tag = Some(current_tag);
-        let _ = cursor.advance();
-    }
-
-    let end = cursor.position();
-    let range = TokenRange::try_new_for(source_tokens, start, end).map_err(|error| {
-        TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!("declaration initializer range was invalid at stream end: {error:?}",),
-        ))
-    })?;
-    let facts = TokenFactView::from_source_range(source_tokens, range).map_err(|error| {
-        TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!("declaration initializer reference view was invalid at stream end: {error:?}",),
-        ))
-    })?;
-    Ok((
-        range,
-        collect_scanned_symbol_references(facts, source_id, string_table),
-    ))
+        *cursor = rest;
+        delimiters.step(token, rest);
+    };
+    TokenRange::try_new_for(source, start, end).map_err(initializer_range_failure)
 }
 
-fn classify_canonical_pipe(
-    cursor: &crate::compiler_frontend::tokenizer::tokens::TokenCursor<'_>,
-    pipe_list_depth: usize,
-    nesting_is_top_level: bool,
-    allow_value_first: bool,
-) -> RecordPipeAction {
-    if !nesting_is_top_level {
-        return RecordPipeAction::Ignore;
-    }
-    if pipe_list_depth > 0 {
-        return RecordPipeAction::Close;
-    }
-
-    let opens = pipe_opens_member_list_with(
-        |offset| {
-            let mut lookahead = *cursor;
-            for _ in 0..offset {
-                lookahead.advance()?;
-            }
-            lookahead.peek().map(PipeMemberFact::of_ref)
-        },
-        0,
-        allow_value_first,
-    );
-    if opens {
-        RecordPipeAction::Open
-    } else {
-        RecordPipeAction::Ignore
-    }
+fn initializer_range_failure(error: TokenRangeError) -> TokenScanFailure {
+    TokenScanFailure::Infrastructure(InfrastructureFailure::internal(
+        CompilerStage::AstConstruction,
+        format!("declaration initializer escaped its retained token owner: {error:?}"),
+    ))
 }
 
 pub(crate) fn has_top_level_comma_before_statement_end(token_stream: &AstCursor) -> bool {
@@ -1940,6 +1929,9 @@ pub(crate) fn has_top_level_comma_before_statement_end(token_stream: &AstCursor)
                     | TokenTag::EOF
                     | TokenTag::CATCH
                     | TokenTag::COLON
+                    | TokenTag::CLOSE_CURLY
+                    | TokenTag::CASE
+                    | TokenTag::WHEN
                     | TokenTag::ELSE
                     | TokenTag::THEN
             )

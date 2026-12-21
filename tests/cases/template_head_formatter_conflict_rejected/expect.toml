@@ -10,14 +10,14 @@ message_contains = ["`$md` and `$raw` cannot be combined because both control te
 code = "MOTH-SYNTAX-0022"
 reason = "invalid_template_structure.incompatible_head_item"
 path = "input/@entry.moth"
-line = 1
-column = 8
+line = 2
+column = 7
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 1
-column = 3
+line = 2
+column = 2
 
 [backends.html_wasm]
 mode = "failure"

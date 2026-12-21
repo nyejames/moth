@@ -137,18 +137,18 @@ fn every_token_projection_render_survives_source_store_drop() {
 fn remapping_generic_parameter_projection_updates_symbol_text() {
     let mut local_table = StringTable::new();
     let name = local_table.intern("generic_name");
-    let diagnostic = generics_traits_api::invalid_generic_parameter(
+    let mut diagnostic = generics_traits_api::invalid_generic_parameter(
         InvalidGenericParameterReason::InvalidToken {
             found: DiagnosticToken::from_string_tag(TokenTag::SYMBOL, name),
         },
         None,
     );
-    let mut bag = DiagnosticBag::from_diagnostics(vec![diagnostic]);
     let mut merged_table = StringTable::new();
+    merged_table.intern("unrelated");
     let remap = merged_table.merge_from(&local_table);
-    bag.remap_string_ids(&remap);
+    diagnostic.remap_string_ids(&remap);
 
-    let compact = compact_bag_for_test(bag, None);
+    let compact = compact_bag_for_test(diagnostic.into(), None);
     let view = compact
         .first()
         .expect("generic parameter diagnostic should compact");

@@ -2,7 +2,7 @@ fail_marker {  -> I32, Error!:
     return! Error("marker")
 }
 
-Cell = |value I32|
+Cell = (value I32)
 
 set_from {dest ~I32, source ~I32 :
     ~dest = source
@@ -25,9 +25,10 @@ twice {dest ~I32, first ~I32, second ~I32, stamp I32  -> I32, Error!:
 slot ~= 1
 incoming ~= Cell(2)
 later ~= 3
-status = twice(~slot, ~incoming.value, ~later, fail_marker()) catch:
+status = twice(~slot, ~incoming.value, ~later, fail_marker()) catch {
     observed = slot
     ~incoming.value = 9
     then observed + 0
-;
-~[:[status],[incoming.value],[later]]
+}
+$runtime
+[:[status],[incoming.value],[later]]

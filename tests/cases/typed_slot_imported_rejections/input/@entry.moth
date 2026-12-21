@@ -1,0 +1,6 @@
+@images asset
+
+base #= "cdn/"
+file #= "logo.svg"
+-- One text path cannot receive a list of two texts.
+broken #= [:[asset, [base, file]:Alt]]

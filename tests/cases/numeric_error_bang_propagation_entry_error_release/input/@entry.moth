@@ -17,6 +17,8 @@ forward {dividend I32, divisor I32, left U8, right I8  -> I32, Error!:
 }
 
 ok = forward(7, 2, 200, 100)!
-~[:staged [ok]]
+$runtime
+[:staged [ok]]
 escaped = forward(ok, 0, 200, 100)!
-~[:after=[escaped]]
+$runtime
+[:after=[escaped]]

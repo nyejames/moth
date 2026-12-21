@@ -5,13 +5,14 @@ witness {  -> I32:
 
 probe {value I32  -> I32:
     $safe_math
-    result I32 = 1 + 1 catch |error|:
-        if false:
+    result I32 = 1 + 1 catch |error| {
+        if false {
             marker I32 = witness()
-        ;
+        }
         return 0
-    ;
+    }
     return result
 }
 
-~[:value=[probe(1)]]
+$runtime
+[:value=[probe(1)]]

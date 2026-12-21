@@ -8,4 +8,5 @@ pass type Route {value Route  -> Route:
 
 ready = select_label(pass(true), "ready")
 queued = select_label(pass("message"), "queued")
-~[:[ready]/[queued]]
+$runtime
+[:[ready]/[queued]]

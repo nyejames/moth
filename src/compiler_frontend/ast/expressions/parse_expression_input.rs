@@ -9,6 +9,7 @@ use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -76,7 +77,7 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     /// Construction shape for a concrete argument, field or structural insert.
     /// It does not supply numeric expression context or a cast target.
     pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
-    pub(crate) ordered_literal_receiver: Option<OrderedLiteralReceiver>,
+    pub(crate) ordered_literal_receiver: Option<OrderedLiteralContext>,
     /// Only an entire open operand can exchange output evidence with the head.
     pub(crate) head_construction:
         Option<&'a crate::compiler_frontend::ast::templates::tir::TemplateConstructionContext>,
@@ -127,6 +128,33 @@ pub(crate) enum NumericFragmentRetention {
     UnresolvedOnly,
     LiteralRecipe,
     AllPending,
+}
+
+/// A pending slot supplies the member shape, never a type selected by its entries.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OrderedLiteralContext {
+    Ready(OrderedLiteralReceiver),
+    PendingMember(KnownShapeId),
+    /// An innermost direct use can receive the width, but not another bracket.
+    PendingScalar(KnownShapeId),
+}
+
+impl OrderedLiteralContext {
+    /// A fresh row can store as a member or splice as a sequence of members.
+    /// Only a collection member leaves another possible bracket level.
+    pub(crate) fn pending_entry(
+        scope: &ScopeContext,
+        member: KnownShapeId,
+    ) -> (KnownShapeId, Self) {
+        match scope.numeric_state().shape(member) {
+            KnownShape::Collection { element, .. } => (element, Self::PendingMember(element)),
+            _ => (member, Self::PendingScalar(member)),
+        }
+    }
+
+    pub(crate) fn accepts_bracket(&self) -> bool {
+        !matches!(self, Self::PendingScalar(_))
+    }
 }
 
 /// The possible types of a contribution, or of an entry while its collection is ambiguous.

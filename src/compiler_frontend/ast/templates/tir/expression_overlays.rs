@@ -18,7 +18,7 @@ use std::rc::Rc;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
-use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, TemplateWrapperSetId};
+use crate::compiler_frontend::ast::templates::tir::ids::ExpressionSiteId;
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
 };
@@ -162,7 +162,8 @@ impl OrdinaryTemplateCalls {
                             let step = match header {
                                 TemplateLoopHeader::Range { range, .. } => range.step,
                                 TemplateLoopHeader::Collection { step, .. } => *step,
-                                TemplateLoopHeader::Conditional { .. } => None,
+                                TemplateLoopHeader::Conditional { .. }
+                                | TemplateLoopHeader::SlotCollection { .. } => None,
                             };
                             if let Some(step) = step {
                                 validate_nonzero_step(expressions.view(step)?, constants)?;
@@ -212,30 +213,9 @@ impl OrdinaryTemplateCalls {
         store: &mut TemplateIrStore,
         context: TemplateViewContext,
     ) -> Result<TemplateViewContext, InfrastructureFailure> {
-        replace_expression_overlay_entries(store, context, self.overrides)
+        let replacements: Vec<_> = self.overrides.into_iter().collect();
+        replace_expression_overlay_entries(store, context, replacements)
     }
-}
-
-/// Root of an expression-site key-space walk.
-///
-/// WHAT: distinguishes a published template entry from a bare node root, such as
-///       a scratch subtree copy whose template entry does not exist yet.
-/// WHY: reachability serves both retained template references and value-carried
-///      subtree roots. A template root additionally carries conditional wrapper
-///      and runtime slot-plan dimensions that a bare node root does not. A
-///      derived node root is a bare node that will be published as the root of a
-///      structurally derived template retaining the source template's
-///      `conditional_child_wrapper_set`, so those wrappers stay reachable.
-///      Callers pass node roots only for structure minted by the active copy
-///      pass; those nodes own fresh identities rather than retained ones.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ReachableExpressionRoot {
-    Template(TemplateIrId),
-    Node(TemplateIrNodeId),
-    DerivedNode {
-        node: TemplateIrNodeId,
-        conditional_child_wrapper_set: TemplateWrapperSetId,
-    },
 }
 
 /// Immutable union of retained expression sites reachable through one view.
@@ -497,22 +477,17 @@ impl ReachableExpressionSiteCache {
 
     fn record(
         &self,
-        root: ReachableExpressionRoot,
+        template_id: TemplateIrId,
         context: TemplateViewContext,
         summary: &Rc<ReachableExpressionSiteSummary>,
     ) {
-        let ReachableExpressionRoot::Template(template_id) = root else {
-            return;
-        };
         self.summaries.borrow_mut().insert(
             (template_id, reachability_context(context)),
             Rc::clone(summary),
         );
 
         // Only recorded summaries can be inherited by another walk, so only
-        // their directly observed sites need an owner entry. A node root's own
-        // sites stay in its summary and are tested directly by
-        // `retained_candidates`.
+        // their directly observed sites need an owner entry.
         let mut site_owners = self.site_owners.borrow_mut();
         for site_id in &summary.sites {
             match site_owners.entry(*site_id) {
@@ -588,21 +563,19 @@ fn reachability_context(context: TemplateViewContext) -> TemplateViewContext {
 /// Collects every retained expression site the root and context still reach.
 ///
 /// WHAT: walks `root` with the same structural transitions `TirView` applies,
-///       following the wrapper context of child occurrences, slot-owned wrapper
-///       sets, resolved slot sources, template-level conditional wrappers and
-///       retained runtime slot-plan roots, recording each reached site that
-///       predates the copy pass in the same walk. Sites owned by templates this
-///       pass published are suppressed: they are fresh identities no source
-///       overlay can name. Retained numeric-intake positions are skipped,
-///       matching every other overlay reader's completed-tree contract. When
-///       `root` names a template, the collected summary is recorded in `cache`
-///       so an enclosing rebase can inherit it instead of walking the template
-///       again.
+///       following resolved slot sources and retained runtime slot-plan roots,
+///       recording each reached site that predates the copy pass in the same
+///       walk. Sites owned by templates this pass published are suppressed: they
+///       are fresh identities no source overlay can name. Retained
+///       numeric-intake positions are skipped, matching every other overlay
+///       reader's completed-tree contract. The collected summary is recorded in
+///       `cache` so an enclosing rebase can inherit it instead of walking the
+///       template again.
 /// WHY: an expression overlay is the authority of one exact view context, and
 ///      expression authority is granted by `ExpressionSiteId` alone. A rebased
 ///      context may therefore keep an original site identity only while that
 ///      identity stays reachable through unchanged store-owned structure
-///      (wrapper templates, resolved slot sources and shared plans).
+///      (resolved slot sources and shared plans).
 ///      Collecting site IDs during the reachability walk avoids a second
 ///      structural traversal and the payload map that traversal would build for
 ///      values this caller never reads. The cache reuses those per-root results
@@ -618,11 +591,11 @@ fn reachability_context(context: TemplateViewContext) -> TemplateViewContext {
 ///      independent of descendant depth.
 pub(crate) fn collect_reachable_expression_sites<'cache>(
     store: &TemplateIrStore,
-    root: ReachableExpressionRoot,
+    root: TemplateIrId,
     context: TemplateViewContext,
     cache: &'cache ReachableExpressionSiteCache,
 ) -> Result<ReachableExpressionSites<'cache>, InfrastructureFailure> {
-    // The expression dimension cannot affect reachability: structural and wrapper
+    // The expression dimension cannot affect reachability: structural
     // transitions always inherit the parent overlay. Validate the carried
     // dimensions once so a missing overlay fails here instead of on first use.
     validate_context(store, context, "TIR expression reachability")?;
@@ -633,9 +606,8 @@ pub(crate) fn collect_reachable_expression_sites<'cache>(
         inherited_sites: Vec::new(),
         visited_views: FxHashSet::default(),
         visited_nodes: FxHashSet::default(),
-        visited_wrapper_sets: FxHashSet::default(),
     };
-    walk.walk_root(store, root, context)?;
+    walk.walk_template(store, root, context)?;
 
     let summary_id = cache.allocate_summary_id();
     let coverage = summary_coverage(&walk.inherited_sites, summary_id);
@@ -700,38 +672,9 @@ struct ReachableExpressionSiteWalk<'cache> {
     inherited_sites: Vec<Rc<ReachableExpressionSiteSummary>>,
     visited_views: FxHashSet<(TemplateIrId, TemplateViewContext)>,
     visited_nodes: FxHashSet<(TemplateIrNodeId, TemplateViewContext, bool)>,
-    visited_wrapper_sets: FxHashSet<(TemplateWrapperSetId, TemplateViewContext)>,
 }
 
 impl ReachableExpressionSiteWalk<'_> {
-    fn walk_root(
-        &mut self,
-        store: &TemplateIrStore,
-        root: ReachableExpressionRoot,
-        context: TemplateViewContext,
-    ) -> Result<(), InfrastructureFailure> {
-        match root {
-            ReachableExpressionRoot::Template(template_id) => {
-                self.walk_template(store, template_id, context)
-            }
-            // Both node roots are freshly copied structure owned by this pass,
-            // so their own sites are not retained identities.
-            ReachableExpressionRoot::Node(node_id) => {
-                self.walk_node(store, node_id, context, false)
-            }
-            ReachableExpressionRoot::DerivedNode {
-                node,
-                conditional_child_wrapper_set,
-            } => {
-                // The derived template preserves the source template-level
-                // wrapper set, so its wrapper templates remain reachable even
-                // though the copied bare root does not carry the set itself.
-                self.walk_wrapper_set(store, conditional_child_wrapper_set, context)?;
-                self.walk_node(store, node, context, false)
-            }
-        }
-    }
-
     fn walk_template(
         &mut self,
         store: &TemplateIrStore,
@@ -749,10 +692,6 @@ impl ReachableExpressionSiteWalk<'_> {
             )
         })?;
 
-        if let Some(wrapper_set_id) = template.conditional_child_wrapper_set {
-            self.walk_wrapper_set(store, wrapper_set_id, context)?;
-        }
-
         // A retained plan keeps its own original render roots across a copy, so
         // those roots are reachable through the copied template and their
         // expression sites keep their original identities.
@@ -764,37 +703,6 @@ impl ReachableExpressionSiteWalk<'_> {
 
         let record_sites = !self.cache.is_copied_template(template_id);
         self.walk_node(store, template.root, context, record_sites)
-    }
-
-    fn walk_wrapper_set(
-        &mut self,
-        store: &TemplateIrStore,
-        wrapper_set_id: TemplateWrapperSetId,
-        parent_context: TemplateViewContext,
-    ) -> Result<(), InfrastructureFailure> {
-        if !self
-            .visited_wrapper_sets
-            .insert((wrapper_set_id, parent_context))
-        {
-            return Ok(());
-        }
-
-        let wrapper_set = store.get_wrapper_set(wrapper_set_id).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "TIR expression reachability referenced missing wrapper set {wrapper_set_id}."
-                ),
-            )
-        })?;
-
-        for wrapper in &wrapper_set.wrappers {
-            let wrapper_context =
-                structural_transition_context(parent_context, wrapper.phase, wrapper.context);
-            self.walk_template(store, wrapper.root, wrapper_context)?;
-        }
-
-        Ok(())
     }
 
     fn walk_node(
@@ -846,6 +754,7 @@ impl ReachableExpressionSiteWalk<'_> {
                 header_sites,
                 body,
                 aggregate_wrapper,
+                slot_source,
             } => {
                 visit_loop_header_expression_sites(header, header_sites, |site_id, _| {
                     if record_sites {
@@ -853,6 +762,9 @@ impl ReachableExpressionSiteWalk<'_> {
                     }
                     Ok::<_, InfrastructureFailure>(())
                 })?;
+                if let Some(slot_source) = slot_source {
+                    self.walk_node(store, slot_source.source, context, record_sites)?;
+                }
                 self.walk_node(store, *body, context, record_sites)?;
                 if let Some(wrapper) = aggregate_wrapper {
                     self.walk_node(store, *wrapper, context, record_sites)?;
@@ -860,27 +772,7 @@ impl ReachableExpressionSiteWalk<'_> {
                 Ok(())
             }
 
-            TemplateIrNodeKind::ChildTemplate {
-                reference,
-                occurrence_id,
-            } => {
-                if let Some(overlay_id) = context.wrapper_context {
-                    let overlay = store.wrapper_context_overlay(overlay_id).ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            format!(
-                                "TIR expression reachability referenced missing wrapper-context overlay {overlay_id}."
-                            ),
-                        )
-                    })?;
-                    if let Some(wrapper_context) = overlay.context_for_occurrence(*occurrence_id)
-                        && !wrapper_context.skip_parent_child_wrappers
-                        && let Some(wrapper_set_id) = wrapper_context.inherited_wrapper_set
-                    {
-                        self.walk_wrapper_set(store, wrapper_set_id, context)?;
-                    }
-                }
-
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 let child_context =
                     structural_transition_context(context, reference.phase, reference.context);
                 // A copied child root was already walked when its reference
@@ -905,17 +797,6 @@ impl ReachableExpressionSiteWalk<'_> {
             }
 
             TemplateIrNodeKind::Slot { placeholder } => {
-                // Slot-owned wrappers are applied around the injected content by
-                // the same view that resolves this occurrence.
-                if let Some(wrapper_set_id) = placeholder.child_wrapper_set {
-                    self.walk_wrapper_set(store, wrapper_set_id, context)?;
-                }
-                if !placeholder.skip_parent_child_wrappers
-                    && let Some(wrapper_set_id) = placeholder.applied_child_wrapper_set
-                {
-                    self.walk_wrapper_set(store, wrapper_set_id, context)?;
-                }
-
                 let Some(overlay_id) = context.slot_resolution else {
                     return Ok(());
                 };
@@ -970,6 +851,11 @@ pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>
         ) => visit(*site_id, *condition),
 
         (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(()),
+
+        (
             TemplateLoopHeader::Range { range, .. },
             TemplateLoopHeaderExpressionSites::Range { start, end, step },
         ) => {
@@ -1022,48 +908,51 @@ pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>
 pub(crate) fn replace_expression_overlay_entries(
     store: &mut TemplateIrStore,
     base: TemplateViewContext,
-    replacements: impl IntoIterator<Item = (ExpressionSiteId, ExprId)>,
+    mut replacements: Vec<(ExpressionSiteId, ExprId)>,
 ) -> Result<TemplateViewContext, InfrastructureFailure> {
-    let mut replacement_entries = Vec::new();
-    let mut replacement_site_ids = FxHashSet::default();
-    for (site_id, expression) in replacements {
-        if !replacement_site_ids.insert(site_id) {
+    // The collector emits site order, but ordinary call completion owns a map.
+    replacements.sort_unstable_by_key(|(site, _)| site.index());
+    for [(site, _), (next, _)] in replacements.array_windows() {
+        if site == next {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "TIR expression overlay replacement received duplicate expression site {site_id}"
+                    "TIR expression overlay replacement received duplicate expression site {site}"
                 ),
             ));
         }
-        replacement_entries.push((site_id, expression));
     }
 
-    let existing_overrides = if let Some(overlay_id) = base.expression_overlay {
-        store
-            .expression_overlay(overlay_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "TIR expression overlay replacement referenced missing expression overlay {overlay_id}"
-                ))
-            })?
-            .overrides
-            .iter()
-            .filter(|(site_id, _)| !replacement_site_ids.contains(site_id))
-            .map(|(site_id, expression)| (*site_id, *expression))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    if replacement_entries.is_empty() {
+    let existing = base.expression_overlay.map(|overlay_id| {
+        store.expression_overlay(overlay_id).ok_or_else(|| {
+            InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                "TIR expression overlay replacement referenced missing expression overlay {overlay_id}"
+            ))
+        })
+    }).transpose()?;
+    if replacements.is_empty() {
         return Ok(base);
     }
+    if let Some(existing) = existing {
+        // Subtree copies can leave base entries in source order. Only the original
+        // replacement prefix remains sorted as we append untouched entries.
+        let count = replacements.len();
+        for &(site, expression) in &existing.overrides {
+            if replacements[..count]
+                .binary_search_by_key(&site.index(), |(id, _)| id.index())
+                .is_err()
+            {
+                replacements.push((site, expression));
+            }
+        }
+        if replacements.len() != count {
+            replacements.sort_unstable_by_key(|(site, _)| site.index());
+        }
+    }
 
-    let mut overrides = existing_overrides;
-    overrides.extend(replacement_entries);
-    overrides.sort_unstable_by_key(|(site_id, _)| site_id.index());
-
-    let overlay_id = store.allocate_expression_overlay(TirExpressionOverlay { overrides })?;
+    let overlay_id = store.allocate_expression_overlay(TirExpressionOverlay {
+        overrides: replacements,
+    })?;
     Ok(TemplateViewContext {
         expression_overlay: Some(overlay_id),
         ..base
@@ -1440,7 +1329,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                 self.collect_control_body(store, node_id, *body, *aggregate_wrapper)
             }
 
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 self.collect_structural_child(store, *reference)
             }
 

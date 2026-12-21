@@ -17,7 +17,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
     let scalar_schema = || Schema::record(vec![Field::required("ordinary", SchemaType::I32)]);
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "if", "U64", "Dec"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "if", "U64", "Dec", "_INTO",
+    ] {
         let literal = format!("{name} = 1");
         fixtures.push(fixture(
             format!("reserved_label_use_site_{name}"),
@@ -49,16 +51,19 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none", "_INTO",
+    ] {
         let literal = format!("value = {name}(inner = 1)");
         fixtures.push(fixture(
             format!("reserved_nominal_use_site_qualifier_{name}"),
             literal.clone(),
-            "Box = | inner I32 |\n",
+            "Box = ( inner I32 )\n",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Struct {
-                    name: "Box".into(),
+                SchemaType::Custom {
+                    name: Some("Box".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -74,21 +79,27 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none", "_INTO",
+    ] {
         let literal = format!("value = {name}::Ready");
         fixtures.push(fixture(
             format!("reserved_choice_use_site_qualifier_{name}"),
             literal.clone(),
-            "Theme :: Ready;\n",
+            "Theme = (: Ready)\n",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit("Ready")],
                 },
             )]),
             match name {
-                "true" | "false" => source_unexpected_token(in_literal(&literal, "::", 1)),
+                "true" | "false" => source_invalid_expression(
+                    InvalidExpressionReason::ExpectedOperatorBeforeExpression,
+                    in_literal(&literal, "::", 1),
+                ),
                 "none" => source_none_literal_context(in_literal(&literal, name, 1)),
                 _ => source_unknown_name(in_literal(&literal, name, 1)),
             },
@@ -96,16 +107,19 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ));
     }
 
-    for name in ["__LoOp", "_U64", "dec01", "dec257", "true", "false", "none"] {
+    for name in [
+        "__LoOp", "_U64", "dec01", "dec257", "true", "false", "none", "_INTO",
+    ] {
         let literal = format!("value = Theme::{name}");
         fixtures.push(fixture(
             format!("reserved_variant_use_site_{name}"),
             literal.clone(),
-            "Theme :: Ready;\n",
+            "Theme = (: Ready)\n",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit("Ready")],
                 },
             )]),
@@ -128,11 +142,12 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     fixtures.push(fixture(
         "reserved_payload_use_site_label",
         payload_literal.clone(),
-        "Box = | inner I32 |\n",
+        "Box = ( inner I32 )\n",
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "Box".into(),
+            SchemaType::Custom {
+                name: Some("Box".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("inner", SchemaType::I32)],
             },
         )]),
@@ -150,7 +165,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     for name in [
         "__LoOp", "_U64", "dec01", "dec257", "Dec", "true", "false", "none",
     ] {
-        let declarations = format!("{name} = | inner I32 |\n");
+        let declarations = format!("{name} = ( inner I32 )\n");
         let expected_source = match name {
             "true" | "false" => {
                 source_expression_assignment(in_declarations(&declarations, "=", 1))
@@ -164,8 +179,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             declarations,
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Struct {
-                    name: name.into(),
+                SchemaType::Custom {
+                    name: Some(name.into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -180,7 +196,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     for name in [
         "__LoOp", "_U64", "dec01", "dec257", "Dec", "true", "false", "none",
     ] {
-        let declarations = format!("Theme :: {name};\n");
+        let declarations = format!("Theme = (: {name})\n");
         let expected_source = match name {
             "true" | "false" | "none" => {
                 source_unexpected_token(in_declarations(&declarations, name, 1))
@@ -193,8 +209,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
             declarations,
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit(name)],
                 },
             )]),
@@ -210,15 +227,16 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     }
 
     let payload_declaration_literal = "value = Box(inner = 1)";
-    let payload_declarations = "Box = | __LoOp I32 |\n";
+    let payload_declarations = "Box = ( __LoOp I32 )\n";
     fixtures.push(fixture(
         "reserved_payload_declaration___LoOp",
         payload_declaration_literal,
         payload_declarations,
         Schema::record(vec![Field::required(
             "value",
-            SchemaType::Struct {
-                name: "Box".into(),
+            SchemaType::Custom {
+                name: Some("Box".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required("__LoOp", SchemaType::I32)],
             },
         )]),
@@ -229,21 +247,34 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         },
     ));
 
-    let control_literal = "DecBox = 1, configuration = 2, _configuration = 3".to_owned();
+    let control_literal = concat!(
+        "dec_box = 1, configuration = 2, _configuration = 3, ",
+        "select = 4, async = 5, yield = 6, checked = 7, on = 8"
+    );
     fixtures.push(fixture(
         "nonreserved_identifier_controls",
         control_literal,
         "",
         Schema::record(vec![
-            Field::required("DecBox", SchemaType::I32),
+            Field::required("dec_box", SchemaType::I32),
             Field::required("configuration", SchemaType::I32),
             Field::required("_configuration", SchemaType::I32),
+            Field::required("select", SchemaType::I32),
+            Field::required("async", SchemaType::I32),
+            Field::required("yield", SchemaType::I32),
+            Field::required("checked", SchemaType::I32),
+            Field::required("on", SchemaType::I32),
         ]),
         SourceExpectation::Accept,
         MonExpectation::Accept(Value::Record(vec![
-            ("DecBox".into(), Value::I32(1)),
+            ("dec_box".into(), Value::I32(1)),
             ("configuration".into(), Value::I32(2)),
             ("_configuration".into(), Value::I32(3)),
+            ("select".into(), Value::I32(4)),
+            ("async".into(), Value::I32(5)),
+            ("yield".into(), Value::I32(6)),
+            ("checked".into(), Value::I32(7)),
+            ("on".into(), Value::I32(8)),
         ])),
     ));
 
@@ -258,11 +289,12 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         fixture(
             "literal_words_keep_value_roles",
             word_literal,
-            "WordRoles = |\n    truth Bool,\n    falsehood Bool,\n    absent I32?,\n|\n",
+            "WordRoles = (\n    truth Bool,\n    falsehood Bool,\n    absent I32?,\n)\n",
             Schema::record(vec![Field::required(
                 "words",
-                SchemaType::Struct {
-                    name: "WordRoles".into(),
+                SchemaType::Custom {
+                    name: Some("WordRoles".into()),
+                    variants: Vec::new(),
                     fields: word_fields,
                 },
             )]),
@@ -279,7 +311,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         .with_source_nominal_type("words", "WordRoles")
         .with_source_optional("words.absent"),
     );
-    let quoted_literal = r#"text = "if", truth = "true""#;
+    let quoted_literal = r#"text = "into", truth = "true""#;
     fixtures.push(fixture(
         "quoted_reserved_spellings_remain_string_data",
         quoted_literal,
@@ -290,18 +322,24 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ]),
         SourceExpectation::Accept,
         MonExpectation::Accept(Value::Record(vec![
-            ("text".into(), Value::String("if".into())),
+            ("text".into(), Value::String("into".into())),
             ("truth".into(), Value::String("true".into())),
         ])),
     ));
 
-    let map_value = r#"{"if" = 1, "true" = 2}"#;
+    let map_value = r#"["if" = 1, "true" = 2, "case" = 3, "from" = 4, "in" = 5, "into" = 6, "through" = 7, "when" = 8]"#;
     let map_literal = format!("map = {map_value}");
     let map_expected = Value::Record(vec![(
         "map".into(),
         Value::Map(vec![
             (Value::String("if".into()), Value::I32(1)),
             (Value::String("true".into()), Value::I32(2)),
+            (Value::String("case".into()), Value::I32(3)),
+            (Value::String("from".into()), Value::I32(4)),
+            (Value::String("in".into()), Value::I32(5)),
+            (Value::String("into".into()), Value::I32(6)),
+            (Value::String("through".into()), Value::I32(7)),
+            (Value::String("when".into()), Value::I32(8)),
         ]),
     )]);
     let string_keyed_map = fixture(
@@ -319,9 +357,9 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         MonExpectation::Accept(map_expected),
     );
     let string_keyed_map = string_keyed_map
-        .with_source_override(
-            "MapHolder = | map [String = I32] |\ndata = MapHolder(map = [\"if\" = 1, \"true\" = 2])\n",
-        )
+        .with_source_override(format!(
+            "MapHolder = ( map [String = I32] )\ndata = MapHolder(map = {map_value})\n"
+        ))
         .with_source_nominal_type("", "MapHolder");
     fixtures.push(string_keyed_map);
 

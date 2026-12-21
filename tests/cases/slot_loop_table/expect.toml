@@ -1,0 +1,30 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """<td style=\"text-align: center;\">Priya</td>|<td style=\"text-align: center;\">Priya</td>
+<tr>ab</tr>|<tr>ab</tr>
+<table>raw</table>|<table>raw</table>
+<table><tr><td style=\"text-align: center;\">Priya</td><td style=\"\">24</td></tr><tr><td style=\"font-size: smaller;\">Rob</td></tr></table>|<table><tr><td style=\"text-align: center;\">Priya</td><td style=\"\">24</td></tr><tr><td style=\"font-size: smaller;\">Rob</td></tr></table>
+0;1;|0;1;
+Emmy;Huw;|Emmy;Huw;
+<i style=\"red\">0</i><i style=\"red\">1</i>|<i style=\"red\">0</i><i style=\"red\">1</i>
+1;2;|1;2;
+<table><tr><td style=\"text-align: center;\">Priya</td><td style=\"\">24</td></tr></table>|<table><tr><td style=\"text-align: center;\">Priya</td><td style=\"\">24</td></tr></table>
+0;|0;
+7;7;|8;8;
+ <td style=\"text-align: center;font-size: smaller;color:red;\">a b</td> <td style=\"text-align: center;font-size: smaller;color:red;\">c</td>
+ <td style=\"text-align: center;\"><p>Before <strong>bold</strong> after</p></td> <td style=\"text-align: center;\"><p>Next</p></td>
+ <td style=\"text-align: center;font-size: smaller;\">Priya</td> <td style=\"text-align: center;font-size: smaller;\">24</td>| <td style=\"\">ab</td>| <td style=\"\"></td>|end
+<table style=\"s\">
+        \n        <tr style=\"h\">
+            <th scope=\"col\" style=\"text-align: center;\">Name</th>
+</tr>
+
+
+<tr style=\"r\"> <td style=\"\">Rob</td></tr>
+</table>
+<ul><li>Build</li><li class=\"current\">Test</li><li>Ship</li></ul>|<ul><li>Build</li><li class=\"current\">Test</li><li>Ship</li></ul>
+<ul><li>Build</li><li class=\"current\">Test</li><li>Ship</li></ul>|<ul><li>Build</li><li class=\"current\">Test</li><li>Ship</li></ul>
+<ul><li>Build</li><li>Ship</li></ul>|<ul><li>Build</li><li>Ship</li></ul>"""

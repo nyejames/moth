@@ -9,4 +9,4 @@ message_contains = ["Type mismatch in declaration: expected String, found I32"]
 code = "MOTH-TYPE-0001"
 path = "input/@entry.moth"
 line = 8
-column = 22
+column = 20

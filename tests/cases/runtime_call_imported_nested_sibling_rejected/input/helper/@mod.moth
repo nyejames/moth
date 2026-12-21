@@ -1,8 +1,8 @@
 $export
-Inner = |items [I32]|
+Inner = (items [I32])
 
 $export
-Box = |inner Inner|
+Box = (inner Inner)
 
 $export
 pair {  -> Box, Box:

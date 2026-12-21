@@ -1,7 +1,7 @@
-Vector2 = |
+Vector2 = (
     x F64,
     y F64,
-|
+)
 
 reset {this ~Vector2 :
     ~this.x = 0.0
@@ -11,4 +11,5 @@ reset {this ~Vector2 :
 vec ~= Vector2(12.0, 87.0)
 ~vec.reset()
 
-~[: method_receiver_this_success x=[vec.x] y=[vec.y]]
+$runtime
+[: method_receiver_this_success x=[vec.x] y=[vec.y]]

@@ -3,4 +3,5 @@ make {value Bool -> [Bool]:
 }
 
 items = make(true)
-~[:ordered construction reachable]
+$runtime
+[:ordered construction reachable]

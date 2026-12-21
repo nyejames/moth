@@ -1,0 +1,15 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022"]
+
+# `[Char]` is `String`, so its characters are not yet a slot-loop source.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_text_source"
+path = "input/@entry.moth"
+line = 1
+column = 28
+count = 1

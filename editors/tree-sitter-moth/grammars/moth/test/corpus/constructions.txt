@@ -86,52 +86,58 @@ invalid = ["key" = 1:body]
 ---
 
 ==================
-Construction slots, insert, presence guard and wrappers retain syntactic roles
+Construction slots, insert, presence guard and slot loops retain syntactic roles
 ==================
 card #= [:
-    [$slot 1]
-    [$supplied title, $html:<h2>[$slot title = "Default"]</h2>]
-    [$before "<li>", $after "</li>":[$slot][$fresh: child]]
+    [from 1,]
+    [$html, if from title,:<h2>[from title = "Default"]</h2>]
+    [loop from rows [String] |row, index|:[index]. [row]]
+    [from]
 ]
-article = [card, "Lead":[$in title, $md: **Heading**]]
+article = [card, "Lead":[in title, $md: **Heading**]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
       (template_text)
-      (construction head: (construction_head (slot_directive target: (number))))
+      (construction head: (construction_head (slot_read target: (number))))
       (template_text)
       (construction
-        head: (construction_head (supplied_directive target: (identifier)) formatter: (formatter_directive))
+        head: (construction_head formatter: (formatter_directive) (slot_guard target: (identifier)))
         body: (template_body (template_text)
-          (construction head: (construction_head (slot_directive target: (identifier) default: (string))))
+          (construction head: (construction_head (slot_read target: (identifier) default: (string))))
           (template_text)))
       (template_text)
       (construction
-        head: (construction_head (before_directive operand: (string)) (after_directive operand: (string)))
+        head: (construction_head (loop_header
+          source: (slot_source target: (identifier) type: (slot_type element: (type_name (builtin_type))))
+          bindings: (loop_bindings item: (identifier) index: (identifier))))
         body: (template_body
-          (construction head: (construction_head (slot_directive)))
-          (construction head: (construction_head (fresh_directive)) body: (template_body (template_text)))))
+          (construction head: (construction_head (identifier)))
+          (template_text)
+          (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction head: (construction_head (slot_read)))
       (template_text))))
   (binding name: (identifier)
     value: (construction head: (construction_head (identifier) (string))
       body: (template_body
-        (construction head: (construction_head (insert_directive target: (identifier)) formatter: (formatter_directive))
+        (construction head: (construction_head (slot_insert target: (identifier)) formatter: (formatter_directive))
           body: (template_body (template_text)))))))
 
 ==================
 Construction slot keys and defaults allow line breaks without splitting the head
 ==================
 card #= [:
-    [$slot
+    [from
       true_colors
       =
       "Default"]
-    [$supplied
+    [if from
       true_colors:present]
 ]
-article = [card:[$in
+article = [card:[in
   true_colors:chosen]]
 ---
 
@@ -139,65 +145,191 @@ article = [card:[$in
   (binding name: (identifier)
     value: (construction body: (template_body
       (template_text)
-      (construction head: (construction_head (slot_directive target: (identifier) default: (string))))
+      (construction head: (construction_head (slot_read target: (identifier) default: (string))))
       (template_text)
-      (construction head: (construction_head (supplied_directive target: (identifier)))
+      (construction head: (construction_head (slot_guard target: (identifier)))
         body: (template_body (template_text)))
       (template_text))))
   (binding name: (identifier)
     value: (construction head: (construction_head (identifier))
       body: (template_body
-        (construction head: (construction_head (insert_directive target: (identifier)))
+        (construction head: (construction_head (slot_insert target: (identifier)))
           body: (template_body (template_text)))))))
 
 ==================
 Construction default slots and Unicode keys retain their own fields
 ==================
-card #= [:[$slot="Fallback"][$slot
-= "Fallback"][$slot _name][$slot _é][$slot trueé][$supplied _name:present]]
-article = [card:[$in _name:chosen]]
+card #= [:[from="Fallback"][from
+= "Fallback"][from _name][from _é][from trueé][if from _name:present][if from:present]]
+article = [card:[in _name:chosen]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
-      (construction head: (construction_head (slot_directive default: (string))))
-      (construction head: (construction_head (slot_directive default: (string))))
-      (construction head: (construction_head (slot_directive target: (identifier))))
-      (construction head: (construction_head (slot_directive target: (identifier))))
-      (construction head: (construction_head (slot_directive target: (identifier))))
-      (construction head: (construction_head (supplied_directive target: (identifier)))
+      (construction head: (construction_head (slot_read default: (string))))
+      (construction head: (construction_head (slot_read default: (string))))
+      (construction head: (construction_head (slot_read target: (identifier))))
+      (construction head: (construction_head (slot_read target: (identifier))))
+      (construction head: (construction_head (slot_read target: (identifier))))
+      (construction head: (construction_head (slot_guard target: (identifier)))
+        body: (template_body (template_text)))
+      (construction head: (construction_head (slot_guard))
         body: (template_body (template_text))))))
   (binding name: (identifier)
     value: (construction head: (construction_head (identifier))
       body: (template_body
-        (construction head: (construction_head (insert_directive target: (identifier)))
+        (construction head: (construction_head (slot_insert target: (identifier)))
           body: (template_body (template_text)))))))
 
 ==================
-Construction multiline default needs layout after equals
+Construction slot loops read default, named and positional keys with a bracketed type
 ==================
-slot = [:[$slot
-="bad"]]
+cells #String = [:
+    [loop from [String] |cell|:<td>[cell]</td>]
+    [loop from 1 [[Char]] |label|:[label]]
+    [loop from nodes [html.Node] |node|:[from]]
+]
+---
+
+(source_file
+  (binding name: (identifier) type: (type_annotation (type_name (builtin_type)))
+    value: (construction body: (template_body
+      (template_text)
+      (construction
+        head: (construction_head (loop_header
+          source: (slot_source type: (slot_type element: (type_name (builtin_type))))
+          bindings: (loop_bindings item: (identifier))))
+        body: (template_body (template_text) (construction head: (construction_head (identifier))) (template_text)))
+      (template_text)
+      (construction
+        head: (construction_head (loop_header
+          source: (slot_source target: (number) type: (slot_type element: (collection_type element: (type_name (builtin_type)))))
+          bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction
+        head: (construction_head (loop_header
+          source: (slot_source target: (identifier) type: (slot_type element: (qualified_type (identifier) (identifier))))
+          bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (slot_read)))))
+      (template_text)))))
+
+==================
+Construction slot loops share a head only with a preceding formatter
+==================
+values = [:
+    [$html, loop from [String] |cell|:<td>[cell]</td>]
+    [$code "moth", loop from [String] |cell|:42]
+]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
-      (construction head: (construction_head (slot_directive))
-        (ERROR (identifier)))))))
+      (template_text)
+      (construction
+        head: (construction_head
+          formatter: (formatter_directive)
+          (loop_header
+            source: (slot_source type: (slot_type element: (type_name (builtin_type))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body
+          (template_text)
+          (construction head: (construction_head (identifier)))
+          (template_text)))
+      (template_text)
+      (construction
+        head: (construction_head
+          formatter: (code_directive operand: (string))
+          (loop_header
+            source: (slot_source type: (slot_type element: (type_name (builtin_type))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (listing_body (listing_text)))
+      (template_text)))))
+
+==================
+Construction slot loop sources use ordinary element types
+==================
+values = [:
+    [loop from [I32?] |value|:[value]]
+    [loop from [[4 I32]] |row|:[row]]
+    [loop from [[capacity I32]] |row|:[row]]
+    [loop from [Box of I32] |box|:[box]]
+    [loop from [[String = I32]] |map|:[map]]
+    [loop from nodes [html.Node] |node|:[from]]
+]
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (template_text)
+      (construction
+        head: (construction_head
+          (loop_header
+            source: (slot_source type: (slot_type
+              element: (optional_type type: (type_name (builtin_type)))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction
+        head: (construction_head
+          (loop_header
+            source: (slot_source type: (slot_type
+              element: (fixed_collection_type capacity: (number) element: (type_name (builtin_type)))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction
+        head: (construction_head
+          (loop_header
+            source: (slot_source type: (slot_type
+              element: (fixed_collection_type capacity: (identifier) element: (type_name (builtin_type)))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction
+        head: (construction_head
+          (loop_header
+            source: (slot_source type: (slot_type
+              element: (generic_type
+                constructor: (type_name (identifier))
+                argument: (type_name (builtin_type)))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction
+        head: (construction_head
+          (loop_header
+            source: (slot_source type: (slot_type
+              element: (map_type
+                key: (type_name (builtin_type))
+                operator: (map_separator)
+                value: (type_name (builtin_type)))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (identifier)))))
+      (template_text)
+      (construction
+        head: (construction_head
+          (loop_header
+            source: (slot_source target: (identifier) type: (slot_type
+              element: (qualified_type (identifier) (identifier))))
+            bindings: (loop_bindings item: (identifier))))
+        body: (template_body (construction head: (construction_head (slot_read)))))
+      (template_text)))))
 
 ==================
 Construction punctuation does not extend a reserved word into a slot key
 ==================
-wildcard = [:[$slot _—]]
-boolean = [:[$slot true—]]
+wildcard = [:[from _—]]
+boolean = [:[from true—]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
-      (construction head: (construction_head (slot_directive))
+      (construction head: (construction_head (slot_read))
         (ERROR (UNEXPECTED 8212))))))
   (binding name: (identifier)
     value: (construction body: (template_body
@@ -207,16 +339,16 @@ boolean = [:[$slot true—]]
 ==================
 Construction wildcard is not a slot, insert or presence target
 ==================
-slot = [:[$slot _]]
-insert = [:[$in _:body]]
-guard = [:[$supplied _:body]]
+slot = [:[from _]]
+insert = [:[in _:body]]
+guard = [:[if from _:body]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
-        head: (construction_head (slot_directive))
+        head: (construction_head (slot_read))
         (ERROR (UNEXPECTED ']'))))))
   (binding name: (identifier)
     value: (construction body: (template_body
@@ -226,27 +358,27 @@ guard = [:[$supplied _:body]]
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
-        head: (construction_head (supplied_directive))
+        head: (construction_head (slot_guard))
         (ERROR (UNEXPECTED ':'))
         body: (template_body (template_text)))))))
 
 ==================
 Construction slot rejects a Boolean token as a target
 ==================
-value = [:[$slot true]]
+value = [:[from true]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
-        head: (construction_head (slot_directive))
+        head: (construction_head (slot_read))
         (ERROR (identifier)))))))
 
 ==================
 Construction insert rejects a Boolean token as a target
 ==================
-value = [:[$in true:body]]
+value = [:[in true:body]]
 ---
 
 (source_file
@@ -260,92 +392,175 @@ value = [:[$in true:body]]
 ==================
 Construction guard rejects a Boolean token as a target
 ==================
-value = [:[$supplied true:body]]
+value = [:[if from true:body]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
-        head: (construction_head (supplied_directive))
-        (ERROR (identifier))
+        head: (construction_head (if_header (ERROR) condition: (boolean)))
         body: (template_body (template_text)))))))
+
+==================
+Construction slot keys cannot be reserved words
+:error
+==================
+value = [:[from in][in from:body]]
+---
 
 ==================
 Construction slot cannot open a body
 :error
 ==================
-value = [:[$slot title:body]]
+value = [:[from title:body]]
 ---
 
 ==================
 Construction slot target is not a string operand
 :error
 ==================
-value = [:[$slot "title"]]
+value = [:[from "title"]]
 ---
 
 ==================
 Construction insert target is not positional
 :error
 ==================
-value = [:[$in 1:body]]
+value = [:[in 1:body]]
+---
+
+==================
+Construction insert requires a target
+:error
+==================
+value = [:[in:body]]
 ---
 
 ==================
 Construction guard requires a body separator
 :error
 ==================
-value = [:[$supplied title]]
+value = [:[if from title]]
 ---
 
 ==================
 Construction guard cannot take a default
 :error
 ==================
-value = [:[$supplied title = "Default":body]]
+value = [:[if from title = "Default":body]]
 ---
 
 ==================
 Construction guard cannot share its head with a wrapper
 :error
 ==================
-value = [:[$supplied title, card:body]]
+value = [:[if from title, card:body]]
+---
+
+==================
+Construction guard shares its head only with a preceding formatter
+:error
+==================
+value = [:[if from title, $md:body]]
 ---
 
 ==================
 Construction guard cannot select literal mode alongside a second formatter
 :error
 ==================
-value = [:[$supplied title, $md, $code:[body]]]
+value = [:[$md, $code, if from title:[body]]]
 ---
 
 ==================
 Construction guard cannot be an ordinary value
 :error
 ==================
-value = render([$supplied title:body])
+value = render([if from title:body])
 ---
 
 ==================
-Construction before requires an operand
+Construction slot loop requires a bracketed collection type
 :error
 ==================
-value = [$before:[child]]
+value = [loop from rows |row|:[row]]
 ---
 
 ==================
-Construction after requires a comma before the directive
+Construction slot loop requires an item binding
 :error
 ==================
-value = [$before "<p>" $after "</p>":[child]]
+value = [loop from [I32]:x]
 ---
 
 ==================
-Construction fresh cannot take an operand
+Construction slot loop source takes no fallback
 :error
 ==================
-value = [:[$fresh "child":body]]
+value = [loop from rows = "Draft" [String] |row|:[row]]
+---
+
+==================
+Construction slot loop rejects an expression or receiver prefix
+:error
+==================
+value = [card, loop from [String] |cell|:[cell]]
+---
+
+==================
+Construction slot loop rejects a receiver prefix
+:error
+==================
+value = [this, loop from [String] |cell|:[cell]]
+---
+
+==================
+Construction slot loop rejects another head item after a formatter
+:error
+==================
+value = [$html, card, loop from [String] |cell|:[cell]]
+---
+
+==================
+Construction slot loop source rejects a fixed-capacity collection type
+:error
+==================
+value = [loop from [4 I32] |row|:[row]]
+---
+
+==================
+Construction slot loop source rejects a map type
+:error
+==================
+value = [loop from [String = I32] |row|:[row]]
+---
+
+==================
+Construction retired slot directive has no production
+:error
+==================
+value = [:[$slot title]]
+---
+
+==================
+Construction retired insert directive has no production
+:error
+==================
+value = [card:[$in title:body]]
+---
+
+==================
+Construction retired supplied guard has no production
+:error
+==================
+value = [:[$supplied title:body]]
+---
+
+==================
+Construction retired child decoration has no production
+:error
+==================
+value = [$before "<li>", $after "</li>":[$fresh:child]]
 ---
 
 ==================
@@ -412,7 +627,7 @@ let bracket = "["; // ]
 ]
 generic = [$code:[literal]]
 computed = [$code choose(format = [:rust]):[literal]]
-plain = [$in sample, $code "text", if show:[literal]]
+plain = [in sample, $code "text", if show:[literal]]
 ---
 
 (source_file
@@ -433,7 +648,7 @@ plain = [$in sample, $code "text", if show:[literal]]
       body: (listing_body (listing_brackets (listing_body (listing_text))))))
   (binding name: (identifier)
     value: (construction head: (construction_head
-      (insert_directive target: (identifier)) formatter: (code_directive operand: (string)) (if_header condition: (identifier)))
+      (slot_insert target: (identifier)) formatter: (code_directive operand: (string)) (if_header condition: (identifier)))
       body: (listing_body (listing_brackets (listing_body (listing_text)))))))
 
 ==================

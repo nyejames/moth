@@ -1,10 +1,10 @@
-A must:
-    req |This|
-;
+A = {
+    req {This}
+}
 
-B must:
-    req |This|
-;
+B = {
+    req {This}
+}
 
 A must not B
 A must not B

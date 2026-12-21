@@ -4,3 +4,11 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0049"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0049"
+reason = "invalid_match_pattern.duplicate_capture_binding"
+path = "input/@entry.moth"
+line = 11
+column = 40
+secondary_labels = [{ occurrence = 1, path = "input/@entry.moth", line = 11, column = 24 }]

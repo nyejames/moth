@@ -1,6 +1,7 @@
-External binding packages give you typed functions, constants and opaque types
-from code written outside Moth. The HTML builder supports annotated JavaScript
-imports.
+When you call a JavaScript or WebAssembly function, you need to know
+what to pass and what you'll get back. A `@moth.sig` comment gives
+the function a Moth name and an exact signature. Keep the file extension
+in the dependency clause.
 
 ### Annotated JavaScript
 
@@ -52,7 +53,20 @@ Moth values that cross into JavaScript go by value. JavaScript can't hold
 references into Moth storage. Opaque handles represent foreign identities,
 not Moth references.
 
-### Wasm components
+### Calling WebAssembly text
 
-Precompiled, general-purpose Wasm components use a value-only WIT interface.
-See @#external-binding-contracts (External binding contracts advanced).
+Suppose `vendor/limits.wat` exports a function annotated with
+`@moth.sig min_i32 {left I32, right I32 -> I32}`.
+
+[codeblock, $code "moth":
+    @vendor/limits.wat min_i32
+
+    limit = min_i32(12, 8)
+]
+
+The annotation promises two `I32` inputs and one `I32` result. Moth
+checks the actual Wasm function against that promise. A second numeric
+type needs its own concrete implementation. See @#external-binding-contracts
+(External binding contracts) for the module.
+
+General-purpose compiled Wasm components use a value-only WIT interface.

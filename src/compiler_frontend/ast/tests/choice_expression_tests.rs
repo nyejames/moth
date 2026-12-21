@@ -16,13 +16,14 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, parse_single_file_ast, parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 
 #[test]
 fn resolves_choice_variant_expressions_with_choice_types() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
      echo_status {status Status  -> Status:\n\
          return status\n\
      }\n\
@@ -129,7 +130,7 @@ fn resolves_choice_variant_expressions_with_choice_types() {
 #[test]
 fn reports_unknown_choice_variant_with_targeted_diagnostic() {
     let failure = parse_single_file_ast_diagnostic(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
          value = Status::Unknown\n",
     );
     assert_ast_diagnostic(
@@ -140,9 +141,68 @@ fn reports_unknown_choice_variant_with_targeted_diagnostic() {
 }
 
 #[test]
+fn contextual_variant_requires_a_receiving_type() {
+    let source = "Status = (: Ready)\nvalue = ::Ready\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0029",
+        Some("invalid_choice_variant.unreceived_variant"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("::", 0).span_in(source))
+    );
+}
+
+#[test]
+fn variant_parentheses_follow_total_selected_fields() {
+    for source in [
+        "Status = (count I32 = 0 : Ready)\nvalue = Status::Ready\n",
+        "Status = (: Ready = (count I32 = 0))\nvalue = Status::Ready\n",
+        "Status = (count I32 : Ready)\nvalue = Status::Ready\n",
+        "Status = (count I32 = 0 : Ready)\nvalue Status = ::Ready\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0029",
+            Some("invalid_choice_variant.variant_missing_parentheses"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("Ready", 1).span_in(source))
+        );
+    }
+
+    let missing_field =
+        parse_single_file_ast_diagnostic("Status = (count I32 : Ready)\nvalue = Status::Ready()\n");
+    assert_ast_diagnostic(
+        &missing_field,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.missing_argument"),
+    );
+    let fieldless =
+        parse_single_file_ast_diagnostic("Direction = (: North)\nvalue = Direction::North()\n");
+    assert_ast_diagnostic(
+        &fieldless,
+        "MOTH-RULE-0029",
+        Some("invalid_choice_variant.unit_variant_with_parentheses"),
+    );
+
+    parse_single_file_ast(
+        "Status = (count I32 = 0 : Ready, Done = (value I32 = 1))\n\
+         first = Status::Ready()\n\
+         second Status = ::Done()\n\
+         Direction = (: North)\n\
+         third = Direction::North\n",
+    );
+}
+
+#[test]
 fn reports_spacing_after_choice_separator_without_variant_text() {
     assert_choice_separator_gap(
-        "Status :: Ready, Busy;\nvalue = Status::\n",
+        "Status = (:Ready, Busy)\nvalue = Status::\n",
         ChoiceVariantSeparatorGap::After,
     );
 }
@@ -150,7 +210,7 @@ fn reports_spacing_after_choice_separator_without_variant_text() {
 #[test]
 fn rejects_line_break_or_comment_before_choice_separator() {
     for reference in ["Status\n::Ready", "Status -- note\n::Ready"] {
-        let source = format!("Status :: Ready;\nvalue = {reference}\n");
+        let source = format!("Status = (:Ready)\nvalue = {reference}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -168,10 +228,10 @@ fn rejects_line_break_or_comment_before_choice_separator() {
 #[test]
 fn generic_choice_application_in_value_position_is_a_type_annotation() {
     let source = r#"
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
 value = Maybe of I32
 "#;
@@ -217,7 +277,7 @@ fn rejects_choice_separator_gaps_in_expressions() {
             ChoiceVariantSeparatorGap::After,
         ),
     ] {
-        let source = format!("Status :: Ready;\nvalue = {constructor}\n");
+        let source = format!("Status = (:Ready)\nvalue = {constructor}\n");
         assert_choice_separator_gap(&source, expected_gap);
     }
 }
@@ -225,7 +285,7 @@ fn rejects_choice_separator_gaps_in_expressions() {
 #[test]
 fn rejects_newline_after_choice_separator_in_function_body() {
     assert_choice_separator_gap(
-        "Status :: Ready;\n\
+        "Status = (:Ready)\n\
          make {  -> Status:\n\
              return Status::\n\
                  Ready\n\

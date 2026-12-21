@@ -1,0 +1,12 @@
+$export
+cells #String = [$html:[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]]
+$export
+guarded_cells #String = [$html:[if from show:[loop from [String] |cell|:<i>[cell]</i>]]]
+$export
+guarded_tone #String = [$html:[if from show:[loop from [String] |cell|:<i style="[from tone]">[cell]</i>]]]
+$export
+default_cells #String = [$html:<section style="[from style = "base;"]">[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]</section>]
+$export
+make_captured type T {unused T -> String: return [cells:[:cap][:tured]]}
+$export
+resource_cells #String = [$html:[loop from [String] |cell|:<li>[@logo.svg]=[cell]</li>]]

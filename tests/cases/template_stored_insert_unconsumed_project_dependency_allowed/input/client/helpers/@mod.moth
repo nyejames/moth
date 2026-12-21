@@ -1,9 +1,9 @@
 @project name
 
-guarded #String = [:[$supplied extra:[name]]]
+guarded #String = [:[if from extra:[name]]]
 
 $export
-project_text #= [$in title:prefix[guarded:]]
+project_text #= [in title:prefix[guarded:]]
 
 $export
-presence_only #= [$in presence:[name]]
+presence_only #= [in presence:[name]]

@@ -1,6 +1,6 @@
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 Point(1, 2).x = 5

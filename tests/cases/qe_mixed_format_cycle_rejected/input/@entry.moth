@@ -1,3 +1,4 @@
 @alpha_value alpha_value
 
-~[: [alpha_value] ]
+$runtime
+[: [alpha_value] ]

@@ -246,8 +246,6 @@ None.
   - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F05: Pure forwarding layers and a constant-argument mapper remain in the lowering dispatch](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f05-pure-forwarding-layers-and-a-constant-argument-mapper-remain-in-the-lowering-dispatch)
   - `Redundancy` | `frontend.hir.lowering`
-- [AUD-0057-F06: Nominal struct and choice ID resolution by type is implemented three times each, and the generic registrars carry unused parameters](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f06-nominal-struct-and-choice-id-resolution-by-type-is-implemented-three-times-each-and-the-generic-registrars-carry-unused-parameters)
-  - `Redundancy` | `frontend.hir.lowering`
 - [AUD-0057-F07: Named-local registration is hand-copied four times and the copies register different side-table facts](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f07-named-local-registration-is-hand-copied-four-times-and-the-copies-register-different-side-table-facts)
   - `Redundancy` | `frontend.hir.lowering`
 

@@ -43,8 +43,7 @@ pub(crate) struct ValidateTraitEvidenceInput<'a> {
     pub(crate) type_environment: &'a TypeEnvironment,
     pub(crate) binding_environment: &'a HeaderBindingEnvironment,
     pub(crate) nominal_type_ids_by_path: &'a FxHashMap<PathId, TypeId>,
-    pub(crate) struct_source_by_path: &'a FxHashMap<PathId, PathId>,
-    pub(crate) choice_source_by_path: &'a FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) source_paths_by_source_id:
         &'a FxHashMap<crate::compiler_frontend::source::SourceId, PathId>,
     pub(crate) string_table: &'a mut StringTable,
@@ -107,8 +106,7 @@ pub(crate) fn validate_trait_evidence(
             conformance_source_file: &conformance_source_file,
             visibility,
             nominal_type_ids_by_path: input.nominal_type_ids_by_path,
-            struct_source_by_path: input.struct_source_by_path,
-            choice_source_by_path: input.choice_source_by_path,
+            nominal_source_by_path: input.nominal_source_by_path,
             type_environment: input.type_environment,
             string_table: input.string_table,
         };

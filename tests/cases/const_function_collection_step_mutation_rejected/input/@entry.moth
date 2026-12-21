@@ -1,0 +1,9 @@
+grow #{  -> I32:
+    values ~= [1, 2, 3]
+    loop values by 2 |item| {
+        ~values.push(item)
+    }
+    return values.length()
+}
+
+result #I32 = grow()

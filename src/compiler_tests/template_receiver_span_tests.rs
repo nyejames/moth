@@ -9,6 +9,61 @@ use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use std::fs;
 
 #[test]
+fn deferred_generic_call_in_wrapper_keeps_its_request_across_public_routes() {
+    let directory = tempfile::tempdir().expect("create generic wrapper project");
+    let root = directory.path();
+    fs::write(
+        root.join("@config.moth"),
+        "project #= (name = \"generic_wrapper_request\")\nhtml #= ()\n",
+    )
+    .expect("write project config");
+    fs::create_dir_all(root.join("facade/provider")).expect("create generic provider");
+    fs::write(
+        root.join("facade/provider/@mod.moth"),
+        "$export\nkeep type Item {x Item -> Item: return x}\n",
+    )
+    .expect("write generic provider");
+    fs::write(
+        root.join("facade/@mod.moth"),
+        "$export @provider\n@provider keep\n$export\n@provider keep\n",
+    )
+    .expect("write generic re-export");
+
+    for (declaration, import) in [
+        ("keep type Item {x Item -> Item: return x}\n", ""),
+        ("", "@facade/provider keep\n"),
+        ("", "@facade keep\n"),
+    ] {
+        for numeric in ["n = 3", "n I64 = 3"] {
+            let source = format!(
+                "{import}{declaration}\
+                 card #= [:<p>[from]</p>]\n\
+                 ch {{n I64 -> Char: return 'a'}}\n\
+                 take {{n I64:}}\n\
+                 run {{-> String:\n    {numeric}\n\
+                     out = [card:[:[keep(ch(n))]]]\n\
+                     take(n)\n    return out\n}}\n\
+                 $runtime\n[:[run()]]\n"
+            );
+            fs::write(root.join("@entry.moth"), &source).expect("write wrapper application");
+            let mut stops = DiagnosticDiscoveryStops::NONE;
+            let result = build_project(
+                &HtmlProjectBuilder::new(),
+                root.to_str().expect("project path is UTF-8"),
+                &[],
+                &BuildConfigInputSet::new(),
+                &mut stops,
+            )
+            .unwrap_or_else(|never| match never {});
+            assert!(
+                matches!(result, Ok(CompilationOutcome::Success { .. })),
+                "generic call inside a wrapper should compile: {source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn second_head_receiver_covers_both_authored_operands() {
     let gap = " ".repeat(1_024);
     let extended_first = format!("@data{gap}outer");
@@ -52,7 +107,7 @@ fn second_head_receiver_covers_both_authored_operands() {
         fs::write(root.join("@entry.moth"), source).expect("write receiver application");
         fs::write(
             root.join("data.moth"),
-            "outer #= [:<p>[$slot]</p>]\ninner #= [:<i>[$slot]</i>]\nrecord #= (inner = [:<b>[$slot]</b>])\n",
+            "outer #= [:<p>[from]</p>]\ninner #= [:<i>[from]</i>]\nrecord #= (inner = [:<b>[from]</b>])\n",
         )
         .expect("write wrapper source");
         let mut stops = DiagnosticDiscoveryStops::NONE;
@@ -105,7 +160,7 @@ fn second_head_receiver_covers_both_authored_operands() {
 }
 
 #[test]
-fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
+fn typed_named_and_guarded_helpers_export_like_any_template() {
     let directory = tempfile::tempdir().expect("create diagnostic project");
     let root = directory.path();
     fs::write(
@@ -115,17 +170,13 @@ fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
     .expect("write project config");
     fs::write(root.join("@entry.moth"), "@typed helper\n").expect("write dependency");
     fs::create_dir(root.join("typed")).expect("create provider directory");
-    let nonportable = "invalid_template_slot.non_portable_typed_wrapper";
     for (helper, reason) in [
-        ("$export\nhelper #[I32] = [:[$slot named]]\n", nonportable),
+        ("$export\nhelper #[I32] = [:[from named]]\n", None),
+        ("$export\nhelper #[I32] = [:[if from named:[1]]]\n", None),
+        ("$export\nhelper #= (part = [in named:[1]])\n", None),
         (
-            "$export\nhelper #[I32] = [:[$supplied named:[1]]]\n",
-            nonportable,
-        ),
-        ("$export\nhelper #= (part = [$in named:[1]])\n", nonportable),
-        (
-            "$export\nhelper #String = [$in parent:[([:[$in child:C]])]]\n",
-            "invalid_template_slot.insert_targets_unknown_named_slot",
+            "$export\nhelper #String = [in parent:[([:[in child:C]])]]\n",
+            Some("invalid_template_slot.insert_targets_unknown_named_slot"),
         ),
     ] {
         fs::write(root.join("typed/@mod.moth"), helper).expect("write exported helper");
@@ -138,13 +189,20 @@ fn nonportable_named_and_guarded_helpers_cannot_be_exported() {
             &mut stops,
         )
         .unwrap_or_else(|never| match never {});
+        let Some(reason) = reason else {
+            assert!(
+                matches!(result, Ok(CompilationOutcome::Success { .. })),
+                "{helper} should publish"
+            );
+            continue;
+        };
         let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
             panic!("expected a publication diagnostic for {helper}");
         };
         let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
         let (_, error) = errors
             .next()
-            .expect("publish rejects typed structural helpers");
+            .expect("an insert with no matching slot is diagnosed");
         assert_eq!(error.descriptor().code, "MOTH-RULE-0052", "{helper}");
         assert_eq!(error.reason_key(), Some(reason), "{helper}");
         assert!(errors.next().is_none(), "{helper}");
@@ -163,12 +221,12 @@ fn a_reused_imported_insert_labels_only_the_rejecting_application() {
     fs::create_dir(root.join("provider")).expect("create provider");
     fs::write(
         root.join("provider/@mod.moth"),
-        "$export\nfill #= [$in key:X]\n",
+        "$export\nfill #= [in key:X]\n",
     )
     .expect("write exported insert");
     fs::write(
         root.join("@entry.moth"),
-        "@provider fill\nmatching #String = [:[$slot key]]\nother #String = [:[$slot other]]\n\
+        "@provider fill\nmatching #String = [:[from key]]\nother #String = [:[from other]]\n\
          earlier #String = [matching:[fill]]\nwrong #String = [other:[fill]]\n",
     )
     .expect("write receiving applications");
@@ -219,55 +277,43 @@ fn imported_inserts_require_typed_publication_for_ordered_slots() {
     )
     .expect("write re-export");
     for (annotation, head, body, receiving, slot) in [
-        ("#=", "key", r#"[""]"#, "[I32]", "[$supplied key:[7]]"),
+        ("#=", "key", r#"[""]"#, "[I32]", "[if from key:[7]]"),
+        ("#=", "key", "[if from live:]", "[I32]", "[if from key:[7]]"),
         (
             "#=",
             "key",
-            "[$supplied live:]",
-            "[I32]",
-            "[$supplied key:[7]]",
-        ),
-        (
-            "#=",
-            "key",
-            "[$supplied live:\n    ]",
+            "[if from live:\n    ]",
             "[String]",
-            r#"[$supplied key:["G"]]"#,
+            r#"[if from key:["G"]]"#,
         ),
         (
             "#=",
             "key",
             r#"[if false:["bad"]]"#,
             "[I32]",
-            "[$supplied key:[7]]",
+            "[if from key:[7]]",
         ),
         (
             "#=",
             "key",
             r#"[loop 0 to 0 |i|:["bad"]]"#,
             "[I32]",
-            "[$supplied key:[7]]",
+            "[if from key:[7]]",
         ),
         (
             "#=",
             "key, $raw",
             "[$note:ignored]",
             "[String]",
-            r#"[$supplied key:["G"]]"#,
+            r#"[if from key:["G"]]"#,
         ),
-        (
-            "#=",
-            "key, $html",
-            "[$note:ignored]",
-            "[I32]",
-            "[$slot key]",
-        ),
-        ("#String =", "key", "[1]", "[3 I32]", "[$slot key]"),
-        ("#=", "key", "", "[String]", "[$slot key]"),
+        ("#=", "key, $html", "[$note:ignored]", "[I32]", "[from key]"),
+        ("#String =", "key", "[1]", "[3 I32]", "[from key]"),
+        ("#=", "key", "", "[String]", "[from key]"),
     ] {
         fs::write(
             root.join("facade/provider/@mod.moth"),
-            format!("$export\nfill {annotation} [$in {head}:{body}]\n"),
+            format!("$export\nfill {annotation} [in {head}:{body}]\n"),
         )
         .expect("write exported insert");
         for (import, application) in [

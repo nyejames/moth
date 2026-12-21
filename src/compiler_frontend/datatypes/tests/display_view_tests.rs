@@ -96,7 +96,6 @@ fn view_classifies_each_definition_kind() {
         return_contract: (CallableReturnShape::from_slots([bool_type], None)).into(),
     });
     let generic_type = environment.intern_generic_parameter(GenericParameterId(0), t_name);
-    let anonymous_type = environment.anonymous_const_record_type();
     let unknown_type = TypeId(9_999);
 
     let cases: Vec<(TypeId, TypeDisplayShape<TypeId>)> = vec![
@@ -154,7 +153,6 @@ fn view_classifies_each_definition_kind() {
             TypeDisplayShape::GenericParameter { name: t_name },
         ),
         (external_type, TypeDisplayShape::External(7)),
-        (anonymous_type, TypeDisplayShape::AnonymousConstRecord),
         (unknown_type, TypeDisplayShape::Unknown),
     ];
     for (type_id, expected) in cases {

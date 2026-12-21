@@ -1,4 +1,4 @@
-Cell = |value I32|
+Cell = (value I32)
 
 slot ~= 1
 incoming ~= Cell(2)
@@ -7,4 +7,5 @@ later ~= 3
 ~slot = later
 observed = slot
 ~incoming.value = 9
-~[:[observed]]
+$runtime
+[:[observed]]

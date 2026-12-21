@@ -3,13 +3,14 @@ unused_error_helper {  -> Error!:
 }
 
 load_message {fail Bool  -> String, Error!:
-    if fail:
+    if fail {
         return! Error("authored failure")
-    ;
+    }
     return "success"
 }
 
-message = load_message(true) catch |err|:
+message = load_message(true) catch |err| {
     then [:recovered=[err.message]]
-;
-~[:[message]]
+}
+$runtime
+[:[message]]

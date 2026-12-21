@@ -1,4 +1,4 @@
-Pair = |left [I32], right [I32]|
+Pair = (left [I32], right [I32])
 
 next {  -> I32:
     return 7
@@ -8,4 +8,5 @@ items ~= [1]
 pair ~= Pair(items, items)
 observed = pair.left
 ~pair.right.push(next())
-~[:left=[observed.length()] right=[pair.right.length()]]
+$runtime
+[:left=[observed.length()] right=[pair.right.length()]]

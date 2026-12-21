@@ -9,9 +9,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["Core time"]]
-[$in description:["Duration, TimeMark and Timestamp helpers in @core/time."]]
-[$in head:[language_theme_head]]
+[in title:["Core time"]]
+[in description:["Duration, TimeMark and Timestamp helpers in @core/time."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -26,9 +26,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:time-helpers]
-        [$in title:Time helpers]
-        [$in advanced:[time_advanced]]
+        [in key:time-helpers]
+        [in title:Time helpers]
+        [in advanced:[time_advanced]]
 
         [time_basic]
     ]
@@ -36,9 +36,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../random/]
-        [$in previous_title:Core random]
-        [$in next_path:../]
-        [$in next_title:Core packages]
+        [in previous_path:../random/]
+        [in previous_title:Core random]
+        [in next_path:../]
+        [in next_title:Core packages]
     ]
 ]

@@ -1,3 +1,6 @@
+//! Checks how a file's module role controls exports, entry work and the
+//! visibility of root-local declarations during header preparation.
+
 use super::*;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView, InvalidTemplateStructureCode,
@@ -9,26 +12,25 @@ use crate::compiler_frontend::semantic_identity::ModuleRootFiles;
 fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(
-            "$export\nButton = | label String |\n~[ Button(\"ignored\") ]\n",
+            "$export\nButton = ( label String )\n$runtime\n[ Button(\"ignored\") ]\n",
             "src/@mod.moth",
             "src/@entry.moth",
         ),
         "an API-only normal root must reject its top-level runtime body",
     );
     assert_eq!(errors.diagnostics.len(), 1);
+    let diagnostic = errors.diagnostics.first().expect("expected one diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidTemplateDirectiveView>()
+        .expect("expected runtime directive placement facts");
     assert_eq!(
-        errors
-            .diagnostics
-            .first()
-            .expect("expected one diagnostic")
-            .descriptor()
-            .code,
-        "MOTH-RULE-0023"
+        facts.reason,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
     );
 
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(
-            "$export\nButton = | label String |\n",
+            "$export\nButton = ( label String )\n",
             "src/@mod.moth",
             "src/@entry.moth",
         ),
@@ -38,58 +40,61 @@ fn api_only_normal_root_keeps_exportable_headers_and_rejects_runtime_body() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         0,
         "API-only roots must not produce an entry header"
     );
     assert_eq!(headers.entry_runtime_fragment_count, 0);
     assert!(headers.headers.iter().any(|header| {
-        matches!(header.kind, HeaderKind::Struct { .. }) && header.export_mode.is_public()
+        matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())
+            && header.export_mode.is_public()
     }));
 
-    // API-only roots have no start-body AST consumer, so preparation must diagnose an
-    // unclosed runtime template while rejecting the body, including inside a collection.
-    for file_path in ["src/@mod.moth", "src/@entry.moth"] {
-        for (source, opener_occurrence) in [("~[: broken", 0), ("values = [\n~[: broken", 1)] {
-            let errors = expect_header_error(
-                parse_single_file_headers_with_entry(source, file_path, "src/@entry.moth"),
-                &format!(
-                    "unterminated runtime template must fail preparation: {file_path}: {source:?}"
-                ),
-            );
-            assert_eq!(
-                errors.diagnostics.len(),
-                1,
-                "expected one delimiter diagnostic for {file_path}: {source:?}"
-            );
-            let diagnostic = errors
-                .diagnostics
-                .first()
-                .expect("expected one delimiter diagnostic");
-            assert_eq!(
-                diagnostic.descriptor().code,
-                "MOTH-SYNTAX-0022",
-                "the missing template delimiter keeps its stable diagnostic code"
-            );
-            let facts = diagnostic
-                .family_view::<InvalidTemplateStructureView>()
-                .expect("expected typed template-structure facts for the missing delimiter");
-            assert_eq!(
-                facts.reason,
-                InvalidTemplateStructureCode::MissingClosingBracket
-            );
-            assert_eq!(
-                diagnostic_primary_span(diagnostic),
-                Some(source_span_for(source, "", source.len())),
-                "the missing template delimiter must point at EOF for {file_path}: {source:?}"
-            );
-            assert_eq!(
-                diagnostic_label_span(diagnostic, 0),
-                Some(source_span_for(source, "[", opener_occurrence)),
-                "the missing delimiter must label the opening bracket for {file_path}: {source:?}"
-            );
-        }
+    // Preparation must diagnose unclosed brackets, including inside a collection.
+    // An invalid `$runtime` attachment would take precedence over delimiter checking.
+    for (file_path, source, opener_occurrence) in [
+        ("src/@entry.moth", "[: broken", 0),
+        ("src/@entry.moth", "$runtime\n[: broken", 0),
+        ("src/@entry.moth", "values = [\n[: broken", 1),
+        ("src/@mod.moth", "value #= [: broken", 0),
+        ("src/@mod.moth", "values = [\n[: broken", 1),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, file_path, "src/@entry.moth"),
+            &format!("unterminated template must fail preparation: {file_path}: {source:?}"),
+        );
+        assert_eq!(
+            errors.diagnostics.len(),
+            1,
+            "expected one delimiter diagnostic for {file_path}: {source:?}"
+        );
+        let diagnostic = errors
+            .diagnostics
+            .first()
+            .expect("expected one delimiter diagnostic");
+        assert_eq!(
+            diagnostic.descriptor().code,
+            "MOTH-SYNTAX-0022",
+            "the missing template delimiter keeps its stable diagnostic code"
+        );
+        let facts = diagnostic
+            .family_view::<InvalidTemplateStructureView>()
+            .expect("expected typed template-structure facts for the missing delimiter");
+        assert_eq!(
+            facts.reason,
+            InvalidTemplateStructureCode::MissingClosingBracket
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "", source.len())),
+            "the missing template delimiter must point at EOF for {file_path}: {source:?}"
+        );
+        assert_eq!(
+            diagnostic_label_span(diagnostic, 0),
+            Some(source_span_for(source, "[", opener_occurrence)),
+            "the missing delimiter must label the opening bracket for {file_path}: {source:?}"
+        );
     }
 }
 
@@ -120,7 +125,7 @@ fn api_only_normal_root_rejects_const_root_fragments() {
 fn reached_root_keeps_export_surface_without_start() {
     let headers = expect_header_success(
         parse_single_file_headers_with_reached_role(
-            "$export\nButton = | label String |\n",
+            "$export\nButton = ( label String )\n",
             "src/widgets/@mod.moth",
             FileRole::ReachedApiFacadeRoot(ModuleRootRole::Normal),
         ),
@@ -131,7 +136,7 @@ fn reached_root_keeps_export_surface_without_start() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         0,
         "a reached facade must not produce an entry header"
@@ -139,7 +144,7 @@ fn reached_root_keeps_export_surface_without_start() {
     assert_eq!(headers.entry_runtime_fragment_count, 0);
     assert!(
         headers.headers.iter().any(|header| {
-            matches!(header.kind, HeaderKind::Struct { .. }) && header.export_mode.is_public()
+            matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()) && header.export_mode.is_public()
         }),
         "a reached facade still parses its export surface"
     );
@@ -172,7 +177,7 @@ fn reached_root_rejects_direct_runtime_statement() {
 fn reached_root_rejects_runtime_fragments() {
     let errors = expect_header_error(
         parse_single_file_headers_with_reached_role(
-            "~[: [\"discarded\"]]\n",
+            "$runtime\n[: [\"discarded\"]]\n",
             "src/widgets/@mod.moth",
             FileRole::ReachedApiFacadeRoot(ModuleRootRole::Normal),
         ),
@@ -180,14 +185,13 @@ fn reached_root_rejects_runtime_fragments() {
     );
 
     assert_eq!(errors.diagnostics.len(), 1);
+    let diagnostic = errors.diagnostics.first().expect("expected one diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidTemplateDirectiveView>()
+        .expect("expected runtime directive placement facts");
     assert_eq!(
-        errors
-            .diagnostics
-            .first()
-            .expect("expected one diagnostic")
-            .descriptor()
-            .code,
-        "MOTH-RULE-0023"
+        facts.reason,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
     );
 }
 
@@ -218,7 +222,7 @@ fn reached_root_rejects_const_fragments() {
 fn entry_root_synthesizes_start_without_export_surface() {
     let headers = expect_header_success(
         parse_single_file_headers_with_options(
-            "greeting #= \"hello\"\n~[:[greeting]]\n",
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n",
             Path::new("src/@entry.moth"),
             entry_root_options(),
         ),
@@ -229,7 +233,7 @@ fn entry_root_synthesizes_start_without_export_surface() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         1,
         "an entry root owns exactly one start function"
@@ -237,7 +241,7 @@ fn entry_root_synthesizes_start_without_export_surface() {
     assert_eq!(headers.entry_runtime_fragment_count, 1);
     assert!(
         headers.headers.iter().all(|header| {
-            !matches!(header.kind, HeaderKind::StartFunction)
+            !matches!(header.kind, HeaderKind::StartFunction { .. })
                 || header.export_mode == HeaderExportMode::Private
         }),
         "the synthesized start is never a public surface declaration"
@@ -259,7 +263,7 @@ fn empty_entry_root_keeps_one_start_and_no_fragments() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         1,
         "an empty entry root still owns exactly one start function"
@@ -272,7 +276,7 @@ fn empty_entry_root_keeps_one_start_and_no_fragments() {
 fn metadata_only_entry_root_keeps_start_and_const_fragment() {
     let headers = expect_header_success(
         parse_single_file_headers_with_options(
-            "[$in title: \"metadata only\"]\n",
+            "[in title: \"metadata only\"]\n",
             Path::new("src/@entry.moth"),
             entry_root_options(),
         ),
@@ -283,7 +287,7 @@ fn metadata_only_entry_root_keeps_start_and_const_fragment() {
         headers
             .headers
             .iter()
-            .filter(|header| matches!(header.kind, HeaderKind::StartFunction))
+            .filter(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
             .count(),
         1,
         "a metadata-only entry root still owns exactly one start function"
@@ -327,8 +331,7 @@ fn entry_root_rejects_export_directive() {
 fn expect_single_root_local_diagnostic(
     sources: &[(String, String)],
 ) -> CompactDiagnosticBagForTest {
-    let (result, _warnings, _string_table) =
-        parse_multi_file_headers_with_result(sources, "src/@entry.moth");
+    let (result, _string_table) = parse_multi_file_headers_with_result(sources, "src/@entry.moth");
     let bag = match result {
         Ok(_) => panic!("a cross-file root-local read must be rejected"),
         Err(bag) => bag,
@@ -400,11 +403,42 @@ fn normal_root_cannot_resolve_a_support_root_local_declaration() {
 }
 
 #[test]
+fn an_inferred_branch_local_is_not_a_facade_dependency() {
+    let facade = ("theme #= 2\n".to_owned(), "src/@mod.moth".to_owned());
+    let source = "out #I32 = if true {\n    theme = 1\n    then theme\nelse:\n    then 0\n}\n";
+    let sources = [
+        facade.clone(),
+        (source.to_owned(), "src/@entry.moth".to_owned()),
+    ];
+    let (headers, strings) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let headers = headers
+        .unwrap_or_else(|_| panic!("the branch name belongs to the initializer, not the facade"));
+    assert_eq!(declared_header_names(&headers, &strings), ["out", "theme"]);
+
+    let sources = [
+        facade,
+        (
+            source.replace("    theme = 1\n", ""),
+            "src/@entry.moth".to_owned(),
+        ),
+    ];
+    let diagnostics = expect_single_root_local_diagnostic(&sources);
+    let diagnostic = diagnostics.first().expect("the bag holds its diagnostic");
+    let view = diagnostic
+        .family_view::<imports::RootLocalDeclarationNotVisibleView>()
+        .expect("without a branch local, the read still names the invisible facade declaration");
+    assert_eq!(
+        view.root_role,
+        crate::compiler_frontend::compiler_messages::RootLocalDeclarationRole::NormalFacade,
+    );
+}
+
+#[test]
 fn entry_root_cannot_resolve_a_normal_root_local_declaration() {
     let sources = [
         ("theme #= \"dark\"\n".to_owned(), "src/@mod.moth".to_owned()),
         (
-            "@\"@mod\" theme\n\n~[: [theme]]\n".to_owned(),
+            "@\"@mod\" theme\n\n$runtime\n[: [theme]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
     ];
@@ -425,7 +459,7 @@ fn entry_root_cannot_resolve_a_normal_root_local_declaration() {
 fn helper_file_cannot_resolve_an_entry_root_local_declaration() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -454,7 +488,7 @@ fn helper_file_cannot_resolve_an_entry_root_local_declaration() {
 fn helper_cannot_bind_an_entry_root_namespace() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -479,7 +513,7 @@ fn helper_cannot_bind_an_entry_root_namespace() {
 fn normal_root_export_cannot_reexport_an_entry_root_declaration() {
     let sources = [
         (
-            "greeting #= \"hello\"\n~[:[greeting]]\n".to_owned(),
+            "greeting #= \"hello\"\n$runtime\n[:[greeting]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
         (
@@ -541,12 +575,12 @@ fn one_helper_declaration_binds_from_all_three_root_roles() {
             "src/@package.moth".to_owned(),
         ),
         (
-            "@shared helper\n\n~[: [\"ok\"]]\n".to_owned(),
+            "@shared helper\n\n$runtime\n[: [\"ok\"]]\n".to_owned(),
             "src/@entry.moth".to_owned(),
         ),
     ];
 
-    let (result, _warnings, mut string_table, mut path_fork) =
+    let (result, mut string_table, mut path_fork) =
         parse_multi_file_headers_with_path(&sources, "src/@entry.moth");
     let headers = result.expect("ordinary helper declarations stay bindable from every root role");
     let helper_name = string_table.intern("helper");
@@ -576,7 +610,7 @@ fn same_spelled_root_local_declarations_in_two_roots_stay_independent() {
         ),
     ];
 
-    let (result, _warnings, string_table, path_fork) =
+    let (result, string_table, path_fork) =
         parse_multi_file_headers_with_path(&sources, "src/@entry.moth");
     let headers = result.expect("disjoint root-local scopes accept equal spellings");
 
@@ -607,7 +641,7 @@ fn same_spelled_root_local_declarations_in_two_roots_stay_independent() {
 fn normal_root_colocated_with_entry_root_is_api_only() {
     let errors = expect_header_error(
         parse_single_file_headers_with_options(
-            "~[greeting]\n",
+            "$runtime\n[greeting]\n",
             Path::new("src/@mod.moth"),
             normal_root_colocated_with_entry_options(),
         ),
@@ -615,14 +649,13 @@ fn normal_root_colocated_with_entry_root_is_api_only() {
     );
 
     assert_eq!(errors.diagnostics.len(), 1);
+    let diagnostic = errors.diagnostics.first().expect("expected one diagnostic");
+    let facts = diagnostic
+        .family_view::<InvalidTemplateDirectiveView>()
+        .expect("expected runtime directive placement facts");
     assert_eq!(
-        errors
-            .diagnostics
-            .first()
-            .expect("expected one diagnostic")
-            .descriptor()
-            .code,
-        "MOTH-RULE-0023"
+        facts.reason,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere
     );
 }
 
@@ -683,7 +716,7 @@ fn choice_payload_retains_source_owned_ordering_hint_for_later_wire_type() {
     let file_path = PathBuf::from("src/@entry.moth");
     // Keep the path fork that owns the hint and declaration IDs.
     let (output, _span_builder) = prepare_single_file_with_fork(
-        "Route :: Closed, Open |line Wire|;\nWire = |label String|\n",
+        "Route = (: Closed, Open = (line Wire))\nWire = (label String)\n",
         &file_path,
         &file_path,
         &mut string_table,
@@ -693,13 +726,13 @@ fn choice_payload_retains_source_owned_ordering_hint_for_later_wire_type() {
     let route_header = output
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Choice { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty()))
         .expect("expected Route choice header");
     let wire_path = output
         .headers
         .iter()
         .find_map(|header| {
-            if !matches!(header.kind, HeaderKind::Struct { .. }) {
+            if !matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()) {
                 return None;
             }
             let name = path_fork.component(header.declaration_path)?;
@@ -721,7 +754,7 @@ fn function_error_return_retains_local_ordering_hint_for_named_type() {
     // WHY: final `T!` error slots are part of the declaration surface. Their named types must
     // participate in local declaration ordering before AST resolves function signatures.
     let (headers, _string_table) = parse_single_file_headers_with_table(
-        "AppError = |message String|\nparse {  -> I32, AppError!:\n    return 1\n}\n",
+        "AppError = (message String)\nparse {  -> I32, AppError!:\n    return 1\n}\n",
     );
 
     let parse_header = headers

@@ -5,5 +5,5 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0034"]
 message_contains = [
-    "Unknown value 'PI'. It is available as 'math.PI' from the '@core/math' namespace. Use '@core/math PI' if you want the bare name.",
+    "Unknown value 'pi'. It is available as 'math.pi' from the '@core/math' namespace. Use '@core/math pi' if you want the bare name.",
 ]

@@ -4,5 +4,5 @@ render {  -> Error!:
     values ~= [1]
     ~values.push(values.get(0)! + wide)
 }
-render() catch:
-;
+render() catch {
+}

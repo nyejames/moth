@@ -7,13 +7,13 @@ parse_epoch_plus_one {  -> Timestamp, Error!:
 
 -- Parse a valid ISO string with postfix propagation inside a fallible helper,
 -- then recover at the top-level start boundary.
-ts = parse_epoch_plus_one() catch:
+ts = parse_epoch_plus_one() catch {
     then time.timestamp_from_unix_milliseconds(0.0)
-;
+}
 
 millis = time.unix_milliseconds(ts)
-iso = time.to_iso_string(ts) catch:
+iso = time.to_iso_string(ts) catch {
     then "unrenderable"
-;
+}
 
 io.line([:timestamp_parse millis=[millis] iso=[iso]])

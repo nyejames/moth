@@ -1,0 +1,3 @@
+project #= (
+    name = "const_package_workload")
+html #= ()

@@ -2,9 +2,9 @@
 @website-structure content as website_advanced
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager, sidebar, sync_navigation, sidebar_id
 
-[$in title:Website structure]
-[$in description:An idiomatic multi-page Moth website from entries and shared packages.]
-[$in head:[language_theme_head]]
+[in title:Website structure]
+[in description:An idiomatic multi-page Moth website from entries and shared packages.]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -21,9 +21,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:website-structure]
-        [$in title:A multi-page website]
-        [$in advanced:[website_advanced]]
+        [in key:website-structure]
+        [in title:A multi-page website]
+        [in advanced:[website_advanced]]
 
         [website_basic]
     ]
@@ -31,9 +31,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../]
-        [$in previous_title:Moth Patterns]
-        [$in next_path:../components/]
-        [$in next_title:HTML components]
+        [in previous_path:../]
+        [in previous_title:Moth Patterns]
+        [in next_path:../components/]
+        [in next_title:HTML components]
     ]
 ]

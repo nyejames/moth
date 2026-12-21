@@ -1,18 +1,18 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-    Pending |
+    ),
+    Pending = (
         retry_count I32,
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Err("bad")
 
-if r is:
-    Success => io.line("ok")
-    Err(message) => io.line([: match-capture=[message]])
-    Pending(retry_count, message) => io.line([: [message]])
-;
+if r {
+    case Success: io.line("ok")
+    case Err |message|: io.line([: match-capture=[message]])
+    case Pending |retry_count, message|: io.line([: [message]])
+}

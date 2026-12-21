@@ -8,4 +8,5 @@ unused_io_wrapper {  -> String, Error!:
     return "ok"
 }
 
-~[:core_io_unreachable_io_wrapper_wasm_ignored]
+$runtime
+[:core_io_unreachable_io_wrapper_wasm_ignored]

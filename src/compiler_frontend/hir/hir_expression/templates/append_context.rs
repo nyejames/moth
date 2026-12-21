@@ -12,7 +12,6 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::OwnedRuntimeLoopH
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
-    OwnedRuntimeTemplateNode,
 };
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
 use crate::compiler_frontend::hir::ids::HirValueId;
@@ -111,14 +110,6 @@ pub(super) enum RuntimeSlotPlaceholderPolicy {
     RejectUnresolvedSlot,
 }
 
-/// The constant prefix that a streaming ordered wrapper emits once, on first output.
-pub(super) struct OrderedOutputPrefix<'a> {
-    pub(super) nodes: &'a [&'a OwnedRuntimeTemplateNode],
-    pub(super) suffix: &'a [&'a OwnedRuntimeTemplateNode],
-    pub(super) control_owns_edges: std::cell::Cell<bool>,
-    pub(super) parent: RuntimeTemplateAppendContext<'a>,
-}
-
 /// Lexical replay bindings. A nested receiver can consume both its own
 /// aggregate and an enclosing one forwarded through a named slot.
 pub(super) struct LoopAggregate<'a> {
@@ -133,10 +124,6 @@ pub(super) struct RuntimeTemplateAppendContext<'a> {
     pub(super) anchor: ExpressionView<'a>,
     pub(super) target_accumulator: LocalId,
     pub(super) emitted_output: Option<LocalId>,
-    pub(super) ordered_prefix: Option<&'a OrderedOutputPrefix<'a>>,
-    // This path is the sole render unit of the conditional wrapper.
-    pub(super) ordered_whole: bool,
-    pub(super) ordered_aggregate: Option<OrderedSlotOperand>,
     /// A loop's routed value can be consumed inside a nested row of another type.
     pub(super) loop_aggregate: Option<&'a LoopAggregate<'a>>,
     pub(super) source_accumulators: Option<&'a RuntimeSlotSourceAccumulatorContext>,
@@ -152,10 +139,7 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
         Self {
             target_accumulator,
             anchor,
-            ordered_prefix: None,
-            ordered_whole: false,
             emitted_output: None,
-            ordered_aggregate: None,
             loop_aggregate: None,
             source_accumulators: None,
             slot_sites: None,
@@ -186,14 +170,11 @@ impl<'a> RuntimeTemplateAppendContext<'a> {
 
     pub(super) fn for_nested_value(mut self, target: LocalId) -> Self {
         self.target_accumulator = target;
-        self.ordered_aggregate = None;
         self.without_output_tracking()
     }
 
     pub(super) fn without_output_tracking(mut self) -> Self {
         self.emitted_output = None;
-        self.ordered_prefix = None;
-        self.ordered_whole = false;
         self
     }
 

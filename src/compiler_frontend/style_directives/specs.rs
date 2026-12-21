@@ -19,38 +19,8 @@ pub(crate) const DOC_DIRECTIVE_NAME: &str = "doc";
 /// Both the registry and AST validation owners read the name from here so recognition and
 /// diagnostic wording cannot drift apart.
 pub(crate) const TODO_DIRECTIVE_NAME: &str = "todo";
-
-/// The core `$slot` directive name.
-///
-/// The symbol immediately after it names a slot in the receiving template's schema, not a
-/// lexical value. Header-stage initializer scans read the name from here so they do not
-/// record slot targets as constant references.
-pub(crate) const SLOT_DIRECTIVE_NAME: &str = "slot";
-
-/// The core `$supplied` directive name.
-///
-/// Its optional target names the same receiving slot key that `$slot` accepts. The directive
-/// selects its body from that key's routed presence, so the target is a slot identity rather
-/// than a lexical value. Header-stage initializer scans read the name from here so they do not
-/// record guard targets as constant references.
-pub(crate) const SUPPLIED_DIRECTIVE_NAME: &str = "supplied";
-
-/// The core `$in` directive name.
-///
-/// Its required symbol target is a slot identity, not a lexical value. Header-stage
-/// initializer scans read the name from here so they do not record insert targets as
-/// constant references.
-pub(crate) const INSERT_DIRECTIVE_NAME: &str = "in";
-
-/// The core `$before` directive name.
-///
-/// Its assigned value wraps every direct child template on the prefix edge.
-pub(crate) const BEFORE_DIRECTIVE_NAME: &str = "before";
-
-/// The core `$after` directive name.
-///
-/// Its assigned value wraps every direct child template on the suffix edge.
-pub(crate) const AFTER_DIRECTIVE_NAME: &str = "after";
+pub(crate) const REGION_DIRECTIVE_NAME: &str = "region";
+pub(crate) const RUNTIME_DIRECTIVE_NAME: &str = "runtime";
 
 /// The `$export` directive name.
 ///
@@ -104,6 +74,8 @@ pub enum SourceDirectiveKind {
     Export,
     Doc,
     Todo,
+    Region,
+    Runtime,
     FastMath,
     SafeMath,
     Infallible,
@@ -158,6 +130,8 @@ impl SourceConstraintSet {
             SourceDirectiveKind::Config
             | SourceDirectiveKind::Export
             | SourceDirectiveKind::Doc
+            | SourceDirectiveKind::Region
+            | SourceDirectiveKind::Runtime
             | SourceDirectiveKind::Todo => self,
         }
     }
@@ -194,14 +168,27 @@ impl SourceConstraintSet {
     }
 }
 
-/// Constraints attached to the next statement by one source-directive run.
+/// Non-inherited role of the immediately following statement. A region label is not
+/// an expression or a numeric constraint and must never propagate to nested statements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StatementRole {
+    Ordinary,
+    Region {
+        name: crate::compiler_frontend::symbols::string_interning::StringId,
+        span: SourceSpan,
+    },
+    RuntimeFragment,
+}
+
+/// Attachment of one complete run to the following statement.
 ///
 /// WHAT: the union of the run's constraint annotations, the authored spans of the guarantees that
 ///       verification reports separately, and the target statement's first authored token.
 /// WHY: the statement parser applies the set for exactly one statement and records the target's
 ///      authored range as a verification boundary without re-reading the directive run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StatementSourceConstraintAttachment {
+pub(crate) struct StatementSourceAttachment {
+    pub(crate) role: StatementRole,
     pub(crate) constraints: SourceConstraintSet,
     pub(crate) target_span: SourceSpan,
     pub(crate) directive_spans: ConstraintDirectiveSpans,
@@ -239,6 +226,8 @@ impl ConstraintDirectiveSpans {
             | SourceDirectiveKind::Config
             | SourceDirectiveKind::Export
             | SourceDirectiveKind::Doc
+            | SourceDirectiveKind::Region
+            | SourceDirectiveKind::Runtime
             | SourceDirectiveKind::Todo => {}
         }
     }
@@ -256,18 +245,13 @@ impl ConstraintDirectiveSpans {
 pub enum SourceModifierOperand {
     None,
     RequiredSingleString,
+    RequiredLabel,
     OptionalPublicRoute,
 }
 
 /// Core language directive behavior handled directly by compiler-owned template parsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoreStyleDirectiveKind {
-    Before,
-    After,
-    Fresh,
-    Slot,
-    Supplied,
-    In,
     Note,
     Raw,
 }

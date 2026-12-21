@@ -15,15 +15,16 @@ render_fractional_edge {  -> I32, Error!:
 }
 
 past_code ~U32 = 0
-past_value = render_past_window() catch |past_err|:
+past_value = render_past_window() catch |past_err| {
     ~past_code = copy past_err.code
     then 0
-;
+}
 
 edge_code ~U32 = 0
-edge_value = render_fractional_edge() catch |edge_err|:
+edge_value = render_fractional_edge() catch |edge_err| {
     ~edge_code = copy edge_err.code
     then 0
-;
+}
 
-~[: to_iso_string_out_of_range code=[past_code] edge_code=[edge_code]]
+$runtime
+[: to_iso_string_out_of_range code=[past_code] edge_code=[edge_code]]

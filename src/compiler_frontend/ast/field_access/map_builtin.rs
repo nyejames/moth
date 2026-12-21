@@ -165,6 +165,7 @@ pub(super) fn parse_map_builtin_member_typed(
         receiver_access_mode,
         authored_marker_span,
         scope_context,
+        ..
     } = context;
 
     let Some(member) = resolve_map_builtin_member(

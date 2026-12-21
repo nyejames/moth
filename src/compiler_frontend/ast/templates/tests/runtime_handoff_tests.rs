@@ -55,6 +55,7 @@ fn retained_handoff_edges_include_nested_values_selectors_headers_and_slot_roots
                     span: None,
                 },
                 OwnedRuntimeTemplateNode::Loop {
+                    slot_source: None,
                     header: TemplateLoopHeader::Conditional {
                         condition: original,
                     },

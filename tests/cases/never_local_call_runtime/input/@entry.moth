@@ -6,12 +6,12 @@ halt {  -> !:
 
 -- A normalised-true loop stays divergent when a nested loop consumes its own break.
 spin {  -> !:
-    loop true:
-        loop true:
+    loop {
+        loop {
             break
-        ;
+        }
         halt()
-    ;
+    }
 }
 
 spin()

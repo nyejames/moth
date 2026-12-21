@@ -1,10 +1,10 @@
-User = |
+User = (
     score I32,
-|
+)
 
-Bag = |
+Bag = (
     values [I32],
-|
+)
 
 read_score {this User  -> I32:
     return this.score
@@ -36,12 +36,12 @@ collection_compute {  -> I32, Error!:
     return collection_left() + load_bag()!.values.length()
 }
 
-method_value = method_compute() catch:
+method_value = method_compute() catch {
 
     then 0
 
-;
-collection_value = collection_compute() catch:
+}
+collection_value = collection_compute() catch {
     then 0
-;
+}
 io.line([:receiver propagation method=[method_value] collection=[collection_value]])

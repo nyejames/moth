@@ -58,6 +58,7 @@ use crate::compiler_frontend::traits::syntax::{
 };
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 struct TraitRequirementResolutionInput<'a> {
@@ -518,7 +519,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // Keep the same scope for constant-dependent capacities and file visibility.
         let signature_context = self
             .environment_header_scope(header, string_table)
-            .with_file_visibility(Arc::clone(visibility));
+            .with_file_visibility(Arc::clone(visibility))
+            .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
 
         let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -869,6 +871,7 @@ fn signature_with_trait_this_as_parameter(
             FunctionReturnContractSyntax::Never => FunctionReturnContractSyntax::Never,
         },
         evaluation: signature.evaluation,
+        has_defaults: signature.has_defaults,
     }
 }
 

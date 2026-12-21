@@ -1,0 +1,5 @@
+record #= (text = "hello")
+value = copy record
+
+$runtime
+[:[value.text]]

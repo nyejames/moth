@@ -1,8 +1,8 @@
 @provider STOPPABLE, abort, Box
 
-Thing = |
+Thing = (
     code I32,
-|
+)
 
 -- abort of Box of Thing dispatches to Box's generic evidence, which calls back here.
 stop {this Thing  -> !:

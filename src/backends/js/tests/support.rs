@@ -38,7 +38,7 @@ use crate::compiler_frontend::hir::functions::{
 use crate::compiler_frontend::hir::ids::{
     BlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
 };
-use crate::compiler_frontend::hir::module::{HirChoice, HirModule};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{
     HirFastStoreConversion, HirNumericOp, HirNumericOperands, NumericFailureMode,
 };
@@ -104,7 +104,6 @@ pub(super) struct TypeIds {
     pub(super) option_i32: TypeId,
     pub(super) error: TypeId,
     pub(super) input_handle: TypeId,
-    pub(super) choice_unit: TypeId,
     pub(super) collection_i32: TypeId,
     pub(super) map_string_i32: TypeId,
 }
@@ -191,7 +190,7 @@ pub(super) fn fixture_error_type(type_environment: &mut TypeEnvironment) -> Type
 
 /// Registers the type surface this backend's tests exercise.
 ///
-/// Deliberately local to each backend: the JS lane registers option, choice, collection, map,
+/// Deliberately local to each backend: the JS lane registers option, collection, map,
 /// builtin Error and IO-input-handle types that the Wasm lane does not support, so the two
 /// `TypeIds` shapes are not equivalent and must not be merged.
 pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
@@ -209,15 +208,6 @@ pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
         Box::new([i32]),
     );
 
-    let choice_def = CustomTypeDefinition {
-        id: NominalTypeId(0),
-        path: PathId::ROOT,
-        generic_parameters: None,
-        fields: Box::new([]),
-        variants: Box::new([]),
-    };
-    let (_, choice_unit) = env.register_nominal_custom(choice_def);
-
     let collection_i32 = env.intern_collection(i32, None);
     let map_string_i32 = env.intern_map(string, i32);
     let error = fixture_error_type(&mut env);
@@ -233,7 +223,6 @@ pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
             option_i32,
             error,
             input_handle,
-            choice_unit,
             collection_i32,
             map_string_i32,
         },
@@ -309,7 +298,7 @@ pub(super) fn append_string_pieces(
 /// `function_name` is a backend-naming stand-in: production entries are nameless, so the
 /// compiler-owned entry reaches this lane through `start_function` alone.
 ///
-/// Deliberately local to each backend: the two signatures and their naming, region and choice
+/// Deliberately local to each backend: the two signatures and their naming and region
 /// seeding differ, so this is not the same operation under one name. Only the HIR node
 /// constructors are shared, from `compiler_frontend::tests::hir_fixture_support`.
 pub(super) fn build_module(
@@ -332,11 +321,6 @@ pub(super) fn build_module(
         .function_provenance
         .insert(function_id, Default::default());
     module.regions = vec![HirRegion::lexical(RegionId(0), None)];
-    module.choices = vec![HirChoice {
-        frontend_type_id: TypeId(0),
-        variants: vec![],
-    }];
-
     module
         .function_origins
         .insert(function_id, HirFunctionOrigin::EntryStart);

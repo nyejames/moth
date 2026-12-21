@@ -1,6 +1,6 @@
 //! TIR overlay payloads, compact dimension IDs, and value-carried view context.
 //!
-//! WHAT: stores immutable occurrence-keyed overlay payloads and the exact three
+//! WHAT: stores immutable occurrence-keyed overlay payloads and the exact two
 //! optional overlay dimensions carried by each TIR view.
 //!
 //! WHY: contextual template state belongs to the reference or view that uses it.
@@ -9,13 +9,9 @@
 //!
 //! ## Payload coverage
 //!
-//! Expression and wrapper-context payloads are production surfaces. The
-//! slot-resolution dimension remains part of the canonical exact-view contract
-//! even though no current production path allocates it.
-//! Wrapper-context overlays carry inherited child-wrapper sets and
-//! `$fresh` suppression state for individual child-template occurrences. They
-//! are read by exact-view consumers so finalization can apply inherited wrappers
-//! without mutating shared child-template nodes.
+//! Expression payloads are a production surface. The slot-resolution dimension
+//! remains part of the canonical exact-view contract even though no current
+//! production path allocates it.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -23,8 +19,7 @@ use std::num::NonZeroU32;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ChildTemplateOccurrenceId, ExpressionSiteId, SlotOccurrenceId, TemplateIrId,
-    TemplateWrapperSetId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrId,
 };
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 
@@ -79,9 +74,6 @@ compact_overlay_id!(TirExpressionOverlayId, "expression overlay");
 
 // Store index for slot-resolution overrides.
 compact_overlay_id!(TirSlotResolutionOverlayId, "slot resolution overlay");
-
-// Store index for inherited-wrapper context.
-compact_overlay_id!(TirWrapperContextOverlayId, "wrapper context overlay");
 
 // -------------------------
 //  Slot resolution value type
@@ -162,12 +154,11 @@ impl TirSlotResolution {
 /// WHAT: carries expression overrides keyed by `ExpressionSiteId`. Each entry
 ///       replaces the structural expression at one dynamic-expression splice
 ///       site (or branch-selector / loop-header site) when the overlay applies.
-/// WHY: expression overlays are one of the three overlay dimensions; storing
-///      overrides as a keyed list lets `TirView` resolve effective expressions
-///      for a site without traversing the structural tree.
+/// WHY: `TirView` can resolve a site's effective expression by ID without
+///      traversing the structural tree.
 ///
-/// Realistic overlays contain few entries, so a flat list preserves source order
-/// without a separately allocated lookup table.
+/// Realistic overlays contain few entries. A flat list needs no lookup table;
+/// copied and retained sites need not appear in site-ID order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TirExpressionOverlay {
     /// Expression overrides, keyed by document-order `ExpressionSiteId`.
@@ -195,9 +186,8 @@ impl TirExpressionOverlay {
 /// WHAT: carries slot resolutions keyed by `SlotOccurrenceId`. Each entry
 ///       describes what contribution fills one slot occurrence when the
 ///       overlay applies.
-/// WHY: slot resolution is one of the three overlay dimensions; storing
-///      resolutions as a keyed list lets `TirView` resolve effective slot
-///      content for an occurrence without traversing the structural tree.
+/// WHY: `TirView` can resolve each occurrence independently, even when
+///      several occurrences of one key have different defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TirSlotResolutionOverlay {
     /// Slot resolutions, keyed by document-order `SlotOccurrenceId`.
@@ -219,83 +209,6 @@ impl TirSlotResolutionOverlay {
 }
 
 // -------------------------
-//  Wrapper application mode
-// -------------------------
-
-/// Controls when inherited wrappers apply to a child-template occurrence.
-///
-/// WHAT: distinguishes ordinary direct children (wrappers always apply) from
-///       control-flow children (wrappers apply only if the child structurally
-///       emitted output).
-/// WHY: the real semantic rule is not "guarded by this condition expression" —
-///      it is "apply wrappers only if this child structurally emitted output."
-///      That rule matters for false `if` branches, no-else branches, zero-
-///      iteration loops, and break/continue behavior.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum TirWrapperApplicationMode {
-    /// Wrappers always apply around this child occurrence.
-    #[default]
-    Always,
-
-    /// Wrappers apply only when the child occurrence structurally emits output.
-    /// Used for control-flow children where skipped branches or zero-iteration
-    /// loops must not receive wrappers.
-    IfChildEmits,
-}
-
-/// Wrapper context applied at one child-template occurrence.
-///
-/// WHAT: records the inherited direct-child wrapper set, `$fresh` suppression
-///       state, and wrapper application mode that apply at a child-template
-///       boundary.
-/// WHY: direct-child wrapper application is contextual. Storing it by child
-///      occurrence lets `TirView` wrapper resolution apply context without
-///      mutating shared child-template nodes.
-///
-/// Design constraint: the conditional output guard must use an explicit
-/// `TirWrapperApplicationMode` enum (`Always` / `IfChildEmits`), not loose
-/// expression-site guard vectors. The real semantic rule is not "guarded by
-/// this condition expression" — it is "apply wrappers only if this child
-/// structurally emitted output." That rule matters for false `if` branches,
-/// no-else branches, zero-iteration loops, and break/continue behavior.
-///
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TirWrapperContext {
-    /// Wrapper set inherited by this child occurrence, when one applies.
-    pub(crate) inherited_wrapper_set: Option<TemplateWrapperSetId>,
-    /// True when `$fresh` suppresses the immediate parent wrapper context.
-    pub(crate) skip_parent_child_wrappers: bool,
-    /// When wrappers apply to this child occurrence.
-    pub(crate) application_mode: TirWrapperApplicationMode,
-}
-
-/// Store-owned wrapper context overlay payload.
-///
-/// WHAT: carries wrapper context keyed by `ChildTemplateOccurrenceId`.
-/// WHY: wrapper context is one of the three overlay dimensions; storing
-///      occurrence-keyed entries lets `TirView` resolve inherited wrappers and
-///      `$fresh` suppression at child-template boundaries without ad hoc maps.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TirWrapperContextOverlay {
-    /// Wrapper contexts keyed by document-order child-template occurrence ID.
-    pub(crate) contexts: Vec<(ChildTemplateOccurrenceId, TirWrapperContext)>,
-}
-
-impl TirWrapperContextOverlay {
-    /// Looks up inherited-wrapper context by child occurrence.
-    pub(crate) fn context_for_occurrence(
-        &self,
-        occurrence_id: ChildTemplateOccurrenceId,
-    ) -> Option<&TirWrapperContext> {
-        increment_ast_counter(AstCounter::TirOverlayLookups);
-        self.contexts
-            .iter()
-            .find(|(id, _)| *id == occurrence_id)
-            .map(|(_, context)| context)
-    }
-}
-
-// -------------------------
 //  Value-carried view context
 // -------------------------
 
@@ -304,17 +217,4 @@ impl TirWrapperContextOverlay {
 pub(crate) struct TemplateViewContext {
     pub(crate) expression_overlay: Option<TirExpressionOverlayId>,
     pub(crate) slot_resolution: Option<TirSlotResolutionOverlayId>,
-    pub(crate) wrapper_context: Option<TirWrapperContextOverlayId>,
-}
-
-impl TemplateViewContext {
-    /// Merges one newer context over this context, preserving last-context
-    /// precedence independently for each overlay dimension.
-    pub(crate) fn merge(self, newer: Self) -> Self {
-        Self {
-            expression_overlay: newer.expression_overlay.or(self.expression_overlay),
-            slot_resolution: newer.slot_resolution.or(self.slot_resolution),
-            wrapper_context: newer.wrapper_context.or(self.wrapper_context),
-        }
-    }
 }

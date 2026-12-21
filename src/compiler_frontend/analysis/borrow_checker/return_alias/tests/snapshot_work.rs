@@ -138,9 +138,9 @@ fn assert_snapshot_family_work(family: &str, is_map: bool, width: usize) {
 }
 
 fn archived_source(width: usize, is_map: bool) -> String {
-    let mut source = String::from("Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\n");
+    let mut source = String::from("Tag = (tag I32)\ngate {a Tag, b Tag :\n    return\n}\n");
     if !is_map {
-        source.push_str("Box = |tag I32|\nHolder = |items [I32], n I32, f Box|\n");
+        source.push_str("Box = (tag I32)\nHolder = (items [I32], n I32, f Box)\n");
     }
     source.push_str("relay {a Tag, b Tag");
     let formal = if is_map { "[String = I32]" } else { "Holder" };
@@ -178,7 +178,7 @@ fn archived_source(width: usize, is_map: bool) -> String {
         write!(source, ", ~v{i}").unwrap();
     }
     source.push_str(if is_map { ") catch then 0\n" } else { ")\n" });
-    source.push_str("~[:[answer]]\n");
+    source.push_str("$runtime\n[:[answer]]\n");
     source
 }
 
@@ -202,8 +202,8 @@ fn ordered_scalar_archive_work() {
         // Equivalent concrete donor at the fixture's generated HIR boundary;
         // ordinary calls and actual stores are lowered from authored source.
         let mut source = String::from(
-            "Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\n\
-             Holder = |n I32|\nrelay {a Tag, b Tag",
+            "Tag = (tag I32)\ngate {a Tag, b Tag :\n    return\n}\n\
+             Holder = (n I32)\nrelay {a Tag, b Tag",
         );
         for index in 0..width {
             write!(source, ", h{index} ~Holder").unwrap();
@@ -220,7 +220,7 @@ fn ordered_scalar_archive_work() {
         for index in 0..width {
             write!(source, ", ~v{index}").unwrap();
         }
-        source.push_str(")\n~[:[answer]]\n");
+        source.push_str(")\n$runtime\n[:[answer]]\n");
         let mut fixture = ResultFixture::new(&source);
         let (gate, relay, row) = {
             let mut checker = fixture.checker();
@@ -298,7 +298,7 @@ fn ordered_scalar_forwarding_work() {
     ];
     for width in [2, 4, 6] {
         let mut source = String::from(
-            "Tag = |tag I32|\ngate {a Tag, b Tag :\n    return\n}\nHolder = |n I32|\n",
+            "Tag = (tag I32)\ngate {a Tag, b Tag :\n    return\n}\nHolder = (n I32)\n",
         );
         let mut formals = String::from("a Tag, b Tag");
         let mut actuals = String::from("a, b");
@@ -334,7 +334,7 @@ fn ordered_scalar_forwarding_work() {
         for index in 0..width {
             write!(source, ", ~v{index}").unwrap();
         }
-        source.push_str(")\n~[:[v0.n]]\n");
+        source.push_str(")\n$runtime\n[:[v0.n]]\n");
         let mut fixture = ResultFixture::new(&source);
         let (gate, row) = {
             let mut checker = fixture.checker();

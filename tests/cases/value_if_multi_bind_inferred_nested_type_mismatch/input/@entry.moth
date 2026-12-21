@@ -1,12 +1,12 @@
 choose {maybe_name String?, use_fallback Bool  -> String, I32:
-    first, second = if maybe_name is |name|:
-        if use_fallback:
+    first, second = if maybe_name is |name| {
+        if use_fallback {
             then name, 1
-        else
+        else:
             then 2, 1
-        ;
-    else
+        }
+    else:
         then "guest", 0
-    ;
+    }
     return first, second
 }

@@ -8,4 +8,5 @@ probe {value I32  -> I32:
     return discarded
 }
 
-~[: accepted=[probe(8)] ]
+$runtime
+[: accepted=[probe(8)] ]

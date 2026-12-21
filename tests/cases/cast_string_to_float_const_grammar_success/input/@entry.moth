@@ -1,9 +1,10 @@
-one #F64 = cast "1" catch: then 0.0;
-ptfive #F64 = cast "1.5" catch: then 0.0;
-neg #F64 = cast "-1.5" catch: then 0.0;
-exp #F64 = cast "1e6" catch: then 0.0;
-big #F64 = cast "1e+21" catch: then 0.0;
-small #F64 = cast "1e-6" catch: then 0.0;
-under #F64 = cast "1_000.5e-2" catch: then 0.0;
+one #F64 = cast "1" catch { then 0.0 }
+ptfive #F64 = cast "1.5" catch { then 0.0 }
+neg #F64 = cast "-1.5" catch { then 0.0 }
+exp #F64 = cast "1e6" catch { then 0.0 }
+big #F64 = cast "1e+21" catch { then 0.0 }
+small #F64 = cast "1e-6" catch { then 0.0 }
+under #F64 = cast "1_000.5e-2" catch { then 0.0 }
 
-~[: [one]|[ptfive]|[neg]|[exp]|[big]|[small]|[under]]
+$runtime
+[: [one]|[ptfive]|[neg]|[exp]|[big]|[small]|[under]]

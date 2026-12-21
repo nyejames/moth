@@ -6,4 +6,4 @@ runtime_fallback = identity("runtime")
 
 -- A runtime binding is not an authored compile-time constant, so resolving the
 -- constant-reference path must leave it rejected as a slot default.
-card String = [:[$slot title = runtime_fallback]]
+card String = [:[from title = runtime_fallback]]

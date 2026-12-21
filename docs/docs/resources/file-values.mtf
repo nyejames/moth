@@ -1,29 +1,65 @@
-A file path written in expression position evaluates to a `String`. There is no `Path` type. The file kind decides how that string is built, and the compiler keeps enough structure inside it to write correct links later.
-
-An explicit extension makes the path a file value. The same `@` spelling without an extension names a dependency provider. A path followed by one symbol in expression position is a qualified reference, not a file value:
+### Choosing a representation
 
 [codeblock, $code "moth":
-    intro #= @docs/intro.mtf      -- file value
-    name #= @settings site_name   -- qualified reference to one declaration
-    @settings site_name           -- top-level dependency clause
+    download #= @posts/hello.en.mtf
+    article #= @posts/hello.en.mtf::Content
+    original #= @posts/hello.en.mtf::Utf8
+    data #= @posts/hello.en.mtf::Bytes
+    details #= @posts/hello.en.mtf::File(Content, Url)
 ]
 
-The qualified reference selects one declaration and produces its ordinary value. Keep the path and symbol on one physical line. See @../packages/#dependency-paths (Dependency paths).
+- A bare path gives a tracked URL (`String`) for the original file.
+  This works for downloads of Markdown even without a renderer.
+- `::Content` gives rendered HTML (`String`). Every builder can render
+  `.mtf`. Plain `.md` needs a Markdown adapter. The actual file and its
+  logical extension must agree. Other extensions are invalid.
+- `::Utf8` gives a `String` decoded strictly from the original bytes.
+  It preserves line endings and an initial U+FEFF. Invalid UTF-8 fails.
+- `::Bytes` gives `["[Byte]"]` and preserves every byte in order.
+- `::File()` gives a `File` with metadata. Request any subset of
+  `Content`, `Url`, `Utf8` and `Bytes` inside the parentheses.
 
-### The file kind decides the value
+For a @#file-paths (wildcard path), wrap the result type in one collection.
+For example, `@data/*.bin::Bytes` produces `["[[Byte]]"]`. Each file keeps
+its own collection, even when empty. Use `..` to combine collections
+explicitly.
+
+### Reading a File
+
+For `details` above, the common `metadata` field has four text fields.
+
+- `name` is `"hello.en.mtf"`.
+- `stem` is `"hello.en"`.
+- `extension` is `"mtf"`.
+- `path` is `"posts/hello.en.mtf"`.
+
+Only the last extension is removed. Paths use forward slashes and the
+owner's logical spelling. They reveal no host path, installation directory,
+timestamp, permissions or consumer alias.
+
+The other fields are optional. `url`, `content` and `utf8` have type
+`String?`. The type of `bytes` is `["[Byte]?"]`. Selected fields are
+present even for empty data. Other fields are `none`. A failed request
+fails the whole selection. Reading a field never loads more data.
 
 [codeblock, $code "moth":
-    intro   #= @docs/intro.mtf
-    license #= @legal/license.md
-    logo    #= @assets/logo.svg
+    posts #= @posts/*.mtf::File(Content)
+    loop posts |post| {
+        if post.content is |body| {
+            io.line(body)
+        }
+    }
 ]
 
-- a `.mtf` path evaluates to that file's compiler-owned `content` string
-- a `.md` path evaluates to that file's compiler-owned `content` string
-- any other accepted file evaluates to a resource-bearing string
-- a `.moth` path has no file value at all
+Use literal selector names once each, in any order. A trailing comma is
+fine. Parentheses are required for `File`. Selectors don't chain. For
+just the URL, omit the selector. Only `File(...)` accepts `Url`.
 
-Every accepted file value above has language type `String`. Nothing exposes a file object, a filesystem handle or an output path to the program.
+`File` names one predefined type with an anonymous metadata field.
+You can't shadow that exact type name. Lowercase `file`, field labels,
+MON labels and the variant `Route::File` remain available. Ordinary
+construction, mutation and export rules apply. Constructing a value by
+hand can't open a file or create a tracked URL.
 
 ### Builder slot metadata uses ordinary resource values
 
@@ -31,47 +67,24 @@ A direct root builder slot can receive a resource-bearing `String`, such as a
 favicon:
 
 [codeblock, $code "moth":
-    [$in favicon:[@assets/logo.svg]]
+    [in favicon:[@assets/logo.svg]]
 ]
 
 This is normal source resource use. The path resolves from the module root,
 keeps its structural resource anchor and is rendered by the builder in the
-document's output context. It introduces no page-URL value or new file kind;
-`.moth` remains without a file value.
+document's output context. Use ordinary file access rules even in metadata.
 
 The HTML builder accepts this value for `favicon`, while `stylesheets` requires
 exactly one tracked CSS resource. Other scalar slots accept ordinary string
 content. Names such as `page_title` have no implicit metadata effect.
 
-### Content files reuse their `content` constant
+### Rendering a document
 
-A direct `.mtf` or `.md` value is the same folded `content` constant a dependency clause binds. The file is compiled once, by its normal owner.
-
-[codeblock, $code "moth":
-    @docs/intro content as intro
-
-    same #= @docs/intro.mtf
-]
-
-Both forms name one compiled file and one `content` value. The direct form is convenient when a page needs the content once and does not need a bound name. The dependency clause is the form to use when the name matters or when the file is used repeatedly.
-
-Whichever form is used, plain Markdown links and images inside a `.md` file stay literal and untracked.
-
-### `.moth` files have no file value
-
-[codeblock, $code "moth":
-    source = @helpers.moth
-]
-
-This expression fails before file lookup, even if `helpers.moth` exists.
-
-A `.moth` file exposes declarations, and declarations are consumed through dependency clauses:
-
-[codeblock, $code "moth":
-    @helpers build_value
-]
-
-Source text is never exposed as a string. A source kind may be a file value only where the language defines one canonical content string for it, which is true for `.mtf` and `.md` and nothing else.
+`::Content` renders one file at compile time. A rendered article may
+keep its images in the output without publishing the article's source.
+Plain Markdown links and images remain literal. A file named `intro.md`
+can sit beside `intro.mtf` and a helper named `intro.moth`. Each selection
+identifies exactly one of them.
 
 ### Resource strings are ordinary strings
 
@@ -163,7 +176,7 @@ A file value obeys filesystem ownership, so it cannot reach into a child module'
     logo #= @assets/logo.svg
 
     $export
-    intro #= @docs/intro.mtf
+    intro #= @docs/intro.mtf::Content
 ]
 
 A consumer binds those as ordinary exported `String` constants. Aliases and re-exports preserve the resource behind the string, so the link still renders correctly from the consumer's own pages.
@@ -207,6 +220,6 @@ doesn't discover a build dependency. See @../mon/#mon-format (MON format).
 ### Concepts related to file values
 
 - For file path syntax and resolution see @#file-paths (File paths).
-- For binding `.mtf` content with a dependency clause see @../moth-templates/#content-dependencies (Content dependencies).
+- For rendering `.mtf` content see @../moth-templates/#content-dependencies (Content dependencies).
 - For constant folding and const templates see @../constants/#constant-folding (Constant folding).
 - For template composition and directives see @../templates/#template-basics (Template basics).

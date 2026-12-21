@@ -1,14 +1,15 @@
-Pair type Left, Right = |
+Pair type Left, Right = (
     left Left,
     right Right,
-|
+)
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 IntStringPair as Pair of I32, String
 
 value Box of IntStringPair = Box(Pair(1, "two"))
 
-~[: generic alias workaround]
+$runtime
+[: generic alias workaround]

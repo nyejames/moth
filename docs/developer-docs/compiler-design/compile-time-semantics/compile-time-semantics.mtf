@@ -45,31 +45,31 @@ Stage 4 specialises ordinary executable work from resolved configuration values:
 Stage 4 resolves the condition from the folded value. The choice neither changes the declarations in the source graph nor adds a special config node to HIR.
 
 [@diagrams diagram:
-    [$in label: What leaves the runtime program entirely]
-    [$in caption: Folding is deletion as much as evaluation. Work finished at Stage 4 has no runtime cost and no second chance to disagree with itself.]
+    [in label: What leaves the runtime program entirely]
+    [in caption: Folding is deletion as much as evaluation. Work finished at Stage 4 has no runtime cost and no second chance to disagree with itself.]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../ast-semantics-and-types/]
-            [$in eyebrow: Authored]
-            [$in title: greeting_prefix #= "Hello"]
+            [in href: ../ast-semantics-and-types/]
+            [in eyebrow: Authored]
+            [in title: greeting_prefix #= "Hello"]
             A compile-time declaration with a value that fully folds.
         ]
 
-        [$in details:
+        [in details:
             [@diagrams branch:
-                [$in label: Also settled here]
+                [in label: Also settled here]
                 [@diagrams lane:
                 [@diagrams detail:
-                    [$in href: ./]
+                    [in href: ./]
                     Known-Bool branches selected
                 ]
                 [@diagrams detail:
-                    [$in href: ./]
+                    [in href: ./]
                     Generic requests committed
                 ]
                 [@diagrams detail:
-                    [$in href: ./]
+                    [in href: ./]
                     Trait evidence resolved
                 ]
                 ]
@@ -79,18 +79,18 @@ Stage 4 resolves the condition from the folded value. The choice neither changes
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../module-artefacts-and-reuse/]
-            [$in eyebrow: Folded]
-            [$in title: A backend-neutral value]
+            [in href: ../module-artefacts-and-reuse/]
+            [in eyebrow: Folded]
+            [in title: A backend-neutral value]
             Copied into the immutable module interface. Consumers read the answer instead of re-folding the source.
         ]
     ]
 
     [@diagrams stage:
         [@diagrams node:
-            [$in href: ../hir/]
-            [$in eyebrow: Completed]
-            [$in title: Values cross the boundary]
+            [in href: ../hir/]
+            [in eyebrow: Completed]
+            [in title: Values cross the boundary]
             HIR receives completed values or their ordinary runtime materialisation, with no second const evaluation or config-specific value type.
         ]
     ]
@@ -119,7 +119,7 @@ HIR.
 
 ## Static trait evidence
 
-Traits and conformances are compile-time frontend metadata. AST validates requirements, explicit conformances, evidence lookup by concrete type and bound-provided receiver calls.
+AST checks structural requirements against the applied type. It records the selected common fields, receiver methods and public builtin operations by stable identity. The builtin cast catalogue owns mutually exclusive conversion pairs.
 
 Static bound calls resolve to **concrete executable targets** before HIR. HIR carries no trait objects, erased dispatch or runtime trait evidence.
 

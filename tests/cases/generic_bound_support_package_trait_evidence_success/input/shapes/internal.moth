@@ -1,8 +1,8 @@
 @contracts LABELED
 
-Item = |
+Item = (
     text String,
-|
+)
 
 label {this Item  -> String:
     return this.text

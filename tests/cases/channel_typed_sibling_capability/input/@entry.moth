@@ -1,0 +1,12 @@
+if {
+    when result = << reader: io.line(result)
+    when << other:
+        result I32 = if ready then 1 else 2
+        io.line(result)
+    when << third:
+        loop items |result| {
+            io.line(result)
+        }
+        consume(result = 1)
+    else:
+}

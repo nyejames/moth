@@ -18,25 +18,28 @@ See @#project-config (Project configuration) for the field contract and @#build-
 
 ### HTML builder slots
 
-Use bare direct top-level [$html:<code>&#91;$in name: ...&#93;</code>] inserts in `@entry.moth` to supply document metadata. These templates are const-required without a `#` prefix:
+Use bare direct top-level [$html:<code>&#91;in name: ...&#93;</code>] inserts in `@entry.moth` to supply document metadata. These templates are const-required without a `#` prefix:
 
 [codeblock, $code "moth":
-    [$in title:Moth]
-    [$in description:A language for creating reliable software]
-    [$in lang:en]
-    [$in favicon:[@assets/favicon.svg]]
-    [$in stylesheets:[@assets/site.css]]
-    [$in head:<meta name="theme-color" content="#ffffff">]
+    [in title:Moth]
+    [in description:A language for creating reliable software]
+    [in lang:en]
+    [in favicon:[@assets/favicon.svg]]
+    [in stylesheets:[@assets/site.css]]
+    [in head:<meta name="theme-color" content="#ffffff">]
     [: <main>Hello Moth</main>]
 ]
 
-The HTML builder registers `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`. Ordinary top-level const and runtime fragments render into the body. A nested or aliased `$in` remains a template composition helper, not a builder message. Helper files, API facades and imported modules do not contribute to the selected entry.
+The HTML builder registers `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets`, `head` and `routes`. Ordinary top-level const and runtime fragments render into the body. A nested or aliased `in` remains a template composition helper, not a builder message. Helper files, API facades and imported modules do not contribute to the selected entry.
 
 An entry with only these direct const contributions still produces a complete
 document. Put the parameterless source directive `$runtime` on the preceding
 line to make one direct entry template a runtime body fragment. Unmarked direct
 output must fold, while ordinary assigned or nested templates retain their
 usual rules. `$runtime` cannot annotate a named builder contribution.
+
+`routes` collects `["[Route]"]` values for static child pages and files.
+See @#html-routing-and-artifacts (HTML routes) for a complete example.
 
 Each direct insert must name a slot that the active builder declares.
 The builder checks its content. JavaScript and HTML-Wasm builds share the

@@ -5,7 +5,7 @@ parameters. The limit checks the selected type and never chooses it.
 ### Inference sources
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
 
     identity {
         value A -> A
@@ -53,7 +53,7 @@ result of a nested call. Another argument can provide that type through
 the outer signature. Either argument order works.
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
 
     empty {
         -> [Item]
@@ -109,7 +109,7 @@ or turn an empty collection into a numeric origin.
 ### Generic constructors and declared children
 
 [codeblock, $code "moth":
-    Item = ANY
+    Item = {}
     Envelope of Item = (payload = (value Item))
 
     envelope Envelope of String = Envelope(payload = (value = "Hello"))
@@ -125,7 +125,7 @@ for their type, evaluation or construction. See
 ### Constructing generic sequences
 
 [codeblock, $code "moth":
-    T = ANY
+    T = {}
 
     pair {
         left T, right T -> [T]
@@ -155,7 +155,7 @@ immediate arguments only. There is no expected result type to solve a
 parameter.
 
 [codeblock, $code "moth":
-    A = ANY
+    A = {}
 
     abort {
         value A -> !
@@ -174,8 +174,8 @@ receiving site that would otherwise supply result evidence.
 Generic functions may return optional or fallible values when the concrete envelope is solved by immediate evidence.
 
 [codeblock, $code "moth":
-    T = ANY
-    E = ANY
+    T = {}
+    E = {}
 
     wrap_optional {
         value T -> T?
@@ -214,7 +214,7 @@ classifies the completed source/target pair.
 A concrete callee error type does not specialise an otherwise unsolved generic error parameter merely because it appears inside the generic body. Immediate declaration and call-site evidence must still solve the parameter.
 
 [codeblock, $code "moth":
-    E = ANY
+    E = {}
 
     -- Rejected: E is not solved by the concrete Error inside the body.
     generic_fail {

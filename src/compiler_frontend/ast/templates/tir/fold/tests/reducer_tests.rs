@@ -13,7 +13,6 @@ use crate::compiler_frontend::ast::templates::template_folding::{
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
 };
-use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -32,6 +31,7 @@ fn template_iterations_consume_the_shared_work_meter() {
         const_values: &mut ConstValueStore::default(),
         template_const_loop_iteration_limit: 10,
         template_output_limits: None,
+        binding_charge: None,
         template_work: Some(TemplateWorkBudget {
             meter: Rc::clone(&meter),
             attempt: Rc::new(ConstAttemptCounters {
@@ -43,8 +43,8 @@ fn template_iterations_consume_the_shared_work_meter() {
         bindings: vec![],
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        open_slot_loops: 0,
         eager_ordered_types: None,
     };
     charge_template_iteration(&context).expect("the final step is accepted");
@@ -214,22 +214,22 @@ fn bounded_output_charges_projection_text_and_structural_pieces() {
 
 #[test]
 fn originated_slots_charge_pieces_but_received_slots_do_not() {
-    let occurrence = SlotOccurrenceId::new(0);
+    let source = TemplateIrNodeId::new(0);
 
     let mut origin = projected_output_state(16, 1);
     origin
-        .append_slot(occurrence, false)
+        .append_slot(source, false)
         .expect("the first slot fits the piece ceiling");
     assert_eq!(retained_pieces(&origin), 1);
     assert!(
-        origin.append_slot(occurrence, false).is_err(),
+        origin.append_slot(source, false).is_err(),
         "an originated slot must pay the piece ceiling"
     );
 
     let mut receiver = projected_output_state(16, 1);
     receiver
         .append_pieces(Some(&[FoldedConstTemplatePiece::Slot {
-            occurrence,
+            source,
             selected_default: false,
         }]))
         .expect("a received slot is already charged by its producer");
@@ -245,9 +245,12 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
 
 #[test]
 fn child_projection_joins_text_but_keeps_slot_boundaries() {
-    use FoldedConstTemplatePiece::{LocalSlot, Text};
+    use FoldedConstTemplatePiece::{Slot, Text};
     let mut state = projected_output_state(32, 4);
-    let slot = LocalSlot(TemplateIrNodeId::new(0));
+    let slot = Slot {
+        source: TemplateIrNodeId::new(0),
+        selected_default: false,
+    };
     state.append_text("left").unwrap();
     state
         .append_owned_pieces(Some(vec![
@@ -263,25 +266,24 @@ fn child_projection_joins_text_but_keeps_slot_boundaries() {
 }
 
 #[test]
-fn decorator_groups_pay_once_before_transfer_and_again_on_replay() {
+fn projected_groups_pay_once_before_transfer_and_again_on_replay() {
     let mut state = projected_output_state(32, 1);
-    let decorate = |limits: &TemplateOutputLimits| {
+    let group = |limits: &TemplateOutputLimits| {
         project_group(
             Some(limits),
             ConstructionOutput::Ordered {
                 collection_type: builtin_type_ids::STRING,
                 element_type: builtin_type_ids::CHAR,
             },
-            Some(TemplateWrapperSetId::new(0)),
             None,
             vec![],
         )
     };
     let limits = state.limits.clone().unwrap();
-    let body = decorate(&limits).unwrap();
+    let body = group(&limits).unwrap();
     state.append_owned_pieces(Some(body)).unwrap();
     assert_eq!(retained_pieces(&state), 1);
-    assert!(matches!(decorate(&limits), Err(TemplateError::Budget(_))));
+    assert!(matches!(group(&limits), Err(TemplateError::Budget(_))));
     let stored = state.projection_pieces.unwrap();
     let mut replay = projected_output_state(32, 0);
     assert!(matches!(
@@ -295,9 +297,10 @@ fn projected_replay_charges_nested_occurrences_before_copying() {
     let mut output = projected_output_state(16, 3);
     let pieces = [FoldedConstTemplatePiece::SuppliedGuard {
         key: SlotKey::Default,
-        body: vec![FoldedConstTemplatePiece::LocalSlot(TemplateIrNodeId::new(
-            0,
-        ))],
+        body: vec![FoldedConstTemplatePiece::Slot {
+            source: TemplateIrNodeId::new(0),
+            selected_default: false,
+        }],
         span: None,
     }];
     output.replay_pieces(&pieces).unwrap();

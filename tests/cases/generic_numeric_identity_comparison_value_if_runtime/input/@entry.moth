@@ -11,18 +11,19 @@ read_u64 {value U64  -> String:
 identity1 = identity(1)
 peer U64 = 1
 inline_yes String = if identity1 is 1 then "yes" else "no"
-block_yes String = if identity1 is 1:
+block_yes String = if identity1 is 1 {
     then "yes"
-else
+else:
     then "no"
-;
+}
 named_yes String = if identity1 is peer then "yes" else "no"
 nested_yes String = if identity(identity(identity1)) is peer then "yes" else "no"
 later_text = read_u64(identity1)
 direct_inline String = if identity(1) is 1 then "yes" else "no"
-direct_block String = if identity(1) is 2:
+direct_block String = if identity(1) is 2 {
     then "yes"
-else
+else:
     then "no"
-;
-~[:pending-numeric-comparison inline=[inline_yes] block=[block_yes] named=[named_yes] nested=[nested_yes] later=[later_text] direct_inline=[direct_inline] direct_block=[direct_block]]
+}
+$runtime
+[:pending-numeric-comparison inline=[inline_yes] block=[block_yes] named=[named_yes] nested=[nested_yes] later=[later_text] direct_inline=[direct_inline] direct_block=[direct_block]]

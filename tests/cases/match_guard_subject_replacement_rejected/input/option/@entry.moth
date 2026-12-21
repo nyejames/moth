@@ -1,0 +1,9 @@
+clear {slot ~I32? -> Bool:
+    ~slot = none
+    return true
+}
+current ~I32? = 4
+if current {
+    case |value| if clear(~current): io.line([:value=[value]])
+    else: io.line("fallback")
+}

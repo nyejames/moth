@@ -54,12 +54,6 @@ fn plain_text_node(text: &str) -> OwnedRuntimeTemplateNode {
     }
 }
 
-fn constant_text_node(text: &str) -> OwnedRuntimeTemplateNode {
-    OwnedRuntimeTemplateNode::ConstantText {
-        text: OwnedFoldedString::Text(text.to_owned()),
-    }
-}
-
 fn expression_fixture() -> (AstExpressionBuilder, ConstValueStore, ExprId) {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
@@ -98,7 +92,7 @@ fn repeated_slot_sites_load_the_same_materialized_folded_row() {
 
     let fixture = PreparedHirFixture::new(concat!(
         "row #[I32] = [1]\n",
-        "wrap #[[I32]] = [:[$slot 1][$slot 1][$slot 2]]\n",
+        "wrap #[[I32]] = [:[from 1][from 1][from 2]]\n",
         "replay {n I32 -> [[I32]]: return [wrap, [row], [n]:]}\n",
     ));
     let hir = &fixture.hir;
@@ -135,149 +129,42 @@ fn repeated_slot_sites_load_the_same_materialized_folded_row() {
 }
 
 #[test]
-fn text_node_with_a_resource_piece_guarantees_output() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
-
-    let node = piece_bearing_text_node(vec![OwnedFoldedStringPiece::Resource(
-        fixture_resource_origin("assets/logo.svg"),
-    )]);
-
-    assert!(
-        super::owned_runtime_template_node_guarantees_output(
-            &node,
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "a resource piece renders a URL once the build assigns contexts, so the node must keep the wrapper's unconditional-output guarantee"
-    );
-}
-
-#[test]
-fn text_node_with_a_site_root_piece_guarantees_output() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
-    let node = piece_bearing_text_node(vec![
-        OwnedFoldedStringPiece::SiteRoot,
-        OwnedFoldedStringPiece::Text("   ".to_owned()),
-    ]);
-
-    assert!(
-        super::owned_runtime_template_node_guarantees_output(
-            &node,
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "a site-root piece guarantees output even when every literal piece is blank"
-    );
-}
-
-#[test]
-fn authored_constant_text_guarantees_output_regardless_of_characters() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
-
-    for text in ["", " \n\t"] {
-        let node = constant_text_node(text);
+fn retained_text_guarantees_output_regardless_of_characters_or_anchors() {
+    let (expressions, _, anchor) = expression_fixture();
+    for node in [
+        plain_text_node("hello"),
+        plain_text_node(""),
+        plain_text_node(" \n\t"),
+        piece_bearing_text_node(vec![
+            OwnedFoldedStringPiece::Text(" ".to_owned()),
+            OwnedFoldedStringPiece::Text(String::new()),
+        ]),
+        piece_bearing_text_node(vec![
+            OwnedFoldedStringPiece::Text("a".to_owned()),
+            OwnedFoldedStringPiece::Text(" ".to_owned()),
+        ]),
+        piece_bearing_text_node(vec![OwnedFoldedStringPiece::Resource(
+            fixture_resource_origin("assets/logo.svg"),
+        )]),
+        piece_bearing_text_node(vec![
+            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Text("   ".to_owned()),
+        ]),
+    ] {
         assert!(
             super::owned_runtime_template_node_guarantees_output(
                 &node,
                 expressions.view(anchor).unwrap(),
-                &const_values,
-                &string_table,
                 None,
             ),
-            "a selected authored fallback is output by identity, including {text:?}"
+            "retained text should select its wrapper: {node:?}"
         );
     }
 }
 
 #[test]
-fn plain_text_and_all_text_pieces_keep_the_trimming_classification() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
-
-    assert!(
-        super::owned_runtime_template_node_guarantees_output(
-            &plain_text_node("hello"),
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "nonempty plain text keeps its guarantee"
-    );
-
-    assert!(
-        !super::owned_runtime_template_node_guarantees_output(
-            &plain_text_node(""),
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "empty plain text still produces no output"
-    );
-
-    assert!(
-        !super::owned_runtime_template_node_guarantees_output(
-            &plain_text_node("   "),
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "blank plain text still produces no output"
-    );
-
-    assert!(
-        super::owned_runtime_template_node_guarantees_output(
-            &piece_bearing_text_node(vec![OwnedFoldedStringPiece::Text("hello".to_owned())]),
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "an all-text piece list with literal runs keeps the same guarantee as plain text"
-    );
-
-    assert!(
-        !super::owned_runtime_template_node_guarantees_output(
-            &piece_bearing_text_node(vec![
-                OwnedFoldedStringPiece::Text(" ".to_owned()),
-                OwnedFoldedStringPiece::Text(String::new()),
-            ]),
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "an all-text piece list of blank runs still produces no output"
-    );
-
-    assert!(
-        super::owned_runtime_template_node_guarantees_output(
-            &piece_bearing_text_node(vec![
-                OwnedFoldedStringPiece::Text("a".to_owned()),
-                OwnedFoldedStringPiece::Text(" ".to_owned()),
-            ]),
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ),
-        "an all-text piece list with one nonempty run keeps its guarantee"
-    );
-}
-
-#[test]
 fn false_conditional_body_does_not_guarantee_output() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
+    let (expressions, _, anchor) = expression_fixture();
     let body = plain_text_node("visible");
     let node = OwnedRuntimeTemplateNode::Conditional {
         selector: Box::new(TemplateBranchSelector::Bool(anchor)),
@@ -288,25 +175,21 @@ fn false_conditional_body_does_not_guarantee_output() {
     assert!(super::owned_runtime_template_node_guarantees_output(
         &body,
         expressions.view(anchor).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
     assert!(!super::owned_runtime_template_node_guarantees_output(
         &node,
         expressions.view(anchor).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
 }
 
 #[test]
 fn false_conditional_loop_body_does_not_guarantee_output() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
+    let (expressions, _, anchor) = expression_fixture();
     let body = plain_text_node("visible");
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Conditional { condition: anchor },
         body: Box::new(body.clone()),
         aggregate_wrapper: None,
@@ -316,23 +199,18 @@ fn false_conditional_loop_body_does_not_guarantee_output() {
     assert!(super::owned_runtime_template_node_guarantees_output(
         &body,
         expressions.view(anchor).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
     assert!(!super::owned_runtime_template_node_guarantees_output(
         &node,
         expressions.view(anchor).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
 }
 
 #[test]
 fn unresolved_default_slot_site_guarantees_its_fallback_output() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
+    let (expressions, _, anchor) = expression_fixture();
     let site = RuntimeSlotSiteId(0);
     let wrapper = OwnedRuntimeTemplateNode::Sequence {
         children: vec![OwnedRuntimeTemplateNode::RuntimeSlotSite { site, span: None }],
@@ -340,7 +218,7 @@ fn unresolved_default_slot_site_guarantees_its_fallback_output() {
     };
     let slot_sites = vec![OwnedRuntimeSlotSite {
         site,
-        render_root: constant_text_node("fallback"),
+        render_root: plain_text_node(""),
         span: None,
     }];
 
@@ -348,8 +226,6 @@ fn unresolved_default_slot_site_guarantees_its_fallback_output() {
         super::owned_runtime_template_node_guarantees_output(
             &wrapper,
             expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
             Some(slot_sites.as_slice())
         ),
         "an unresolved slot occurrence that carries a constant fallback guarantees that output"
@@ -358,8 +234,7 @@ fn unresolved_default_slot_site_guarantees_its_fallback_output() {
 
 #[test]
 fn routed_contribution_slot_site_stays_unproven() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
+    let (expressions, _, anchor) = expression_fixture();
     let site = RuntimeSlotSiteId(0);
     let wrapper = OwnedRuntimeTemplateNode::Sequence {
         children: vec![OwnedRuntimeTemplateNode::RuntimeSlotSite { site, span: None }],
@@ -378,8 +253,6 @@ fn routed_contribution_slot_site_stays_unproven() {
         !super::owned_runtime_template_node_guarantees_output(
             &wrapper,
             expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
             Some(slot_sites.as_slice())
         ),
         "a routed contribution stays conditional even when its wrapper has a resolved site"
@@ -388,8 +261,7 @@ fn routed_contribution_slot_site_stays_unproven() {
 
 #[test]
 fn nested_slot_application_body_uses_wrapper_output_proof() {
-    let string_table = StringTable::new();
-    let (expressions, const_values, anchor) = expression_fixture();
+    let (expressions, _, anchor) = expression_fixture();
     let handoff =
         slot_application_with_false_conditional_source(plain_text_node("<shell>"), anchor);
     let template = OwnedRuntimeTemplateHandoff {
@@ -403,15 +275,11 @@ fn nested_slot_application_body_uses_wrapper_output_proof() {
     assert!(super::owned_runtime_template_node_guarantees_output(
         &child,
         expressions.view(anchor).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
     assert!(super::runtime_template_handoff_guarantees_output(
         &template,
         expressions.view(anchor).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
 }
@@ -442,21 +310,25 @@ fn nested_slot_application_expression_uses_wrapper_dynamic_output_proof() {
 
     assert!(super::dynamic_expression_guarantees_output(
         expressions.view(expression).unwrap(),
-        &const_values,
-        &string_table,
         None,
     ));
 }
 
 #[test]
-fn nested_slot_application_with_output_free_wrapper_stays_unproven() {
-    let string_table = StringTable::new();
-    let (mut expressions, const_values, anchor) = expression_fixture();
+fn nested_slot_application_distinguishes_selected_text_from_absence() {
+    let (mut expressions, _, anchor) = expression_fixture();
 
-    for wrapper in [
-        plain_text_node(""),
-        plain_text_node(" \n\t"),
-        OwnedRuntimeTemplateNode::Slot { span: None },
+    for (wrapper, selected) in [
+        (plain_text_node(""), true),
+        (plain_text_node(" \n\t"), true),
+        (OwnedRuntimeTemplateNode::Slot { span: None }, false),
+        (
+            OwnedRuntimeTemplateNode::Sequence {
+                children: Vec::new(),
+                span: None,
+            },
+            false,
+        ),
     ] {
         let handoff = slot_application_with_false_conditional_source(wrapper, anchor);
         let template = OwnedRuntimeTemplateHandoff {
@@ -473,25 +345,21 @@ fn nested_slot_application_with_output_free_wrapper_stays_unproven() {
             ValueMode::default(),
         );
 
-        assert!(!super::owned_runtime_template_node_guarantees_output(
-            &child,
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ));
-        assert!(!super::runtime_template_handoff_guarantees_output(
-            &template,
-            expressions.view(anchor).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ));
-        assert!(!super::dynamic_expression_guarantees_output(
-            expressions.view(expression).unwrap(),
-            &const_values,
-            &string_table,
-            None,
-        ));
+        let view = expressions.view(anchor).unwrap();
+        assert_eq!(
+            super::owned_runtime_template_node_guarantees_output(&child, view, None),
+            selected
+        );
+        assert_eq!(
+            super::runtime_template_handoff_guarantees_output(&template, view, None),
+            selected
+        );
+        assert_eq!(
+            super::dynamic_expression_guarantees_output(
+                expressions.view(expression).unwrap(),
+                None
+            ),
+            selected
+        );
     }
 }

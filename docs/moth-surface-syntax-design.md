@@ -9,8 +9,21 @@ defines how heads, bodies, slots and wrappers build values. The
 [task dashboard](moth-final-syntax-worked-example.md) brings these forms
 together with Custom Types, failure handling, traits, callbacks and regions.
 
-This document describes the coordinated syntax cutover. The accepted
-[constraint contracts and structured comments design](constraint-and-structured-comments-design.md)
+This document describes the coordinated syntax cutover. Sections 10-12 of
+[Unified bracket construction](unified-bracket-construction-design.md#10-typed-slots)
+own the accepted template changes after typed publication. Write `[from]`,
+`[from title]` or `[from 1]` to read a slot and `[in title:Guide]` to fill
+one. Use `[if from title:...]` for presence. In
+`[loop from rows [String] |row|:...]` the collection type is required.
+Only the trailing capture introduces a binding. Ordinary reads infer their
+type from the receiving construction.
+
+The next [value slot and root design](template-value-slots-design.md)
+adds typed parameters, optional rendering and whole arguments after syntax
+qualification. It also replaces the named config records shown in this
+migration baseline. The ordinary collection grammar stays intact.
+
+The [constraint and comment design](constraint-and-structured-comments-design.md)
 follows that cutover and the required frontend/const work. It does not
 expand the active migration. The current grammar remains the reference
 until each follow-up lands.
@@ -73,7 +86,7 @@ double #{
     return value * 2
 }
 
-T = ANY
+T = {}
 
 identity {
     value T -> T
@@ -87,7 +100,7 @@ greeting = greet("Priya")
 
 The const marker stays independent of the head/body colon. `name #{...}` is canonical and same-line whitespace between `#` and `{` is permitted. Existing const eligibility and bounded execution rules remain. Ordinary functions remain runtime functions in every profile.
 
-Functions, methods and generic functions share this head grammar. Receiver methods remain top-level functions in their named type's file, beginning with `this Type` or `this ~Type`. Existing declaration placement remains. Plain scopes do not enable nested named definitions or executable config bodies. A [reusable generic declaration](docs/generics/generic-declarations.mtf) binds a file-private name to one limit with `=`. Use `T = ANY` for unrestricted arguments, `Number = NUMERIC` for a closed numeric family or `Textual = DISPLAY_TEXT` for a trait. Each function takes its own parameters from its signature. A generic Custom Type lists them explicitly, as in `Box of T = (value T)`. Neither `#=` nor a type annotation declares a generic.
+Functions, methods and generic functions share this head grammar. Receiver methods remain top-level functions in their named type's file, beginning with `this Type` or `this ~Type`. Existing declaration placement remains. Plain scopes do not enable nested named definitions or executable config bodies. A [reusable generic declaration](docs/generics/generic-declarations.mtf) binds a file-private name to one limit with `=`. Use `T = {}` for unrestricted arguments, `Number = NUMERIC` for a closed numeric family or `Textual = DISPLAY_TEXT` for a trait. Each function takes its own parameters from its signature. A generic Custom Type lists them explicitly, as in `Box of T = (value T)`. Neither `#=` nor a type annotation declares a generic.
 
 Returns are explicit. Ordinary callable result contracts admit zero or more success slots and an optional final typed error slot, or whole Never `-> !`. Multiple results remain separate slots. `then` supplies a value-producing control's result, while `return` exits its callable. [Function declarations](docs/functions/function-declarations.mtf) and [returns](docs/functions/returns-and-multiple-values.mtf) own those rules.
 
@@ -165,18 +178,18 @@ display {
     return this.text
 }
 
-Label must DISPLAY_TEXT
-
-MARKER = {}
+render {
+    item DISPLAY_TEXT -> String
+:
+    return item.display()
+}
 ```
 
-A trait declaration uses `=` followed by a head-only, comma-separated set of method requirements. Empty marker traits use `MARKER = {}`. This remains a static declaration, with no runtime trait value or assignable trait object. Remove the declaration-opening `must`, while retaining conformance `Type must TRAIT` and incompatibility `A must not B`. Structural classification precedes naming validation. Existing `This` and `~This` requirement rules remain. [Traits](docs/traits/trait-declarations.mtf)
+A [trait](docs/traits/trait-declarations.mtf) uses `=` and a nonempty, comma-separated list of common fields and head-only method requirements. Keep `This` and `~This` for method receivers. A type satisfies the requirements structurally. No claim, marker or user-defined incompatibility is available. Keep `must` for execution constraints. An empty list declares an unrestricted generic, even if the name also passes trait casing.
 
-[Field requirements and composition](trait-composition-design.md) belong
-to later work. Keep this cutover method-only and preserve the rejection
-of trait names in value positions.
-
-`ANY` is the only trait every eligible type satisfies automatically. It supplies no operations. Matching the shape of a user trait never grants conformance, even for an empty marker.
+Each required direct trait input of an ordinary free function introduces an independent generic parameter. Use a repeated named generic to relate inputs and results. A trait never denotes a runtime value in this design. The later
+[composition study](trait-composition-design.md) considers closed collections
+of implementations separately.
 
 ## 5. Custom Types and anonymous values
 
@@ -375,7 +388,7 @@ Region exits preserve bulk cleanup, cycle and escape rules. An iteration ends be
 
 Structural and semantic classification precedes hard naming validation. Case may rank suggestions for malformed input, but does not select the interpretation of valid code. Every ordinary constant follows snake_case, including top-level constants. Core Math exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and `ln_10` with unchanged F64 values and explicit imports. No uppercase aliases are retained. Host identifiers retain their own language's naming.
 
-Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `into`, `through` and `when` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked`, `yield`, `on`, `select` and `type` are ordinary names. Moth resolves the exact trait `ANY` by name. `any` and `Any` remain available, and MON accepts all three. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
+Unicode lexical validity and reserved-name rules remain shared with MON. Reserve `case`, `from`, `in`, `into`, `through` and `when` across ASCII case and leading underscores. Quoted text keys are data. `async`, `checked`, `yield`, `on`, `select` and `type` are ordinary names. `ANY`, `any` and `Any` follow ordinary naming rules in Moth and MON. Moth predefines the exact alias `String`, so a declaration or import cannot shadow it. This is a name lookup rule. Lowercase `string` and `_string` remain available and MON permits all three spellings as names. Case checks apply to cased letters, including the first cased letter for PascalCase. Fully uncased scripts are allowed in structurally determined categories. Do not add Unicode normalisation or impose source category casing on literal MON names. Type-like generic metadata remains distinct from ordinary value constants. [Naming](docs/language-overview/comments-and-naming.mtf)
 
 MON remains literal data decoded against a prepared schema. Its Custom Type schemas preserve common/payload defaults, nominal qualifiers and explicit `none`. Compiler-derived anonymous defaults arrive as ordinary validated defaults, without codec inference or evaluation of Moth source. Bracket sequences and maps cut over with Moth. Encode `String` (including the spelling `[Char]`) as quoted text, including empty text, map keys and defaults. Use `[]` for an empty collection of texts and `[""]` for one empty text. [MON](docs/mon/mon-format.mtf)
 
@@ -383,7 +396,7 @@ MON remains literal data decoded against a prepared schema. Its Custom Type sche
 
 One retained grammar owner handles each delimiter/head. Reuse ordinary callable bodies, signature members and lexical scopes. A closure resets callable control/numeric ownership, while a plain scope preserves surrounding control. Keep the foreign ABI parser bounded. Later stages consume resolved types, places, operation modes and lifetime facts without reparsing source.
 
-The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, conformance `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `into`, `through` and `when` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
+The coordinated implementation removes old collection delimiters, colon/semicolon bodies, parenthesised declared parameters, callback pipes, Moth `=>`, outer-match `is`, declaration `must`, trait declarations without `=`, inclusive `to &`, runtime fragment `~[...]` and both earlier named-region brace spellings. Runtime entry fragments instead use the parameterless source directive `$runtime` on the preceding line. Bare fragments stay const-required and mixed fragments retain source-order assembly. The superseded all-braced control heads and colon-prefixed plain scopes are not alternate syntax. Keep contextual pipes, callable head/body colons, execution constraint `must`, inline if/catch and bracket template controls. Raw content and embedded languages retain their bytes. The shared lexical cutover reserves `case`, `from`, `in`, `into`, `through` and `when` and releases obsolete bare `async`, `yield` and `checked` reservations without enabling their old grammar. Neither `$region` nor `$runtime` adds a bare keyword. Replace the separate string type with the predefined `String` alias. Keep the name out of shared lexical reservation. Present it as a type in Moth listings.
 
 The grammar migration introduces `when` and keeps `select` available. The reusable generics migration separately retires the declaration-local `type` introducer and its shared reservation. The final grammar gives neither `type` nor `Type` a special role.
 
@@ -391,22 +404,24 @@ The grammar migration introduces `when` and keeps `select` available. The reusab
 |---|---|
 | `name String = ['H', 'i']` and `letters [Char] = name` | A second type identity, a cast between spellings or a user declaration shadowing `String` |
 | `work {:}` and `work()` | A declaration body without its colon, or call syntax used to declare parameters |
-| `TRAIT = {method {This},}` and `MARKER = {}` | A trait implementation body, omitted `=`, missing requirement comma or wrong category case |
+| `TRAIT = {field I32, method {This},}` and `Item = {}` | A trait implementation body, omitted `=`, missing requirement comma or wrong category case |
 | A contextual `{value: return value}` | An independently inferred closure binding, missing receiving signature or implicit tail result |
 | Nested callbacks and ordinary input defaults | Callback-slot default literal, nonlocal control exit or inherited formation-site fast mode |
 | Full match with logical-line cases | Missing case colon, nested case stealing an outer arm or a nested closure brace ending the outer control header |
 | Ordered subjectless predicates | Missing fallback, no cases or mixed channel offers |
 | Subjectless statement `if` with `when` offers and optional fallback | Reject a subject, `if <>`, bare predicates, missing offers and guards reading the prospective binding |
 | `if select { run() }` for a Bool named `select` | No special readiness opener. Only `when` in a subjectless `if` introduces an offer |
-| `Item = ANY`, `Box of Item = (value Item)` and `box Box of String = Box("Moth")` | Reject `Item #= ANY`, an omitted limit and inferring the applied type from constructor arguments alone |
+| `Item = {}`, `Box of Item = (value Item)` and `box Box of String = Box("Moth")` | Reject `Item #= {}`, an omitted limit and inferring the applied type from constructor arguments alone |
 | `[first, second]`, `[..first, ..second]` and `[:[first][second]]` with text inputs | Two texts versus one joined text. Reject ordinary `[:]` and a trailing empty body on ordinary values |
 | `[img, logo:Alt]` and `[img, [..base, ..file]:Alt]` | Reject `[img, ..logo:Alt]` at the direct slot spread |
+| `[from title]` and `[if from title:...]` | Reject piped keys, ordinary slot type annotations and presence guards used as values |
+| `[loop from [String] \|cell\|:[cell]]` | Reject a missing collection type, an item-dependent call or a general expression starting with `from` |
 | `loop {}` and `loop true {}` | Captures without a source, malformed range or `[loop: ...]` |
 | Plain `{}` and `$region scratch` on an eligible following statement | Old `{scratch: ...}` regions, statement `{: ...}`, `into _`, unsuitable direct targets or ancestor placement across an intervening conditional/repeated/callable boundary |
 | One `$region` on a statement loop or match | Cross-iteration retention, header access to its new label, capture collisions or one warning per unused alternative |
 | Contextual runtime anonymous construction and const anonymous values | Any runtime anonymous literal without an established receiver, including a nested leaf |
 | Inclusive `through` and exclusive `to` | Superseded `to &` or an invented new use of `&` |
-| `$runtime` before a direct entry body fragment | Inline `~[...]`, runtime named `$in` or silent runtime promotion of a bare fragment |
+| `$runtime` before a direct entry body fragment | Inline `~[...]`, runtime named `in` or silent runtime promotion of a bare fragment |
 | Nested callback inside a call inside a bracket head | Its colon/newlines must not switch the surrounding bracket into text mode |
 | Source naming diagnostics | MON names remain governed by lexical/schema rules and embedded host names remain unchanged |
 

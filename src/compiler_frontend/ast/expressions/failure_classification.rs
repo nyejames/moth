@@ -1267,6 +1267,7 @@ enum ExpressionStep<'a> {
     Visit {
         expression: ExpressionView<'a>,
         relation: ChildRelation,
+        propagated_producer: bool,
     },
     /// The exit actions of an expression whose operands were pushed above it.
     Exit {
@@ -1297,6 +1298,7 @@ fn classify_expression_with_root_protection<'a>(
             expression,
             root_protection,
             relation,
+            false,
             template_ir_store,
             state,
             &mut steps,
@@ -1318,12 +1320,14 @@ fn classify_expression_with_root_protection<'a>(
                 ExpressionStep::Visit {
                     expression: child,
                     relation: child_relation,
+                    propagated_producer,
                 } => {
                     relation = child_relation;
                     produced = enter_expression(
                         child,
                         RootProtection::Respect,
                         relation,
+                        propagated_producer,
                         template_ir_store,
                         state,
                         &mut steps,
@@ -1353,6 +1357,7 @@ fn enter_expression<'a>(
     expression: ExpressionView<'a>,
     root_protection: RootProtection,
     relation: ChildRelation,
+    propagated_producer: bool,
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
     steps: &mut Vec<ExpressionStep<'a>>,
@@ -1370,7 +1375,11 @@ fn enter_expression<'a>(
             | ExpressionOperationView::RuntimeSlotApplication(_)
     );
     if state.protected_failure_depth == 0 && pending_root {
-        state.record_typed_error(expression_facts);
+        // The propagating parent already merged this producer's remaining failures.
+        // Its own channel must not be reintroduced while walking its operands.
+        if !propagated_producer {
+            state.record_typed_error(expression_facts);
+        }
         if let TraversalPurpose::AssertionMessage = state.purpose {
             // Private candidates wait for exact callee convergence. Numeric failure takes
             // precedence over typed failure, matching the retained aggregate diagnostics.
@@ -1384,7 +1393,10 @@ fn enter_expression<'a>(
                 return Ok(Some(EnclosingExitEffect::InferredFailure(span)));
             }
         }
-        if !owns_payload && let Some(facts) = state.summary_mut() {
+        if !owns_payload
+            && !propagated_producer
+            && let Some(facts) = state.summary_mut()
+        {
             facts.merge_pending_from(expression_facts);
         }
     }
@@ -1400,7 +1412,8 @@ fn enter_expression<'a>(
         recovers,
     };
     match operation {
-        ExpressionOperationView::Call(call) => {
+        operation @ (ExpressionOperationView::Call(call)
+        | ExpressionOperationView::MethodCall { call, .. }) => {
             let handling = call.handling();
             if state.classifies_exits()
                 && handling.is_some_and(|handling| {
@@ -1415,15 +1428,23 @@ fn enter_expression<'a>(
                 && handling.is_some_and(|handling| {
                     matches!(handling.handling, FallibleExpressionHandling::Recover)
                 });
+            let receiver = match operation {
+                ExpressionOperationView::MethodCall { receiver, .. } => {
+                    Some(visit_child(receiver, ChildRelation::Early))
+                }
+                _ => None,
+            };
             open_expression_frame(
                 template_ir_store,
                 state,
                 steps,
                 exit(recovers),
                 relation,
-                call.arguments()
-                    .iter()
-                    .map(|argument| visit_child(argument.value(), ChildRelation::Tail)),
+                receiver.into_iter().chain(
+                    call.arguments()
+                        .iter()
+                        .map(|argument| visit_child(argument.value(), ChildRelation::Tail)),
+                ),
             )?;
             Ok(None)
         }
@@ -1443,7 +1464,14 @@ fn enter_expression<'a>(
                 steps,
                 exit(recovers),
                 relation,
-                [visit_child(value, ChildRelation::Tail)],
+                [ExpressionStep::Visit {
+                    expression: value,
+                    relation: ChildRelation::Tail,
+                    propagated_producer: matches!(
+                        handling.handling,
+                        FallibleExpressionHandling::Propagate
+                    ),
+                }],
             )?;
             Ok(None)
         }
@@ -1501,21 +1529,6 @@ fn enter_expression<'a>(
                 exit(false),
                 relation,
                 [visit_child(operand, ChildRelation::Tail)],
-            )?;
-            Ok(None)
-        }
-        ExpressionOperationView::MethodCall { receiver, call } => {
-            open_expression_frame(
-                template_ir_store,
-                state,
-                steps,
-                exit(false),
-                relation,
-                std::iter::once(visit_child(receiver, ChildRelation::Early)).chain(
-                    call.arguments()
-                        .iter()
-                        .map(|argument| visit_child(argument.value(), ChildRelation::Tail)),
-                ),
             )?;
             Ok(None)
         }
@@ -1702,7 +1715,9 @@ fn enter_expression<'a>(
             finish_expression(exit(false), template_ir_store, state)?;
             effect
         }
-        ExpressionOperationView::Constant(_) | ExpressionOperationView::Reference(_) => {
+        ExpressionOperationView::Constant(_)
+        | ExpressionOperationView::Reference(_)
+        | ExpressionOperationView::PendingDefault(_) => {
             finish_expression(exit(false), template_ir_store, state)?;
             Ok(None)
         }
@@ -1738,6 +1753,7 @@ fn visit_child<'a>(expression: ExpressionView<'a>, relation: ChildRelation) -> E
     ExpressionStep::Visit {
         expression,
         relation,
+        propagated_producer: false,
     }
 }
 
@@ -2310,6 +2326,9 @@ fn classify_node_sequence(
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
 ) -> Result<Option<EnclosingExitEffect>, InfrastructureFailure> {
+    // A protected value can contain another handler. Its statements can transfer control
+    // directly; only authored postfix operators conflict with the enclosing catch.
+    let classifies_statement_exits = matches!(state.purpose, TraversalPurpose::AssertionMessage);
     let mut summary = ControlFlowExitSummary::FALLS_THROUGH;
     for (index, node) in nodes.iter().enumerate() {
         // Authored-dead tails cannot contribute executable failure facts in any build profile.
@@ -2328,15 +2347,15 @@ fn classify_node_sequence(
             break;
         }
         let effect = match &node.kind {
-            NodeKind::Return(values) if !state.classifies_exits() => {
+            NodeKind::Return(values) if !classifies_statement_exits => {
                 classify_expressions(values, template_ir_store, state)?
             }
-            NodeKind::ReturnError(value) if !state.classifies_exits() => classify_expression(
+            NodeKind::ReturnError(value) if !classifies_statement_exits => classify_expression(
                 state.expression_builder.view(*value)?,
                 template_ir_store,
                 state,
             )?,
-            NodeKind::Break | NodeKind::Continue if !state.classifies_exits() => None,
+            NodeKind::Break | NodeKind::Continue if !classifies_statement_exits => None,
             NodeKind::Return(_) => Some(EnclosingExitEffect::FunctionReturn(node.span)),
             NodeKind::ReturnError(_) => Some(EnclosingExitEffect::ErrorReturn(node.span)),
             // The call itself has no enclosing exit effect, but evaluating its receiver and
@@ -2692,13 +2711,11 @@ fn classify_owned_runtime_node(
         // Naming them here keeps this classifier exhaustive without duplicating that recursion.
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
         | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
         | OwnedRuntimeTemplateNode::Ordered { .. }
         | OwnedRuntimeTemplateNode::FixedText { .. }
         | OwnedRuntimeTemplateNode::OrderedChild { .. }
-        | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
         | OwnedRuntimeTemplateNode::Provenance(_)
         | OwnedRuntimeTemplateNode::LoopHead(_)
         | OwnedRuntimeTemplateNode::LoopHeadReceiver
@@ -2721,7 +2738,7 @@ fn classify_branch_selector(
             template_ir_store,
             state,
         ),
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, .. } => {
+        TemplateBranchSelector::Pattern { scrutinee, .. } => {
             if let Some(effect) = classify_expression(
                 state.expression_builder.view(*scrutinee)?,
                 template_ir_store,
@@ -2806,6 +2823,7 @@ fn classify_loop_header(
             // The step value is fully evaluated before the loop checks it for zero.
             classify_loop_failure_site(LoopFailureSite::Collection { step: *step }, state)
         }
+        TemplateLoopHeader::SlotCollection { .. } => Ok(None),
     }
 }
 

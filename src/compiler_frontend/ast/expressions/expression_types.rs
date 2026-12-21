@@ -11,17 +11,6 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use crate::compiler_frontend::traits::ids::TraitEvidenceId;
 
-/// Value-level classification for const-record semantics.
-///
-/// WHAT: distinguishes a compile-time const-record value from a normal runtime value.
-/// WHY: const-record state belongs to values. One struct `TypeId` can describe runtime instances
-///      or const-record values depending on their construction context.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConstRecordState {
-    RuntimeValue,
-    ConstRecord,
-}
-
 /// Classification of an expression's compile-time foldability.
 ///
 /// WHAT: distinguishes scalar literals, composite aggregates, template shapes, and

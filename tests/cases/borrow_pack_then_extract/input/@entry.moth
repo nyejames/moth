@@ -1,4 +1,4 @@
-Saved = |item I32, count I32|
+Saved = (item I32, count I32)
 pack {item I32  -> Saved:
     return Saved(item, 3)
 }
@@ -10,4 +10,5 @@ score = scores.get("k") catch then 0
 saved = pack(score)
 forwarded = item_of(saved)
 ~scores.clear()
-~[:[forwarded]]
+$runtime
+[:[forwarded]]

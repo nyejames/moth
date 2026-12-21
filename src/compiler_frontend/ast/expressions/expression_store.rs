@@ -7,9 +7,7 @@
 
 use super::call_argument::{CallAccessMode, CallPassingMode};
 use super::expression_rpn::{ResolvedOperation, ResolvedOperationKind};
-use super::expression_types::{
-    CastHandling, ConstRecordState, FallibleExpressionHandling, ResolvedCastEvidence,
-};
+use super::expression_types::{CastHandling, FallibleExpressionHandling, ResolvedCastEvidence};
 use super::failure_facts::ExpressionFailureFacts;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
@@ -199,7 +197,6 @@ pub(crate) enum SuccessShape {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ExpressionClassification {
-    pub const_record_state: ConstRecordState,
     pub contains_regular_division: bool,
 }
 #[derive(Clone, Debug)]
@@ -241,7 +238,7 @@ pub(crate) struct ConstructorField<E = ExprId> {
     pub authored_ordinal: Option<std::num::NonZeroU32>,
     pub value: E,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MapEntry<E = ExprId> {
     pub key: E,
     pub value: E,
@@ -296,6 +293,7 @@ pub(crate) struct HandlingRecord {
 pub(crate) enum PlaceProjection<E = ExprId> {
     Field {
         field: StringId,
+        common_index: u32,
         result_type: TypeId,
     },
     Index {
@@ -321,10 +319,14 @@ pub(crate) struct PlaceRecord {
 pub(crate) enum ExpressionOp<E = ExprId> {
     Constant(ConstValueId),
     Reference(PathId),
+    /// Build-only omitted field default occupying its real constructor slot until declaration
+    /// completion substitutes the folded graph. Rejected before AST freeze / HIR.
+    PendingDefault(PathId),
     Copy(PlaceId),
     FieldAccess {
         base: E,
         field: StringId,
+        common_index: u32,
     },
     NumericUnary {
         operand: E,
@@ -401,10 +403,16 @@ impl<E> ExpressionOp<E> {
         match self {
             Self::Constant(value) => ExpressionOp::Constant(value),
             Self::Reference(path) => ExpressionOp::Reference(path),
+            Self::PendingDefault(path) => ExpressionOp::PendingDefault(path),
             Self::Copy(place) => ExpressionOp::Copy(place),
-            Self::FieldAccess { base, field } => ExpressionOp::FieldAccess {
+            Self::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => ExpressionOp::FieldAccess {
                 base: map(base),
                 field,
+                common_index,
             },
             Self::NumericUnary { operand, facts } => ExpressionOp::NumericUnary {
                 operand: map(operand),
@@ -499,6 +507,7 @@ impl<E: Copy> ExpressionOp<E> {
             | Self::Coerce { value, .. } => visit(value),
             Self::Constant(_)
             | Self::Reference(_)
+            | Self::PendingDefault(_)
             | Self::Copy(_)
             | Self::Call(_)
             | Self::Collection(_)
@@ -1081,8 +1090,15 @@ append_range!(
         }
     },
     |value: PlaceProjection<OwnedExpr>| match value {
-        PlaceProjection::Field { field, result_type } =>
-            PlaceProjection::Field { field, result_type },
+        PlaceProjection::Field {
+            field,
+            common_index,
+            result_type,
+        } => PlaceProjection::Field {
+            field,
+            common_index,
+            result_type
+        },
         PlaceProjection::Index { index, result_type } => PlaceProjection::Index {
             index: index.id(),
             result_type
@@ -1393,7 +1409,9 @@ impl ExpressionStore {
             };
         }
         match operation {
-            ExpressionOp::Constant(_) | ExpressionOp::Reference(_) => (),
+            ExpressionOp::Constant(_)
+            | ExpressionOp::Reference(_)
+            | ExpressionOp::PendingDefault(_) => (),
             ExpressionOp::Copy(id) => {
                 let p = get!(places, id);
                 for projection in &self.projections[p.projections.bounds(self.projections.len())?] {

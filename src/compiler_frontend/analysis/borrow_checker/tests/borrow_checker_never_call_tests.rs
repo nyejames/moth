@@ -288,9 +288,9 @@ fn never_call_diverges_before_a_branch_joins_a_live_shared_alias() {
 run {condition Bool  -> String:
     value ~= "a"
     shared = value
-    if condition:
+    if condition {
         fatal(~value)
-    ;
+    }
     return shared
 }"#,
     );
@@ -314,9 +314,9 @@ run {condition Bool  -> String:
 run {condition Bool  -> String:
     value ~= "a"
     shared = value
-    if condition:
+    if condition {
         mutate(~value)
-    ;
+    }
     return shared
 }"#,
     );

@@ -9,9 +9,9 @@
     sync_navigation,
     sidebar_id
 
-[$in title:["@core/css"]]
-[$in description:["Inline style fragments from the universal Core source package."]]
-[$in head:[language_theme_head]]
+[in title:["@core/css"]]
+[in description:["Inline style fragments from the universal Core source package."]]
+[in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -27,9 +27,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [$in key:styles-helpers]
-        [$in title:Style helpers]
-        [$in advanced:[styles_advanced]]
+        [in key:styles-helpers]
+        [in title:Style helpers]
+        [in advanced:[styles_advanced]]
 
         [styles_basic]
     ]
@@ -37,9 +37,9 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_pager:
-        [$in previous_path:../html/]
-        [$in previous_title:@core/html]
-        [$in next_path:../prelude/]
-        [$in next_title:Prelude policy]
+        [in previous_path:../html/]
+        [in previous_title:@core/html]
+        [in next_path:../prelude/]
+        [in next_title:Prelude policy]
     ]
 ]

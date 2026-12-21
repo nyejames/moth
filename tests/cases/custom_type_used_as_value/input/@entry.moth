@@ -1,0 +1,11 @@
+Palette = (
+    red String = "red",
+    green String = "green",
+)
+
+palette #= Palette()
+
+value = palette
+
+$runtime
+[:[value.green]]

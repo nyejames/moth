@@ -1,0 +1,15 @@
+stride_value #{  -> I32:
+    assert(false, "empty_step")
+    return 1
+}
+
+probe #{items [I32]  -> I32:
+    visits ~= 0
+    loop items by stride_value() {
+        ~visits += 1
+    }
+    return visits
+}
+
+empty #[I32] = []
+result #I32 = probe(empty)

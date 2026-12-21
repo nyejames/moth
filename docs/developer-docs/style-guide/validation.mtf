@@ -600,8 +600,8 @@ package-scoped feature matrix executes all standard configurations:
 
 Package-scoped standard lanes cover the compiler's default configuration,
 `timers`, `detailed_timers`, `benchmark_counters`, `timers` with
-`benchmark_counters` (including the retained-layout memory probe), the scoped-block
-feature lane, every `show_*` feature, `xtask` and standalone runs of
+`benchmark_counters` (including the retained-layout memory probe),
+every `show_*` feature, `xtask` and standalone runs of
 `moth-lexical`, `moth-mon`, `moth-host`, `moth-builder-fixture` and Lappet
 with and without its runtime feature. Matching CLI lanes execute the forwarded
 configurations independently, retaining the compiler's own unit-test lanes.
@@ -805,8 +805,9 @@ changed. Package and test filters avoid rebuilding or running unrelated targets.
 
 `testing.mtf > MON and shared lexical coverage` owns standalone codec test
 locations and the real-source parity harness. Its `gaps.rs` keeps intentional
-data/source differences separate from accepted but undelivered source `["[=]"]`,
-Unicode escapes and contextual `::Variant`. A filtered parity run must execute
+data/source differences separate from undelivered source Unicode escapes.
+Include the positive empty-map and contextual variant cases when checking
+receiving types. A filtered parity run must execute
 the intended cases. A pass with zero selected tests proves nothing.
 
 [table:

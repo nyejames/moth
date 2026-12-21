@@ -8,16 +8,17 @@ always_true {  -> Bool:
 
 $safe_math
 skipped_loop_guard {limit I32  -> I32:
-    result I32 = 10 // 2 catch |error|:
+    result I32 = 10 // 2 catch |error| {
         $fast_math
-        loop 0 to limit |value, ordinal|:
-            loop always_true():
+        loop 0 to limit |value, ordinal| {
+            loop always_true() {
                 marker I32 = value
-            ;
-        ;
+            }
+        }
         return 0
-    ;
+    }
     return result
 }
 
-~[: [skipped_loop_guard(2)]]
+$runtime
+[: [skipped_loop_guard(2)]]

@@ -27,12 +27,30 @@ region. The ordinary word `region` remains an identifier.
 Put `$region` immediately above a runtime statement that owns a body.
 
 [table:
-    [th: [: Target] [: Region lifetime]]
-    [td: [: Plain scope] [: One activation when the scope runs]]
-    [td: [: Statement loop] [: Fresh activation for each entered iteration]]
-    [td: [: Binary statement `if`] [: The selected branch only]]
-    [td: [: Statement `if` with `case` arms] [: The selected arm only]]
-    [td: [: Statement `if` with `when` arms] [: The chosen offer's arm or the `else:` body]]
+    [th:
+        [: Target]
+        [: Region lifetime]
+    ]
+    [td:
+        [: Plain scope]
+        [: One activation when the scope runs]
+    ]
+    [td:
+        [: Statement loop]
+        [: Fresh activation for each entered iteration]
+    ]
+    [td:
+        [: Binary statement `if`]
+        [: The selected branch only]
+    ]
+    [td:
+        [: Statement `if` with `case` arms]
+        [: The selected arm only]
+    ]
+    [td:
+        [: Statement `if` with `when` arms]
+        [: The chosen offer's arm or the `else:` body]
+    ]
 ]
 
 Each directly owned body gets its own region. Nested bodies do not receive

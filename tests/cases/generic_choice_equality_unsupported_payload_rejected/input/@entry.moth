@@ -1,11 +1,11 @@
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
 left Maybe of [I32] = Maybe::Some([1])
 right Maybe of [I32] = Maybe::Some([1])
 
-if left is right:
+if left is right {
     io.line("unreachable")
-;
+}

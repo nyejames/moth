@@ -1,4 +1,4 @@
-palette #= (lead = [:<i>[$slot]</i>])
+palette #= (lead = [:<i>[from]</i>])
 projected {flag Bool, n I32:
     out = [:[palette.lead, if flag:word][n]]
 }

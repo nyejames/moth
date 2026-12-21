@@ -11,4 +11,5 @@ make_value {  -> I32:
 base #= 10
 computed #= base + 5
 
-~[:[computed]-[make_value()]]
+$runtime
+[:[computed]-[make_value()]]

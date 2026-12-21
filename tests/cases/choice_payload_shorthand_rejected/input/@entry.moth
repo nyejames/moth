@@ -1,1 +1,1 @@
-Response :: Ready String, Busy;
+Response = (: Ready String, Busy)

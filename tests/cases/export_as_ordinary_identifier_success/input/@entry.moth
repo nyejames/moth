@@ -1,3 +1,4 @@
 @sub export
 
-~[:export_as_ordinary_identifier_success [export]]
+$runtime
+[:export_as_ordinary_identifier_success [export]]

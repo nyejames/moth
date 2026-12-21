@@ -12,5 +12,5 @@ failing {value I32  -> I32, Error!:
 }
 
 pending = 1
-value = failing(pending) + 10 catch:
-    ;
+value = failing(pending) + 10 catch {
+    }

@@ -180,6 +180,33 @@ fn assert_released(state: &mut NumericConstructionState) {
 }
 
 #[test]
+fn failed_child_drops_its_suspended_parents_numeric_domain() {
+    use crate::compiler_frontend::ast::directive_wait::{DirectiveFrame, DirectiveWait};
+    use crate::compiler_frontend::ast::statements::numeric_body_completion::{
+        NumericFrame, NumericProgress,
+    };
+
+    let paths = PathInternerFork::empty();
+    let parent = body_context(PathId::ROOT, &paths);
+    let handle = parent.numeric_construction_handle();
+    parent
+        .register_numeric_continuation(empty_return(parent.scope))
+        .unwrap();
+    let wait = DirectiveWait {
+        scope: Some(parent.suspend()),
+        requirements: Vec::new(),
+        frames: vec![DirectiveFrame::Numeric(Box::new(NumericFrame::Root(
+            NumericProgress::new(&parent),
+            None,
+        )))],
+    };
+    assert_eq!(handle.borrow().continuation_count(), 1);
+    // On child failure the scheduler discards its wait map rather than resuming.
+    drop(wait);
+    assert_released(&mut handle.borrow_mut());
+}
+
+#[test]
 fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();
@@ -599,7 +626,8 @@ fn sibling_loop_element_receivers_inspect_linear_total_witnesses() {
         for _ in 0..count {
             let item = state.create_class().expect("sibling loop item");
             state.union_classes(element, item);
-            state.add_receiver_witness(item, receiver, None, &environment);
+            let order = state.take_authored_order();
+            state.add_ordered_receiver_witness(item, receiver, None, order, &environment);
         }
         for _ in 0..count {
             assert_eq!(
@@ -1444,10 +1472,12 @@ fn completion_receiver_seed_reuses_the_declarations_authored_order() {
     let mut state = context.numeric_state_mut();
     let class = state.binding(binding).class;
     let order = state.binding_authored_order(binding);
-    state.add_receiver_witness(
+    let receiver_order = state.take_authored_order();
+    state.add_ordered_receiver_witness(
         class,
         builtin_type_ids::fixed_scalar(FixedScalar::U64),
         Some(receiver),
+        receiver_order,
         &environment,
     );
     // Storage seeding happens after parsing, but its diagnostic witness belongs to the

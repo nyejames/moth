@@ -1,0 +1,6 @@
+@lib fill
+
+cells #String = [$html:[loop from rows [String] |cell, index|:<td>[index]=[cell]</td>]]
+bad #String = [cells:[fill]]
+$runtime
+[:[bad]]

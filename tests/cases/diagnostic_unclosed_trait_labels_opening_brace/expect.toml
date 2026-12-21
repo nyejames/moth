@@ -1,0 +1,23 @@
+entry = "."
+
+# A trait declaration that reaches end of file without its `}` labels the opening brace, so the
+# report names the open declaration instead of only the truncation column.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0042"]
+message_contains = ["This trait declaration is never closed. Add `}` after its requirements."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0042"
+reason = "unclosed_source_scope.trait_declaration"
+path = "input/@entry.moth"
+line = 2
+column = 27
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 9

@@ -1,13 +1,13 @@
 choose_label {ready Bool, use_fallback Bool  -> String:
-    label = if ready:
-        if use_fallback:
+    label = if ready {
+        if use_fallback {
             then "fallback"
-        else
+        else:
             return "returned"
-        ;
-    else
+        }
+    else:
         then "waiting"
-    ;
+    }
 
     return label
 }

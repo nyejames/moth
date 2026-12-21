@@ -19,6 +19,7 @@ fn prepared_field_type(ty: SchemaType) -> PreparedType {
         panic!("unsigned schema prepares a record root");
     };
     fields
+        .view()
         .iter()
         .find(|field| field.name == "count")
         .expect("unsigned field prepares")

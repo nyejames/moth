@@ -50,10 +50,10 @@ local function body_allowed(body, mode)
     if head:type() ~= 'construction_head' or field(head, 'formatter') then
       return false
     end
-    -- Supplied guards and fresh children change composition, not formatting.
+    -- A presence guard changes composition, not formatting. An insert does not inherit the default.
     for child in head:iter_children() do
       local kind = child:type()
-      if kind:match('_directive$') and kind ~= 'supplied_directive' and kind ~= 'fresh_directive' then
+      if kind:match('_directive$') or kind == 'slot_insert' then
         return false
       end
     end
@@ -81,7 +81,7 @@ local function expression_close(node)
     for child in head:iter_children() do
       if child:named() and not child:extra() then
         local kind = child:type()
-        if kind:match('_directive$') or kind == 'if_header' or kind == 'loop_header' then
+        if kind:match('_directive$') or kind:match('^slot_') or kind == 'if_header' or kind == 'loop_header' then
           return nil
         end
         while child and child:type() == 'grouped_expression' do

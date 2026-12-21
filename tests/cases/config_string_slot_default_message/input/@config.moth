@@ -1,1 +1,1 @@
-frame #String = [:[$slot title = 5]]
+frame #String = [:[from title = 5]]

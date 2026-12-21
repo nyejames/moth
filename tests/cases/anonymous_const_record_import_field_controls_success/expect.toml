@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["Import=1 import=2"]
+rendered_output_contains = ["_import=1 import=2"]

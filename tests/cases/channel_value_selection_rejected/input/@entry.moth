@@ -1,0 +1,4 @@
+result = if {
+    when << reader: then 1
+    else: then 2
+}

@@ -8,4 +8,5 @@ divide_i32 {left I32, right I32  -> I32:
 seven I32 = 7
 zero I32 = 0
 unused = divide_i32(seven, zero)
-~[:after]
+$runtime
+[:after]

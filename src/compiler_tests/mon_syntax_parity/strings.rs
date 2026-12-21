@@ -15,7 +15,7 @@ use super::support::{
 fn string_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
 
-    let escaped_literal = r#"escaped = "quote: \" slash: \\ newline: \n carriage: \r tab: \t", unicode = "Moth 🪁 café", delimiters = "// -- ) , =", letter = '🧪'"#;
+    let escaped_literal = r#"escaped = "quote: \" slash: \\ newline: \n carriage: \r tab: \t", unicode = "Moth 🪁 café", delimiters = "// -- ) , = {1, 2} {\"key\" = 1}", letter = '🧪'"#;
     fixtures.push(fixture(
         "common_quoted_escapes_unicode_and_delimiter_text",
         escaped_literal,
@@ -33,7 +33,10 @@ fn string_fixtures() -> Vec<ParityFixture> {
                 Value::String("quote: \" slash: \\ newline: \n carriage: \r tab: \t".into()),
             ),
             ("unicode".into(), Value::String("Moth 🪁 café".into())),
-            ("delimiters".into(), Value::String("// -- ) , =".into())),
+            (
+                "delimiters".into(),
+                Value::String(r#"// -- ) , = {1, 2} {"key" = 1}"#.into()),
+            ),
             ("letter".into(), Value::Char('🧪')),
         ])),
     ));
@@ -57,6 +60,87 @@ fn string_fixtures() -> Vec<ParityFixture> {
             ("pair".into(), Value::String("\\\"".into())),
         ])),
     ));
+
+    let text_literal = r#"text = "Hi", blank = "", letter = 'H', words = ["Hello", "World"], no_words = [], one_blank = [""], counts = ["Hi" = 2]"#;
+    fixtures.push(
+        fixture(
+            "text_character_and_text_collection_boundaries",
+            text_literal,
+            "",
+            Schema::record(vec![
+                Field::required("text", SchemaType::String),
+                Field::required("blank", SchemaType::String),
+                Field::required("letter", SchemaType::Char),
+                Field::required(
+                    "words",
+                    SchemaType::Collection { element: Box::new(SchemaType::String) },
+                ),
+                Field::required(
+                    "no_words",
+                    SchemaType::Collection { element: Box::new(SchemaType::String) },
+                ),
+                Field::required(
+                    "one_blank",
+                    SchemaType::Collection { element: Box::new(SchemaType::String) },
+                ),
+                Field::required(
+                    "counts",
+                    SchemaType::Map {
+                        key: Box::new(SchemaType::String),
+                        value: Box::new(SchemaType::I32),
+                    },
+                ),
+            ]),
+            SourceExpectation::Accept,
+            MonExpectation::Accept(Value::Record(vec![
+                ("text".into(), Value::String("Hi".into())),
+                ("blank".into(), Value::String(String::new())),
+                ("letter".into(), Value::Char('H')),
+                ("words".into(), Value::Collection(vec![
+                    Value::String("Hello".into()),
+                    Value::String("World".into()),
+                ])),
+                ("no_words".into(), Value::Collection(vec![])),
+                ("one_blank".into(), Value::Collection(vec![Value::String(String::new())])),
+                ("counts".into(), Value::Map(vec![(Value::String("Hi".into()), Value::I32(2))])),
+            ])),
+        )
+        .with_source_override(format!(
+            "Texts = (text String, blank [Char], letter Char, words [String], no_words [String], one_blank [String], counts [String = I32])\ndata = Texts({text_literal})\n"
+        ))
+        .with_source_nominal_type("", "Texts"),
+    );
+
+    for (name, literal, text, fragment) in [
+        (
+            "character_list_is_not_mon_text",
+            "text = ['H', 'i']",
+            "Hi",
+            "['H', 'i']",
+        ),
+        ("empty_list_is_not_mon_text", "text = []", "", "[]"),
+    ] {
+        fixtures.push(
+            fixture(
+                name,
+                literal,
+                "",
+                Schema::record(vec![Field::required("text", SchemaType::String)]),
+                SourceExpectation::AcceptObserved(Value::Record(vec![(
+                    "text".into(),
+                    Value::String(text.into()),
+                )])),
+                MonExpectation::Reject {
+                    code: MonErrorCode::TypeMismatch,
+                    span: mon_span(literal, fragment, 1),
+                    path: vec![PathSegment::Field("text".into())],
+                },
+            )
+            .with_source_override(format!("Texts = (text String)\ndata = Texts({literal})\n"))
+            .with_source_nominal_type("", "Texts")
+            .with_outcome_difference("literal-data-versus-source-syntax"),
+        );
+    }
 
     let multi_scalar_literal = "letter = 'ab'";
     fixtures.push(fixture(

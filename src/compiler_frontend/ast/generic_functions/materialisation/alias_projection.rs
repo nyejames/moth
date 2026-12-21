@@ -94,6 +94,5 @@ pub(super) fn restore_generated_local_alias(
             declaration_span: alias.declaration_span,
         },
     );
-    Rc::make_mut(&mut lookups.declaration_semantics).register_materialised_value(local_path);
     Ok(true)
 }

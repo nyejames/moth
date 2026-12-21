@@ -1,1 +1,2 @@
-~[: [@a value] [@b value] ]
+$runtime
+[: [@a value] [@b value] ]

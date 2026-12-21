@@ -1,44 +1,45 @@
 plain {n I32 -> String:
     buffer ~= ""
-    loop 0 to n:
+    loop 0 to n {
         ~buffer.push('x')
-    ;
+    }
     return buffer
 }
 rebuild {n I32, flag Bool -> String:
     buffer ~= ""
-    loop 0 to n:
+    loop 0 to n {
         ~buffer = if flag then [:x[buffer]] else [:y[buffer]]
-    ;
+    }
     return buffer
 }
-~[:[plain(3)]|[rebuild(3, true)]|[rebuild(3, false)]]
+$runtime
+[:[plain(3)]|[rebuild(3, true)]|[rebuild(3, false)]]
 
 id {value String -> String:
     return value
 }
 rebuilt_through_identity {n I32 -> String:
     buffer ~= ""
-    loop 0 to n:
+    loop 0 to n {
         ~buffer = id([:x[buffer]])
-    ;
+    }
     return buffer
 }
 fresh {source String -> String:
     return [:x[source]]
 }
 fresh_fallible {source String, succeeds Bool -> String, Error!:
-    if succeeds:
+    if succeeds {
         return [:y[source]]
-    ;
+    }
     return! Error("missing")
 }
 fresh_transfers {n I32, succeeds Bool -> String:
     buffer ~= ""
-    loop 0 to n:
+    loop 0 to n {
         ~buffer = fresh(buffer)
         ~buffer = fresh_fallible(buffer, succeeds) catch then "fallback"
-    ;
+    }
     return buffer
 }
 copied_through_identity {text String -> String:
@@ -47,4 +48,5 @@ copied_through_identity {text String -> String:
 relay {text String -> String:
     return id(id(text))
 }
-~[:[rebuilt_through_identity(3)]|[id("literal")]|[copied_through_identity("copy")]|[fresh_transfers(3, true)]|[fresh_transfers(3, false)]|[relay("relay")]]
+$runtime
+[:[rebuilt_through_identity(3)]|[id("literal")]|[copied_through_identity("copy")]|[fresh_transfers(3, true)]|[fresh_transfers(3, false)]|[relay("relay")]]

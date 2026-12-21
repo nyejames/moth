@@ -3,4 +3,5 @@ make {values [Bool] -> [Bool]:
 }
 
 items = make([true])
-~[:ordered splice reachable]
+$runtime
+[:ordered splice reachable]

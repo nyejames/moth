@@ -42,7 +42,7 @@ pub(super) enum DiagnosticTypeTag {
     External,
     GenericParameter,
     GenericInstance,
-    AnonymousConstRecord,
+    AnonymousCustomType,
     /// Root captured without a resolved type spelling. `data_0` holds its source `TypeId`.
     /// Diagnostic rendering preserves that id as `TypeId(N)`.
     UnresolvedTypeId,
@@ -137,6 +137,8 @@ pub(crate) struct TypeDisplaySnapshot {
     pub(super) callables: Vec<CallableSummary>,
     pub(super) generic_instances: Vec<GenericInstanceSummary>,
     pub(super) collections: Vec<CollectionSummary>,
+    /// Stable origin descriptions exist only for hidden nominal types.
+    pub(super) anonymous_origins: Vec<(TypeDisplayId, String)>,
 }
 
 #[cfg(any(test, feature = "data_layout_memory_probe"))]
@@ -293,6 +295,12 @@ impl TypeDisplaySnapshot {
         );
     }
 
+    pub(crate) fn anonymous_origin(&self, type_id: TypeDisplayId) -> Option<&str> {
+        self.anonymous_origins
+            .iter()
+            .find_map(|(id, origin)| (*id == type_id).then_some(origin.as_str()))
+    }
+
     /// Renders the spelling of `type_id`. The result matches `display_type` for the live type.
     pub(crate) fn display(
         &self,
@@ -421,7 +429,7 @@ impl TypeDisplaySnapshot {
                 | DiagnosticTypeTag::Custom
                 | DiagnosticTypeTag::External
                 | DiagnosticTypeTag::GenericParameter
-                | DiagnosticTypeTag::AnonymousConstRecord
+                | DiagnosticTypeTag::AnonymousCustomType
                 | DiagnosticTypeTag::UnresolvedTypeId => {}
             }
         }
@@ -453,6 +461,10 @@ impl TypeDisplaySnapshot {
         self.callables.extend(other.callables);
         self.generic_instances.extend(other.generic_instances);
         self.collections.extend(other.collections);
+        for (id, origin) in other.anonymous_origins {
+            self.anonymous_origins
+                .push((offset_type_display_id(id, record_base)?, origin));
+        }
         Ok(record_base)
     }
 }
@@ -572,7 +584,7 @@ impl TypeDisplayView for TypeDisplaySnapshot {
             DiagnosticTypeTag::GenericInstance => TypeDisplayShape::GenericInstance {
                 base_path: self.generic_instance(type_id).base_path,
             },
-            DiagnosticTypeTag::AnonymousConstRecord => TypeDisplayShape::AnonymousConstRecord,
+            DiagnosticTypeTag::AnonymousCustomType => TypeDisplayShape::AnonymousCustomType,
             DiagnosticTypeTag::UnresolvedTypeId => TypeDisplayShape::Unknown,
         }
     }

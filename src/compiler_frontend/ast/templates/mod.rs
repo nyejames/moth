@@ -20,11 +20,11 @@
 //!   -> HIR
 //! ```
 //!
-//! `TemplateTirReference` and `TemplateWrapperReference` are thin durable
+//! `TemplateTirReference` and `TemplateTirChildReference` are thin durable
 //! root/phase/context values. `TirViewIdentity` carries the root, phase, and
-//! value-carried `TemplateViewContext` (`expression_overlay`, `slot_resolution`,
-//! and `wrapper_context`) that determine every effective read. `TirView` owns
-//! the structural-child, wrapper, resolved-source, helper, and nested-value
+//! value-carried `TemplateViewContext` (`expression_overlay` and
+//! `slot_resolution`) that determine every effective read. `TirView` owns
+//! the structural-child, resolved-source, helper, and nested-value
 //! transition rules.
 //!
 //! Preparation validates reachable structure and classifies foldable values,
@@ -59,6 +59,7 @@
 
 pub(crate) mod create_template_node;
 pub(crate) mod formatter_contract;
+pub(crate) mod pending_declarations;
 pub(crate) mod runtime_handoff;
 pub(crate) mod styles;
 pub(crate) mod template;
@@ -83,8 +84,9 @@ pub(crate) mod tir;
 // -------------------------
 
 pub(crate) use runtime_handoff::{
-    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource, OwnedRuntimeSlotSite,
-    OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
+    OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeSlotContributionSource,
+    OwnedRuntimeSlotLoopSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
+    OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
 
 // -------------------------

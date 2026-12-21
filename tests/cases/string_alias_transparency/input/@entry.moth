@@ -10,4 +10,5 @@ string Text = ['M', 'o', 't', 'h']
 _string ExportText = "!"
 label = Label(render(string))
 result [Char] = [..label.text, .._string]
-~[:[result]]
+$runtime
+[:[result]]

@@ -30,12 +30,7 @@ impl HirPlace {
         store: &mut HirExpressionStore,
         span: Option<SourceSpan>,
     ) -> Result<Self, HirConstructionFailure> {
-        let projections =
-            store.extend_projections(self.projections, HirProjection::Field(field), span)?;
-        Ok(Self {
-            root: self.root,
-            projections,
-        })
+        self.with_projection(HirProjection::Field(field), store, span)
     }
 
     pub(crate) fn with_index(
@@ -44,8 +39,16 @@ impl HirPlace {
         store: &mut HirExpressionStore,
         span: Option<SourceSpan>,
     ) -> Result<Self, HirConstructionFailure> {
-        let projections =
-            store.extend_projections(self.projections, HirProjection::Index(index), span)?;
+        self.with_projection(HirProjection::Index(index), store, span)
+    }
+
+    pub(crate) fn with_projection(
+        self,
+        projection: HirProjection,
+        store: &mut HirExpressionStore,
+        span: Option<SourceSpan>,
+    ) -> Result<Self, HirConstructionFailure> {
+        let projections = store.extend_projections(self.projections, projection, span)?;
         Ok(Self {
             root: self.root,
             projections,

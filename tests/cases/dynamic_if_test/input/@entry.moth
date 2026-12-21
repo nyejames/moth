@@ -4,17 +4,18 @@ x ~= 10
 y ~= 5
 
 result ~= -1
-if x > y:
+if x > y {
     ~result = 1
-else
+else:
     ~result = 0
-;
+}
 
 another_result ~= -1
-if y > 3:
+if y > 3 {
     ~another_result = 42
-else
+else:
     ~another_result = 24
-;
+}
 
-~[:dynamic_if result=[result] another=[another_result]]
+$runtime
+[:dynamic_if result=[result] another=[another_result]]

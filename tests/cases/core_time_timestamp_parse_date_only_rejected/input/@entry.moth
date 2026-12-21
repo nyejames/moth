@@ -7,9 +7,10 @@ parse {  -> I32, Error!:
 
 -- Date-only text is rejected
 code ~U32 = 0
-ignored = parse() catch |err|:
+ignored = parse() catch |err| {
     ~code = copy err.code
     then 0
-;
+}
 
-~[: timestamp_parse_grammar_date_only code=[code]]
+$runtime
+[: timestamp_parse_grammar_date_only code=[code]]
