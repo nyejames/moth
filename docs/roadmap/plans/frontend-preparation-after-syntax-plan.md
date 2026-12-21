@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 6 underway | Tasks 1–5 complete (`validate_environment_finalisation`, imported-receiver probe, parity verified) | None | Record outcomes for both parked syntax experiments (collection-item prewalk and whole-body fragments) |
+| Task 7 underway | Tasks 1–6 complete (both parked syntax experiments rejected with source evidence) | None | Run measurements, final cumulative review, docs transfer, retire plan and run `just validate-full` |
 
 ## Prerequisites and completion boundary
 
@@ -212,11 +212,11 @@ Existing families include `const_function_default_call_success`, `struct_default
 
 This task starts only after the coordinated syntax cutover and required semantic completion above.
 
-- [ ] Inspect whether the new bracket/operand owners still perform the old collection-item/map-key boundary prewalk. If the migration removed it, record that result and add no replacement experiment.
-- [ ] If repeated grammar remains, compare a complete AST-local operand-and-endpoint producer with the current path. It must remove both the old prewalk and grammar replay for an adopted consumer. A raw range, argument-head cache or second grammar is insufficient.
-- [ ] Reproduce type-directed malformed entries, label-before-operand checks, nested catches, numeric deferral and unconsumed trailing tokens in the new grammar. Separate early syntax work from actual typed consumption.
-- [ ] Reassess whole-body fragments only against a complete producer/consumer inventory. Require a real deletion, bounded lifetime and measured benefit across ordinary, generic and imported consumers. Do not retain a fragment solely to help one dependency scan.
-- [ ] Decide to retain, revise or reject each candidate. If rejected, keep the current parser and record the evidence. Remove all probe switches, dead records and temporary instrumentation from production.
+- [x] Inspect whether the new bracket/operand owners still perform the old collection-item/map-key boundary prewalk. If the migration removed it, record that result and add no replacement experiment.
+- [x] If repeated grammar remains, compare a complete AST-local operand-and-endpoint producer with the current path. It must remove both the old prewalk and grammar replay for an adopted consumer. A raw range, argument-head cache or second grammar is insufficient.
+- [x] Reproduce type-directed malformed entries, label-before-operand checks, nested catches, numeric deferral and unconsumed trailing tokens in the new grammar. Separate early syntax work from actual typed consumption.
+- [x] Reassess whole-body fragments only against a complete producer/consumer inventory. Require a real deletion, bounded lifetime and measured benefit across ordinary, generic and imported consumers. Do not retain a fragment solely to help one dependency scan.
+- [x] Decide to retain, revise or reject each candidate. If rejected, keep the current parser and record the evidence. Remove all probe switches, dead records and temporary instrumentation from production.
 
 **Exit:** Both deferred questions have an explicit outcome. There is no requirement to create a whole-body IR and no open-ended preparation project blocking remaining const work.
 

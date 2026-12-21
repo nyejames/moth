@@ -1184,6 +1184,22 @@ Closed on branch `moth-new-syntax` on top of `2b92bd56b7ad880ad9900de0b752cf618a
 
 Plan Task 5 items 1–7 are ticked. Status advances to Task 6.
 
+### Task 6 closure
+
+Reassessed both parked syntax experiments on top of `3fb8b1b52329477147ee443f27c0f6b2f3d94887` (read-only audit plus focused expression-boundary verification). Both candidates are **rejected**; keep the current parser and canonical token-owner architecture.
+
+1. **Collection-item / map-key boundary prewalk (`EntryEnd::ItemOrKey`):**
+   - *Current state:* `src/compiler_frontend/ast/statements/collections.rs:1262` still calls `create_complete_expression_until` (`src/compiler_frontend/ast/expressions/parse_expression.rs:1613`), alongside `match_headers.rs:130, 515` and `if_headers.rs:684`. The map-value arm (`EntryEnd::Value`) parses directly with `create_expression_with_trailing_newline_policy` and has no boundary prewalk.
+   - *Assessment:* The window scan is a lightweight `NestingDepth` walk that jumps over child brackets via `AstCursor::skip_current_bracket` (`src/compiler_frontend/ast/cursor.rs:287`, backed by `bracket_closer_position`) before restoring the cursor and calling the single typed expression parser. It is not a second grammar or argument-head cache. Replacing it with a neutral operand-and-endpoint producer would require adding a new expression syntax representation shared across collection literals, `match` heads and `if` heads while retaining the typed expression parser.
+   - *Decision:* **Reject.** Retain `create_complete_expression_until`.
+2. **Whole-body fragments:**
+   - *Current state:* Ordinary bodies, generic templates (`GenericFunctionBody::Source` / `Materialised` in `src/compiler_frontend/ast/generic_functions/templates.rs:35`) and imported donor bodies (`frozen_syntax.rs`) already share immutable `Arc<SourceTokens>` with checked `TokenRange` / `TokenSequenceId` and zero token duplication, while semantic typing differs per concrete substitution and consumer-local identity domain (`TypeId`, `ExprId`, visibility).
+   - *Decision:* **Reject.** No probe switches, temporary Cargo features or dead fragment records remain in `src/` or `Cargo.toml`.
+
+**Verification:** `expression_dispatch_tests` + `parse_expression_literals_tests` passed 41/41 (0.17s), covering adjacent operands, casts/boundary catches, note rejections and numeric literals.
+
+Plan Task 6 items 1–5 are ticked. Status advances to Task 7.
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.
