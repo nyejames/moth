@@ -541,6 +541,19 @@ pub(crate) fn reference_expression_from_declaration(
 
     if resolve_constant {
         if context.is_unresolved_constant_placeholder(reference_arg) {
+            // Once argument routing has admitted this operand inside an active declaration
+            // schedule, demand the referenced constant now rather than failing on a placeholder
+            // or eagerly demanding un-admitted operands before routing.
+            if context.lookups.is_none() && context.has_active_declaration_schedule() {
+                return Err(
+                    crate::compiler_frontend::ast::directive_wait::DirectiveWait::for_fact(
+                        crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact::Declaration(
+                            reference_arg.id,
+                        ),
+                        base_span,
+                    ),
+                );
+            }
             // A nested constructor argument receives its own slot, not the outer default's type.
             let placeholder_type_id = receiver
                 .or_else(|| context.expected_result_type_ids.first().copied())

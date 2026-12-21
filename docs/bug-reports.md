@@ -232,13 +232,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: `Holder = (n I32 = right + left)` followed by `left #I32 = 1 // 0` and `right #I32 = 2 // 0` reports the `right` failure first. Inserting 4 MiB of spaces before `right` gives both sites extended spans, and the `left` failure is reported first. One cause is still reported per group.
 - Investigate: carry authored occurrence order from every hint producer through the Stage 3 handoff, without a per-insertion scan of the retained hints.
 
-### Field-default operand prerequisites run before argument routing
-
-- Found: 2026-12 shared frontend preparation, Task 1 fact-key review.
-- Where: member-keyed field-default prerequisites in `src/compiler_frontend/ast/module_ast/environment/const_declaration_schedule.rs` are demanded before the default's call is routed. Parameter defaults use the same eager pattern.
-- Observed: with `take #{value I32 -> I32: return value}`, `Box = (n I32 = take(wrong = broken))` and `broken #I32 = 1 // 0`, the field reports the division in `broken` rather than the unknown `wrong` argument.
-- Investigate: prepare the callable contract first and demand operand values only after the router accepts their slots. Plan Tasks 2 and 3 replace eager prerequisite queuing with selected requests.
-
 ### Required const calls in struct field defaults
 
 A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declaration `Box = |n I32 = one()|` reports `MOTH-RULE-0030` at `one()` on the pre-Phase 5 compiler. Compare the timing of struct field default folding with the function parameter default path. The canonical struct contract requires field defaults to evaluate at compile time.

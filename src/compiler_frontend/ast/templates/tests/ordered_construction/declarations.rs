@@ -1134,3 +1134,113 @@ fn task_3a_shared_capacity_and_own_failed_prerequisite() {
         16,
     );
 }
+
+#[test]
+fn task_3b_admits_default_arguments_before_demanding_constant_operands() {
+    // Field-default witness: unknown label must win over the un-admitted operand's failure.
+    let field_bad_label = "take #{value I32 -> I32: return value}\n\
+        Box = (n I32 = take(wrong = broken))\n\
+        broken #I32 = 1 // 0\n";
+    let failure = parse_single_file_ast_diagnostic(field_bad_label);
+    assert_eq!(ast_error_count(&failure), 1, "{field_bad_label}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.named_argument_not_found"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        field_bad_label,
+        "wrong",
+        5,
+    );
+
+    // Repairing the label admits `broken` and exposes its divide-by-zero.
+    let field_bad_value = "take #{value I32 -> I32: return value}\n\
+        Box = (n I32 = take(value = broken))\n\
+        broken #I32 = 1 // 0\n";
+    let failure = parse_single_file_ast_diagnostic(field_bad_value);
+    assert_eq!(ast_error_count(&failure), 1, "{field_bad_value}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    // Repairing `broken` proves the wait suspends inside call arguments and resumes cleanly.
+    let field_valid = "take #{value I32 -> I32: return value}\n\
+        Box = (n I32 = take(value = broken))\n\
+        broken #I32 = 7\n\
+        out #I32 = Box().n\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(field_valid);
+    assert_eq!(folded_result_i32(&ast), i32_value(7), "{field_valid}");
+
+    // Parameter-default witness: identical contract for callable defaults.
+    let param_bad_label = "take #{value I32 -> I32: return value}\n\
+        pick #{n I32 = take(wrong = broken) -> I32: return n}\n\
+        broken #I32 = 1 // 0\n";
+    let failure = parse_single_file_ast_diagnostic(param_bad_label);
+    assert_eq!(ast_error_count(&failure), 1, "{param_bad_label}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.named_argument_not_found"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        param_bad_label,
+        "wrong",
+        5,
+    );
+
+    let param_bad_value = "take #{value I32 -> I32: return value}\n\
+        pick #{n I32 = take(value = broken) -> I32: return n}\n\
+        broken #I32 = 1 // 0\n";
+    let failure = parse_single_file_ast_diagnostic(param_bad_value);
+    assert_eq!(ast_error_count(&failure), 1, "{param_bad_value}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    let param_valid = "take #{value I32 -> I32: return value}\n\
+        pick #{n I32 = take(value = broken) -> I32: return n}\n\
+        broken #I32 = 7\n\
+        out #I32 = pick()\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(param_valid);
+    assert_eq!(folded_result_i32(&ast), i32_value(7), "{param_valid}");
+
+    // Authored operand order across waits: `ok_const` completes before `wrong` rejects `broken`.
+    let order_bad_label = "take #{first I32, second I32 -> I32: return first + second}\n\
+        Box = (n I32 = take(second = ok_const, wrong = broken))\n\
+        ok_const #I32 = 1\n\
+        broken #I32 = 1 // 0\n";
+    let failure = parse_single_file_ast_diagnostic(order_bad_label);
+    assert_eq!(ast_error_count(&failure), 1, "{order_bad_label}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.named_argument_not_found"),
+    );
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        order_bad_label,
+        "wrong",
+        5,
+    );
+
+    let order_bad_value = "take #{first I32, second I32 -> I32: return first + second}\n\
+        Box = (n I32 = take(second = ok_const, first = broken))\n\
+        ok_const #I32 = 1\n\
+        broken #I32 = 1 // 0\n";
+    let failure = parse_single_file_ast_diagnostic(order_bad_value);
+    assert_eq!(ast_error_count(&failure), 1, "{order_bad_value}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+}

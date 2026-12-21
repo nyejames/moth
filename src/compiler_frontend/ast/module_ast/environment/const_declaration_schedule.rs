@@ -338,7 +338,10 @@ impl<'a> ConstDeclarationSchedule<'a> {
                         DeclarationStep::ResolveParameter(slot.index),
                     ));
                     if let Some(prerequisites) = hard_edges.get(&path) {
-                        self.require_for_typing(prerequisites, &signatures.signatures)?;
+                        self.require_default_contracts_and_types(
+                            prerequisites,
+                            &signatures.signatures,
+                        )?;
                     }
                 }
                 Visit::LeaveParameter(path) => {
@@ -400,7 +403,10 @@ impl<'a> ConstDeclarationSchedule<'a> {
                     self.stack
                         .push(Visit::Step(id, DeclarationStep::PrepareFields(path)));
                     if let Some(prerequisites) = hard_edges.get(&path) {
-                        self.require_for_typing(prerequisites, &signatures.signatures)?;
+                        self.require_default_contracts_and_types(
+                            prerequisites,
+                            &signatures.signatures,
+                        )?;
                     }
                     // The owning contract must be exact before a default prerequisite
                     // constructs a value of this type.
@@ -487,6 +493,34 @@ impl<'a> ConstDeclarationSchedule<'a> {
         let mut ordered = dependencies.to_vec();
         ordered.sort_by_key(|dependency| self.dependency_order(dependency));
         Cow::Owned(ordered)
+    }
+
+    fn require_default_contracts_and_types(
+        &mut self,
+        prerequisites: &[RequiredDependency],
+        signatures: &FxHashMap<
+            PathId,
+            crate::compiler_frontend::ast::type_resolution::ResolvedFunctionSignature,
+        >,
+    ) -> Result<(), InfrastructureFailure> {
+        // Prepare callable contracts and types before parsing a default, but defer constant
+        // operand values until argument routing actually admits each operand slot.
+        let prerequisites = self.ordered_dependencies(prerequisites);
+        for &RequiredDependency { path, site, .. } in prerequisites.iter().rev() {
+            if signatures.contains_key(&path) {
+                continue;
+            }
+            if let Some(&id) = self.local_ids.get(&path)
+                && matches!(
+                    self.lanes.header(id, self.headers)?.kind,
+                    HeaderKind::Constant { .. }
+                )
+            {
+                continue;
+            }
+            self.push_prerequisite(path, site, true)?;
+        }
+        Ok(())
     }
 
     fn require_for_typing(
