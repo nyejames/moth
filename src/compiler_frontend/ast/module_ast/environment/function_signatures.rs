@@ -34,7 +34,8 @@ use crate::compiler_frontend::ast::statements::functions::{
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
-    ResolvedFunctionSignature, intern_resolved_function_signature, resolve_function_signature,
+    ResolvedFunctionSignature, intern_resolved_function_signature,
+    receiver_key_for_resolved_parameter, resolve_function_signature,
     resolve_parsed_type_annotation, validate_generic_parameters_used,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -492,24 +493,79 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             SignatureMemberKind::DeclaredType(annotation) => annotation,
             SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(()),
         };
-        if !generic_parameters.is_empty()
-            || parameter.value_mode.is_mutable()
-            || !matches!(
-                annotation,
-                ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
-            )
+        let is_const_contract = signature.evaluation == CallableEvaluation::Const;
+        if is_const_contract
+            && (!generic_parameters.is_empty()
+                || parameter.value_mode.is_mutable()
+                || !matches!(
+                    annotation,
+                    ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
+                ))
         {
             return Ok(());
         }
         let visibility = self.header_visibility(header)?;
+        let function_name = match self.path_fork.component(header.declaration_path) {
+            Some(name) => name,
+            None => strings.intern("<function>"),
+        };
+        let registered_generic_parameters = if generic_parameters.is_empty() {
+            None
+        } else {
+            let Ok(resolved_bounds) = self.resolve_generic_parameter_bounds(
+                generic_parameters,
+                &visibility,
+                traits,
+                strings,
+            ) else {
+                return Ok(());
+            };
+            Some(
+                self.type_environment.register_generic_parameter_list(
+                    generic_parameters
+                        .parameters
+                        .iter()
+                        .map(|parameter| (parameter.id, parameter.name)),
+                    &resolved_bounds,
+                ),
+            )
+        };
+        let generic_parameter_scope = if let Some(registered) = &registered_generic_parameters {
+            match self.generic_parameter_scope(
+                generic_parameters,
+                Some(&registered.canonical_by_local),
+                Some(header.tokens.source()),
+                &visibility,
+                strings,
+            ) {
+                Ok(scope) => scope,
+                Err(_) => return Ok(()),
+            }
+        } else {
+            None
+        };
         let receiver = {
-            let (mut context, _) =
-                self.type_resolution_context_with_path_fork(&visibility, None, Some(traits));
+            let (mut context, _) = self.type_resolution_context_with_path_fork(
+                &visibility,
+                generic_parameter_scope.as_ref(),
+                Some(traits),
+            );
             // An unresolved or invalid receiver still belongs to ordinary signature validation.
             resolve_parsed_type_annotation(annotation, parameter.span, &mut context, strings, None)
                 .ok()
                 .and_then(|annotation| annotation.type_id)
-                .and_then(|ty| context.type_environment.receiver_key_for_type_id(ty))
+                .and_then(|ty| {
+                    receiver_key_for_resolved_parameter(
+                        function_name,
+                        ty,
+                        registered_generic_parameters
+                            .as_ref()
+                            .map(|registered| registered.list_id),
+                        context.type_environment,
+                        parameter.span,
+                    )
+                    .ok()
+                })
         };
         let Some(receiver @ ReceiverKey::Custom(_)) = receiver else {
             return Ok(());

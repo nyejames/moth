@@ -539,19 +539,58 @@ fn runtime_receiver_default_folds_after_selected_contract_prerequisites() {
 
 #[test]
 fn pending_runtime_receiver_keeps_runtime_classification_in_const_body() {
-    let source = "Point = (value I32)\n\
-        warmup #{base Point -> I32: return base.show()}\n\
-        width #I32 = 2\n\
-        show {this Point, n I32 = width -> I32: return n}\n\
-        size #{this Point, items [width I32] -> I32: return items.length()}\n\
-        answer = Point(1).show()\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    assert_eq!(ast_error_count(&failure), 1);
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0053",
-        Some("compile_time_evaluation_error.const_function_runtime_operation"),
-    );
+    for (source, operation, operation_len) in [
+        (
+            "Point = (value I32)\n\
+             warmup #{base Point -> I32: return base.show()}\n\
+             width #I32 = 2\n\
+             show {this Point, n I32 = width -> I32: return n}\n\
+             size #{this Point, items [width I32] -> I32: return items.length()}\n\
+             answer = Point(1).show()\n",
+            "show",
+            4,
+        ),
+        (
+            "Point = (value I32)\n\
+             warmup #{-> I32:\n\
+                 base ~= Point(1)\n\
+                 return ~base.show()\n\
+             }\n\
+             width #I32 = 2\n\
+             show {this ~Point, n I32 = width -> I32: return n}\n\
+             size #{this Point, items [width I32] -> I32: return items.length()}\n",
+            "show",
+            4,
+        ),
+        (
+            "Box type A = (value A)\n\
+             warmup #{base Box of I32 -> I32: return base.combine()}\n\
+             width #I32 = 2\n\
+             combine type A {this Box of A\n\
+             , n I32 = width -> I32: return n\n\
+             }\n\
+             size #{items [width I32] -> I32: return items.length()}\n",
+            "combine",
+            7,
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_eq!(ast_error_count(&failure), 1);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.const_function_runtime_operation"),
+        );
+        assert_inline_span_at_marker(
+            ast_error_primary_span(diagnostic),
+            source,
+            operation,
+            operation_len,
+        );
+        let labels = ast_error_label_spans(diagnostic);
+        assert_eq!(labels.len(), 1);
+        assert_inline_span_at_marker(labels[0], source, "warmup", 6);
+    }
 }
 
 #[test]

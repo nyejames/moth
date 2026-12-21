@@ -1068,12 +1068,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         still_deferred.push(declaration_id);
                         continue;
                     };
-                    if let Err(error) = self.record_pending_receiver(
-                        header,
-                        signature,
-                        trait_environment,
-                        string_table,
-                    ) {
+                    let already_pending = self
+                        .early_const_function_signatures
+                        .borrow()
+                        .pending_receivers
+                        .values()
+                        .any(|pending| pending.path == header.declaration_path);
+                    if !already_pending
+                        && let Err(error) = self.record_pending_receiver(
+                            header,
+                            signature,
+                            trait_environment,
+                            string_table,
+                        )
+                    {
                         self.deferred_receiver_methods = still_deferred;
                         return Err(error);
                     }

@@ -224,7 +224,7 @@ pub(crate) fn resolve_function_signature(
     })
 }
 
-fn receiver_key_for_resolved_parameter(
+pub(crate) fn receiver_key_for_resolved_parameter(
     function_name_id: StringId,
     receiver_type_id: TypeId,
     generic_parameter_list_id: Option<GenericParameterListId>,

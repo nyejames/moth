@@ -55,7 +55,10 @@ pub(crate) use resolve_type::{
     resolve_parsed_type_annotation, resolve_parsed_type_annotation_with_failure_kind,
     reusable_type_id_for_parsed_ref,
 };
-pub(crate) use signatures::{intern_resolved_function_signature, resolve_function_signature};
+pub(crate) use signatures::{
+    intern_resolved_function_signature, receiver_key_for_resolved_parameter,
+    resolve_function_signature,
+};
 pub(crate) use struct_fields::{
     StructFieldResolutionError, resolve_struct_field_types, validate_struct_field_defaults,
 };
