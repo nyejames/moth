@@ -211,13 +211,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: the same-source ordering check for a `PreviousDeclaration` label calls `context.site_position(primary_site)` once per comparable label, rebuilding that site's display path and line geometry, while terminal and dev-server rendering already resolve the primary site before formatting labels.
 - Investigate: pass the resolved primary position into label rendering so the wording check does not repeat that work. Measure only if a duplicate-declaration report with many comparable labels becomes common.
 
-### Mixed multi-bind slots complete an inferred slot before an earlier explicit slot
-
-- Found: 2026-12 shared frontend preparation, Task 1 continuation review.
-- Where: `resolve_multi_bind_slot` and `finish_multi_routes` in `src/compiler_frontend/ast/statements/numeric_body_completion.rs`.
-- Observed: in a const function, `first I32, second = if true then ([[:[value][from = [divide(0)]]]:]).length() + value, ([[:[value][from = [other(0)]]]:]).length() + value else 0, 5` reports the division inside `other`. Binding preparation completes the inferred `second` producer to select its type before the explicit `first` receiver route completes. Each slot default still runs once and the results are unchanged.
-- Investigate: complete explicit forward producers that precede an inferred slot in authored order before that slot resolves, retaining both progress records across waits.
-
 ### Dependency order for extended spans follows target declaration order
 
 - Found: 2026-12 shared frontend preparation, Task 1 fact-key review; narrowed in Task 5.

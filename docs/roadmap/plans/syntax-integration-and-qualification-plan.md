@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 5B. Mixed multi-bind slot order | None | Complete earlier explicit multi-bind producers before inferred slots |
+| Active | 5C. Extended span dependency order | None | Compare inline vs extended-span non-default module constants |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,

@@ -41,8 +41,8 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::tests::ast_fixture_support::{function_body_by_name, node};
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_first_error_type_display, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_primary_span, ast_first_error_type_display,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -508,4 +508,77 @@ fn assert_type_mismatch_failure(failure: &CompilationResult<()>) {
         "String"
     );
     assert_eq!(ast_first_error_type_display(failure, facts.found), "I32");
+}
+
+#[test]
+fn mixed_multi_bind_completes_earlier_explicit_producer_before_inferred_slot() {
+    let source = concat!(
+        "divide #{d I32 -> I32: return 1 // d}\n",
+        "other #{d I32 -> I32: return 2 // d}\n",
+        "run #{-> I32:\n",
+        "    value = 1\n",
+        "    first I32, second = if true then ([[:[value][from = [divide(0)]]]:]).length() + value, ([[:[value][from = [other(0)]]]:]).length() + value else 0, 5\n",
+        "    return first + second\n",
+        "}\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("divide_by_zero span")
+        .local()
+        .inline_range()
+        .expect("inline span");
+    let first_div = source.find("// d").expect("first divide marker");
+    assert_eq!(
+        range.start() as usize,
+        first_div,
+        "must fail in `divide` before `other`"
+    );
+
+    let fixed_first = source.replace("divide(0)", "divide(1)");
+    let failure = parse_single_file_ast_diagnostic(&fixed_first);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("second divide_by_zero span")
+        .local()
+        .inline_range()
+        .expect("inline span");
+    let second_div = fixed_first.rfind("// d").expect("second divide marker");
+    assert_eq!(
+        range.start() as usize,
+        second_div,
+        "must expose `other` once `divide` is fixed"
+    );
+
+    let reversed = source
+        .replace("first I32, second", "first, second I32")
+        .replace("divide(0)", "divide(1)");
+    let failure = parse_single_file_ast_diagnostic(&reversed);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("reversed divide_by_zero span")
+        .local()
+        .inline_range()
+        .expect("inline span");
+    assert_eq!(
+        range.start() as usize,
+        reversed.rfind("// d").expect("second divide marker")
+    );
+
+    let fixed_both = source
+        .replace("divide(0)", "divide(1)")
+        .replace("other(0)", "other(1)");
+    let _ = parse_single_file_ast(&fixed_both);
 }

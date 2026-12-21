@@ -251,10 +251,17 @@ pub(crate) enum ArgumentOwner {
     Custom(DeferredCustomCall),
 }
 
+enum MultiSlotActive {
+    Explicit(PendingMultiBindProducer, TypeId),
+    Inferred(PendingMultiBindProducer),
+}
+
 pub(crate) struct MultiSlotProgress {
+    preceding_explicit: Vec<(PendingMultiBindProducer, TypeId)>,
+    preceding_next: usize,
     producers: Vec<PendingMultiBindProducer>,
     next: usize,
-    active: PendingMultiBindProducer,
+    active: MultiSlotActive,
     selected: Option<(TypeId, Option<SourceSpan>)>,
     accepted: bool,
 }
@@ -1235,8 +1242,13 @@ impl Completion<'_, '_> {
                     })?;
                     self.finish_range_binding(binding, &row, recipe_span, deferred_owner, spec)?
                 }
-                NumericRecipe::MultiBindSlot { producers, .. } => {
-                    let type_id = self.resolve_multi_bind_slot(binding, producers)?;
+                NumericRecipe::MultiBindSlot {
+                    producers,
+                    preceding_explicit,
+                    ..
+                } => {
+                    let type_id =
+                        self.resolve_multi_bind_slot(binding, producers, preceding_explicit)?;
                     ResolvedBinding::new(type_id, absent_declaration(&row, type_id))
                 }
                 NumericRecipe::Alias { source, is_copy } => {
@@ -1427,6 +1439,39 @@ impl Completion<'_, '_> {
         &mut self,
         binding: NumericBindingId,
         producers: Vec<PendingMultiBindProducer>,
+        preceding_explicit: Vec<(PendingMultiBindProducer, TypeId)>,
+    ) -> Result<TypeId, ExpressionParseError> {
+        let first_explicit =
+            preceding_explicit
+                .iter()
+                .copied()
+                .enumerate()
+                .find(|(_, (producer, _))| {
+                    !self
+                        .progress
+                        .state
+                        .borrow()
+                        .is_then_value_completed(producer.continuation, producer.value_index)
+                });
+        if let Some((index, (producer, slot_type))) = first_explicit {
+            let progress = MultiSlotProgress {
+                preceding_explicit,
+                preceding_next: index + 1,
+                producers,
+                next: 0,
+                active: MultiSlotActive::Explicit(producer, slot_type),
+                selected: None,
+                accepted: false,
+            };
+            return self.finish_multi_slot(binding, progress, false);
+        }
+        self.finish_inferred_multi_bind_slot(binding, producers)
+    }
+
+    fn finish_inferred_multi_bind_slot(
+        &mut self,
+        binding: NumericBindingId,
+        producers: Vec<PendingMultiBindProducer>,
     ) -> Result<TypeId, ExpressionParseError> {
         let direct_source = producers.iter().find_map(|producer| match producer.kind {
             PendingMultiBindProducerKind::Binding(source) => Some((source, producer.span)),
@@ -1450,9 +1495,11 @@ impl Completion<'_, '_> {
             })
         {
             let progress = MultiSlotProgress {
+                preceding_explicit: Vec::new(),
+                preceding_next: 0,
                 producers,
                 next: index + 1,
-                active: producer,
+                active: MultiSlotActive::Inferred(producer),
                 selected,
                 accepted: direct_source.is_some(),
             };
@@ -1514,54 +1561,94 @@ impl Completion<'_, '_> {
         mut resuming: bool,
     ) -> Result<TypeId, ExpressionParseError> {
         loop {
-            let producer = progress.active;
-            let result = if resuming {
-                self.resume_multi_bind_forward_producer(producer)
-            } else {
-                self.complete_multi_bind_forward_producer(producer, ExpectedType::Infer)
-            };
-            let type_id = match result {
-                Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
-                    wait.frames
-                        .push(DirectiveFrame::Numeric(Box::new(NumericFrame::MultiSlot(
-                            binding, progress,
-                        ))));
-                    return Err(ExpressionParseError::DirectiveOperand(wait));
+            match progress.active {
+                MultiSlotActive::Explicit(producer, slot_type) => {
+                    let expected =
+                        numeric_witness_type(slot_type, self.type_interner.environment())
+                            .map_or(ExpectedType::Infer, ExpectedType::NumericLiteral);
+                    let result = if resuming {
+                        self.resume_multi_bind_forward_producer(producer)
+                    } else {
+                        self.complete_multi_bind_forward_producer(producer, expected)
+                    };
+                    match result {
+                        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                            wait.frames.push(DirectiveFrame::Numeric(Box::new(
+                                NumericFrame::MultiSlot(binding, progress),
+                            )));
+                            return Err(ExpressionParseError::DirectiveOperand(wait));
+                        }
+                        result => {
+                            result?;
+                        }
+                    }
+                    let next_explicit = progress.preceding_explicit[progress.preceding_next..]
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .find(|(_, (producer, _))| {
+                            !self.progress.state.borrow().is_then_value_completed(
+                                producer.continuation,
+                                producer.value_index,
+                            )
+                        });
+                    if let Some((offset, (producer, slot_type))) = next_explicit {
+                        progress.preceding_next += offset + 1;
+                        progress.active = MultiSlotActive::Explicit(producer, slot_type);
+                        resuming = false;
+                        continue;
+                    }
+                    return self.finish_inferred_multi_bind_slot(binding, progress.producers);
                 }
-                result => result?,
-            };
-            if progress.selected.is_none() {
-                progress.selected = Some((type_id, producer.span));
+                MultiSlotActive::Inferred(producer) => {
+                    let result = if resuming {
+                        self.resume_multi_bind_forward_producer(producer)
+                    } else {
+                        self.complete_multi_bind_forward_producer(producer, ExpectedType::Infer)
+                    };
+                    let type_id = match result {
+                        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                            wait.frames.push(DirectiveFrame::Numeric(Box::new(
+                                NumericFrame::MultiSlot(binding, progress),
+                            )));
+                            return Err(ExpressionParseError::DirectiveOperand(wait));
+                        }
+                        result => result?,
+                    };
+                    if progress.selected.is_none() {
+                        progress.selected = Some((type_id, producer.span));
+                    }
+                    let next = progress.producers[progress.next..]
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .find(|(_, producer)| {
+                            matches!(producer.kind, PendingMultiBindProducerKind::Forward)
+                        });
+                    if let Some((offset, producer)) = next {
+                        progress.next += offset + 1;
+                        progress.active = MultiSlotActive::Inferred(producer);
+                        resuming = false;
+                        continue;
+                    }
+                    let (type_id, span) = progress.selected.ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "a retained multi-bind forward producer disappeared during slot resolution",
+                        )
+                    })?;
+                    if !progress.accepted {
+                        accept_forward_binding_result(
+                            &mut self.progress.state.borrow_mut(),
+                            binding,
+                            type_id,
+                            span,
+                        )?;
+                    }
+                    self.apply_multi_bind_raw_receivers(&progress.producers, type_id)?;
+                    return Ok(type_id);
+                }
             }
-            let next = progress.producers[progress.next..]
-                .iter()
-                .copied()
-                .enumerate()
-                .find(|(_, producer)| {
-                    matches!(producer.kind, PendingMultiBindProducerKind::Forward)
-                });
-            if let Some((offset, producer)) = next {
-                progress.next += offset + 1;
-                progress.active = producer;
-                resuming = false;
-                continue;
-            }
-            let (type_id, span) = progress.selected.ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "a retained multi-bind forward producer disappeared during slot resolution",
-                )
-            })?;
-            if !progress.accepted {
-                accept_forward_binding_result(
-                    &mut self.progress.state.borrow_mut(),
-                    binding,
-                    type_id,
-                    span,
-                )?;
-            }
-            self.apply_multi_bind_raw_receivers(&progress.producers, type_id)?;
-            return Ok(type_id);
         }
     }
 
@@ -2115,6 +2202,14 @@ impl Completion<'_, '_> {
                         )?;
                 }
                 PendingMultiBindProducerKind::Forward => {
+                    if self
+                        .progress
+                        .state
+                        .borrow()
+                        .is_then_value_completed(producer.continuation, producer.value_index)
+                    {
+                        continue;
+                    }
                     match self.complete_multi_bind_forward_producer(
                         producer,
                         ExpectedType::NumericLiteral(receiver_type_id),
