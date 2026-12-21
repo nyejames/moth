@@ -1016,6 +1016,7 @@ impl ScopeContext {
                     scope.close_const_initializer_body();
                     scope.mark_local_const_initializer(self);
                 } else if ordinary {
+                    scope.mark_local_const_initializer(self);
                     scope.retain_declaration_calls();
                 }
                 if static_const_body {

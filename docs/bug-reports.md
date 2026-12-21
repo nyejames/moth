@@ -211,13 +211,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: the same-source ordering check for a `PreviousDeclaration` label calls `context.site_position(primary_site)` once per comparable label, rebuilding that site's display path and line geometry, while terminal and dev-server rendering already resolve the primary site before formatting labels.
 - Investigate: pass the resolved primary position into label rendering so the wording check does not repeat that work. Measure only if a duplicate-declaration report with many comparable labels becomes common.
 
-### An ordinary slot default that reads a body local reports a compiler bug
-
-- Found: 2026-12 shared frontend preparation, Task 1 continuation review. Reproduces on `73cc6472ca`.
-- Where: `ScopeContext::directive_operand_scope` in `src/compiler_frontend/ast/module_ast/scope_context.rs` retains declaration calls for ordinary code without marking the enclosing body as unavailable to the operand.
-- Observed: `render {flag Bool -> [I32]: outside ~I32 = 3` followed by `output = [[:[if flag:[1]][from = [outside]]]:]` and `return output` reports `MOTH-INFRA-0001` with "Constant reference has no folded binding" during constant evaluation. User input must not reach a compiler bug.
-- Investigate: give ordinary directive operands the same enclosing-local rejection as const-body slot defaults, then check style directive operands, which share the scope, keep their accepted operands.
-
 ### Mixed multi-bind slots complete an inferred slot before an earlier explicit slot
 
 - Found: 2026-12 shared frontend preparation, Task 1 continuation review.
