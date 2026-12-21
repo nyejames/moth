@@ -924,14 +924,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     "environment finalisation saw unresolved pending receiver contracts",
                 ));
             }
-            if early
-                .declaration_schedule
-                .as_ref()
-                .is_some_and(|schedule| !schedule.active.is_empty())
-            {
+            if early.declaration_schedule.is_some() {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
-                    "environment finalisation saw active declaration-schedule facts",
+                    "environment finalisation saw an active declaration schedule",
                 ));
             }
         }

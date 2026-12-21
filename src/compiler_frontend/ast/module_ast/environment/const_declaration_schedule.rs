@@ -669,3 +669,11 @@ impl<'a> ConstDeclarationSchedule<'a> {
         }
     }
 }
+
+impl Drop for ConstDeclarationSchedule<'_> {
+    fn drop(&mut self) {
+        if self.enabled() {
+            self.early_signatures.borrow_mut().declaration_schedule = None;
+        }
+    }
+}

@@ -1200,6 +1200,27 @@ Reassessed both parked syntax experiments on top of `3fb8b1b52329477147ee443f27c
 
 Plan Task 6 items 1–5 are ticked. Status advances to Task 7.
 
+### Task 7 closure
+
+Completed shared frontend preparation after syntax on branch `moth-new-syntax` (Tasks 1–7, commits `148b64163` through `bcb70653b`, plus this completing closeout commit).
+
+- **Cumulative independent review:** Fresh `research` auditor reviewed `487e4ae96..bcb70653b` (44 files, +1937/-253) and returned **`APPROVE`** with zero blocking defects.
+- **Review hygiene fixes applied in this commit:**
+  1. Added `impl Drop for ConstDeclarationSchedule<'_>` in `src/compiler_frontend/ast/module_ast/environment/const_declaration_schedule.rs` to clear `early_signatures.borrow_mut().declaration_schedule = None` on exit.
+  2. Tightened `validate_environment_finalisation` in `src/compiler_frontend/ast/module_ast/environment/builder.rs` to assert `early.declaration_schedule.is_none()`.
+  3. Deduplicated `compile_multi_file_receiver_fixture` in `src/compiler_frontend/ast/templates/tests/ordered_construction/selection.rs` shared by `finding_b_wrong_file_receiver_attachment_reports_nonlocal_source_type` and `task_5_imported_only_scheduled_receiver_resolves_and_validates`.
+  4. Cleaned up `task_5_extended_span_dependency_order_follows_authored_order` in `src/compiler_frontend/ast/templates/tests/ordered_construction/declarations.rs` (removed 4 MiB string dump from assertion text and asserted `primary_span.local().inline_range().is_none()`).
+- **Non-blocking audit notes retained for awareness:** unverified edge case if a type-level capacity constant appeared inside a default body expression without also being named on the field/callee type; minor `format_terse_compilation_result` repetition in `task_3a_*` tests; redundant omission check in `custom_type_constructor.rs:670-674`; pre-existing `ResolveContract` match-arm asymmetry (`type_resolution.rs:831-847` vs `875-882`).
+- **Benchmark check (`just bench-frontend-check` at `bcb70653b`):** Passed 76/76 cases (10 measured iterations, suite average `132.43 ms`). Key medians: `docs_frontend` `1393.31 ms` (stddev `23.72`), `fold_stress_frontend` `30.12 ms` (`0.43`), `default_parameters_32_frontend` `33.27 ms` (`0.39`), `collection_stress_frontend` `222.75 ms` (`5.04`), `environment_stress_frontend` `26.91 ms` (`0.50`), `constant_chain_512_frontend` `43.27 ms` (`0.15`), `nominal_scaling_320_frontend` `70.20 ms` (`8.31`), `generic_scaling_160_frontend` `1335.58 ms` (`28.17`).
+- **Targeted hygiene verification:** `cargo fmt -p moth` clean; `ordered_construction public_interface generic_functions` passed 521/521 (2.26s).
+- **Pre-existing clippy fix for `clippy-features`:** removed needless `&` at `src/build_system/tests/compile_project_frontend_tests/package_materialisation_tests.rs:5975` (`&format!(...)` → `format!(...)`).
+- **Full validation gate (`just validate-full`, split cleanly for sandboxed vs `.git`/loopback-socket commands, all worker limits = 1):**
+  - `fmt-workspace-check`, `clippy`, `clippy-features`, `feature-lane-check` (0 findings), `source-audit` (1,772 files, 0 findings), `first-party-deps` (31 files, 88 JS sources, 0 findings), `test-honesty-audit` (1,773 files, 1,028 own tests, 0 hard findings, 0 integrity findings) and `timers-erasure-check` all passed.
+  - `ci-gate-integration` passed 4,469/4,469 (278.26s); `ci-gate-docs` clean (1.52s).
+  - Unit tests: remaining workspace crates passed 1,264/1,264 (including 2 doctests); `moth --lib` passed 8,985/9,020 sandboxed with the 35 expected loopback-socket / `.git` sandbox failures, and rerunning `projects::dev_server::` + `the_audit_report_records_the_run_and_the_repository_revision` outside the sandbox passed 130/130 (2.35s).
+  - `bench-ci` passed (150 standard benchmark cases preflighted) and `bench-scaling` passed all 14/14 scaling series within budget (`nominal_members` `n^0.87`, `constant_chain` `n^0.83`, `generic_instantiation` `n^1.07`).
+- **Plan retirement:** `docs/roadmap/plans/frontend-preparation-after-syntax-plan.md` is retired and its roadmap entry removed. Remaining const-function work returns to Phase 5 of `const-functions-evaluation-foundation-and-semantics-plan.md` (left paused pending explicit resumption).
+
 ## Initial source review record
 
 This review checked source ownership, repeated parser entry, retained Phase 5 roots, declaration scheduling and the preparation/publication boundaries against the stated baseline. It also checked the report's relative implementation links, reference labels, ASCII text and trailing whitespace. No implementation or test fixture was changed.

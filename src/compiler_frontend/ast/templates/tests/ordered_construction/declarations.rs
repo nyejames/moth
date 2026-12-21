@@ -1466,8 +1466,17 @@ fn task_5_extended_span_dependency_order_follows_authored_order() {
          right #I32 = \"wrong\"\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
-    assert_eq!(ast_error_count(&failure), 1, "{source}");
-    assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    assert_eq!(
+        ast_error_count(&failure),
+        1,
+        "extended-span Holder default should fail once"
+    );
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let primary_span = ast_error_primary_span(diagnostic).expect("primary span");
+    assert!(
+        primary_span.local().inline_range().is_none(),
+        "right failure should use an extended span"
+    );
 
     // Distinct check with inline spans confirms the same winner (`right`).
     let inline = "Holder = (n I32 = right + left)\n\

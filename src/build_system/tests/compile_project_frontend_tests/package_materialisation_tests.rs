@@ -5972,7 +5972,7 @@ fn imported_const_body_local_calls_share_the_consumer_work_limit() {
         surface
             .source_packages
             .register_filesystem_root(
-                &format!("builder/test/{package_name}"),
+                format!("builder/test/{package_name}"),
                 package_root,
                 PackageOrigin::Builder,
             )
