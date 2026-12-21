@@ -80,6 +80,11 @@ The native builder emits core Wasm and Lappet owns its Rust host boundary. The H
 
 ## Project bootstrap
 
+This section describes bootstrap with named config records. The accepted
+[config migration](template-value-slots-design.md#project-configuration)
+replaces the record inputs with typed destinations after syntax qualification.
+The bootstrap order, input policy and published project fields carry over.
+
 ### Self-contained `@config.moth`
 
 When present, `@config.moth` is one build-owned compile-time source, not a semantic module and not importable. Its filename is reserved at the selected root, not a fourth module-root role. It produces no entry, HIR, runtime artefact or package interface. Bootstrap creates no config dependency graph, companion source set or second project scan. A genuinely absent file uses validated builder defaults and a directory-derived project identity without synthesising config source, spans or input declarations. A nested `@config.moth` stays inert unless bootstrap explicitly selects its directory as an independent build root. Case variants such as `@Config.moth` are invalid. Unmarked `config.moth` is an ordinary helper and `@config` can bind that helper, never the build-only file. Inspect the chosen file explicitly. A dangling, inaccessible or escaping symlink never selects defaults or another project's config. An admitted symlink target stays outside ordinary module and resource ownership.

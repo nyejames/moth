@@ -1,6 +1,7 @@
 # Template value slots and typed root destinations
 
-This is the proposed cutover after syntax and const qualification. The
+This is the accepted design for the cutover after syntax and const
+qualification. The
 [current slot reference](docs/templates/template-slots.mtf) and
 [project configuration](docs/project-structure/project-config.mtf)
 describe the starting point. The examples below describe the target.
@@ -49,7 +50,7 @@ collection by inspecting its length.
 | --- | --- |
 | `[from]`, `[from 1]`, `[from title]` | Collect content under the surrounding receiving type |
 | `[from title = "Draft"]` | Collect content with an occurrence fallback |
-| `[from number I32]`, `[from 1 String]`, `[from U32]` | One named, positional or default value |
+| `[from number I32]`, `[from 1 String]`, `[from, U32]` | One named, positional or default value |
 | `[from width U32 = 800]` | One value with a fallback |
 | `[from title String?]` | One optional value, absent by default |
 | `[from rows [String]]` | One complete list of texts |
@@ -57,13 +58,33 @@ collection by inspecting its length.
 | `[if from title:...]` | Test whether the caller supplied the key |
 
 A type on a direct read declares a value parameter. A loop's type describes
-its collected source. The key can be omitted before a type because ordinary
-keys use value names or positive positions. Reuse ordinary type syntax,
-including aliases and qualified types. `String` and `[Char]` remain identical.
-A default alone never turns an existing content slot into a value slot.
+its collected source. A default alone never turns an existing content slot
+into a value slot. Keep `String` identical to `[Char]`.
+
+For a typed default slot, write a comma immediately after `from` to leave
+the key empty. The comma belongs to the declaration. It requires a type
+and cannot start a second head item. In `[from count]` the identifier is
+always a key. In `[from, Count]` it is always a type. This works for
+aliases, qualified types and names with no cased letters. Use the same
+rule in a typed predicate. Keep the existing `loop from` grammar.
+
+```moth
+count #[U32] = [:[from, U32 = 0]]
+zero = [count:]          -- [0]
+four = [count, 4]        -- [4]
+
+table #[I32] = [:[from rows [I32]]]
+pair = [table:[in rows, [1, 2]]]
+same_pair = [table:[in rows:[1][2]]]
+```
+
+Here `[in rows, 1]` fails because the argument is an integer. Two separate
+`[in rows, [1]]` inserts fail because each supplies the entire parameter.
 
 Each key has one mode and canonical receiving type throughout a wrapper.
 Conflicting declarations are errors at the second use with the first labelled.
+Repeat the type on each direct value read. Mixing `[from title]` and
+`[from title String]` would declare both modes and fails in either order.
 A bare presence test adds no competing contract. When it stands alone it keeps
 its existing content contract. Collecting reads keep their existing
 per-occurrence fallbacks. Value reads share one parameter and one default.
@@ -90,6 +111,13 @@ immediate receiver. A stored insert keeps that role through projection,
 import and replay. No ambient lookup, forwarding to an ancestor or spread
 directly on an argument.
 
+An inline argument can use its receiver to type a literal. A stored
+head-only insert must already have a complete operand type at its
+definition. Apply ordinary literal defaults there. For example,
+`n #= [in number, 1]` stores an `I32` operand. Reject an unconstrained
+`none` or `[]` there and suggest a typed helper or an inline insert.
+Replay the checked value without retyping its source at each use.
+
 - `[in key, expression]` supplies exactly one whole argument. Only the
   key, comma and one expression may occur in this form. No implicit empty
   supply, extra argument, formatter or control suffix.
@@ -112,16 +140,22 @@ directly on an argument.
   insert supplies the empty collection where legal. A second insert is a
   duplicate even if the first is empty. For a loose default value use one
   whole argument or group several pieces into one nested construction.
-- For a scalar or other non-collection value a body must have exactly one
-  expression child after discarding layout. Reject raw text, an empty
+- A scalar body must have exactly one expression child after discarding
+  layout. Reject raw text, an empty
   body, a mixed head, several children or a structural producer with
-  variable output count. Use a whole expression for a map or record.
+  variable output count. Require a whole argument for a map or record.
   No parsing text as a number or Boolean. `[in width:800]` is an error.
 - Decide supplies statically per application after routing stored helpers.
   Reject a value fill controlled by an inner branch or loop that could
   omit or repeat the fill. Suggest passing an optional expression, moving
   the control inside a collection body or controlling the whole application.
   A wrapper applied once per iteration receives fresh arguments each time.
+
+For an optional ordered value, a colon body constructs a present collection.
+With a `String?` destination, `[in title:]` supplies empty text and
+`[in title:[maybe_title]]` does too when `maybe_title` is absent. Use
+`[in title, maybe_title]` to pass the option itself. For an optional scalar,
+check the single expression child against the option type directly.
 
 Resolve the parameter before composing its read into the surrounding body.
 One `I32` contributes one integer to `[I32]` or formatted digits to text.
@@ -141,7 +175,8 @@ guide = [link, "/docs":[in title:Read the guide]Docs]
 plain = [link, "/docs":[in title, none]Docs]
 ```
 
-A bare `if from` tests routing. A predicate following `from` inspects
+A bare `if from` tests routing. It takes no type or fallback.
+A predicate following `from` inspects
 the resolved value and can depend on runtime data. Use the existing
 [option predicate](docs/errors/options.mtf) and template condition semantics.
 Use Boolean literal tests, `is none` and `is |name|` in this first cut.
@@ -172,8 +207,10 @@ present payload once under normal body rules and emits nothing for
 `none`. Suppress only the absent value, never adjacent literal text.
 A receiving element that explicitly accepts the option keeps it as data.
 For example, inserting an `I32?` into `[I32?]` preserves an absent element.
-Into `[I32]` it contributes zero or one integer. Do not discard absence
-in ordinary collection heads, arguments, stored values or root settings.
+Into `[I32]` it contributes zero or one integer. Without an established
+receiving type, retain the option as evidence for ordinary inference.
+Preserve absence in ordinary collection heads, arguments, stored values
+and root settings.
 A bare `none` still needs an immediate optional type. Do not invent a
 type from missing output.
 
@@ -223,7 +260,8 @@ A builder cannot override a compiler destination.
 | `project.name` | `project_name` | Fixed. Preserve directory fallback and identifier validation |
 | `project.version`, `author`, `license` | `version`, `author`, `license` | Optional text. Preserve input permissions and exact package identity checks |
 | `project.package_libraries` | `package_libraries` | One fixed-input list of texts. An explicit empty list disables lookup |
-| Loop, work, memory and diagnostic limits | Same field names | Fixed. Retain ranges, defaults and explicit absence semantics |
+| `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb` | Same field names | Fixed `I32`. Retain ranges and defaults |
+| `max_errors_per_module`, `max_errors_per_project` | Same field names | Fixed `I32?`. Preserve explicit absence |
 | Active builder fields, including output roots | Same field names | Preserve the registered types, required fields, defaults and domain checks |
 
 Each setting takes one value. Apply existing schema defaults only on
@@ -239,7 +277,9 @@ An absent config still uses the existing validated defaults. Resolve
 provenance and same-file ordering. Check fixed fields through every
 derived value, including helpers and template controls. Preserve exact
 external package clauses, package isolation and the stricter fixed,
-explicit name and canonical version for an installed dependency.
+explicit name and canonical version for an installed dependency. A dependency
+inherits the invoking project's libraries and cannot set `package_libraries`.
+Validate its builder settings separately without applying them to the caller.
 
 Allow only direct named inserts in addition to the bounded helper,
 input and dependency surface. Reject unnamed output, runtime fragments,
@@ -251,7 +291,8 @@ facts. The build owner applies settings and checks paths and policy.
 Remove implicit settings from `project #= (...)` and the active builder
 record in one cutover. Diagnose the old record shapes at their declaration
 with migration examples so upgrading cannot silently select defaults.
-Keep unrelated anonymous helper values legal. A migration diagnostic
+Reserve the old section names for this diagnostic when they bind a legacy
+record, including through an alias. Keep unrelated helper records legal. A migration diagnostic
 must never interpret a legacy setting or give it precedence.
 
 ### Entry destinations

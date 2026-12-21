@@ -133,7 +133,7 @@ Route = (
 )
 ```
 
-The HTML builder registers `routes` as a const receiver of `[Route]`. Resolve the official exported identity. Source still imports names explicitly. No implicit prelude expansion or structural lookalikes. The compiler composes the declared type. Only the builder interprets its variants.
+The HTML builder registers `routes` as a collecting const receiver of `[Route]`. Resolve the official exported identity. Source still imports names explicitly. No implicit prelude expansion or structural lookalikes. The compiler composes the declared type. Only the builder interprets its variants.
 
 - Only direct top-level `in routes` in a selected directory entry contributes. Stored or nested inserts retain ordinary semantics. Helpers can return values. Imported entries stay dormant. Reject `$runtime` on named inserts and route contributions in synthetic single-file mode. Facades publish no pages.
 - Apply normal typed body rules. `[one_route]` contributes an element and `[many_routes]` contributes a compatible sequence. Head spread uses `..`. Ignore layout whitespace. Reject literal text or incompatible formatters. Concatenate in source and iteration order. Empty results add nothing. Other root destinations keep their text contracts.
@@ -166,7 +166,7 @@ In `$md` and implicit `.mtf` accept static `@::hello-world (Read)`, `@blog::hell
 
 ## Phase 0. Verify the activation tree
 
-- [ ] Activate the existing roadmap bullet in place. Read the style guide, cheatsheet, developer language index, affected unsuffixed references, both progress matrices and the architecture owners in Phase 6. Verify exact external package selection, namespaced exports, typed bracket composition, nominal and anonymous construction, option capture and profile-independent const publication. Hold at a missing prerequisite. Never introduce a parallel grammar.
+- [ ] Activate the existing roadmap bullet in place. Read the style guide, cheatsheet, developer language index, affected unsuffixed references, both progress matrices and the architecture owners in Phase 6. Verify exact external package selection, namespaced exports, typed bracket composition, collecting entry destinations with nominal identity, nominal and anonymous construction, option capture and profile-independent const publication. Hold at a missing prerequisite. Never introduce a parallel grammar.
 - [ ] Trace a provider clause, qualified content access, bare file, downloadable asset, config qualifier and named root insert. Inventory uses in packages, docs, scaffolds, examples, SDK, tests, generated input strings and benchmark fixtures. Start with `git grep -n -E '@[^[:space:]]+[[:space:]]+content|\.(mtf|md)([^[:alnum:]_]|$)' -- '*.moth' '*.mtf' '*.rs' '*.toml'`. Inspect quoted paths, aliases, namespace bindings and public routes separately.
 - [ ] Run `file_value_content_dependency_pair`, `file_value_resource_dependency_pair`, `html_builder_root_slot_resource_liveness`, `html_resource_origin_prefixed` and current config build tests. Save visible docs content, links and release output inventory. A missed bare-content conversion still type checks as `String` and can silently publish a source document.
 
@@ -216,7 +216,6 @@ Paths below are relative to `src/compiler_frontend/` or `src/build_system/create
 ### 3.1. Register one typed receiver
 
 - [ ] At review, trace where a second builder would supply another exported nominal sequence and read its ordered occurrences. Keep route interpretation and URL policy in HTML. Deliver only `[Route]` here. Public SDK registration and reads follow separately.
-
 - [ ] Add `html_generated_route_values` using the years example, an empty loop, a prebuilt sequence and repeated inserts interleaved with ordinary fragments. Test a renamed import, re-export and helper result. Reject text, incompatible payloads, a same-shaped local type, runtime work, invalid root use and an unregistered builder destination.
 - [ ] Export `Route` from `packages/builder/web/site/@package.moth`. Register the collecting receiver by package and exported type identity in `src/projects/html_project/html_project_builder.rs::frontend_surface`. Consume the shared typed destination registration, retained insert, graph dependency and folded fragment handoff. Verify that a route request prepares its package before typing without injecting source bindings or loading it for unrelated entries.
 - [ ] Trace one route through `collect_const_top_level_fragments` and `append_const_fragment_resources`. Check stable nominal identity, fragment and element order, evidence and source spans. Keep route interpretation in HTML. Verify that a projected-away URL creates no copy and that a shared image produces two observations and one copy. Never rebuild the receiving or traversal machinery in this slice.

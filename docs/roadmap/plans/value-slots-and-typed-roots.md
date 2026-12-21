@@ -7,9 +7,16 @@
 Implement [the slot and root design](../../template-value-slots-design.md).
 The existing [bracket contract](../../unified-bracket-construction-design.md)
 still owns construction, grouping and evaluation wherever the new design
-leaves them unchanged. Deliver the Core HTML and CSS authoring surface here.
+leaves them unchanged. Prove the authoring surface needed by Core HTML
+and CSS here. Rework the packages after this milestone.
 General per-item computation, new HTML destinations, public SDK reads,
 runtime named roots and composition of trait implementations are separate.
+
+Work in order. Start only once the syntax and const qualification gate
+has passed. For each slice, add the local and cross-module controls with
+the change, run them on both sides of the change and review the diff
+before advancing. Keep the status row current. Do not publish syntax
+that works only when the wrapper and application share a module.
 
 ## 0. Prove the starting point
 
@@ -24,8 +31,11 @@ runtime named roots and composition of trait implementations are separate.
 - [ ] Run the five number examples from the design. Compare current explicit
   colon applications with the target forms. Exercise `ordered_named_slot_replay`,
   `typed_slot_publication`, `template_stored_insert_direct_composition`,
-  `slot_loop_local` and `slot_loop_publication`. Confirm current refusals
-  before changing expectations. Record the sizes of the slot schema,
+  `slot_loop_local` and `slot_loop_publication`. Keep
+  `template_settlement_publication`, `slot_loop_ordered_aggregate_fold` and
+  `const_function_package_html_css_workload_success` green. Preserve
+  zero-trip checking, fallback scope and aggregate order. Confirm current
+  refusals before changing expectations. Record the sizes of the slot schema,
   template pieces and folded fragment rows before expanding them.
 - [ ] Inventory config with `git ls-files '*@config.moth'` and
   `git grep -n -E '(project|html)[[:space:]]+#=|@config[.]moth'`.
@@ -36,7 +46,9 @@ runtime named roots and composition of trait implementations are separate.
 
 ## 1. Route whole arguments
 
-Paths in the first three slices start at `src/compiler_frontend/`.
+Compiler paths start at `src/compiler_frontend/`. Paths under
+`template_head_parser/`, `template_control_flow/` and `tir/` are relative
+to `ast/templates/`. Explicit `src/` paths start at the repository root.
 
 - [ ] Follow retained bracket roles from header and declaration preparation
   into `ast/templates/template_head_parser/{head_parser,head_expressions,core_directives}.rs`.
@@ -48,6 +60,14 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   inner spread, mixed heads with a colon and formatter placement. Review
   every caller that currently requires a body before dispatch. Preserve
   comments and newline handling at the retained delimiter boundary.
+  Classify a direct insert before treating a comma head as an ordinary
+  collection. Keep a colon body distinct from the one-operand form.
+- [ ] Publish the whole-operand role in `folded_template.rs` with the local
+  representation. Follow projections in `folded_value.rs` and rebuild in
+  `tir/public_const_rebuild.rs`. Check inline operands with the receiver
+  and stored operands at definition. Compare imported and local helpers
+  with defaulted integers and insufficient evidence for `none` and `[]`.
+  Keep old text-body reinterpretation outside this change.
 - [ ] Reuse `tir/slot_composition/{head_receiver,contributions}.rs` under
   `ast/templates/`. Route whole arguments before element versus splice
   selection. Preserve positional order, direct-child grouping, ordered
@@ -63,10 +83,12 @@ Paths in the first three slices start at `src/compiler_frontend/`.
 
 ## 2. Declare and check one value
 
-- [ ] Trace the current key-only `from` grammar before changing it. Use the
-  ordinary type parser to distinguish a bracketed default type from an
-  adjacent bracket and a qualified type from a value name. Check reserved
-  words, nesting, trailing commas, source aliases and formatter attachment.
+- [ ] Extend `parse_slot_key` and the direct declaration reader in
+  `template_head_parser/core_directives.rs`. Reserve `from,` for an
+  omitted key followed by a mandatory type. Test `[from, U32]`,
+  `[from, [I32]]`, `[from 1 String]`, `[from name]`, qualified aliases
+  and uncased names. Reject a missing type or second head item. Preserve
+  bare defaults, loop sources, reserved words and formatter restrictions.
 - [ ] Extend the existing `from` reader and `tir/slot_layout.rs`. Give each
   key one receiving mode and canonical type. Reuse type parsing and default
   checking. Keep output type distinct from parameter type. Collect type
@@ -86,6 +108,11 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   Apply normal capacity and element checks. Reject text at a numeric
   receiver, singleton-list coercion and indeterminate scalar multiplicity.
   No dynamic counting, implicit first/last selection or trial conversion.
+- [ ] Carry mode, canonical type, default and declaration sites through
+  the same published pattern as slice 1. Rebase identities on import.
+  Share the value once across reads in const execution and runtime handoff.
+  Check effects in authored order even when reads appear in reverse.
+  Exercise donor changes to mode and default without editing the consumer.
 - [ ] Prove the `single_number` controls, two text pieces versus two inserts,
   one empty list versus missing, a nested row versus a splice, a fixed
   bound, effectful equal arguments and defaults hidden by explicit absence.
@@ -106,24 +133,22 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   from an emitted empty value in wrapper activation, capacity proofs and
   fallback selection. Test ordinary interpolation as well as slot reads.
   Compare absent, explicit none, empty text, false, true and an omitted
-  present default. Preserve `none` as a member of an optional-element list.
+  present default. Compare a whole optional argument with a present
+  body containing absent interpolation. Preserve `none` as a member of
+  an optional-element list. Check unconstrained inference separately.
 - [ ] Follow `tir/slot_composition/schema.rs`, `tir/preparation.rs`, folding,
-  `tir/slot_plan.rs`, `runtime_handoff.rs` and
+  `tir/slot_plan.rs`, `ast/templates/runtime_handoff.rs` and
   `hir/hir_expression/templates/render_append.rs`. Capture once in caller
   order. Replay reads from the same source. A presence-only argument is
   validated and skipped. Test an effect counter, untaken failing branch,
   repeated predicate and read, guard-only call and a capture in a nested
   wrapper. Exercise ordinary borrow validation and required const execution
   separately. Preserve conservative input and project provenance.
-- [ ] Extend the shared local and public pattern in `folded_template.rs`
-  and its projections in `folded_value.rs` and `tir/public_const_rebuild.rs`.
-  Retain exact roles for whole stored arguments including imported inserts.
-  Leave unrelated receiver-dependent reinterpretation of old text bodies
-  excluded. Carry stable identities, default values, scoped captures,
-  declaration sites and resource pieces. Update traversal, fingerprints,
-  rebasing and invalidation together. No donor-local IDs or executable AST
-  copies. Compare local, projected, re-exported and renamed uses. Change only
-  a donor default, mode, predicate or resource and verify consumer refresh.
+- [ ] Extend the shared pattern with predicates, scoped captures and
+  resource origins. Update traversal, fingerprints, rebasing and invalidation
+  together. No donor-local IDs or executable AST copies. Compare local,
+  projected, re-exported and renamed uses. Change only a donor predicate
+  or resource and verify consumer refresh.
 - [ ] Prove an image with a single URL and multiple style contributions,
   a Boolean button and optional link title through a package facade.
   Inspect actual HTML for spaces, quotes, omitted attributes, empty titles
@@ -144,10 +169,15 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   graph. Do not bind an implicit source name. Test a fixture with an exported
   record, its alias, a same-shaped impostor, a missing or private export,
   one scalar, one sequence, a dormant entry and an entryless facade.
-- [ ] Supply that receiver before composition in
-  `ast/templates/top_level_templates.rs` and its producers. Follow
-  `FoldedConstTemplateResult`, `AstConstTopLevelFragment` and
-  `collect_const_top_level_fragments` through publication. Retain the
+- [ ] In `ast/module_ast/emission/emitter.rs` route the retained key at
+  `parse_const_template`. Give `check_entry_bracket` in
+  `ast/statements/collections.rs` the resolved receiver before constructing
+  the template. By `fold_const_template` the compiler has already composed
+  the body. Keep ordinary entry text unchanged. Test a wide
+  literal, an empty typed sequence and an invalid item at its own span.
+- [ ] Follow `FoldedConstTemplateResult` through
+  `ast/templates/top_level_templates.rs`, `AstConstTopLevelFragment` and
+  `collect_const_top_level_fragments` to publication. Retain the
   structural text fast path. Reuse owned `PublicFoldedValue` graphs for
   other results. Preserve insert order, runtime insertion index, per-element
   sites and allocation sharing. No static payload enters runtime HIR.
@@ -166,16 +196,21 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   config destination set. Validate collisions including automatic output
   roots. Keep section ownership internal where needed by existing consumers.
   Preserve required fields and domain checks. No second field catalogue.
-- [ ] In `single_source_compilation/config.rs` admit only direct named const
-  inserts at the authored surface check. Feed the bootstrap receiver before
-  folding. Replace record declaration extraction in `CompiledConfigSource`
+- [ ] In `single_source_compilation/config.rs` extend
+  `validate_authored_config_surface` to admit direct named const inserts
+  alongside helpers, inputs and exact dependencies. Preserve the separate
+  `reject_authored_config_start_body` check for executable statements.
+  Supply the bootstrap receiver before folding. Replace record projection
+  in `project_authored_config_declarations` and its key-site collector.
+  Replace declaration rows in `CompiledConfigSource`
   with ordered supplied fields and their type, key and value sites,
   dependencies and provenance. Return exact package declarations and input
   resolution records separately. Retain the live span owner until the final
   build validation. Do not reuse entry discovery, load provider code, lower
   HIR or create fake anonymous records to satisfy the old adapter.
 - [ ] Update `src/build_system/project_config/validation.rs` and
-  `create_project_modules/config_boundary.rs`. Apply defaults once.
+  `src/build_system/create_project_modules/config_boundary.rs`.
+  Apply defaults once.
   Keep field-level dependencies through templates, optional omission, const
   calls and helpers. Reject fixed-field input dependencies even when equal
   to a literal. Verify `project_name` publishes `@project.name`. Compare
@@ -184,8 +219,12 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   library exclusions, output containment and failed-build diagnostics.
 - [ ] Migrate shipped projects, docs, CLI scaffolds, SDK fixture, benchmarks,
   all test inputs and generated strings together. Convert `project` and active
-  builder fields using the design table. Preserve intentional invalid cases
-  and their actual reason. Remove record-name extraction, stale tests,
+  builder fields using the design table. Where a later setting reads
+  `project.version` or another removed section field, bind its source once
+  in a helper and use that helper in both inserts. Preserve `$config`
+  names, input precedence and fixed-field dependency checks through aliases,
+  projections and aggregate helpers. Keep existing `@project` consumers.
+  Preserve intentional invalid cases and their actual reason. Remove record-name extraction, stale tests,
   forwarding APIs and old advice. Search for unresolved record forms and
   account for each survivor. Do not change the syntax qualification cases
   until their prerequisite fixes have landed.
@@ -197,6 +236,8 @@ Paths in the first three slices start at `src/compiler_frontend/`.
   dependencies, files, unnamed fragments, inactive builder keys and runtime
   refusals. Compare check, build, dev rebuild, direct SDK and scaffold results.
   Exercise typed infrastructure failure separately from invalid source.
+  Rebuild after a failing override. Verify no stale errors or stale
+  settings survive and the last good output remains intact on failure.
 
 ## 6. Documentation and integration
 

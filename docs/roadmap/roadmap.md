@@ -35,7 +35,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Finish the syntax and const migration](./plans/syntax-integration-and-qualification-plan.md) - **ACTIVE. Merge gate for `moth-new-syntax`.** Repair project provenance, template execution, borrow checks, Custom Type projections, control flow and diagnostic order. Consolidate duplicated checks, harden the executable corpus and qualify the final tree before merging into `main`. Keep the V1 slot-loop limits through this checkpoint.
 
-- [Value slots and typed root destinations](./plans/value-slots-and-typed-roots.md) - **Queued after syntax and const qualification.** Deliver whole arguments, typed single values, optional output, predicates and captures. Publish checked static destinations and migrate project and builder configuration. This is the prerequisite for the Core HTML and CSS wrapper rework. Richer per-item slot loops, generated routes and the public SDK can follow independently of that rework.
+- [Value slots and typed root destinations](./plans/value-slots-and-typed-roots.md) - **Accepted design, queued after syntax and const qualification.** Deliver whole arguments, typed single values, optional output, predicates and captures. Publish checked static destinations and migrate project and builder configuration. This is the prerequisite for the Core HTML and CSS wrapper rework. Richer per-item slot loops, generated routes and the public SDK can follow independently of that rework.
 
 - [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued after value slots and config migration.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
 
@@ -45,7 +45,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 
-- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after the coordinated syntax, Custom Type and const preparation work. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
+- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after constrained closures. Reuse the qualified syntax, Custom Types, const preparation and typed entry destinations. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
 
 - [Typed builder SDK for static content](./plans/typed-builder-sdk-plan.md) - Queued immediately after the HTML route proof. Expose exported nominal receivers, ordered folded data, logical schemas and source diagnostics. Prove an external Rust catalogue builder before any guest execution. Mothagy can use this checkpoint for a first content-only experiment.
 
@@ -148,11 +148,11 @@ A stylesheet insert contributes one tracked CSS origin and head deduplication co
 contribution. Multiple resources per stylesheet insert and finer head
 deduplication remain open.
 
-An imported insert declared with a collection type fills a matching ordered
+For stored colon bodies, an imported insert declared with a collection type fills a matching ordered
 slot. An imported text insert still fills only character-text slots. Routing
 its operands into an ordered receiver needs receiver-dependent facts the public
 pattern does not carry, such as numeric intake and element versus splice roles.
-This extension remains separate from the sequenced slot-loop work. CSS utilities still target a
+A stored whole argument already carries its operand type and needs no such reinterpretation. CSS utilities still target a
 text style slot even when another slot in the same wrapper collects strings.
 
 Value slots express required inputs and reject duplicate supplies. Keep

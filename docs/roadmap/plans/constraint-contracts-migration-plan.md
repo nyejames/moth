@@ -6,7 +6,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Activation pending | Final qualification of the integrated grammar, Custom Types, frontend preparation and const execution | Verify current owners and migrate the existing constraint verifier's inputs |
+| Queued | Activation pending | Qualified grammar, Custom Types and const execution, followed by value slots and config migration | Verify current owners and migrate the existing constraint verifier's inputs |
 
 ## Prerequisites and scope
 

@@ -38,7 +38,10 @@ reserved syntax, future representation or a second generic evaluator.
   twenty and many repeated contributions. Record what requires measurement
   on a future prototype. Separate configuration cost from live actor count.
 
-## Decide
+## Final Slice review
+
+- [ ] Recheck both consumers against the concrete controls. Distinguish
+  demonstrated gaps from proposed syntax and unmeasured costs.
 
 - [ ] Return a go or defer decision with the failing controls, minimum
   semantic change, diagnostic examples, affected owners and measurable

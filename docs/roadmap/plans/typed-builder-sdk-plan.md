@@ -24,8 +24,11 @@ scenario using a Moth-authored catalogue while Rust still supplies gameplay.
   through the normal graph before checking an affected insert. Never
   inject a source binding or activate an imported entry.
 - [ ] Let the fixture provide `ActorDef`, `Resource`, `Scenario` and `Launch`
-  through an explicit package facade. Register `actors`, `resources` and
-  `scenarios` as sequences and `start` as one required `Launch`. Test the same nominal type through
+  through an explicit package facade. The fixture selects exactly one
+  catalogue entry for a launch. Reject multiple selected catalogue entries
+  before resolving a launch. Dormant entries supply nothing and an entryless
+  package owes no launch. Register `actors`, `resources` and `scenarios` as
+  sequences and `start` as one required `Launch`. Test the same nominal type through
   aliases and re-exports. Reject missing or private exports, local
   lookalikes, runtime contributions and unknown destinations.
 - [ ] Accept the following selected entry with declared constants in scope.
@@ -96,6 +99,12 @@ scenario using a Moth-authored catalogue while Rust still supplies gameplay.
   lands. Review allocations and deletion opportunities. Run fixture,
   affected route, check and writer tests under the
   [validation policy](../../developer-docs/style-guide/validation.mtf).
+
+## Final Slice review
+
+- [ ] Trace a launch across a package boundary using only public APIs.
+  Compare check and build diagnostics and verify failed rebuilds preserve
+  the last valid catalogue. Record validation results and target limits.
 - [ ] Update [builder documentation](../../developer-docs/project-builders/overview.mtf),
   build and compiler handoffs and the packages and builders matrix. Retire
   this plan and its roadmap entry together.

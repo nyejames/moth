@@ -43,10 +43,7 @@ Work through public compiler services. Keep the runtime out of the compiler.
 ## 3. Hand off to application integration
 
 - [ ] Supply the actual compiler output for manifest preflight and document
-  the selected public API and remaining adapter gaps. Review the full
-  producer and consumer diff. Run the applicable compiler, SDK, Wasm and
-  documentation gates. Update compiler and builder references and progress
-  before retiring this plan and its entry.
+  the selected public API and remaining adapter gaps.
 - [ ] Record the following acceptance workloads with the runtime owner.
   Lappet milestone 7 owns their execution after its independent package,
   readiness and adapter gates. No trait composition, generic const functions
@@ -70,3 +67,13 @@ Measure calls, bytes and native work for idle and batch workloads before
 proposing bulk transfer. Keep sets native where possible. Compiler-free
 distribution, persistent caches and wider ABI families need separate
 decisions.
+
+## Final Slice review
+
+- [ ] Trace both workloads through package selection, emission and manifest
+  preflight. Compare the emitted signatures with the native ABI. Record
+  unsupported shapes and leave execution and teardown with Lappet.
+- [ ] Run the applicable compiler, SDK, Wasm and documentation gates under
+  the [validation policy](../../developer-docs/style-guide/validation.mtf).
+  Update the compiler handoff, builder references and progress. Retire
+  this plan and its roadmap entry together when the handoff passes.
