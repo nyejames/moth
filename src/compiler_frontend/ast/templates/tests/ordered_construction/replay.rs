@@ -616,3 +616,74 @@ fn const_guard_only_insert_discards_the_loop_but_owning_guard_runs_it() {
     let owning = "run #{n I32 -> [I32]: return [[:[6][if from:[7]]], loop 0 to n:[2147483647 + n]]}\nitems #= run(1)\n";
     assert_head_overflow(owning);
 }
+
+#[test]
+fn completed_wrapper_applications_fold_inside_const_bodies() {
+    let source = concat!(
+        "cells #String = [:X[from]]\n",
+        "pos #String = [:P[from 1]Q[from 2]]\n",
+        "named #String = [$html:<div data-a=\"[from first]\" data-b=\"[from second]\">[from body]</div>]\n",
+        "ordered #[String] = [loop from [String] |s|:[:<[s]>]]\n",
+        "render #{text String -> String: return [cells:[text]]}\n",
+        "render_if #{text String -> String: return [cells, if true:[text]]}\n",
+        "render_pos #{a String, b String -> String: return [pos:[a][b]]}\n",
+        "render_named #{a String, b String, c String -> String: return [named:[in first:[a]][in second:[b]][in body:[c]]]}\n",
+        "render_ordered #{a String, b String -> [String]: return [ordered:[a][b]]}\n",
+        "len #{items [String] -> I32: return items.length()}\n",
+        "out1 #String = render(\"Priya\")\n",
+        "out2 #String = render(\"Rob\")\n",
+        "out3 #String = render_if(\"hi\")\n",
+        "out4 #String = render_pos(\"1\", \"2\")\n",
+        "out5 #String = render_named(\"A\", \"B\", \"C\")\n",
+        "out6 #[String] = render_ordered(\"x\", \"y\")\n",
+        "out6_len #I32 = len(out6)\n",
+        "out7 #String = if false then render(\"skip\") else \"kept\"\n",
+        "summary #String = [:[out1]|[out2]|[out3]|[out4]|[out5]|[out6_len]|[out7]]\n",
+        "result = summary\n",
+    );
+    assert_folded_text_result(
+        source,
+        "XPriya|XRob|Xhi|P1Q2|<div data-a=\"A\" data-b=\"B\">C</div>|2|kept",
+    );
+
+    let open_value = "open #String = [:X[from]]\nf #{-> String: return open}\n";
+    let failure = parse_single_file_ast_diagnostic(open_value);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0022",
+        Some("invalid_template_structure.open_head_wrapper_requires_body"),
+    );
+
+    let runtime_arg = "cells #String = [:X[from]]\n\
+        render #{text String -> String: return [cells:[text]]}\n\
+        run {arg String -> String: return render(arg)}\n";
+    let failure = parse_single_file_ast_diagnostic(runtime_arg);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.const_call_requires_constant_arguments"),
+    );
+
+    // Ordinary free and receiver calls remain runtime AST calls alongside const wrapper helpers.
+    let ordinary = concat!(
+        "cells #String = [:X[from]]\n",
+        "Tag = (name String)\n",
+        "label {this Tag -> String: return [cells:[this.name]]}\n",
+        "free {name String -> String: return [cells:[name]]}\n",
+        "run {-> String: return [:[Tag(\"Priya\").label()]|[free(\"Rob\")]]}\n",
+    );
+    let (ast, paths, strings) = parse_single_file_ast(ordinary);
+    for expected in ["label", "free", "run"] {
+        assert!(
+            ast.nodes.iter().any(|node| {
+                matches!(
+                    &node.kind,
+                    NodeKind::Function(path, _, _)
+                        if paths.component(*path).map(|id| strings.resolve(id)) == Some(expected)
+                )
+            }),
+            "ordinary function '{expected}' should remain in the runtime AST"
+        );
+    }
+    assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 0);
+}

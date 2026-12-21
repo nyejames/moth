@@ -54,6 +54,9 @@ card_parts #{
 }
 
 $export
+@shell page_shell
+
+$export
 build_panel #{
     title String, tone Tone, icon String, items [String], stride I32 -> String, String
 :

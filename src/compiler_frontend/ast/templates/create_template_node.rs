@@ -1947,6 +1947,13 @@ fn invalid_template_replay(message: &str) -> ExpressionParseError {
     InfrastructureFailure::internal(CompilerStage::AstConstruction, message).into()
 }
 
+fn template_allows_runtime_plans(
+    mode: TemplateControlFlowValidationMode,
+    context: &ScopeContext,
+) -> bool {
+    matches!(mode, TemplateControlFlowValidationMode::RuntimeCapable) && !context.is_const_body()
+}
+
 fn prepare_template_finish(
     finish: &TemplateFinish,
     services: &mut DeferredExpressionServices<'_, '_>,
@@ -1960,10 +1967,10 @@ fn prepare_template_finish(
         prepare_control_flow_render_units(
             construction,
             ControlFlowRenderUnitRequest {
-                allow_runtime_plans: matches!(
+                allow_runtime_plans: template_allows_runtime_plans(
                     finish.control_flow_validation,
-                    TemplateControlFlowValidationMode::RuntimeCapable
-                ) && !services.context.is_const_body(),
+                    services.context,
+                ),
                 style: &finish.build_state.style,
                 context: services.context,
                 expression_builder: services.expression_builder,
@@ -2067,9 +2074,9 @@ fn finish_prepared_template(
                 expressions: expression_builder,
                 const_values,
                 string_table,
-                allow_runtime_plans: matches!(
+                allow_runtime_plans: template_allows_runtime_plans(
                     control_flow_validation,
-                    TemplateControlFlowValidationMode::RuntimeCapable
+                    context,
                 ),
                 external_package_registry: Some(context.external_package_registry.as_ref()),
             },

@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 2C. Completed const applications | None | Allow completed wrapper template applications inside const bodies and strengthen package workload |
+| Active | 3. Borrow validation on divergence | None | Keep caller borrow validation independent of inferred callee divergence |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
