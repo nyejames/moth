@@ -1,8 +1,8 @@
-External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder accepts annotated project-local JavaScript and scalar WAT files. See @../progress/packages-and-builders/ (package progress) for current support.
+External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder accepts annotated project-local JavaScript and scalar WAT files.
 
 Foreign bindings include native Rust host bindings
 through Lappet, browser-only JavaScript bindings and Wasm bindings. User-owned
-foreign implementations are untrusted for `$safe_math` and `$infallible`
+foreign implementations are untrusted for `must NOT_USE_FAST_MATH` and `must NOT_FAIL`
 proofs. Compiler-maintained packages or approved vendored Rust libraries can have
 compiler-authorised, per-callable constraint evidence. A trusted package does
 not make each of its functions infallible or free of fast numeric behaviour.

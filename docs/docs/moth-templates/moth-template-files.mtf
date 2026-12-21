@@ -16,7 +16,7 @@ clauses, frontmatter and metadata. Importers receive a single constant,
 
 ### Comments and punctuation
 
-Because the file body is a template body, `--` is content text, not a Moth comment. Backslashes follow template-body formatter behaviour. Backticks are Markdown inline-code delimiters, not raw string syntax. A `$note` child written in the body is valid and discards its balanced content.
+Because the file body is a template body, `--` is content text, not a Moth comment. Backslashes follow template-body formatter behaviour. Backticks are Markdown inline-code delimiters, not raw string syntax. To leave a note out of the result, use a @../template-directives/#directive-heads (comment in a nested head).
 
 ### Source file path and module ownership
 

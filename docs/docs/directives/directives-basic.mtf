@@ -1,19 +1,18 @@
-Write a source directive above the construct it affects. In a
-package facade, you can use `$export` to publish a name and `$doc` to record
-what it means.
+Imagine you want other modules to use a greeting. Put `$export` above
+the name in your package facade.
 
 [codeblock, $code "moth":
     -- @package.moth
-    $export $doc [:The greeting shown to new users.]
+    --[:The greeting shown to new users.]
+    $export
     greeting #= "Hello"
 ]
 
-Both directives apply to `greeting`. You can put them on consecutive lines or
-separate them with a space on one line. The declaration starts on the next
-line. A blank line breaks the attachment. Each directive name can appear once
-on the same target.
+The comment documents `greeting`. The directive makes it public. Leave
+out `$export` and the greeting stays private. Keep the declaration on
+the next line. A blank line breaks the attachment.
 
-### Build inputs and notes
+### Build inputs
 
 `$config` marks an explicitly typed compile-time binding as a build input.
 In this example `"en"` supplies the fallback value.
@@ -23,10 +22,11 @@ In this example `"en"` supplies the fallback value.
     language #String = "en"
 ]
 
-`$todo` takes a compile-time string, like `$doc`. Use it to annotate a
-declaration or a complete statement. The compiler checks the text without
-emitting any output for the annotation. `$doc` keeps its text as declaration
-documentation.
+### Tests
+
+Use `$test` above a test function in a test module. Leave the directive
+off helpers that other tests call. See @../project-structure/#project-layout
+(Project layout).
 
 ### Runtime page fragments
 

@@ -98,6 +98,26 @@ For the full package contract see @../packages/#project-local-packages (Project-
 
 The generated entry contributes document metadata and a starter page through direct root inserts. Deleting the generated config is valid when the directory name is a valid project identifier.
 
+### Where tests belong
+
+Place a `tests/` directory immediately inside a production module or beside
+the project's `@config.moth`. Each is one test module. Other directories
+with that name don't create test modules by themselves. Keep test helpers
+and fixtures there. Ordinary builds exclude the whole test module.
+
+- A module's tests can bind that module's private declarations. This access
+  doesn't extend to its children, siblings or parents.
+- Project tests consume public APIs. They have no project-wide private access.
+- To share helpers, publish them from the test directory's optional
+  `@package.moth`. For example, `@parser/tests` belongs to the parser's
+  tests and `@tests` belongs to the project. A test facade can't pass on
+  private access or supply dependencies to production code.
+
+Use `$test` on functions you want the runner to discover. Tests don't need
+an export. A test directory can't have an `@entry.moth` or `@mod.moth`,
+top-level executable work or page fragments. Loading a helper doesn't run
+the tests. See @../directives/#directive-pages (Source directives).
+
 ### Source versus output
 
 Developers own source directories. The builder generates hidden output folders and owns their stale-output cleanup. Treat generated artefacts as output, not source. A visible directory named `release` remains ordinary source.

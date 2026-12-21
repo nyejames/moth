@@ -16,15 +16,10 @@ Only a direct top-level const `in` on the entry reaches the builder. A nested or
 
 ### Documentation and comments
 
-`$doc value` attaches a compile-time string to a following declaration as
-documentation metadata. `$todo value` annotates a following declaration or
-executable statement and is validated without generating runtime work. Both are
-source directives, not template fragments. `$note` is the sole template comment
-directive and is valid only as a child of a template body. A
-[$html:<code>&#91;$note: ...&#93;</code>] child discards its balanced body and
-contributes no output or runtime slot, unlike an ordinary template that emits
-an empty string. A source-root note is rejected, including one annotated with
-`$runtime`.
+A @../language-overview/#comments-and-naming (documentation template)
+adds metadata to a file or declaration. It creates no output. A nested
+comment contributes nothing, so it can't fill a slot with empty text.
+A comment alone can't serve as the target of `$runtime`.
 
 Assigned or returned template values remain ordinary values, not direct output.
 Their containing runtime code follows normal entry placement rules. See

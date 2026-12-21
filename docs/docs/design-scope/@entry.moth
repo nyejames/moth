@@ -28,7 +28,6 @@ listed = sync_navigation(sidebar_id)!
     take arguments in the same order. These choices let you read unfamiliar
     code using rules you already know.
 
-    See @../progress/ (Progress) for compiler and target support.
 ]
 
 [section:

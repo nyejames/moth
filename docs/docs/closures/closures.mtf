@@ -28,7 +28,7 @@ ordinary no-shadowing rule.
 A receiving signature is a head-only brace pair, such as
 `format_label {text String -> String}` or `on_click {}`. A literal uses braces
 with an obligatory colon between its contextual parameter names and body.
-A zero-input literal uses `{: ...}`. Commas separate parameters and result
+A literal with an empty head uses `{: ...}`. Commas separate parameters and result
 slots, with optional trailing commas at list boundaries. Head newlines are
 whitespace, not separators. The outer arrow, colon and closer apply at their
 own nesting depth.
@@ -41,6 +41,25 @@ anonymous receiver and cannot infer fields from bare closures. A declared
 anonymous field slot can receive one under the same contextual rule as a
 named type's field.
 This adds no callback support to the restricted foreign-function ABI.
+
+### Guarantees on callbacks
+
+A receiving signature can require an execution guarantee. For example,
+`action {must NOT_FAIL}` accepts a callback that takes no arguments and
+can't let an error escape or reach a trap. A literal can also declare
+guarantees before its binders, as in `{must NOT_FAIL: ...}`. Moth checks
+both sets. Every closure must also finish without suspending.
+
+You can pass a stronger guarantee to a weaker slot. When forwarding a
+callback, rely only on guarantees you can prove. This applies each time
+you form, forward or replace a callback, including one stored in a field.
+Invoking a callback can rely on the guarantees established for its slot.
+
+For a callback that itself takes a callback, read the inner requirement
+from the caller's side. An implementation must accept every argument its
+caller was promised it could pass. It can't demand a stronger guarantee
+from that argument. Repeat this check at each nesting level. Types, access,
+results, defaults and retention still follow their ordinary rules.
 
 ### Ordinary callable bodies and results
 
@@ -282,7 +301,7 @@ the lifetime proof. See @../memory/#declared-regions (Declared regions) and
 
 A callback runs synchronously. Its body, every reachable helper and any
 implicit child join must have proof that they cannot suspend. An imported
-helper can qualify without a written `$no_suspend` when its effects prove
+helper can qualify without a written `must NOT_SUSPEND` when its effects prove
 this. A channel wait or an unknown foreign effect prevents that proof. The
 invoking function may wait between completed calls if its live borrows allow
 it. See @../async/#channel-reference (Channels and tasks).

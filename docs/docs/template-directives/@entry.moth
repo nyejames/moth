@@ -30,7 +30,7 @@ listed = sync_navigation(sidebar_id)!
     from a caller, a slot loop can repeat markup for each supplied value and a
     formatter can turn authored text into HTML.
 
-    - @#directive-heads (Head syntax and comments) covers commas, operands and `$note`.
+    - @#directive-heads (Head syntax and comments) covers commas, operands and line comments.
     - @#slot-directives (Slots and inserts) covers `from`, `in` and `if from`.
     - @#slot-loops (Slot loops) covers `loop from` and its body limits.
     - @#text-formatters (Text formatters) covers `$raw`, `$md`, `$html`, `$escape_html`, `$css` and `$code`.

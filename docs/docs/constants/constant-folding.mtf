@@ -93,7 +93,7 @@ A `#` binding or a const function call must evaluate at compile time in
 every build profile. An ordinary function cannot supply a required constant.
 Optimisation cannot change source validity, static selection, failure order
 or constraint checks. For example, an operation that uses fast arithmetic
-still counts against `$safe_math` when its result folds to a constant.
+still counts against `must NOT_USE_FAST_MATH` when its result folds to a constant.
 
 Required const execution remains bounded by typed project settings:
 

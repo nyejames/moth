@@ -94,7 +94,7 @@ A slot loop body can:
 - apply other wrappers to those pieces
 - contain another slot loop over a different slot
 
-A body cannot yet perform new work on an item or index. Field reads, indexing,
+A slot loop body cannot perform new work on an item or index. Field reads, indexing,
 arithmetic, calls using an item, conditions that depend on an item and a `by`
 step are rejected. The same limits apply to private, stored, imported and
 re-exported wrappers. A wrapper is checked even when every known application

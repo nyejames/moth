@@ -251,7 +251,7 @@ Only a direct root insert reaches builder routing. A nested or stored insert sta
 ordinary template composition. Runtime top-level named builder inserts are not
 part of the contract.
 
-A [$html:<code>&#91;$note: ...&#93;</code>] child in a template body discards its balanced body without creating a fragment. Ordinary
+A nested head containing only a comment contributes nothing. Ordinary
 assigned, returned and nested templates keep their own const/runtime rules.
 `$runtime` takes no operand and follows ordinary source-directive attachment
 to exactly one following direct entry fragment. It belongs above the fragment,
