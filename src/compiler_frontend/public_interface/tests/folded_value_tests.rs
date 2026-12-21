@@ -217,6 +217,7 @@ fn build_constant_records(
         trait_roots: vec![],
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {

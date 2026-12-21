@@ -20,6 +20,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::definitions::{
@@ -29,7 +30,7 @@ use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::value_mode::ValueMode;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 /// Required receiver access kind for one trait requirement, stored separately from the self type.
@@ -131,6 +132,9 @@ pub(crate) struct AstPublicInterfaceProjectionInput {
     /// The validated trait evidence environment, retained for direct reusable-evidence
     /// projection.
     pub(crate) trait_evidence_environment: Option<Rc<TraitEvidenceEnvironment>>,
+    /// Transitive synthetic-interface provenance for callable bodies (const and generic templates)
+    /// that do not reach HIR link-fact reachability.
+    pub(crate) callable_body_provenance: FxHashMap<PathId, SyntheticInterfaceProvenance>,
 }
 
 /// Build the transient resolved public trait roots from completed AST environment facts.

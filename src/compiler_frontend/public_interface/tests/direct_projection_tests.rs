@@ -401,6 +401,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         trait_roots: vec![trait_root],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let mut const_values = ConstValueStore::default();
@@ -595,6 +596,7 @@ fn builder_attaches_const_receiver_without_a_runtime_origin() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -707,6 +709,7 @@ fn projects_never_function_and_receiver_method_contracts() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -890,6 +893,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     // Build a generic function template for the receiver method, using the same generic
@@ -986,6 +990,7 @@ fn module_origin_survives_empty_public_surface() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1189,6 +1194,7 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1338,6 +1344,7 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1499,6 +1506,7 @@ fn custom_common_and_payload_defaults_are_published() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1644,6 +1652,7 @@ fn receiver_method_retains_folded_parameter_defaults() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();

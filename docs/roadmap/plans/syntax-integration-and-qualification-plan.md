@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 1B. Private dependency project facts | None | Preserve direct/transitive project provenance on const and generic exports |
+| Active | 2A. Ordered intermediate output | None | Reconcile standalone ordered budget in TIR fold and add regression coverage |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
