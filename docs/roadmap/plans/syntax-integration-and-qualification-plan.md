@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 5C. Extended span dependency order | None | Compare inline vs extended-span non-default module constants |
+| Active | 5D. Current syntax diagnostics | None | Remove retired field-delimiter advice and keep pipes out of terse optional-match messages |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
