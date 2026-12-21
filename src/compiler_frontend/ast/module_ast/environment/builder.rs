@@ -359,7 +359,7 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     /// shared map, avoiding a separate copy for each header.
     pub(crate) generic_declarations_by_path: Rc<FxHashMap<PathId, GenericDeclarationKind>>,
 
-    pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: Rc<FxHashMap<PathId, PathId>>,
     pub(crate) resolved_function_signatures_by_path: FxHashMap<PathId, ResolvedFunctionSignature>,
     /// Receiver-carrying signatures resolved so far.
     ///
@@ -452,7 +452,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             choice_variant_shells_by_path: Rc::new(FxHashMap::default()),
             resolved_type_aliases_by_path: Rc::new(FxHashMap::default()),
             generic_declarations_by_path: Rc::new(FxHashMap::default()),
-            nominal_source_by_path: FxHashMap::default(),
+            nominal_source_by_path: Rc::new(FxHashMap::default()),
             resolved_function_signatures_by_path: FxHashMap::default(),
             resolved_receiver_signature_count: 0,
             const_body_receiver_catalog: None,
@@ -556,7 +556,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         self.builtin_struct_ast_nodes = builtin_struct_ast_nodes;
         self.resolved_struct_fields_by_path = Rc::new(resolved_struct_fields_by_path);
         self.generic_declarations_by_path = Rc::new(generic_declarations_by_path);
-        self.nominal_source_by_path = nominal_source_by_path;
+        self.nominal_source_by_path = Rc::new(nominal_source_by_path);
 
         timing_scope_attributed!(
             timing_guard,
@@ -597,6 +597,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // resolved aliases -> nominal members may use aliases
         // ```
         prepare!(self.register_nominal_identities(&declaration_lanes, sorted_headers,))?;
+        self.early_const_function_signatures
+            .borrow_mut()
+            .nominal_source_by_path = Some(Rc::clone(&self.nominal_source_by_path));
 
         // A signature or member default can be the consumer's first required call, including
         // when its only receiver methods are carried by an imported nominal value.

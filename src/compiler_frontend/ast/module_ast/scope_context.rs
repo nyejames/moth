@@ -458,6 +458,8 @@ pub(crate) type PendingReceiverKey = (ReceiverKey, StringId);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PendingReceiverMethod {
     pub(crate) path: PathId,
+    pub(crate) source_file: PathId,
+    pub(crate) declaration_span: Option<SourceSpan>,
 }
 
 #[derive(Default)]
@@ -465,6 +467,9 @@ pub(crate) struct ConstSignaturePreparation {
     pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
     /// An exact nominal method whose signature still needs a declaration to finish.
     pub(crate) pending_receivers: FxHashMap<PendingReceiverKey, PendingReceiverMethod>,
+    /// Local nominal owning-file map published by `register_nominal_identities`, used by early
+    /// receiver attachment validation before the final validated catalogue exists.
+    pub(crate) nominal_source_by_path: Option<Rc<FxHashMap<PathId, PathId>>>,
     pub(crate) declaration_schedule: Option<ConstSignatureDependencyContext>,
     /// Authored defaults are available for argument routing before their syntax is typed.
     /// Typed roots remain here until declaration-time folding publishes their content.

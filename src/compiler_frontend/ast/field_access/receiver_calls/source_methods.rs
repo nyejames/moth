@@ -61,7 +61,9 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionCompletion, DeferredExpressionServices,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
-use crate::compiler_frontend::ast::receiver_methods::ReceiverMethodEntry;
+use crate::compiler_frontend::ast::receiver_methods::{
+    ReceiverMethodAttachment, ReceiverMethodEntry, validate_source_receiver_method_attachment,
+};
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     FallibleSuccessContract, HandledFallibleCall, ParsedFallibleSuffix,
     parse_fragment_handling_suffix,
@@ -100,16 +102,48 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
     member_name: StringId,
     member_span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
+    path_fork: &PathInternerFork,
 ) -> Result<Option<SelectedReceiverMethod<'a>>, ExpressionParseError> {
     let Some(receiver_key) = type_environment.receiver_key_for_type_id(receiver_type_id) else {
         return Ok(None);
     };
+    let validate_early = |method_source_file: &PathId, declaration_span: Option<SourceSpan>| {
+        // Once the final catalogue exists (`context.lookups.is_some()`), every source receiver
+        // method has already passed `build_receiver_method_catalog(validate_declarations = true)`
+        // and materialised donor methods may refer to nominals outside this module.
+        if context.lookups.is_some() {
+            return Ok(());
+        }
+        let Some(early) = context.early_const_function_signatures.as_ref() else {
+            return Ok(());
+        };
+        let preparation = early.borrow();
+        let Some(nominal_source_by_path) = preparation.nominal_source_by_path.as_deref() else {
+            return Ok(());
+        };
+        validate_source_receiver_method_attachment(ReceiverMethodAttachment {
+            receiver: &receiver_key,
+            receiver_type_id: Some(receiver_type_id),
+            method_name: member_name,
+            method_source_file,
+            declaration_span,
+            nominal_source_by_path,
+            type_environment,
+            resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
+            choice_variant_shells_by_path: context.choice_variant_shells_by_path.as_deref(),
+            path_fork,
+        })
+    };
     if let Some(method) = context.lookup_receiver_method(&receiver_key, member_name) {
+        if method.imported_origin.is_none() {
+            validate_early(&method.source_file, method.declaration_span)?;
+        }
         return Ok(Some(SelectedReceiverMethod::Ready(method)));
     }
     let Some(pending) = context.pending_receiver_method(&receiver_key, member_name) else {
         return Ok(None);
     };
+    validate_early(&pending.source_file, pending.declaration_span)?;
     Ok(Some(SelectedReceiverMethod::Pending {
         contract: RequiredFact::Contract(pending.path),
         site: member_span,

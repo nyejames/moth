@@ -267,7 +267,10 @@ fn function_signature_retains_default_inventory_for_zero_default_walks() {
     let (headers, _) = parse_single_file_headers_with_table(
         "warmup #{-> I32: return 0}\n\
          take {x I32, y I32 -> I32: return x + y}\n\
-         with_default {n I32 = 1 -> I32: return n}\n",
+         with_default {n I32 = 1 -> I32: return n}\n\
+         multiline {n I32 = if true\n    then 1\n    else 2 -> I32: return n}\n\
+         callback_default {apply {x I32 = 1 -> I32} -> I32: return apply()}\n\
+         after_defaults {x I32 -> I32: return x}\n",
     );
     let signatures: Vec<_> = headers
         .headers
@@ -277,10 +280,16 @@ fn function_signature_retains_default_inventory_for_zero_default_walks() {
             _ => None,
         })
         .collect();
-    assert_eq!(signatures.len(), 3);
-    assert!(!signatures[0].has_defaults);
+    assert_eq!(signatures.len(), 6);
+    assert!(!signatures[0].has_defaults, "no parameters");
     assert_eq!(signatures[1].parameters.len(), 2);
-    assert!(!signatures[1].has_defaults);
+    assert!(!signatures[1].has_defaults, "parameters without defaults");
     assert_eq!(signatures[2].parameters.len(), 1);
-    assert!(signatures[2].has_defaults);
+    assert!(signatures[2].has_defaults, "contiguous default");
+    assert!(signatures[3].has_defaults, "multiline default");
+    assert!(signatures[4].has_defaults, "nested-callback-only default");
+    assert!(
+        !signatures[5].has_defaults,
+        "following declaration without defaults must reset has_defaults"
+    );
 }

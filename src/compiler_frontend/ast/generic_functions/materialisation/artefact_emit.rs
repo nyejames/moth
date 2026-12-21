@@ -1711,6 +1711,7 @@ fn register_materialised_receiver_method(
         imported_origin: None,
         receiver,
         source_file: path_fork.parent(function_path).unwrap_or(PathId::ROOT),
+        declaration_span: None,
         receiver_mutable: signature
             .parameters
             .first()

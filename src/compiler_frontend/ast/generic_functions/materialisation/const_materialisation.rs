@@ -859,6 +859,7 @@ fn materialised_const_receiver_catalog(
                 function_path: path,
                 receiver: receiver.clone(),
                 source_file: target.path_fork.parent(path).unwrap_or(PathId::ROOT),
+                declaration_span: None,
                 receiver_mutable: false,
                 value_carried: true,
                 evaluation: resolved.evaluation,

@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::ast::receiver_methods::{
     BuildReceiverMethodCatalogInput, ReceiverMethodCatalogError, ReceiverMethodEntry,
-    build_receiver_method_catalog, validate_source_receiver_method_declaration,
+    build_receiver_method_catalog,
 };
 use crate::compiler_frontend::ast::statements::functions::{
     FunctionSignature, SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
@@ -733,32 +733,34 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .ok()
                 })
         };
-        let Some(receiver @ ReceiverKey::Custom(_)) = receiver else {
+        let Some(receiver) = receiver else {
             return Ok(None);
         };
-        if validate_source_receiver_method_declaration(
-            &receiver,
-            &self.header_source_path(header),
-            &self.nominal_source_by_path,
-            parameter.span,
-        )
-        .is_err()
-        {
-            return Ok(None);
-        }
         let Some(name) = self.path_fork.component(header.declaration_path) else {
             return Ok(None);
         };
-        let key = (receiver, name);
-        self.early_const_function_signatures
-            .borrow_mut()
-            .pending_receivers
-            .insert(
+        let key = (receiver.clone(), name);
+        let source_file = self.header_source_path(header);
+        let mut early = self.early_const_function_signatures.borrow_mut();
+        // Preserve a legal same-file pending method if an invalid declaration shares its key.
+        let preserve_existing = early.pending_receivers.get(&key).is_some_and(|existing| {
+            matches!(&receiver, ReceiverKey::Custom(path)
+                if early
+                    .nominal_source_by_path
+                    .as_deref()
+                    .and_then(|sources| sources.get(path))
+                    == Some(&existing.source_file))
+        });
+        if !preserve_existing {
+            early.pending_receivers.insert(
                 key.clone(),
                 PendingReceiverMethod {
                     path: header.declaration_path,
+                    source_file,
+                    declaration_span: header.name_span,
                 },
             );
+        }
         Ok(Some(key))
     }
 
@@ -1095,6 +1097,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .path_fork
                     .parent(*function_path)
                     .unwrap_or(PathId::ROOT),
+                declaration_span: None,
                 receiver_mutable: resolved
                     .signature
                     .parameters

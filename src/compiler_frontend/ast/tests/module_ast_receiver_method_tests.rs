@@ -62,6 +62,7 @@ fn empty_receiver_entry(
         function_path,
         receiver,
         source_file,
+        declaration_span: None,
         receiver_mutable: false,
         evaluation: CallableEvaluation::Runtime,
         imported_origin: None,

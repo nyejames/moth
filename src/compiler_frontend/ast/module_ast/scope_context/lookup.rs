@@ -578,10 +578,32 @@ impl ScopeContext {
         method_name: StringId,
     ) -> Option<PendingReceiverMethod> {
         let preparation = self.early_const_function_signatures.as_ref()?.borrow();
-        preparation
+        let pending = preparation
             .pending_receivers
             .get(&(receiver.clone(), method_name))
-            .copied()
+            .copied()?;
+        // Valid same-file pending methods travel with the receiver value across files.
+        // Wrong-file pending declarations stay visible only in their declaring file or when
+        // explicitly imported into file visibility.
+        let same_file_owner = matches!(receiver, ReceiverKey::Custom(path)
+            if preparation
+                .nominal_source_by_path
+                .as_deref()
+                .and_then(|sources| sources.get(path))
+                == Some(&pending.source_file));
+        if same_file_owner || self.source_file_scope.as_ref() == Some(&pending.source_file) {
+            return Some(pending);
+        }
+        let visible = self
+            .file_visibility
+            .as_ref()
+            .and_then(|visibility| visibility.visible_receiver_methods.get(&method_name))
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.target.local_path() == &pending.path)
+            });
+        visible.then_some(pending)
     }
 
     /// Returns the value-carried receiver method for `receiver` and `method_name`.

@@ -168,6 +168,7 @@ pub(crate) fn receiver_entry(
         function_path,
         receiver,
         source_file: PathId::ROOT,
+        declaration_span: None,
         receiver_mutable: false,
         evaluation: crate::compiler_frontend::datatypes::CallableEvaluation::Runtime,
         imported_origin: None,

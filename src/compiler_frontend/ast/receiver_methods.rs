@@ -8,6 +8,7 @@
 //! user-defined struct or choice declaration. Builtin, imported, and external receiver types use
 //! free functions or builder-owned external metadata instead of source-authored receiver methods.
 
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::ResolvedFunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -21,6 +22,7 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -51,6 +53,9 @@ pub(crate) struct ReceiverMethodEntry {
     pub(crate) function_path: PathId,
     pub(crate) receiver: ReceiverKey,
     pub(crate) source_file: PathId,
+    /// Authored method-name span for local declarations, used when validating attachment before
+    /// the final catalogue pass. Imported and materialised entries carry `None`.
+    pub(crate) declaration_span: Option<SourceSpan>,
     pub(crate) receiver_mutable: bool,
     pub(crate) evaluation: CallableEvaluation,
     /// Stable provider identity for a method captured across a module boundary.
@@ -244,6 +249,75 @@ pub(super) fn validate_source_receiver_method_declaration(
     Ok(())
 }
 
+/// Validate that a source-authored receiver method may legally attach to its receiver and does not
+/// collide with any common or payload field name.
+///
+/// Early retained shells carry field and variant names before `TypeEnvironment` holds final member
+/// definitions, so both sources are checked without forcing unrelated capacities or defaults.
+pub(crate) struct ReceiverMethodAttachment<'a> {
+    pub(crate) receiver: &'a ReceiverKey,
+    pub(crate) receiver_type_id: Option<TypeId>,
+    pub(crate) method_name: StringId,
+    pub(crate) method_source_file: &'a PathId,
+    pub(crate) declaration_span: Option<SourceSpan>,
+    pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
+    pub(crate) type_environment: &'a TypeEnvironment,
+    pub(crate) resolved_struct_fields_by_path: Option<&'a FxHashMap<PathId, Vec<Declaration>>>,
+    pub(crate) choice_variant_shells_by_path: Option<&'a FxHashMap<PathId, Vec<ChoiceVariant>>>,
+    pub(crate) path_fork: &'a PathInternerFork,
+}
+
+pub(crate) fn validate_source_receiver_method_attachment(
+    input: ReceiverMethodAttachment<'_>,
+) -> Result<(), DiagnosticDraft> {
+    validate_source_receiver_method_declaration(
+        input.receiver,
+        input.method_source_file,
+        input.nominal_source_by_path,
+        input.declaration_span,
+    )?;
+
+    // A method belongs to the whole type, so even an inactive payload reserves its names.
+    let conflicts_with_environment = input.receiver_type_id.is_some_and(|type_id| {
+        input
+            .type_environment
+            .all_custom_fields(type_id)
+            .any(|field| input.path_fork.component(field.name) == Some(input.method_name))
+    });
+    let conflicts_with_shell = match input.receiver {
+        ReceiverKey::Custom(nominal_path) => {
+            let common_conflict = input
+                .resolved_struct_fields_by_path
+                .and_then(|fields| fields.get(nominal_path))
+                .is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|field| input.path_fork.component(field.id) == Some(input.method_name))
+                });
+            let variant_conflict = input
+                .choice_variant_shells_by_path
+                .and_then(|variants| variants.get(nominal_path))
+                .is_some_and(|variants| {
+                    variants.iter().any(|variant| {
+                        variant.fields().iter().any(|field| {
+                            input.path_fork.component(field.id) == Some(input.method_name)
+                        })
+                    })
+                });
+            common_conflict || variant_conflict
+        }
+        ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => false,
+    };
+    if conflicts_with_environment || conflicts_with_shell {
+        return Err(invalid_receiver_declaration(
+            InvalidReceiverDeclarationReason::FieldNameConflict,
+            input.declaration_span,
+        ));
+    }
+
+    Ok(())
+}
+
 /// Collect receiver methods and validate receiver/member naming constraints.
 pub(crate) fn build_receiver_method_catalog(
     input: BuildReceiverMethodCatalogInput<'_>,
@@ -295,26 +369,22 @@ pub(crate) fn build_receiver_method_catalog(
         };
 
         if input.validate_declarations {
-            validate_source_receiver_method_declaration(
+            validate_source_receiver_method_attachment(ReceiverMethodAttachment {
                 receiver,
-                &method_source_file,
-                input.nominal_source_by_path,
-                header.name_span,
-            )?;
-
-            // A method belongs to the whole type, so even an inactive payload reserves its names.
-            if let Some(parameter) = resolved_signature.signature.parameters.first()
-                && input
-                    .type_environment
-                    .all_custom_fields(parameter.type_id)
-                    .any(|field| input.path_fork.component(field.name) == Some(method_name))
-            {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::FieldNameConflict,
-                    header.name_span,
-                )
-                .into());
-            }
+                receiver_type_id: resolved_signature
+                    .signature
+                    .parameters
+                    .first()
+                    .map(|parameter| parameter.type_id),
+                method_name,
+                method_source_file: &method_source_file,
+                declaration_span: header.name_span,
+                nominal_source_by_path: input.nominal_source_by_path,
+                type_environment: input.type_environment,
+                resolved_struct_fields_by_path: None,
+                choice_variant_shells_by_path: None,
+                path_fork: input.path_fork,
+            })?;
 
             // ----------------------------
             //  Check for duplicate receiver methods
@@ -343,6 +413,7 @@ pub(crate) fn build_receiver_method_catalog(
             function_path: header.declaration_path,
             receiver: receiver.to_owned(),
             source_file: method_source_file,
+            declaration_span: header.name_span,
             receiver_mutable,
             evaluation: resolved_signature.evaluation,
             imported_origin: None,

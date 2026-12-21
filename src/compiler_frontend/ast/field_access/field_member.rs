@@ -833,6 +833,15 @@ pub(super) fn parse_field_member_access_typed(
     token_stream.advance();
 
     if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
+        // Validate any colliding ready or pending method before reporting FieldNotMethod.
+        let _ = super::receiver_calls::lookup_receiver_method(
+            scope_context,
+            receiver_type_id,
+            member_name,
+            member_span,
+            type_interner.environment(),
+            path_fork,
+        )?;
         return Err(calls_data::invalid_field_access(
             InvalidFieldAccessReason::FieldNotMethod,
             Some(member_name),

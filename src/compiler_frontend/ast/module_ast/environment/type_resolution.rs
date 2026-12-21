@@ -130,7 +130,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             else {
                 continue;
             };
-            self.nominal_source_by_path
+            Rc::make_mut(&mut self.nominal_source_by_path)
                 .insert(header.declaration_path, source_file);
             let shell = DeclarationShell::Custom;
 
@@ -963,7 +963,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         })?;
                     let visibility = self.header_visibility(header)?;
 
-                    let receiver_methods = if self.has_const_functions {
+                    // Scheduled constants can run without local const functions (for example,
+                    // from a Custom Type field default) and still need the cached readiness
+                    // catalogue so resumed receiver lookups see published contracts.
+                    let receiver_methods = if self.has_const_functions || schedule.enabled() {
                         Some(self.const_body_receiver_catalog(sorted_headers, string_table)?)
                     } else {
                         None

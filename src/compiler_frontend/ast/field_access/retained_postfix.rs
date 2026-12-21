@@ -2561,6 +2561,15 @@ fn parse_retained_postfix_steps(
         if let Some((declared_type_id, field_shape)) = declared_field {
             token_stream.advance();
             if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
+                // Validate any colliding ready or pending method before reporting FieldNotMethod.
+                let _ = lookup_receiver_method(
+                    scope_context,
+                    declared_type_id,
+                    member_name,
+                    member_span,
+                    type_interner.environment(),
+                    path_fork,
+                )?;
                 return Err(calls_data::invalid_field_access(
                     InvalidFieldAccessReason::FieldNotMethod,
                     Some(member_name),
@@ -2590,6 +2599,7 @@ fn parse_retained_postfix_steps(
                 member_name,
                 member_span,
                 type_interner.environment(),
+                path_fork,
             )?
             && let Some((method_entry, template)) = match selected_method {
                 SelectedReceiverMethod::Ready(method_entry) => scope_context
@@ -2717,6 +2727,15 @@ fn parse_retained_postfix_steps(
         {
             token_stream.advance();
             if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
+                // Validate any colliding ready or pending method before reporting FieldNotMethod.
+                let _ = lookup_receiver_method(
+                    scope_context,
+                    type_id,
+                    member_name,
+                    member_span,
+                    type_interner.environment(),
+                    path_fork,
+                )?;
                 return Err(calls_data::invalid_field_access(
                     InvalidFieldAccessReason::FieldNotMethod,
                     Some(member_name),
@@ -2991,6 +3010,7 @@ fn parse_retained_postfix_steps(
                 member_name,
                 member_span,
                 type_interner.environment(),
+                path_fork,
             )?
         {
             let method_entry = match selected_method {

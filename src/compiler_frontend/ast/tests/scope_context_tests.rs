@@ -1129,7 +1129,11 @@ fn pending_receiver_reports_exact_contract_fact() {
     let method_name = strings.intern("method");
     let receiver = ReceiverKey::Custom(scope);
     let signatures = EarlyConstFunctionSignatures::default();
-    let pending = PendingReceiverMethod { path: method };
+    let pending = PendingReceiverMethod {
+        path: method,
+        source_file: scope,
+        declaration_span: None,
+    };
     signatures
         .borrow_mut()
         .pending_receivers
@@ -1141,6 +1145,7 @@ fn pending_receiver_reports_exact_contract_fact() {
         Arc::new(ExternalPackageRegistry::new()),
         0,
     )
+    .with_source_file_scope(scope)
     .with_early_const_function_signatures(signatures);
 
     assert_eq!(

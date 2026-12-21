@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 2 underway | Selected receiver contract before operand typing | Three open review findings with design questions | Resume from the [Task 2 handover](../evidence/frontend-preparation-findings.md#task-2-selected-receiver-handover) |
+| Task 3 underway | Task 2 complete and independently audited | None | Capture baseline on the reviewed Task 2 tree, then start Task 3A (exact field types before constructor use) |
 
 ## Prerequisites and completion boundary
 
@@ -121,10 +121,10 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 
 - [x] Establish the migrated acyclic capacity witness: `capacity_a -> calculate -> Point.size_b signature -> capacity_b` renders `2`. Changing only the call to `size_a` rejects the genuine cycle through `capacity_a`. Also cover the variant where `calculate` returns `bridge() + Point(1).size_b(items)` and `bridge #{-> I32: return capacity_b}`, which must render `4`. Before Task 1 it passed only because the `bridge` body edge sorted `capacity_b` first in Stage 3. Task 1 removes body edges from that sort, so the variant reports `MOTH-RULE-0047` until this task lands.
 - [x] Inventory the live parser state at the missing-signature point. Reuse landed continuations where available. Retain only the frames, scopes, token positions, receiver expression and semantic scratch required by this consumer. Numeric deferral alone is insufficient because it already assumes a resolved signature.
-- [ ] Add the suspension/resumption boundary in the existing typed construction path. Release active mutable borrows before the scheduler runs. Resume the same consumer without restarting a body, reparsing prior operands, recursively invoking the declaration driver or parsing against an approximate signature.
-- [ ] Demand only the selected signature's exact type dependencies. Resolve a bound alias/capacity through its existing semantic owner. A nominal element's identity must not demand unrelated members or defaults. Keep lookup failure, readiness wait and diagnosed failure distinct.
+- [x] Add the suspension/resumption boundary in the existing typed construction path. Release active mutable borrows before the scheduler runs. Resume the same consumer without restarting a body, reparsing prior operands, recursively invoking the declaration driver or parsing against an approximate signature.
+- [x] Demand only the selected signature's exact type dependencies. Resolve a bound alias/capacity through its existing semantic owner. A nominal element's identity must not demand unrelated members or defaults. Keep lookup failure, readiness wait and diagnosed failure distinct.
 - [x] Cover nesting in a return, default, template, constructor and numeric-dependent caller. Assert the receiver and authored operands are consumed once, slot routing is unchanged and earlier access witnesses remain valid after resumption.
-- [ ] Remove eager all-signature prerequisite queuing once its migrated callers use selected requests. Replace the pending-signature diagnostic traversal where it substitutes an error for schedulable work. Preserve catalogue caching and affected-consumer wakeups while they have live consumers.
+- [x] Remove eager all-signature prerequisite queuing once its migrated callers use selected requests. Replace the pending-signature diagnostic traversal where it substitutes an error for schedulable work. Preserve catalogue caching and affected-consumer wakeups while they have live consumers.
 - [x] Verify all unselected declarations still receive ordinary validation before publication. The selected call need not await an unrelated signature, but an invalid unused method is not silently accepted.
 
 **Exit:** The acyclic witness succeeds, real cycles retain precise evidence and no second parser or call evaluator exists. If the landed parser cannot retain the needed frames within this boundary, stop with the concrete state/lifetime conflict and a replacement proposal. Do not silently promote this task into whole-body syntax extraction.

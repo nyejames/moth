@@ -130,6 +130,7 @@ pub(crate) fn parse_custom_type_shell(
         &mut SignatureMemberParseOutputs {
             path_fork: paths,
             pending_defaults,
+            has_defaults: false,
         },
         owner,
         0,

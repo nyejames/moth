@@ -183,6 +183,7 @@ fn receiver_entry(
         source_file: path_fork
             .try_intern_portable_path("root.moth", string_table)
             .expect("test path fits"),
+        declaration_span: None,
         receiver_mutable: false,
         evaluation: CallableEvaluation::Runtime,
         imported_origin: None,

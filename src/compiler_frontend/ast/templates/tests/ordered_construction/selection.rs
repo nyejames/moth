@@ -703,6 +703,439 @@ fn pending_runtime_receiver_preserves_call_shape_error_order() {
             assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "wrong", 5);
         }
     }
+
+    // Finding A controls: a Custom Type field default enables scheduling without a warmup const
+    // function. Both ready `[2 I32]` and waiting `[width I32]` parameters must reach the runtime
+    // receiver contract before argument routing and ordinary runtime-in-constant refusal.
+    for warmup in ["", "warmup #{-> I32: return 0}\n"] {
+        for capacity in ["2", "width"] {
+            let bad_label = format!(
+                "Point = (value I32 = 0)\n\
+                 {warmup}\
+                 answer #I32 = Point(1).show(wrong = 1)\n\
+                 width #I32 = 2\n\
+                 show {{this Point, n [{capacity} I32] -> I32: return 0}}\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&bad_label);
+            assert_eq!(ast_error_count(&failure), 1, "{bad_label}");
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.named_argument_not_found"),
+            );
+            assert_inline_span_at_marker(
+                ast_error_primary_span(diagnostic),
+                &bad_label,
+                "wrong",
+                5,
+            );
+
+            let missing_arg = format!(
+                "Point = (value I32 = 0)\n\
+                 {warmup}\
+                 answer #I32 = Point(1).show()\n\
+                 width #I32 = 2\n\
+                 show {{this Point, n [{capacity} I32] -> I32: return 0}}\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&missing_arg);
+            assert_eq!(ast_error_count(&failure), 1, "{missing_arg}");
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.missing_argument"),
+            );
+
+            let valid_operand = format!(
+                "Point = (value I32 = 0)\n\
+                 {warmup}\
+                 answer #I32 = Point(1).show([1, 2])\n\
+                 width #I32 = 2\n\
+                 show {{this Point, n [{capacity} I32] -> I32: return 0}}\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&valid_operand);
+            assert_eq!(ast_error_count(&failure), 1, "{valid_operand}");
+            assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+            );
+        }
+    }
+}
+
+#[test]
+fn scheduled_constant_without_warmup_suspends_on_selected_receiver_contract() {
+    let source = "Point = (value I32 = 0)\n\
+        answer #I32 = Point(1).show([1, 2])\n\
+        width #I32 = 2\n\
+        show #{this Point, n [width I32] -> I32: return n.length()}\n\
+        result = answer\n";
+    let (ast, _, _) = parse_single_file_ast(source);
+    assert_eq!(folded_result_i32(&ast), i32_value(2), "{source}");
+    assert!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions
+            >= 1,
+        "scheduled constant without warmup const function must actually suspend"
+    );
+}
+
+#[test]
+fn finding_b_selected_receiver_attachment_precedes_field_not_method() {
+    // Exact Finding B witness: pending/ready const method colliding with a field.
+    let source = "Point = (show I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show()\n\
+        show #{this Point -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0041",
+        Some("invalid_receiver_declaration.field_name_conflict"),
+    );
+    let method_show = source.rfind("show #{").expect("method declaration");
+    let span = ast_error_primary_span(diagnostic).expect("primary span");
+    let extended = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
+    let range = span.resolve_with(
+        extended.resolver_for(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT),
+    );
+    assert_eq!(range.start() as usize, method_show, "{source}");
+    assert_eq!(range.end() as usize, method_show + 4, "{source}");
+
+    // Pending method colliding with a common field (no unrelated capacity forced).
+    let pending_source = "Point = (show I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show()\n\
+        width #I32 = 2\n\
+        show #{this Point, items [width I32] -> I32: return items.length()}\n";
+    let failure = parse_single_file_ast_diagnostic(pending_source);
+    assert_eq!(ast_error_count(&failure), 1, "{pending_source}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0041",
+        Some("invalid_receiver_declaration.field_name_conflict"),
+    );
+
+    // Retained postfix dispatch: numeric-dependent receiver calls a colliding ready and pending method.
+    for (label, method_decl) in [
+        ("ready", "show {this Point -> I32: return 1}"),
+        (
+            "pending",
+            "width #I32 = 2\nshow {this Point, items [width I32] -> I32: return items.length()}",
+        ),
+    ] {
+        let retained_source = format!(
+            "Point = (show I32)\n\
+             warmup #{{-> I32: return 0}}\n\
+             read {{-> I32:\n\
+                 raw = 1\n\
+                 return Point(raw).show()\n\
+             }}\n\
+             {method_decl}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&retained_source);
+        assert_eq!(ast_error_count(&failure), 1, "{label}: {retained_source}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0041",
+            Some("invalid_receiver_declaration.field_name_conflict"),
+        );
+        let method_show = retained_source.rfind("show {").expect("method declaration");
+        let span = ast_error_primary_span(diagnostic).expect("primary span");
+        let extended = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
+        let range = span.resolve_with(
+            extended.resolver_for(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT),
+        );
+        assert_eq!(
+            range.start() as usize,
+            method_show,
+            "{label}: {retained_source}"
+        );
+        assert_eq!(
+            range.end() as usize,
+            method_show + 4,
+            "{label}: {retained_source}"
+        );
+    }
+
+    // Const-body retained postfix dispatch during preparation (before final catalogue validation).
+    for (label, method_decl) in [
+        ("ready", "show #{this Point -> I32: return 1}"),
+        (
+            "pending",
+            "width #I32 = 2\nshow #{this Point, items [width I32] -> I32: return items.length()}",
+        ),
+    ] {
+        let retained_const = format!(
+            "Point = (show I32)\n\
+             warmup #{{-> I32: return 0}}\n\
+             read #{{-> I32:\n\
+                 raw = 1\n\
+                 return Point(raw).show()\n\
+             }}\n\
+             answer #I32 = read()\n\
+             {method_decl}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&retained_const);
+        assert_eq!(ast_error_count(&failure), 1, "{label}: {retained_const}");
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0041",
+            Some("invalid_receiver_declaration.field_name_conflict"),
+        );
+        let method_show = retained_const.rfind("show #{").expect("method declaration");
+        let span = ast_error_primary_span(diagnostic).expect("primary span");
+        let extended = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
+        let range = span.resolve_with(
+            extended.resolver_for(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT),
+        );
+        assert_eq!(
+            range.start() as usize,
+            method_show,
+            "{label}: {retained_const}"
+        );
+        assert_eq!(
+            range.end() as usize,
+            method_show + 4,
+            "{label}: {retained_const}"
+        );
+    }
+
+    // Inactive payload collision on a Choice (both ready and pending).
+    for (label, method_decl) in [
+        ("ready", "show #{this Item -> I32: return 1}"),
+        (
+            "pending",
+            "width #I32 = 2\nshow #{this Item, items [width I32] -> I32: return items.length()}",
+        ),
+    ] {
+        let choice_source = format!(
+            "Item = (:\n\
+                 Active = (x I32),\n\
+                 Inactive = (show I32),\n\
+             )\n\
+             warmup #{{-> I32: return 0}}\n\
+             answer #I32 = Item::Active(1).show()\n\
+             {method_decl}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&choice_source);
+        assert_eq!(ast_error_count(&failure), 1, "{label}: {choice_source}");
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0041",
+            Some("invalid_receiver_declaration.field_name_conflict"),
+        );
+    }
+
+    // Genuine field-only call retains FieldNotMethod.
+    let field_only = "Point = (show I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show()\n";
+    let failure = parse_single_file_ast_diagnostic(field_only);
+    assert_eq!(ast_error_count(&failure), 1, "{field_only}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0048",
+        Some("invalid_field_access.field_not_method"),
+    );
+
+    // Unrelated same-name method on another type leaves Point(1).show() as FieldNotMethod.
+    let unrelated = "Point = (show I32)\n\
+        Other = (value I32)\n\
+        warmup #{-> I32: return 0}\n\
+        answer #I32 = Point(1).show()\n\
+        show #{this Other -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(unrelated);
+    assert_eq!(ast_error_count(&failure), 1, "{unrelated}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0048",
+        Some("invalid_field_access.field_not_method"),
+    );
+
+    // Invalid unused method is still rejected by final validation when nothing earlier fails.
+    let unused_invalid = "Point = (show I32)\n\
+        warmup #{-> I32: return 0}\n\
+        show #{this Point -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(unused_invalid);
+    assert_eq!(ast_error_count(&failure), 1, "{unused_invalid}");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0041",
+        Some("invalid_receiver_declaration.field_name_conflict"),
+    );
+}
+
+#[test]
+fn finding_b_wrong_file_receiver_attachment_reports_nonlocal_source_type() {
+    use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
+    use crate::compiler_frontend::AstBuildRequest;
+    use crate::compiler_frontend::CompilerFrontend;
+    use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+    use crate::compiler_frontend::headers::parse_file_headers::{
+        FileRole, HeaderParseOptions, bind_module_headers, prepare_file_from_tokens,
+        prepare_header_syntax,
+    };
+    use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceTable;
+    use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
+    use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
+    use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceDatabase};
+    use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
+    use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+    use crate::compiler_frontend::symbols::string_interning::StringTable;
+    use crate::compiler_frontend::tests::parse_support::{
+        freeze_ast_diagnostic_failure, tokenize_source_for_test,
+    };
+    use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
+    use std::sync::Arc;
+
+    let run_files = |files: &[(&str, &str)]| -> CompilationResult<()> {
+        let directory = tempfile::tempdir().expect("fixture tempdir");
+        let mut canonical_files = Vec::new();
+        for (name, source) in files {
+            let path = directory.path().join(name);
+            std::fs::write(&path, source).expect("write fixture");
+            canonical_files.push(std::fs::canonicalize(path).expect("canonicalize"));
+        }
+        let root = std::fs::canonicalize(directory.path()).expect("canonicalize root");
+        let resolver = ProjectPathResolver::new_with_module_roots(
+            root.clone(),
+            root,
+            PreparedSourcePackageRoots::default(),
+            &crate::builder_surface::SourceFileKindRegistry::default(),
+            ModuleRootTable::empty(),
+        );
+        let entry = &canonical_files[0];
+        let mut strings = StringTable::new();
+        let sources = Arc::new(
+            SourceDatabase::build(&canonical_files, entry, Some(&resolver), &mut strings)
+                .expect("build sources"),
+        );
+        let styles = StyleDirectiveRegistry::built_ins();
+        let registry = Arc::new(ExternalPackageRegistry::new());
+        let mut frontend = CompilerFrontend::new(
+            Default::default(),
+            strings,
+            sources.fork_path_interner(),
+            &styles,
+            &registry,
+            Some(&resolver),
+            &sources,
+        );
+        let options = HeaderParseOptions {
+            selected_file: sources
+                .get_by_canonical_path(entry)
+                .map(|source| (source.id, FileRole::ActiveEntryRoot)),
+            ..Default::default()
+        };
+        let mut outputs = Vec::new();
+        let mut const_offset = 0;
+        let mut runtime_offset = 0;
+        for ((_, source), path) in files.iter().zip(&canonical_files) {
+            let mut spans = ExtendedSpanBuilder::new();
+            let (owner, syntax) = tokenize_source_for_test(
+                &mut frontend,
+                source,
+                path,
+                TokenizerEntryMode::SourceFile,
+                &mut spans,
+            )
+            .expect("tokenize fixture");
+            let logical_path = sources
+                .get_by_canonical_path(path)
+                .expect("registered source")
+                .logical_path;
+            let output = prepare_file_from_tokens(
+                owner,
+                logical_path,
+                syntax,
+                &options,
+                &mut frontend.string_table,
+                const_offset,
+                runtime_offset,
+                &mut spans,
+                &mut frontend.path_fork,
+            )
+            .expect("fixture headers should prepare");
+            const_offset += output.const_template_count;
+            runtime_offset += output.runtime_fragment_count;
+            outputs.push(output);
+        }
+        let syntax = prepare_header_syntax(
+            &mut outputs,
+            &mut frontend.string_table,
+            &mut |source, diagnostic| {
+                crate::compiler_frontend::compiler_messages::diagnostics::draft::validate_preparation_draft_spans(
+                    diagnostic, source,
+                )
+            },
+            &mut frontend.path_fork,
+        )
+        .expect("prepare headers");
+        let bound = bind_module_headers(
+            syntax,
+            &registry,
+            ExternalImportSourceResolutions::default(),
+            &Default::default(),
+            Some(&resolver),
+            &sources,
+            &mut frontend.string_table,
+            &mut frontend.path_fork,
+        )
+        .expect("bind headers");
+        let sorted = frontend
+            .sort_headers(bound, &ResolvedFileReferenceTable::default())
+            .expect("sort headers");
+        let err = frontend
+            .headers_to_ast(
+                AstBuildRequest {
+                    sorted,
+                    module_anchor_path: entry,
+                    synthesizes_entry_start: true,
+                    capacity_estimate: Default::default(),
+                    resolved_file_references: ResolvedFileReferenceTable::default(),
+                    module_origin: None,
+                    source_module_origins: None,
+                    public_source_trait_origins: Arc::default(),
+                    build_config_values: Arc::new(Default::default()),
+                    builder_root_slots: None,
+                    provider_materialisations: None,
+                },
+                #[cfg(feature = "timers")]
+                None,
+            )
+            .err()
+            .expect("wrong-file attachment should fail");
+        freeze_ast_diagnostic_failure(err)
+    };
+
+    for (label, method_decl) in [
+        ("ready", "show #{this Point -> I32: return 1}"),
+        (
+            "pending",
+            "width #I32 = 2\nshow #{this Point, items [width I32] -> I32: return items.length()}",
+        ),
+    ] {
+        let entry = format!(
+            "@types Point\n\
+             warmup #{{-> I32: return 0}}\n\
+             answer #I32 = Point(1).show()\n\
+             {method_decl}\n"
+        );
+        let failure = run_files(&[
+            ("@entry.moth", &entry),
+            ("types.moth", "Point = (value I32)\n"),
+        ]);
+        assert_eq!(ast_error_count(&failure), 1, "{label}: {entry}");
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0041",
+            Some("invalid_receiver_declaration.nonlocal_source_type"),
+        );
+    }
 }
 
 #[test]

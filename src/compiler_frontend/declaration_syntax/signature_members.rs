@@ -492,24 +492,26 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
 ) -> SignatureMemberParseResult<FunctionSignatureSyntax> {
     token_stream.advance();
 
+    let mut outputs = SignatureMemberParseOutputs {
+        path_fork,
+        pending_defaults,
+        has_defaults: false,
+    };
     let parameters = parse_signature_members_syntax(
         token_stream,
         string_table,
-        &mut SignatureMemberParseOutputs {
-            path_fork,
-            pending_defaults,
-        },
+        &mut outputs,
         SignatureMemberContext::FunctionParameter,
         function_path,
         0,
     )?;
+    let has_defaults = outputs.has_defaults;
     let return_contract = if token_stream.current_tag() == TokenTag::ARROW {
         parse_return_contract_syntax(token_stream, string_table, ReturnContractEnd::FunctionBody)?
     } else {
         token_stream.advance(); // past the head/body colon
         FunctionReturnContractSyntax::Returns(Vec::new())
     };
-    let has_defaults = parameters.iter().any(signature_member_has_default);
     Ok(FunctionSignatureSyntax {
         parameters,
         return_contract,
@@ -518,19 +520,11 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
     })
 }
 
-fn signature_member_has_default(member: &SignatureMemberSyntax) -> bool {
-    member.default.is_some()
-        || matches!(
-            &member.kind,
-            SignatureMemberKind::Callback(callback)
-                if callback.parameters.iter().any(signature_member_has_default)
-        )
-}
-
 /// Side outputs shared by a declaration's whole member tree, including nested callbacks.
 pub(super) struct SignatureMemberParseOutputs<'a> {
     pub(super) path_fork: &'a mut PathInternerFork,
     pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
+    pub(super) has_defaults: bool,
 }
 
 /// Parses callable and trait head members or parenthesised fields, leaving their terminator in place.
@@ -1067,13 +1061,14 @@ fn parse_signature_member_syntax(
         }
     };
 
-    if let Some(range) = default_range
-        && !default_runs.is_empty()
-    {
-        outputs.pending_defaults.push(PendingSignatureDefault {
-            start: range.start(),
-            runs: default_runs,
-        });
+    if let Some(range) = default_range {
+        outputs.has_defaults = true;
+        if !default_runs.is_empty() {
+            outputs.pending_defaults.push(PendingSignatureDefault {
+                start: range.start(),
+                runs: default_runs,
+            });
+        }
     }
     Ok(SignatureMemberSyntax {
         id: full_name,
@@ -1511,17 +1506,20 @@ pub(crate) fn parse_trait_requirement_signature_syntax(
         )
     })?;
     token_stream.advance();
+    let mut outputs = SignatureMemberParseOutputs {
+        path_fork,
+        pending_defaults,
+        has_defaults: false,
+    };
     let parameters = parse_signature_members_syntax(
         token_stream,
         string_table,
-        &mut SignatureMemberParseOutputs {
-            path_fork,
-            pending_defaults,
-        },
+        &mut outputs,
         SignatureMemberContext::TraitRequirement,
         method_path,
         0,
     )?;
+    let has_defaults = outputs.has_defaults;
 
     let return_contract = if token_stream.current_tag() == TokenTag::ARROW {
         parse_return_contract_syntax(
@@ -1538,7 +1536,7 @@ pub(crate) fn parse_trait_requirement_signature_syntax(
         parameters,
         return_contract,
         evaluation: CallableEvaluation::Runtime,
-        has_defaults: false,
+        has_defaults,
     })
 }
 

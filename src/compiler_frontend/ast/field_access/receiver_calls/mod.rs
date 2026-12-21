@@ -96,6 +96,7 @@ pub(super) fn parse_receiver_method_call_typed(
         member_name,
         member_span,
         type_interner.environment(),
+        path_fork,
     )? {
         let method_entry = match selected_method {
             source_methods::SelectedReceiverMethod::Ready(method_entry) => method_entry,
