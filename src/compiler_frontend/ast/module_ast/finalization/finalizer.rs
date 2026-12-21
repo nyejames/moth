@@ -505,7 +505,8 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             &emitted.validated_generic_template_bodies,
             &emitted.const_function_bodies,
             &static_if_function_provenance,
-        );
+        )
+        .map_err(|error| PreparedFailure::Infrastructure(error.into()))?;
         // Validation-only roots stay available through every TIR, failure and debug reader.
         // Only completed executable roots enter the consuming freeze after this barrier.
         emitted.validated_generic_template_bodies.clear();
@@ -1279,9 +1280,12 @@ fn collect_callable_body_provenance(
         crate::compiler_frontend::ast::ast_nodes::AstFunctionIdentity,
         crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
     >,
-) -> FxHashMap<
-    PathId,
-    crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+) -> Result<
+    FxHashMap<
+        PathId,
+        crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+    >,
+    InfrastructureFailure,
 > {
     use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, NodeKind};
     use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -1346,9 +1350,14 @@ fn collect_callable_body_provenance(
                 if !visited.insert(expr_id) {
                     continue;
                 }
-                let Ok(view) = expressions.view(expr_id) else {
-                    continue;
-                };
+                let view = expressions.view(expr_id).map_err(|error| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "Callable provenance walk could not read expression {expr_id:?}: {error:?}"
+                        ),
+                    )
+                })?;
                 if let Some(facts) = view.occurrence_facts()
                     && !facts.provenance.is_empty()
                 {
@@ -1393,21 +1402,29 @@ fn collect_callable_body_provenance(
                     }
                     ExpressionOperationView::Template(template) => {
                         let reference = template.tir_reference;
-                        if let Ok(tir_view) = TirView::new(
+                        let tir_view = TirView::new(
                             &templates,
                             reference.root,
                             reference.phase,
                             reference.context,
-                        ) {
-                            let _ = walk_tir_view_expression_payloads(
-                                &tir_view,
-                                &context.expression_builder,
-                                &mut |payload| {
-                                    pending.push(payload.id());
-                                    Ok(())
-                                },
-                            );
-                        }
+                        )
+                        .map_err(|error| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                format!(
+                                    "Callable provenance walk could not open TIR view for {:?}: {error:?}",
+                                    reference.root
+                                ),
+                            )
+                        })?;
+                        walk_tir_view_expression_payloads(
+                            &tir_view,
+                            &context.expression_builder,
+                            &mut |payload| {
+                                pending.push(payload.id());
+                                Ok(())
+                            },
+                        )?;
                     }
                     _ => {}
                 }
@@ -1440,5 +1457,5 @@ fn collect_callable_body_provenance(
         }
     }
 
-    provenance_by_path
+    Ok(provenance_by_path)
 }

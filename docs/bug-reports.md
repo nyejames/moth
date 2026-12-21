@@ -218,8 +218,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Status: the recorded `Holder = (n I32 = right + left)` field-default witness is resolved by Task 3B because constant operands now defer until `parse_signature_default_expression` parses `right + left` directly (verified with >4 MiB padding in `task_5_extended_span_dependency_order_follows_authored_order`). On non-default module constants (`first #I32 = right + left` with `left` then `right` declared after `first`, both inline and padded >4.4 MiB), both inline and extended runs report `right` then `left` identically (same-file forward constant reference diagnostics preserve authored order). On forward const functions (`first #= right() + left()` with `left` before `right`), both inline and >4.4 MiB padded runs report `left` identically (target declaration order). No inline-vs-extended discrepancy reproduced, so Stage 3 was left unchanged.
 - Investigate: if extended-span module-constant diagnostic ordering becomes important, carry authored occurrence order from hint producers through the Stage 3 handoff without a per-insertion scan.
 
-### A const body cannot name a constant-dependent alias or a choice declared later
-
 ### Repeated reads of a wide runtime template take longer during AST emission
 
 - Found: V4.4 audit r10. In an ordinary function `render {seed String -> String: ...}`, bind `line` to a text template containing 220 repetitions of `x[seed]`, then return a text template containing 220 `[line]` reads. Render the result of `render("z")` at entry.

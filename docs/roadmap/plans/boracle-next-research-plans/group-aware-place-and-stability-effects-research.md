@@ -135,7 +135,7 @@ stabilise. The [deferred exclusive-access plan](./boracle-call-summary-and-defer
 asks when exclusive access would activate. This direction asks what
 storage and references would stay valid until that access.
 
-The [const interpreter](../const-functions-evaluation-foundation-and-semantics-plan.md#c3-implement-projection-aware-mutation-generations)
+The const interpreter
 tracks concrete cell and allocation identity, projection generations and
 retained permissions. It follows binding transitions and checks at use
 whether a reference still reaches valid storage. Use that model to test

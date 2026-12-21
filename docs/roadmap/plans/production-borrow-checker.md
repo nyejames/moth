@@ -17,7 +17,7 @@ to B2's required cap-free convergence.
 
 **C4 handoff:** The original `runtime_call_{fresh_box_forward,identity_fields}_rejected`
 fixtures now report `MOTH-BORROW-0007` at the authored push. The ordinary
-controls keep their verdicts. The [C5 verification](./const-functions-evaluation-foundation-and-semantics-plan.md#c5-checkpoint-verification-and-simplification)
+controls keep their verdicts. The retired const-function C5 verification
 passed at unchanged limits. Phase 5 uses the accepted checker for runtime
 consumers of folded results. Both borrow optimisation proposals remain
 uncommissioned.

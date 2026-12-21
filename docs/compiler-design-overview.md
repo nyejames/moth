@@ -675,18 +675,16 @@ those written earlier. Capture value-consuming arguments once before the
 first body execution, not on first output. Zero trips skip capture. A
 presence-only argument is validated but never evaluated.
 
-Inside a const function, explicit local `#` bindings and slot defaults must
-finish while the body is being prepared. Until body preparation can suspend for executable prerequisites, reject source const
-calls in these declarations at the call site, including methods and calls
-inside nested templates. Never consult a partially populated registry to
-decide acceptance. Literal and completed constant operands remain valid.
+Inside a const function, explicit local `#` bindings and slot defaults finish
+during body preparation. Source const calls are accepted in local `#` bindings
+and executed with the surrounding constant environment. Completed wrapper
+template applications fold inside const bodies, while open wrapper or
+unapplied value-template expressions remain rejected by const execution.
 Ordinary interpreted calls still execute when the function runs.
 
-A module constant initializer needs a value-block execution owner before it
-can admit a direct conditional or match. Until that boundary can retain
-the condition, lexical branch scopes and statement progress across waits,
-diagnose the opening `if` before entering any branch. This restriction does
-not apply to ordinary bindings or to execution inside a const function.
+Module constant initializers admit direct value-producing `if` and match
+forms. All arms are checked, and only the selected arm produces the constant
+value, matching the evaluation semantics inside a const function.
 
 Each readiness fact has one writer. Its publication wakes only affected
 consumers. Readiness preserves ordinary-body recovery, provider ordering,

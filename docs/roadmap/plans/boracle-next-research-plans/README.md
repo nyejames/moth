@@ -64,8 +64,8 @@ Use that evidence to write the new owning plan before activation.
 **Evidence:** The [BC-06 reference record](../../../developer-docs/memory-management/boracle/boracle-reference-solver.mtf#bc-06-evidence-cells-referents-and-call-outcomes)
 distinguishes slot replacement, place retargeting and write-through. The [oracle replay record](../../../developer-docs/memory-management/boracle/boracle-operational-oracle.mtf#bc-06-replay-evidence-and-limits)
 separates measured disagreements from missing replay data. The [caller-cell stop](../production-borrow-checker-bc06-redesign.md#caller-cell-stop)
-shows why a missing store can't make a continuation dead. [Const C1](../const-functions-evaluation-foundation-and-semantics-plan.md#c1-findings-and-approved-decisions)
-shows why equal values, independent result cells and shared allocations need separate identities.
+shows why a missing store can't make a continuation dead. The delivered const interpreter's C1 findings
+show why equal values, independent result cells and shared allocations need separate identities.
 
 1. **Start with an independent replay contract, drawing narrowly from packages 5 and 6.**
    Extract ordered accesses, receiving writes, captured destinations and sources from validated
