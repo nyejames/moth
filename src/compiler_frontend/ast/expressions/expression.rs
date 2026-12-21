@@ -321,6 +321,23 @@ impl AstExpressionBuilder {
         self.append_completed(input)
     }
 
+    /// Build a temporary omitted-field slot leaf carrying the canonical field identity and exact
+    /// receiving type until declaration completion substitutes the folded default graph.
+    pub(crate) fn pending_default(
+        &mut self,
+        path: PathId,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
+        let input = self.completed_input(
+            ExpressionOp::PendingDefault(path),
+            SuccessShape::One(type_id),
+            span,
+            ValueMode::ImmutableOwned,
+        )?;
+        self.append_completed(input)
+    }
+
     pub(crate) fn copy_with_type_id(
         &mut self,
         place: PlaceId,

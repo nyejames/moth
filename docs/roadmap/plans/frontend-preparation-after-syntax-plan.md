@@ -12,7 +12,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Task 3 underway | Task 2 complete and independently audited | None | Capture baseline on the reviewed Task 2 tree, then start Task 3A (exact field types before constructor use) |
+| Task 4 underway | Tasks 1–3 complete (exact field contracts, deferred operand waits, `ExpressionOp::PendingDefault`) | None | Inventory pre-trait prefix vs full walk and remove `ConstantWalkScope::UntilAliasesPublished` |
 
 ## Prerequisites and completion boundary
 
@@ -135,14 +135,14 @@ Activation evidence: [current owners, diagnostic sites and operation counts](../
 
 **Interfaces:** A constructor receives exact field contracts. Supplied slots retain their authored operands. Omitted slots retain a typed dependency on the canonical default until its value is ready. The final constructor has every field in declaration position.
 
-- [ ] Reproduce early/late constructor controls with pretyped fixed-capacity operands. Both positions must receive the same exact contract. Use the new bracket contract for raw literals and capacity bounds.
-- [ ] Resolve only the type prerequisites of the required field or alias. Replace growable/NONE stand-ins with explicit pending readiness before any consumer can interpret them as final types. Prevent concrete generic caches from publishing provisional members.
-- [ ] Give each authored default one semantic parse per required context. Retain its typed root across actual waits and complete it through the existing default/value owner. Reuse the syntax migration's derived-default representation rather than inventing an authored expression for an implicit default.
-- [ ] Use one omission contract for parameters and fields where their meaning matches. Preserve distinct routing policies. A pending field occupies its real field slot and retains its omission site. Do not drop it from a vector later zipped with all fields or encode it as an ordinary constant-reference declaration.
-- [ ] Follow nested defaults through constructors and TIR using existing walkers. Preserve complete fields even when the caller only projects another field. A supplied slot contributes no default demand, while global validation still completes every authored default.
-- [ ] Preserve declaring scope, supplied `none`, no deep merge, child-to-parent derived completion and named-child restrictions from Custom Types. Materialise each applied default as a fresh graph while preserving sharing within that graph and readonly referents.
-- [ ] Delete obsolete authored-default splicing, repeated shell conversions and strict reparse/fold calls after their consumers use the retained owner. Keep semantic checks previously hidden in those passes at explicit validation checkpoints.
-- [ ] Verify the unpublished capacity-alias witness and both independent-error controls. The receiving type must display the exact alias target, not `None`. Preparing that type must not demand an unrelated nominal default.
+- [x] Reproduce early/late constructor controls with pretyped fixed-capacity operands. Both positions must receive the same exact contract. Use the new bracket contract for raw literals and capacity bounds.
+- [x] Resolve only the type prerequisites of the required field or alias. Replace growable/NONE stand-ins with explicit pending readiness before any consumer can interpret them as final types. Prevent concrete generic caches from publishing provisional members.
+- [x] Give each authored default one semantic parse per required context. Retain its typed root across actual waits and complete it through the existing default/value owner. Reuse the syntax migration's derived-default representation rather than inventing an authored expression for an implicit default.
+- [x] Use one omission contract for parameters and fields where their meaning matches. Preserve distinct routing policies. A pending field occupies its real field slot and retains its omission site. Do not drop it from a vector later zipped with all fields or encode it as an ordinary constant-reference declaration.
+- [x] Follow nested defaults through constructors and TIR using existing walkers. Preserve complete fields even when the caller only projects another field. A supplied slot contributes no default demand, while global validation still completes every authored default.
+- [x] Preserve declaring scope, supplied `none`, no deep merge, child-to-parent derived completion and named-child restrictions from Custom Types. Materialise each applied default as a fresh graph while preserving sharing within that graph and readonly referents.
+- [ ] Delete obsolete authored-default splicing, repeated shell conversions and strict reparse/fold calls after their consumers use the retained owner. Keep semantic checks previously hidden in those passes at explicit validation checkpoints. (Field-omission `Reference` placeholder removed in 3C; remaining repeated `complete_custom_members` pass consolidation continues in Task 4.)
+- [x] Verify the unpublished capacity-alias witness and both independent-error controls. The receiving type must display the exact alias target, not `None`. Preparing that type must not demand an unrelated nominal default.
 
 **Exit:** Exact early and late construction agree, repeated successful default parsing is removed and the completed AST contains no pending omission. The original three-to-one parser count is historical motivation, not a required post-syntax count or speedup claim.
 

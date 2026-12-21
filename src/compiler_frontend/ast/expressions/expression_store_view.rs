@@ -39,8 +39,10 @@ impl<'a> ConstructorFieldView<'a> {
         self.record.authored_ordinal
     }
     pub(crate) fn deferred_default(self) -> bool {
-        self.authored_ordinal().is_none()
-            && matches!(self.value().operation(), ExpressionOperationView::Reference(path) if path == self.name())
+        matches!(
+            self.value().operation(),
+            ExpressionOperationView::PendingDefault(_)
+        )
     }
 }
 
@@ -207,6 +209,7 @@ impl<'a> PlaceView<'a> {
 pub(crate) enum ExpressionOperationView<'a> {
     Constant(ConstValueId),
     Reference(PathId),
+    PendingDefault(PathId),
     Copy(PlaceView<'a>),
     FieldAccess {
         base: ExpressionView<'a>,
@@ -390,6 +393,7 @@ impl ExpressionStore {
         match operation {
             ExpressionOp::Constant(id) => V::Constant(id),
             ExpressionOp::Reference(id) => V::Reference(id),
+            ExpressionOp::PendingDefault(id) => V::PendingDefault(id),
             ExpressionOp::Copy(id) => V::Copy(PlaceView {
                 owner: o,
                 id,

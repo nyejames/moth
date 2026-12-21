@@ -469,6 +469,13 @@ impl<'a> HirBuilder<'a> {
                 self.lower_reference_expression(&name, expr.value_type_id()?, &expr.span())
             }
 
+            ExpressionOperationView::PendingDefault(_) => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "pending field default reached HIR lowering",
+                )
+                .into());
+            }
+
             ExpressionOperationView::Copy(place) => self.lower_copy_expression(expr, place),
 
             ExpressionOperationView::NumericUnary { .. }

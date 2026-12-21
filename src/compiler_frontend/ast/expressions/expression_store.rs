@@ -319,6 +319,9 @@ pub(crate) struct PlaceRecord {
 pub(crate) enum ExpressionOp<E = ExprId> {
     Constant(ConstValueId),
     Reference(PathId),
+    /// Build-only omitted field default occupying its real constructor slot until declaration
+    /// completion substitutes the folded graph. Rejected before AST freeze / HIR.
+    PendingDefault(PathId),
     Copy(PlaceId),
     FieldAccess {
         base: E,
@@ -400,6 +403,7 @@ impl<E> ExpressionOp<E> {
         match self {
             Self::Constant(value) => ExpressionOp::Constant(value),
             Self::Reference(path) => ExpressionOp::Reference(path),
+            Self::PendingDefault(path) => ExpressionOp::PendingDefault(path),
             Self::Copy(place) => ExpressionOp::Copy(place),
             Self::FieldAccess {
                 base,
@@ -503,6 +507,7 @@ impl<E: Copy> ExpressionOp<E> {
             | Self::Coerce { value, .. } => visit(value),
             Self::Constant(_)
             | Self::Reference(_)
+            | Self::PendingDefault(_)
             | Self::Copy(_)
             | Self::Call(_)
             | Self::Collection(_)
@@ -1404,7 +1409,9 @@ impl ExpressionStore {
             };
         }
         match operation {
-            ExpressionOp::Constant(_) | ExpressionOp::Reference(_) => (),
+            ExpressionOp::Constant(_)
+            | ExpressionOp::Reference(_)
+            | ExpressionOp::PendingDefault(_) => (),
             ExpressionOp::Copy(id) => {
                 let p = get!(places, id);
                 for projection in &self.projections[p.projections.bounds(self.projections.len())?] {

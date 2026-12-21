@@ -1715,7 +1715,9 @@ fn enter_expression<'a>(
             finish_expression(exit(false), template_ir_store, state)?;
             effect
         }
-        ExpressionOperationView::Constant(_) | ExpressionOperationView::Reference(_) => {
+        ExpressionOperationView::Constant(_)
+        | ExpressionOperationView::Reference(_)
+        | ExpressionOperationView::PendingDefault(_) => {
             finish_expression(exit(false), template_ir_store, state)?;
             Ok(None)
         }

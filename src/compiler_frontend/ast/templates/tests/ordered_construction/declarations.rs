@@ -1244,3 +1244,93 @@ fn task_3b_admits_default_arguments_before_demanding_constant_operands() {
         Some("compile_time_evaluation_error.divide_by_zero"),
     );
 }
+
+#[test]
+fn task_3c_pending_field_omissions_stay_in_real_slots() {
+    // Middle omission with out-of-order named operands.
+    let middle = "Trio = (x I32, y I32 = 2, z I32)\n\
+        make #{-> Trio: return Trio(z = 3, x = 1)}\n\
+        out #[I32] = [make().x, make().y, make().z]\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(middle);
+    assert_i32_items(
+        &ast.const_values,
+        folded_collection(&ast, middle),
+        &[1, 2, 3],
+    );
+
+    // Nested constructor and TIR omission.
+    let nested_tir = "Leaf = (n I32 = 5)\n\
+        Envelope = (n I32 = Leaf().n)\n\
+        out #String = [:[Envelope().n]]\n\
+        result = out\n";
+    assert_folded_text_result(nested_tir, "5");
+
+    // Projecting only one field must still enforce an omitted sibling's dependency cycle.
+    let omitted_cycle = "Trio = (x I32, y I32 = observed, z I32)\n\
+        choose #{-> I32:\n\
+            trio = Trio(z = 3, x = 1)\n\
+            return trio.x\n\
+        }\n\
+        observed #I32 = choose()\n";
+    let failure = parse_single_file_ast_diagnostic(omitted_cycle);
+    assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+
+    // Explicit `none` overrides a non-none optional default.
+    let explicit_none = "Item = (value I32? = 9)\n\
+        read #{-> I32:\n\
+            item = Item(value = none)\n\
+            return if item.value is |v| then v else 0\n\
+        }\n\
+        out #I32 = read()\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(explicit_none);
+    assert_eq!(folded_result_i32(&ast), i32_value(0), "{explicit_none}");
+
+    // Fresh graph materialisation: mutating one default copy leaves another independent.
+    let fresh_graph = "Box = (items [I32] = [10])\n\
+        run #{-> I32:\n\
+            first ~= Box()\n\
+            second = Box()\n\
+            ~first.items.push(20)\n\
+            return first.items.length() * 10 + second.items.length()\n\
+        }\n\
+        out #I32 = run()\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(fresh_graph);
+    assert_eq!(folded_result_i32(&ast), i32_value(21), "{fresh_graph}");
+
+    // Choice variant with common and payload defaults.
+    let variant_defaults = "Packet = (\n\
+        version I32 = 1,\n\
+        :\n\
+        Data = (size I32 = 42),\n\
+    )\n\
+    read #{-> I32:\n\
+        packet = Packet::Data()\n\
+        if packet {\n\
+            case Data |size|: return packet.version * 100 + size\n\
+        }\n\
+    }\n\
+    out #I32 = read()\n\
+    result = out\n";
+    let (ast, _, _) = parse_single_file_ast(variant_defaults);
+    assert_eq!(
+        folded_result_i32(&ast),
+        i32_value(142),
+        "{variant_defaults}"
+    );
+
+    // Derived inline child default completed children-first.
+    let derived_inline = "Outer = (inner = (x I32 = 4, y I32 = 5))\n\
+        out #I32 = Outer().inner.x * 10 + Outer().inner.y\n\
+        result = out\n";
+    let (ast, _, _) = parse_single_file_ast(derived_inline);
+    assert_eq!(folded_result_i32(&ast), i32_value(45), "{derived_inline}");
+
+    // Supplying every slot cannot hide an invalid authored default at final validation.
+    let invalid_unused = "Box = (x I32, y I32 = \"wrong\")\n\
+        out #I32 = Box(x = 1, y = 2).x\n";
+    let failure = parse_single_file_ast_diagnostic(invalid_unused);
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+}

@@ -75,6 +75,7 @@ pub(crate) fn classify_const_expression(
         }
         ExpressionOperationView::Constant(_)
         | ExpressionOperationView::Reference(_)
+        | ExpressionOperationView::PendingDefault(_)
         | ExpressionOperationView::Copy(_)
         | ExpressionOperationView::FieldAccess { .. }
         | ExpressionOperationView::NumericUnary { .. }
@@ -284,6 +285,7 @@ pub(super) fn validate_const_body_expressions(
             }));
         }
         let referenced_path = match view.operation() {
+            ExpressionOperationView::PendingDefault(path) => Some(path),
             ExpressionOperationView::Reference(path) => Some(path),
             ExpressionOperationView::Copy(place) => Some(place.metadata().root),
             _ => None,
@@ -401,6 +403,17 @@ fn unsupported_root_reference(
     local_roots: &FxHashSet<PathId>,
     references: &ConstBodyReferenceScope<'_>,
 ) -> Option<&'static str> {
+    if let ExpressionOperationView::PendingDefault(path) = view.operation() {
+        return (references
+            .scope
+            .pending_value_owner(path, references.path_fork)
+            .is_none()
+            && references
+                .scope
+                .published_field_default(path, references.path_fork)
+                .is_none())
+        .then_some(labels::CONTENT_REFERENCE);
+    }
     let root = match view.operation() {
         ExpressionOperationView::Reference(path) => path,
         ExpressionOperationView::Copy(place) => place.metadata().root,
@@ -417,11 +430,6 @@ fn unsupported_root_reference(
     references
         .scope
         .explicit_constant_value(&root, references.path_fork, references.constants)
-        .or_else(|| {
-            references
-                .scope
-                .published_field_default(root, references.path_fork)
-        })
         .is_none()
         .then_some(labels::CONTENT_REFERENCE)
 }

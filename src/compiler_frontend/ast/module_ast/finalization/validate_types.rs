@@ -404,6 +404,12 @@ fn expand_expression<'a>(
             })?;
         }
         Operation::Reference(_) => {}
+        Operation::PendingDefault(_) => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "pending field default reached completed AST validation",
+            ));
+        }
         Operation::Copy(place) => expand_place(place, context, out)?,
         Operation::FieldAccess { base, .. } => push_expression(base.id(), context, out),
         Operation::NumericUnary { operand, facts } => {

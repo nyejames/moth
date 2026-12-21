@@ -637,12 +637,7 @@ fn resolve_call_arguments_with_type_policy(
                             )
                             .into());
                         };
-                        expression_builder.reference_with_type_id(
-                            path,
-                            ty,
-                            span,
-                            crate::compiler_frontend::value_mode::ValueMode::ImmutableOwned,
-                        )?
+                        expression_builder.pending_default(path, ty, span)?
                     }
                     ParameterDefault::PendingConst => continue,
                 };

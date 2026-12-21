@@ -189,6 +189,11 @@ impl FreezeRemap {
             | ExpressionOp::LogicalBinary { .. }
             | ExpressionOp::PropagateOption { .. }
             | ExpressionOp::Coerce { .. } => {}
+            ExpressionOp::PendingDefault(_) => {
+                return Err(invariant(
+                    "pending field default reached completed AST freeze",
+                ));
+            }
             ExpressionOp::Copy(id) => self.select_place(storage, id)?,
             ExpressionOp::NumericUnary { facts, .. }
             | ExpressionOp::NumericBinary { facts, .. } => self.numeric.select(facts.index())?,
@@ -270,6 +275,11 @@ impl FreezeRemap {
         }
         match &mut row.operation {
             ExpressionOp::Constant(_) | ExpressionOp::Reference(_) => {}
+            ExpressionOp::PendingDefault(_) => {
+                return Err(invariant(
+                    "pending field default reached completed AST freeze",
+                ));
+            }
             ExpressionOp::Copy(id) => side!(places, id, PlaceId),
             ExpressionOp::FieldAccess { base, .. } => *base = self.expression(*base)?,
             ExpressionOp::NumericUnary { operand, facts } => {

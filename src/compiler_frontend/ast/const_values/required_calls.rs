@@ -167,6 +167,7 @@ fn visit_required_calls(
         }
         if let Some((context, paths)) = pending_constants {
             let path = match view.operation() {
+                ExpressionOperationView::PendingDefault(path) => Some(path),
                 ExpressionOperationView::Reference(path) => Some(path),
                 ExpressionOperationView::Copy(place) => Some(place.metadata().root),
                 _ => None,

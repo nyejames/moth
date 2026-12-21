@@ -441,13 +441,17 @@ impl RewriteWalk<'_, '_> {
         &mut self,
         path: PathId,
         expression: ExprId,
-    ) -> Result<Option<ProjectedConstant>, ConstantFoldError> {
+    ) -> Result<ProjectedConstant, ConstantFoldError> {
         let Some(root) = self
             .interpreter
             .scope
             .published_field_default(path, self.interpreter.path_fork)
         else {
-            return Ok(None);
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "pending field default has no published value at rewrite time",
+            )
+            .into());
         };
         let view = self.interpreter.builder.view(expression)?;
         let type_id = view
@@ -463,12 +467,12 @@ impl RewriteWalk<'_, '_> {
             Some((type_id, self.interpreter.types)),
             span,
         )?;
-        Ok(Some(ProjectedConstant {
+        Ok(ProjectedConstant {
             value,
             type_id,
             span,
             value_mode: view.value_mode(),
-        }))
+        })
     }
 
     /// Resolve a root that already names one constant value.
@@ -499,9 +503,12 @@ impl RewriteWalk<'_, '_> {
             )
         };
         let (root_value, projections) = match view.operation() {
+            ExpressionOperationView::PendingDefault(path) => {
+                return self.omitted_field(path, expression).map(Some);
+            }
             ExpressionOperationView::Reference(path) => {
                 let Some(value) = explicit_constant(&path) else {
-                    return self.omitted_field(path, expression);
+                    return Ok(None);
                 };
                 (value, Vec::new())
             }
@@ -585,14 +592,16 @@ impl RewriteWalk<'_, '_> {
         let view = self.interpreter.builder.view(expression)?;
         let span = view.span();
         let value = match view.operation() {
+            ExpressionOperationView::PendingDefault(path) => {
+                let default = self.omitted_field(path, expression)?;
+                Some(
+                    self.interpreter
+                        .materialize_value(default.value, Permission::Writable)?,
+                )
+            }
             ExpressionOperationView::Reference(path) => {
                 if let Some(binding) = self.bindings.get(&path).copied() {
                     Some(self.interpreter.read_place(binding.place(), span)?)
-                } else if let Some(default) = self.omitted_field(path, expression)? {
-                    Some(
-                        self.interpreter
-                            .materialize_value(default.value, Permission::Writable)?,
-                    )
                 } else if let Some(projected) = self.root_substitution(expression)? {
                     Some(
                         self.interpreter

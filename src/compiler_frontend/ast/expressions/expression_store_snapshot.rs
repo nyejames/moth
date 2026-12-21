@@ -58,6 +58,12 @@ impl<'a> ExpressionView<'a> {
         let operation = match self.row().operation.map_edges(|id| builder.own(id)) {
             ExpressionOp::Constant(v) => O::Constant(v),
             ExpressionOp::Reference(v) => O::Reference(v),
+            ExpressionOp::PendingDefault(_) => {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "pending field default cannot be snapshotted as a completed expression",
+                ));
+            }
             ExpressionOp::Copy(id) => {
                 let p = &owner.places[id.index()];
                 O::Copy {
