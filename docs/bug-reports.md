@@ -239,6 +239,26 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: with `take #{value I32 -> I32: return value}`, `Box = (n I32 = take(wrong = broken))` and `broken #I32 = 1 // 0`, the field reports the division in `broken` rather than the unknown `wrong` argument.
 - Investigate: prepare the callable contract first and demand operand values only after the router accepts their slots. Plan Tasks 2 and 3 replace eager prerequisite queuing with selected requests.
 
+### Abandoned early signature probes leave folded defaults in shared stores
+
+- Found: 2026-12 shared frontend preparation, Task 2 closure review. Read from source at `82009eef1` and current code. The pre-existing diagnostic deferral in the early receiver scan already had this behaviour before Task 2. Task 2 only added the `DirectiveOperand` deferral arm beside it.
+- Where: `resolve_receiver_method_signatures` in `src/compiler_frontend/ast/module_ast/environment/type_resolution.rs` retries deferred runtime receiver methods through `resolve_one_function_signature`. The `FoldNow` probe parses signatures through `function_signature_from_syntax_with_unresolved_types` and `signature_member_to_declaration` in `src/compiler_frontend/ast/statements/functions.rs` directly into the builder's shared `expression_builder` and `const_values`.
+- Observed: in the fixture below the first default `seed Point = Point(9)` commits expression rows and a folded record before the second default `Point(1).size([1, 2])` waits on the selected contract. Dropping the wait does not roll those writes back. Each retry can append another copy. Expression compaction runs only at finalisation and the constant store is handed to the AST without equivalent reclamation.
+- Investigate: make the early signature probe non-publishing until it succeeds, or retain its completed per-default work across retries and resume after the pending prerequisite. Measure store growth with the witness before choosing the boundary.
+
+```moth
+Point = (value I32)
+warmup #{-> I32: return 0}
+width #I32 = 2
+show {this Point, seed Point = Point(9), n I32 = Point(1).size([1, 2]) -> I32:
+    return n
+}
+size #{this Point, items [width I32] -> I32:
+    return items.length()
+}
+answer = Point(1).show()
+```
+
 ### Required const calls in struct field defaults
 
 A declaration `one #|| -> I32: return 1 ;` succeeds on its own. The field declaration `Box = |n I32 = one()|` reports `MOTH-RULE-0030` at `one()` on the pre-Phase 5 compiler. Compare the timing of struct field default folding with the function parameter default path. The canonical struct contract requires field defaults to evaluate at compile time.

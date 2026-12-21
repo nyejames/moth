@@ -538,6 +538,23 @@ fn runtime_receiver_default_folds_after_selected_contract_prerequisites() {
 }
 
 #[test]
+fn pending_runtime_receiver_keeps_runtime_classification_in_const_body() {
+    let source = "Point = (value I32)\n\
+        warmup #{base Point -> I32: return base.show()}\n\
+        width #I32 = 2\n\
+        show {this Point, n I32 = width -> I32: return n}\n\
+        size #{this Point, items [width I32] -> I32: return items.length()}\n\
+        answer = Point(1).show()\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.const_function_runtime_operation"),
+    );
+}
+
+#[test]
 fn runtime_receiver_default_rejects_forward_constant_type_mismatch() {
     let source = "Point = (value I32)\n\
         warmup #{-> I32: return 0}\n\

@@ -107,10 +107,20 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
     if let Some(method) = context.lookup_receiver_method(&receiver_key, member_name) {
         return Ok(Some(SelectedReceiverMethod::Ready(method)));
     }
-    let Some(method_path) = context.pending_const_receiver_contract(&receiver_key, member_name)
-    else {
+    let Some(pending) = context.pending_receiver_method(&receiver_key, member_name) else {
         return Ok(None);
     };
+    if pending.evaluation == CallableEvaluation::Runtime {
+        if context.is_const_body() {
+            return Err(choices_control_flow::const_body_runtime_operation(
+                Some(member_name),
+                member_span,
+                context.const_declaration_span(),
+            )
+            .into());
+        }
+        return Ok(None);
+    }
     if !context.has_active_declaration_schedule() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -119,7 +129,7 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
         .into());
     }
     Ok(Some(SelectedReceiverMethod::Pending {
-        contract: RequiredFact::Contract(method_path),
+        contract: RequiredFact::Contract(pending.path),
         site: member_span,
     }))
 }

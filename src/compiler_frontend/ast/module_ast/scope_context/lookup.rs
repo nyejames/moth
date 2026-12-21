@@ -570,13 +570,13 @@ impl ScopeContext {
             .or_else(|| entries.first())
     }
 
-    /// The exact contract fact for an exact receiver match whose signature is still pending.
+    /// The exact receiver method identity whose signature is still pending.
     /// The ordinary lookup runs first. Pending method identities never become callable rows.
-    pub(crate) fn pending_const_receiver_contract(
+    pub(crate) fn pending_receiver_method(
         &self,
         receiver: &ReceiverKey,
         method_name: StringId,
-    ) -> Option<PathId> {
+    ) -> Option<PendingReceiverMethod> {
         let preparation = self.early_const_function_signatures.as_ref()?.borrow();
         preparation
             .pending_receivers

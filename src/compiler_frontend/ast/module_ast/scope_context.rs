@@ -69,9 +69,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     project_config, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
-use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::generic_parameters::ActiveGenericTypeContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::{CallableEvaluation, ReceiverKey};
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
@@ -452,11 +452,18 @@ pub(crate) type ConstFunctionExecutables = Rc<RefCell<FxHashMap<PathId, ConstFun
 ///      must observe rows appended after their scope was cloned.
 pub(crate) type EarlyConstFunctionSignatures = Rc<RefCell<ConstSignaturePreparation>>;
 
+/// A receiver method identity retained while its signature awaits declaration facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingReceiverMethod {
+    pub(crate) path: PathId,
+    pub(crate) evaluation: CallableEvaluation,
+}
+
 #[derive(Default)]
 pub(crate) struct ConstSignaturePreparation {
     pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
     /// An exact nominal method whose signature still needs a declaration to finish.
-    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), PathId>,
+    pub(crate) pending_receivers: FxHashMap<(ReceiverKey, StringId), PendingReceiverMethod>,
     pub(crate) declaration_schedule: Option<ConstSignatureDependencyContext>,
     /// Authored defaults are available for argument routing before their syntax is typed.
     /// Typed roots remain here until declaration-time folding publishes their content.

@@ -7,7 +7,7 @@
 use super::environment::TopLevelDeclarationTable;
 use super::scope_context::{
     ContextKind, EarlyConstFunctionSignatures, EnclosingCallableContract, EnclosingCallableOwner,
-    ScopeContext, ScopeDeclarationRef,
+    PendingReceiverMethod, ScopeContext, ScopeDeclarationRef,
 };
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::statements::value_production::{
@@ -15,8 +15,8 @@ use crate::compiler_frontend::ast::statements::value_production::{
 };
 use std::sync::Arc;
 
-use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::{CallableEvaluation, builtin_type_ids};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -1129,10 +1129,14 @@ fn pending_receiver_reports_exact_contract_fact() {
     let method_name = strings.intern("method");
     let receiver = ReceiverKey::Custom(scope);
     let signatures = EarlyConstFunctionSignatures::default();
+    let pending = PendingReceiverMethod {
+        path: method,
+        evaluation: CallableEvaluation::Const,
+    };
     signatures
         .borrow_mut()
         .pending_receivers
-        .insert((receiver.clone(), method_name), method);
+        .insert((receiver.clone(), method_name), pending);
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1143,8 +1147,8 @@ fn pending_receiver_reports_exact_contract_fact() {
     .with_early_const_function_signatures(signatures);
 
     assert_eq!(
-        context.pending_const_receiver_contract(&receiver, method_name),
-        Some(method)
+        context.pending_receiver_method(&receiver, method_name),
+        Some(pending)
     );
 
     use crate::compiler_frontend::tests::parse_support::{

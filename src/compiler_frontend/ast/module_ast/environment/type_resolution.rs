@@ -1059,12 +1059,26 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 string_table,
             ) {
                 Ok(()) => {}
-                // The early scan cannot retain a suspended default. Drop its directive frames
-                // and leave the row for the ordinary signature pass after the full walk.
-                Err(ExpressionParseError::DirectiveOperand(_)) => {
-                    still_deferred.push(declaration_id)
+                Err(ExpressionParseError::DirectiveOperand(_))
+                | Err(ExpressionParseError::Diagnostic(_)) => {
+                    // Preserve the declared receiver identity for const-body classification.
+                    // The pending default remains unpublished and is retried by the ordinary
+                    // signature pass after the full walk.
+                    let HeaderKind::Function { signature, .. } = &header.kind else {
+                        still_deferred.push(declaration_id);
+                        continue;
+                    };
+                    if let Err(error) = self.record_pending_receiver(
+                        header,
+                        signature,
+                        trait_environment,
+                        string_table,
+                    ) {
+                        self.deferred_receiver_methods = still_deferred;
+                        return Err(error);
+                    }
+                    still_deferred.push(declaration_id);
                 }
-                Err(ExpressionParseError::Diagnostic(_)) => still_deferred.push(declaration_id),
                 Err(error) => {
                     self.deferred_receiver_methods = still_deferred;
                     return Err(error);

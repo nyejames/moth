@@ -21,7 +21,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ReceiverMethodCatalog, ScopeContext,
+    PendingReceiverMethod, ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::receiver_methods::{
     BuildReceiverMethodCatalogInput, ReceiverMethodCatalogError, ReceiverMethodEntry,
@@ -393,21 +393,25 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if resolved_signature.receiver.is_some() {
             self.resolved_receiver_signature_count += 1;
         }
-        if default_mode == SignatureDefaultMode::DeferParameterDefaults {
+        if default_mode == SignatureDefaultMode::DeferParameterDefaults
+            || resolved_signature.receiver.is_some()
+        {
             let mut early = self.early_const_function_signatures.borrow_mut();
-            for parameter in &signature.parameters {
-                if parameter.default.is_some() {
-                    early.pending_defaults.insert(parameter.id, None);
-                }
-            }
             if let Some(receiver) = resolved_signature.receiver.as_ref()
                 && let Some(name) = self.path_fork.component(header.declaration_path)
             {
                 early.pending_receivers.remove(&(receiver.clone(), name));
             }
-            early
-                .signatures
-                .insert(header.declaration_path, resolved_signature.clone());
+            if default_mode == SignatureDefaultMode::DeferParameterDefaults {
+                for parameter in &signature.parameters {
+                    if parameter.default.is_some() {
+                        early.pending_defaults.insert(parameter.id, None);
+                    }
+                }
+                early
+                    .signatures
+                    .insert(header.declaration_path, resolved_signature.clone());
+            }
         }
         self.resolved_function_signatures_by_path
             .insert(header.declaration_path.to_owned(), resolved_signature);
@@ -450,7 +454,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     SignatureDefaultMode::DeferParameterDefaults,
                 )?;
             } else {
-                self.record_pending_const_receiver(header, signature, traits, strings)?;
+                self.record_pending_receiver(header, signature, traits, strings)?;
             }
         }
         self.const_body_receiver_catalog(headers, strings)?;
@@ -458,8 +462,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     }
 
     /// Resolve only the receiver identity while the rest of the signature awaits type
-    /// prerequisites. Reuse normal nominal/type-alias resolution and the same-file check.
-    fn record_pending_const_receiver(
+    /// prerequisites or a default that suspended during an early probe. Reuse normal
+    /// nominal/type-alias resolution and the same-file check.
+    pub(super) fn record_pending_receiver(
         &mut self,
         header: &Header,
         signature: &FunctionSignatureSyntax,
@@ -523,7 +528,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             self.early_const_function_signatures
                 .borrow_mut()
                 .pending_receivers
-                .insert((receiver, name), header.declaration_path);
+                .insert(
+                    (receiver, name),
+                    PendingReceiverMethod {
+                        path: header.declaration_path,
+                        evaluation: signature.evaluation,
+                    },
+                );
         }
         Ok(())
     }
