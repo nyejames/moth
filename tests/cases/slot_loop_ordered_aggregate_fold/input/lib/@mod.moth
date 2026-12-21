@@ -1,0 +1,2 @@
+$export
+imp_cells #String = [loop from [String] |s|:<[s]>]

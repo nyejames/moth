@@ -23,6 +23,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 /// Interpreted names bound in one function frame or handler body.
 ///
@@ -222,6 +223,9 @@ pub(super) struct ExecutionState {
     ///      cloning an Arc-backed handle on every successful call; diagnostics resolve the handle
     ///      when they need to own it.
     pub(super) current_body: Option<PathId>,
+    /// Synthetic-interface provenance accumulated from active control-flow selectors
+    /// (conditions, scrutinees, guards, and loop bounds) inside the current body or value block.
+    pub(super) selection_provenance: SyntheticInterfaceProvenance,
 }
 
 pub(super) enum FrameOutcome {

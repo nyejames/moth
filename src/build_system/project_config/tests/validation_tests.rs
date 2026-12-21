@@ -2213,6 +2213,74 @@ fn rejects_fixed_project_dependence_through_nested_alias() {
     );
 }
 
+#[test]
+fn rejects_fixed_project_dependence_through_if_selector() {
+    for source in [
+        "$config\nflag #Bool = true\n\
+         libraries #= if flag then [\"packages\"] else [\"vendor\"]\n\
+         project #= (name = \"app\", package_libraries = libraries)\n",
+        "$config\nflag #Bool = true\n\
+         libraries #= if flag then [\"packages\"] else [\"packages\"]\n\
+         project #= (name = \"app\", package_libraries = libraries)\n",
+    ] {
+        assert_fixed_project_input(source, "package_libraries");
+    }
+    for (source, field) in [
+        (
+            "$config\nflag #Bool = true\n\
+             picked #= if flag then \"app\" else \"other\"\n\
+             project #= (name = picked)\n",
+            "name",
+        ),
+        (
+            "$config\nflag #Bool = true\n\
+             picked #= if flag then 1 else 2\n\
+             project #= (name = \"app\", template_const_loop_iteration_limit = picked)\n",
+            "template_const_loop_iteration_limit",
+        ),
+        (
+            "$config\nflag #Bool = true\n\
+             picked #= if flag then 100 else 200\n\
+             project #= (name = \"app\", const_work_limit = picked)\n",
+            "const_work_limit",
+        ),
+        (
+            "$config\nflag #Bool = true\n\
+             picked #= if flag then 16 else 32\n\
+             project #= (name = \"app\", const_memory_limit_mb = picked)\n",
+            "const_memory_limit_mb",
+        ),
+        (
+            "$config\nflag #Bool = true\n\
+             picked #= if flag then 1 else 2\n\
+             project #= (name = \"app\", max_errors_per_module = picked)\n",
+            "max_errors_per_module",
+        ),
+        (
+            "$config\nflag #Bool = true\n\
+             picked #= if flag then 1 else 2\n\
+             project #= (name = \"app\", max_errors_per_project = picked)\n",
+            "max_errors_per_project",
+        ),
+    ] {
+        assert_fixed_project_input(source, field);
+    }
+
+    // Configurable sibling in the same record stays accepted and does not taint `name`.
+    let surface = BuilderSurface::with_mandatory_core();
+    let mut strings = StringTable::new();
+    let (config, errors) = compile_and_apply_authored_config(
+        "$config\nflag #Bool = true\n\
+         ver #= if flag then \"1.0\" else \"2.0\"\n\
+         project #= (name = \"app\", version = ver)\n",
+        &surface,
+        &mut strings,
+    );
+    assert!(errors.is_empty(), "expected no errors: {:?}", errors);
+    assert_eq!(config.project_name, "app");
+    assert_eq!(config.version.as_deref(), Some("1.0"));
+}
+
 fn assert_fixed_project_input(source: &str, field: &str) {
     let surface = BuilderSurface::with_mandatory_core();
     let mut strings = StringTable::new();

@@ -1486,3 +1486,45 @@ fn task_5_extended_span_dependency_order_follows_authored_order() {
     assert_eq!(ast_error_count(&inline_failure), 1, "{inline}");
     assert_ast_diagnostic(&inline_failure, "MOTH-TYPE-0001", None);
 }
+
+#[test]
+fn default_argument_label_fails_before_nested_const_contracts() {
+    for source in [
+        "take #{value I32 -> I32: return value}\n\
+         Box = (n I32 = take(wrong = bad([])))\n\
+         broken #I32 = 1 // 0\n\
+         bad #{items [broken I32] -> I32: return 1}\n",
+        "take #{value I32 -> I32: return value}\n\
+         Box = (n I32 = take(wrong = broken))\n\
+         broken #I32 = 1 // 0\n",
+        "take #{value I32 -> I32: return value}\n\
+         f #{n I32 = take(wrong = bad([])) -> I32: return n}\n\
+         broken #I32 = 1 // 0\n\
+         bad #{items [broken I32] -> I32: return 1}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0054",
+            Some("invalid_call_shape.named_argument_not_found"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "wrong", 5);
+    }
+
+    let fixed_label = "take #{value I32 -> I32: return value}\n\
+         Box = (n I32 = take(value = bad([])))\n\
+         broken #I32 = 1 // 0\n\
+         bad #{items [broken I32] -> I32: return 1}\n";
+    let failure = parse_single_file_ast_diagnostic(fixed_label);
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+
+    let fixed_both = "take #{value I32 -> I32: return value}\n\
+         Box = (n I32 = take(value = bad([])))\n\
+         broken #I32 = 1\n\
+         bad #{items [broken I32] -> I32: return 1}\n";
+    let _ = parse_single_file_ast(fixed_both);
+}

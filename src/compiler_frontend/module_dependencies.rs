@@ -576,54 +576,14 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         let mut diagnostic_bag = DiagnosticBag::new();
         // Resolve retained hints and topologically sort the resulting dependency edges.
         let mut tracker = DependencyTracker::new(graph.len());
-        // Typed calls can demand any local const callable out of declaration order.
-        // Retain hard prerequisites for the declaration scheduler in those modules.
-        let has_const_function = graph.ordered_paths().iter().any(|path| {
-            graph.header_for_path(path).is_some_and(|header| {
-                matches!(&header.kind, HeaderKind::Function { signature, .. }
-                if signature.evaluation == CallableEvaluation::Const)
-            })
-        });
-        // Only omitted fields introduce extra dependencies. A supplied slot must not
-        // inherit the authored default's edges and create a false declaration cycle.
-        // Defaults also need callable contracts and bodies when no module constant uses them:
-        // every authored default is completed even if no constructor omits its field.
-        let has_custom_default = !has_const_function
-            && graph.ordered_paths().iter().any(|path| {
-                matches!(
-                    graph.header_for_path(path).map(|header| &header.kind),
-                    Some(HeaderKind::Custom { members, .. }) if members.has_field_defaults()
-                )
-            });
-        // A Custom Type whose fields depend on a local capacity or alias must publish its exact
-        // contract before an earlier constructor types operands against provisional shell types.
-        let has_custom_type_prerequisite = !has_const_function
-            && !has_custom_default
-            && graph.ordered_paths().iter().any(|path| {
-                graph.header_for_path(path).is_some_and(|header| {
-                    matches!(header.kind, HeaderKind::Custom { .. })
-                        && header
-                            .local_ordering_hints
-                            .iter()
-                            .any(|hint| hint.fact() == OrderingFact::TypeValue)
-                })
-            });
-        // A constant-dependent alias resolves before user traits through demand-driven roots so
-        // unrelated declarations do not run in the pre-trait alias barrier.
-        let has_constant_dependent_alias = !has_const_function
-            && !has_custom_default
-            && !has_custom_type_prerequisite
-            && graph.ordered_paths().iter().any(|path| {
-                graph.header_for_path(path).is_some_and(|header| {
-                    matches!(header.kind, HeaderKind::TypeAlias { .. })
-                        && !header.capacity_references.is_empty()
-                })
-            });
-        if has_const_function
-            || has_custom_default
-            || has_custom_type_prerequisite
-            || has_constant_dependent_alias
-        {
+        // Retain hard prerequisites for the declaration scheduler whenever any declaration in the
+        // module needs demand-driven scheduling: const callables, Custom Type defaults, Custom
+        // Type capacity/alias prerequisites, or constant-dependent aliases.
+        if graph.ordered_paths().iter().any(|path| {
+            graph
+                .header_for_path(path)
+                .is_some_and(header_requires_declaration_schedule)
+        }) {
             tracker.ordered_dependencies = Some(FxHashMap::default());
         }
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());
@@ -884,6 +844,26 @@ fn visit_dependency_edge(
             edge.requested_path,
             edge.span,
         )),
+    }
+}
+
+fn header_requires_declaration_schedule(header: &Header) -> bool {
+    match &header.kind {
+        // Typed calls can demand any local const callable out of declaration order.
+        HeaderKind::Function { signature, .. } => signature.evaluation == CallableEvaluation::Const,
+        // Only omitted fields introduce extra dependencies; authored defaults still need callable
+        // contracts and bodies. Fields depending on a local capacity or alias also need their
+        // exact contract before earlier constructors type operands against provisional shells.
+        HeaderKind::Custom { members, .. } => {
+            members.has_field_defaults()
+                || header
+                    .local_ordering_hints
+                    .iter()
+                    .any(|hint| hint.fact() == OrderingFact::TypeValue)
+        }
+        // A constant-dependent alias resolves before user traits through demand-driven roots.
+        HeaderKind::TypeAlias { .. } => !header.capacity_references.is_empty(),
+        _ => false,
     }
 }
 

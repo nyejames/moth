@@ -350,7 +350,7 @@ pub(crate) fn common_syntax_mistake_message(
             )
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Trait requirement parameters, struct fields and choice payload fields are delimited with `|`, not `()`.".to_string()
+            "Trait requirement parameters, struct fields and choice payload fields are listed directly inside `(...)`, not nested `()`.".to_string()
         }
         CommonSyntaxMistakeReason::SignatureAsKeyword => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
@@ -454,7 +454,7 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Write `Name = (field Type)` instead of `struct Name { ... }`".to_owned()
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Replace `(` with `|` and `)` with `|`".to_owned()
+            "Remove the nested parentheses and declare fields directly inside `(...)`".to_owned()
         }
         CommonSyntaxMistakeReason::InvalidCompileTimeBindingSpacing => {
             "Remove the space after `#` so it is immediately followed by `=` or the type annotation".to_owned()
@@ -826,7 +826,7 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
             "Unexpected '}' with no matching opening brace.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedPipe => {
-            "Unexpected '|' in function body. Pipes delimit captures, struct fields and choice payload fields.".to_string()
+            "Unexpected pipe token in function body. Pipes delimit pattern captures.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedArrow => {
             "Unexpected '->' in function body. Arrow syntax is only valid in function signatures.".to_string()
@@ -869,9 +869,15 @@ pub(crate) fn render_invalid_statement_position(
     facts: &InvalidStatementPositionView,
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
+    let guidance = match facts.reason {
+        InvalidStatementPositionReason::UnexpectedPipe => {
+            vec!["Write pattern captures as `case |name|:` or `if value is |name|`.".to_owned()]
+        }
+        _ => Vec::new(),
+    };
     RenderedPayload {
         message: invalid_statement_position_message(facts.reason),
-        guidance: Vec::new(),
+        guidance,
     }
 }
 

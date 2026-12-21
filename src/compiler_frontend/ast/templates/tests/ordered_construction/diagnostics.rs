@@ -573,3 +573,84 @@ fn pending_inline_receiver_slot_diagnostics_keep_typed_reasons_and_sites() {
         }
     }
 }
+
+#[test]
+fn ordinary_slot_defaults_reject_enclosing_runtime_bindings_and_keep_controls() {
+    for (signature, setup, code, reason, marker, length) in [
+        (
+            "outside I32",
+            "",
+            "MOTH-RULE-0053",
+            "compile_time_evaluation_error.non_constant_reference_in_constant",
+            "outside]]",
+            "outside".len(),
+        ),
+        (
+            "outside ~I32",
+            "",
+            "MOTH-RULE-0053",
+            "compile_time_evaluation_error.non_constant_reference_in_constant",
+            "outside]]",
+            "outside".len(),
+        ),
+        (
+            "",
+            "    outside = 3\n",
+            "MOTH-SYNTAX-0021",
+            "invalid_template_directive.invalid_slot_default",
+            "[outside]",
+            1,
+        ),
+        (
+            "",
+            "    outside ~= 3\n",
+            "MOTH-SYNTAX-0021",
+            "invalid_template_directive.invalid_slot_default",
+            "[outside]",
+            1,
+        ),
+    ] {
+        for (ret, template) in [
+            ("[I32]", "[[:[1][from = [outside]]]:]"),
+            ("[I32]", "[[:[1][from = [outside]]]:[2]]"),
+            ("[I32]", "[[:[1][from unused = [outside]]]:]"),
+            ("[I32]", "[:[loop 0 to 0:[[:[1][from = [outside]]]:]]]"),
+            ("String", "[[:x[from = [outside]]]:]"),
+            ("String", "[[:x[from = [outside]]]:\"y\"]"),
+            ("String", "[[:x[from unused = [outside]]]:]"),
+            ("String", "[:[loop 0 to 0:[[:x[from = [outside]]]:]]]"),
+        ] {
+            let source =
+                format!("render {{{signature} -> {ret}:\n{setup}    return {template}\n}}\n");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+            assert_eq!(ast_error_count(&failure), 1, "{source}");
+            assert_inline_span_at_marker(
+                ast_error_primary_span(diagnostic),
+                &source,
+                marker,
+                length,
+            );
+        }
+    }
+
+    for (ret, body) in [
+        ("[I32]", "    return [[:[1][from = [3]]]:]\n"),
+        (
+            "[I32]",
+            "    val #I32 = 3\n    return [[:[1][from = [val]]]:]\n",
+        ),
+        ("[I32]", "    return [[:[1][from = [seed()]]]:]\n"),
+        ("String", "    return [[:x[from = \"ok\"]]:]\n"),
+        (
+            "String",
+            "    val #I32 = 3\n    return [[:x[from = [:[val]]]]:]\n",
+        ),
+        ("String", "    return [[:x[from = [:[seed()]]]]:]\n"),
+        ("String", "    return [$html:<span>ok</span>]\n"),
+        ("String", "    return [$css \"inline\":color:red;]\n"),
+    ] {
+        let source = format!("seed #{{-> I32: return 3}}\nrender {{-> {ret}:\n{body}}}\n");
+        let _ = parse_single_file_ast(&source);
+    }
+}

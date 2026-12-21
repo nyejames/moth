@@ -8632,6 +8632,13 @@ contract = "language.templates.typed_slot_publication"
 role = "boundary"
 
 [[case]]
+id = "slot_loop_ordered_aggregate_fold"
+path = "slot_loop_ordered_aggregate_fold"
+tags = ["integration", "templates", "slots", "imports", "backend_parity"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
 id = "slot_loop_missing_type_rejected"
 path = "slot_loop_missing_type_rejected"
 tags = ["integration", "templates", "slots", "diagnostics"]

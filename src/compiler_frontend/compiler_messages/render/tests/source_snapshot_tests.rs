@@ -1331,3 +1331,55 @@ fn compilation_root_primary_spans_render_without_a_physical_source_frame() {
         "the compilation root must not emit a caret row: {rendered}"
     );
 }
+
+#[test]
+fn retired_field_delimiters_and_terse_pipe_messages_use_current_syntax() {
+    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast_diagnostic;
+
+    for (source, expected_code, forbidden_in_all, forbidden_in_terse, expected_in_guidance) in [
+        (
+            "Point = (x I32, (y I32))\n",
+            "MOTH-SYNTAX-0002",
+            "delimited with `|`",
+            "Replace `(` with `|`",
+            "",
+        ),
+        (
+            "f {: |x| }\n",
+            "MOTH-SYNTAX-0030",
+            "struct fields and choice payload fields",
+            "Unexpected '/'",
+            "case |name|:",
+        ),
+        (
+            "f {o I32? -> I32:\n if o {\n  case none: return 0\n }\n}\n",
+            "MOTH-RULE-0050",
+            "delimited with `|`",
+            "case /name/:",
+            "case |name|:",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let Ok(CompilationOutcome::Diagnosed(reports)) = failure else {
+            panic!("expected diagnosed outcome for {source}");
+        };
+        let (report, view) = reports
+            .iter_severity(crate::compiler_frontend::compiler_messages::DiagnosticSeverity::Error)
+            .next()
+            .expect("expected one error diagnostic");
+        assert_eq!(view.descriptor().code, expected_code, "{source}");
+        let context = DiagnosticRenderContext::for_report(report);
+
+        let terse = format_terse_diagnostic_view(view, context);
+        assert_eq!(terse.split('|').count(), 5, "{terse}");
+        assert!(!terse.contains(forbidden_in_all), "{terse}");
+        assert!(!terse.contains(forbidden_in_terse), "{terse}");
+
+        let guidance = format_guidance_view(view, context).join("\n");
+        assert!(!guidance.contains(forbidden_in_all), "{guidance}");
+        if !expected_in_guidance.is_empty() {
+            assert!(guidance.contains(expected_in_guidance), "{guidance}");
+        }
+    }
+}

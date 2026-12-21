@@ -1765,11 +1765,12 @@ fn ordinary_text_defaults_check_guard_only_payloads_before_folding() {
         assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &invalid, "true", 4);
         let runtime = source.replace("ready:X", "ready:[b]");
         let failure = parse_single_file_ast_diagnostic(&runtime);
-        assert_ast_diagnostic(
+        let diagnostic = assert_ast_diagnostic(
             &failure,
-            "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.invalid_slot_default"),
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
         );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &runtime, "b]]]", 1);
     }
 }
 

@@ -112,6 +112,7 @@ impl ConstInterpreter<'_> {
         let Some(value) = value else {
             return Ok(None);
         };
+        self.record_selection_provenance(value.shape);
         let site = self.access_site(span);
         let (value, outer) = self
             .state

@@ -1155,6 +1155,7 @@ fn multi_bind_slot_origin_queries_preserve_carriers_and_producer_eligibility() {
                 2,
                 NumericRecipe::MultiBindSlot {
                     producers,
+                    preceding_explicit: Vec::new(),
                     shape: carrier,
                 },
             );

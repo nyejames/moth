@@ -147,7 +147,7 @@ pub(super) fn parse_value_match_at_receiver(
                     predicate.pattern,
                     predicate.guard,
                     then_body,
-                    else_body,
+                    Some(else_body),
                     context.scope,
                 )?,
             }

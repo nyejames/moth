@@ -273,6 +273,7 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
         trait_roots: vec![],
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     let draft = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
@@ -548,6 +549,7 @@ fn anonymous_const_record_round_trips_through_public_projection_and_import_mater
         trait_roots: vec![],
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     let draft = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {

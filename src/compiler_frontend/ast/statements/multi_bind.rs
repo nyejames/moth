@@ -1274,6 +1274,28 @@ fn resolve_multi_bind_targets(
                     let mut state = context.numeric_state_mut();
                     merged_multi_bind_shape(&mut state, type_interner.environment(), &producers)
                 };
+                let preceding_explicit = resolved_bindings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(earlier_index, target)| {
+                        let DeferredMultiBindTarget::Ready(target) = target else {
+                            return None;
+                        };
+                        let facts = slot_facts.producer_facts.get(earlier_index)?;
+                        Some(facts.iter().filter_map(move |fact| match fact {
+                            MultiBindProducerFact::Pending(producer)
+                                if matches!(
+                                    producer.kind,
+                                    PendingMultiBindProducerKind::Forward
+                                ) =>
+                            {
+                                Some((*producer, target.type_id))
+                            }
+                            _ => None,
+                        }))
+                    })
+                    .flatten()
+                    .collect();
                 let binding = context.declare_pending_numeric_binding(
                     AuthoredBindingFacts {
                         name: target_syntax.name,
@@ -1283,7 +1305,11 @@ fn resolve_multi_bind_targets(
                         value_mode: target_ownership,
                         mutable: false,
                     },
-                    NumericRecipe::MultiBindSlot { producers, shape },
+                    NumericRecipe::MultiBindSlot {
+                        producers,
+                        preceding_explicit,
+                        shape,
+                    },
                 )?;
                 resolved_bindings.push(DeferredMultiBindTarget::Pending {
                     binding,

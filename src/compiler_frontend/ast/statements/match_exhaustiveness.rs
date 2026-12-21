@@ -90,8 +90,6 @@ impl MatchExhaustivenessFacts {
 pub(crate) struct MatchArmCoverageTracker {
     facts: MatchExhaustivenessFacts,
     matched_unguarded_literal_patterns: FxHashSet<LiteralPatternKey>,
-    seen_unguarded_none: bool,
-    seen_unguarded_present_capture: bool,
 }
 
 pub(crate) struct MatchArmCoverageRecord {
@@ -195,13 +193,12 @@ impl MatchArmCoverageTracker {
         pattern: &PendingOptionPattern,
         guard_is_present: bool,
     ) -> MatchArmCoverageRecord {
-        let unreachable = self.seen_unguarded_present_capture;
+        let unreachable = self.facts.option_patterns.seen_unguarded_present_capture;
 
         if !unreachable
             && !guard_is_present
             && matches!(pattern, PendingOptionPattern::PresentCapture(_))
         {
-            self.seen_unguarded_present_capture = true;
             self.facts.record_unguarded_present_capture();
         }
 
@@ -215,17 +212,19 @@ impl MatchArmCoverageTracker {
         matched_choice_variant: Option<StringId>,
         const_values: &ConstValueStore,
     ) -> MatchArmCoverageRecord {
-        let option_present_arm_after_catch_all = self.seen_unguarded_present_capture
-            && matches!(
-                pattern,
-                MatchPattern::OptionValue { .. }
-                    | MatchPattern::Relational { .. }
-                    | MatchPattern::OptionPresentCapture { .. }
-            );
+        let option_present_arm_after_catch_all =
+            self.facts.option_patterns.seen_unguarded_present_capture
+                && matches!(
+                    pattern,
+                    MatchPattern::OptionValue { .. }
+                        | MatchPattern::Relational { .. }
+                        | MatchPattern::OptionPresentCapture { .. }
+                );
 
         let mut unreachable = option_present_arm_after_catch_all
             || self.facts.has_unguarded_common_pattern
-            || (self.seen_unguarded_none && matches!(pattern, MatchPattern::OptionNone { .. }));
+            || (self.facts.option_patterns.seen_unguarded_none
+                && matches!(pattern, MatchPattern::OptionNone { .. }));
 
         if !unreachable {
             if let Some(variant_name) = matched_choice_variant
@@ -251,13 +250,9 @@ impl MatchArmCoverageTracker {
                     self.facts.has_unguarded_common_pattern = true;
                 }
 
-                MatchPattern::OptionPresentCapture { .. } if !guard_is_present => {
-                    self.seen_unguarded_present_capture = true;
-                    self.facts.record_unguarded_pattern(pattern);
-                }
-
-                MatchPattern::OptionNone { .. } if !guard_is_present => {
-                    self.seen_unguarded_none = true;
+                MatchPattern::OptionPresentCapture { .. } | MatchPattern::OptionNone { .. }
+                    if !guard_is_present =>
+                {
                     self.facts.record_unguarded_pattern(pattern);
                 }
 
@@ -362,7 +357,7 @@ pub(crate) fn enforce_match_exhaustiveness(
         &check.subject,
         MatchExhaustivenessSubject::PendingOption { .. }
     ) {
-        if check.has_default || check.facts.option_arms_cover() {
+        if check.facts.option_arms_cover() {
             return Ok(());
         }
 
@@ -383,10 +378,6 @@ pub(crate) fn enforce_match_exhaustiveness(
             .is_some_and(CustomTypeDefinition::has_variants)
         {
             return enforce_choice_variants(subject_type_id, subject_span, &check);
-        }
-
-        if check.has_default {
-            return Ok(());
         }
 
         // For optional scrutinees, unguarded `none` + unguarded `|name|` covers all cases.
@@ -413,10 +404,6 @@ pub(crate) fn enforce_match_exhaustiveness(
 
     // A pending numeric origin can never be a choice or an option, and its domain is unbounded:
     // only an explicit `else` arm makes the match exhaustive.
-    if check.has_default {
-        return Ok(());
-    }
-
     Err(choices_control_flow::non_exhaustive_match(
         NonExhaustiveMatchReason::ElseArm,
         vec![],

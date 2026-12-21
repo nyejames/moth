@@ -226,6 +226,10 @@ fn project_constant_expression_fields(
     match current.operation() {
         ExpressionOperationView::Struct {
             fields: record_fields,
+        }
+        | ExpressionOperationView::Choice {
+            fields: record_fields,
+            ..
         } => {
             let Some(field) = record_fields
                 .iter()
@@ -532,7 +536,7 @@ fn resolve_field_member(
         let (root, fields) = constant_root_and_field_path(view, field_name);
         let safe_to_project = match root.operation() {
             ExpressionOperationView::Reference(_) | ExpressionOperationView::Constant(_) => true,
-            ExpressionOperationView::Struct { .. } => {
+            ExpressionOperationView::Struct { .. } | ExpressionOperationView::Choice { .. } => {
                 if let Some(store) = template_ir_store {
                     expression_is_compile_time_constant(
                         root,

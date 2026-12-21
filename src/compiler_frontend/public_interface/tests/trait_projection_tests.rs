@@ -1364,6 +1364,7 @@ fn builder_carries_incompatibilities_on_trait_record() {
             trait_roots: vec![trait_root],
             trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
             trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+            callable_body_provenance: Default::default(),
         },
         public_source_nominal_type_origins: &nominal_origins,
         public_source_trait_origins: &trait_origins,

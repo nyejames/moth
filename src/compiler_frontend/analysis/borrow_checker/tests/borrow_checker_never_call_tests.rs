@@ -452,3 +452,61 @@ wrapper {value ~String  -> !:
         "a terminating call still publishes mutation of its exclusive argument"
     );
 }
+
+#[test]
+fn ordinary_nonreturning_callees_still_validate_caller_continuations() {
+    let assert_conflict = |source: &str| {
+        let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
+        let external_package_registry = default_external_package_registry(&mut string_table);
+        let hir = lower_hir(
+            ast,
+            &mut string_table,
+            &mut path_fork,
+            &external_package_registry,
+        );
+        let error = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
+            .expect_err("caller borrow conflict after ordinary non-returning call must fail");
+        assert_invalid_mutable_access_reason(
+            error,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+    };
+
+    for source in [
+        // Placeholder assertion (`s3` witness)
+        "load {-> I32: assert(false, \"pending\")}\n\
+         n = load()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        // Endless loop callee
+        "spin {-> I32: loop true {}}\n\
+         n = spin()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        // Non-returning recursive callee
+        "rec {x I32 -> I32: return rec(x)}\n\
+         n = rec(1)\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        // Unknown result provenance may alias argument
+        "forward {xs [I32] -> [I32]: assert(false, \"pending\")}\n\
+         items ~= [1]\nalias = forward(items)\n~items.push(2)\nio.line([:[alias.length()]])\n",
+        // Fallible callee with neither lane returning: conflict in catch handler
+        "load {-> I32, Error!: assert(false, \"pending\")}\n\
+         run {-> I32:\n n = load() catch {\n bad ~= [1]\n bv = bad\n ~bad.push(2)\n then bv.length()\n }\n return n\n}\n",
+        // Fallible callee with neither lane returning: conflict in success continuation
+        "load {-> I32, Error!: assert(false, \"pending\")}\n\
+         run {-> I32:\n n = load() catch then 0\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+        // Fallible callee returning only error: conflict in success continuation
+        "load {-> I32, Error!: return! Error(\"boom\")}\n\
+         run {-> I32:\n items ~= [1]\n view = items\n n = load() catch { return 0 }\n ~items.push(n)\n return view.length()\n}\n",
+    ] {
+        assert_conflict(source);
+    }
+
+    // Last-use neighbours stay legal for both scalar and potentially aliasing results.
+    for passing in [
+        "load {-> I32: assert(false, \"pending\")}\n\
+         n = load()\nitems ~= [1]\nview = items\nlen = view.length()\n~items.push(n)\nio.line([:[len]])\n",
+        "forward {xs [I32] -> [I32]: assert(false, \"pending\")}\n\
+         items ~= [1]\nalias = forward(items)\nlen = alias.length()\n~items.push(2)\nio.line([:[len]])\n",
+        "stop {-> !: assert(false, \"stop\")}\n\
+         run {flag Bool -> I32:\n if flag {\n stop()\n }\n return 1\n}\n",
+    ] {
+        let _ = check_source(passing);
+    }
+}

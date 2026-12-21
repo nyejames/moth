@@ -676,6 +676,23 @@ pub(super) fn lower_resolved_declaration_expression(
     // A const callable is not itself a value, but a call to it is a compile-time value in a
     // constant context. Defer to the call parser instead of rejecting the callable reference.
     let callable = context.source_callable_contract(declaration);
+    if callable.is_none()
+        && matches!(
+            declaration.value,
+            DeclarationValue::Shell(DeclarationShell::Function { .. })
+        )
+        && context.lookups.is_none()
+        && context.has_active_declaration_schedule()
+    {
+        return Err(
+            crate::compiler_frontend::ast::directive_wait::DirectiveWait::for_fact(
+                crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact::Contract(
+                    declaration.id,
+                ),
+                Some(token_stream.current_span()),
+            ),
+        );
+    }
     let is_required_const_callable = callable
         .as_ref()
         .is_some_and(|(_, evaluation)| *evaluation == CallableEvaluation::Const);

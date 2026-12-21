@@ -340,10 +340,16 @@ fn publish_binary_decision(
     let condition = match predicate {
         ParsedPredicateHeader::Bool(condition) => condition,
         ParsedPredicateHeader::Pattern(predicate) => {
-            let default = else_body.unwrap_or_else(|| DeferredBody {
-                draft: BodyDraft::new(),
-                scope: context.scope,
-            });
+            let irrefutable =
+                predicate.guard.is_none() && predicate.pattern.is_irrefutable_common();
+            let default = match else_body {
+                Some(else_body) => Some(else_body),
+                None if irrefutable => None,
+                None => Some(DeferredBody {
+                    draft: BodyDraft::new(),
+                    scope: context.scope,
+                }),
+            };
             let parsed = build_predicate_match(
                 predicate.scrutinee,
                 predicate.pattern,
@@ -701,9 +707,14 @@ pub(crate) fn build_predicate_match(
     pattern: DeferredArmPattern,
     guard: Option<StatementExpression>,
     body: DeferredBody,
-    default: DeferredBody,
+    default: Option<DeferredBody>,
     scope: PathId,
 ) -> BranchingResult<ParsedMatchBlock> {
+    let exhaustiveness = if default.is_some() {
+        MatchExhaustiveness::HasDefault
+    } else {
+        MatchExhaustiveness::ExhaustiveChoice
+    };
     build_parsed_match_block(
         scrutinee,
         vec![ParsedMatchArm {
@@ -716,11 +727,11 @@ pub(crate) fn build_predicate_match(
             matched_choice_variant: None,
             pattern_span: None,
         }],
-        Some(MatchBody {
+        default.map(|default| MatchBody {
             draft: default.draft,
             scope: default.scope,
         }),
-        MatchExhaustiveness::HasDefault,
+        exhaustiveness,
         scope,
     )
 }

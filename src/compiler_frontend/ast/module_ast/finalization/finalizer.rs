@@ -495,6 +495,17 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &self.context.expression_builder,
             );
         }
+        // Collect transitive synthetic-interface provenance for const and generic bodies before
+        // their validation-only AST roots are released.
+        let callable_body_provenance = collect_callable_body_provenance(
+            &self.context,
+            &owned_lookups.binding_environment,
+            &owned_lookups.receiver_methods,
+            &emitted.ast,
+            &emitted.validated_generic_template_bodies,
+            &emitted.const_function_bodies,
+            &static_if_function_provenance,
+        );
         // Validation-only roots stay available through every TIR, failure and debug reader.
         // Only completed executable roots enter the consuming freeze after this barrier.
         emitted.validated_generic_template_bodies.clear();
@@ -530,11 +541,15 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         let support_trait_evidence_environment = support_public_type_roots
             .as_ref()
             .map(|_| Rc::clone(&owned_lookups.trait_evidence_environment));
+        let support_callable_body_provenance = support_public_type_roots
+            .as_ref()
+            .map(|_| callable_body_provenance.clone());
         let public_interface_projection_input = AstPublicInterfaceProjectionInput {
             root_table: resolved_public_type_roots,
             trait_roots: resolved_public_trait_roots,
             trait_environment: Some(owned_lookups.trait_environment),
             trait_evidence_environment: Some(owned_lookups.trait_evidence_environment),
+            callable_body_provenance,
         };
         let support_public_interface_projection_input =
             match (support_public_type_roots, support_public_trait_roots) {
@@ -543,6 +558,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     trait_roots,
                     trait_environment: support_trait_environment,
                     trait_evidence_environment: support_trait_evidence_environment,
+                    callable_body_provenance: support_callable_body_provenance.unwrap_or_default(),
                 }),
                 _ => None,
             };
@@ -1248,4 +1264,181 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
 
         choice_definitions
     }
+}
+
+/// Collect transitive synthetic-interface provenance for callable bodies that may not appear
+/// in HIR link-fact reachability (const functions and generic templates).
+fn collect_callable_body_provenance(
+    context: &AstPhaseContext<'_>,
+    binding_environment: &crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment,
+    receiver_methods: &crate::compiler_frontend::ast::receiver_methods::ReceiverMethodCatalog,
+    runtime_nodes: &[AstNode],
+    generic_nodes: &[AstNode],
+    const_nodes: &[AstNode],
+    static_if_function_provenance: &FxHashMap<
+        crate::compiler_frontend::ast::ast_nodes::AstFunctionIdentity,
+        crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+    >,
+) -> FxHashMap<
+    PathId,
+    crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+> {
+    use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, NodeKind};
+    use crate::compiler_frontend::ast::expressions::expression_store::{
+        ExpressionOperationView, ResolvedCallableTarget,
+    };
+    use crate::compiler_frontend::ast::templates::tir::{
+        TirView, walk_tir_view_expression_payloads,
+    };
+    use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
+    use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+
+    let expressions = context.expression_builder.store();
+    let const_values = &context.const_values;
+    let templates = context.template_ir_store.borrow();
+
+    let mut provenance_by_path: FxHashMap<PathId, SyntheticInterfaceProvenance> =
+        FxHashMap::default();
+    let mut call_edges: Vec<(PathId, PathId)> = Vec::new();
+
+    for (identity, provenance) in static_if_function_provenance {
+        if let AstFunctionIdentity::Authored(path) = identity
+            && !provenance.is_empty()
+        {
+            provenance_by_path
+                .entry(*path)
+                .or_default()
+                .merge(provenance);
+        }
+    }
+
+    let imported_provenance = |callee: PathId| -> Option<&SyntheticInterfaceProvenance> {
+        let origin = receiver_methods
+            .by_function_path
+            .get(&callee)
+            .and_then(|method| method.imported_origin.as_ref())
+            .cloned()
+            .map(OriginDeclarationId::Function)
+            .or_else(|| {
+                binding_environment
+                    .imported_declarations_by_local_path
+                    .get(&callee)
+                    .cloned()
+            })?;
+        binding_environment
+            .imported_declarations_by_origin
+            .get(&origin)
+            .map(|record| &record.synthetic_interface_provenance)
+    };
+
+    for nodes in [runtime_nodes, generic_nodes, const_nodes] {
+        for node in nodes {
+            let NodeKind::Function(path, _, body) = &node.kind else {
+                continue;
+            };
+            let mut direct = provenance_by_path.remove(path).unwrap_or_default();
+            let mut pending = Vec::new();
+            for stmt in body {
+                stmt.visit_expression_ids(&mut |expr| pending.push(expr));
+            }
+            let mut visited = FxHashSet::default();
+            while let Some(expr_id) = pending.pop() {
+                if !visited.insert(expr_id) {
+                    continue;
+                }
+                let Ok(view) = expressions.view(expr_id) else {
+                    continue;
+                };
+                if let Some(facts) = view.occurrence_facts()
+                    && !facts.provenance.is_empty()
+                {
+                    direct.merge(&facts.provenance);
+                }
+                match view.operation() {
+                    ExpressionOperationView::Constant(value_id) => {
+                        if let Some(metadata) = const_values.metadata(value_id)
+                            && !metadata.synthetic_interface_provenance.is_empty()
+                        {
+                            direct.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    ExpressionOperationView::Reference(ref_path)
+                    | ExpressionOperationView::PendingDefault(ref_path) => {
+                        if let Some(value_id) = const_values.value_for_path(&ref_path)
+                            && let Some(metadata) = const_values.metadata(value_id)
+                            && !metadata.synthetic_interface_provenance.is_empty()
+                        {
+                            direct.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    ExpressionOperationView::Copy(place) => {
+                        let ref_path = place.metadata().root;
+                        if let Some(value_id) = const_values.value_for_path(&ref_path)
+                            && let Some(metadata) = const_values.metadata(value_id)
+                            && !metadata.synthetic_interface_provenance.is_empty()
+                        {
+                            direct.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    ExpressionOperationView::Call(call)
+                    | ExpressionOperationView::MethodCall { call, .. } => {
+                        if let ResolvedCallableTarget::Function(callee) = call.metadata().target {
+                            call_edges.push((*path, callee));
+                            if let Some(imported) = imported_provenance(callee)
+                                && !imported.is_empty()
+                            {
+                                direct.merge(imported);
+                            }
+                        }
+                    }
+                    ExpressionOperationView::Template(template) => {
+                        let reference = template.tir_reference;
+                        if let Ok(tir_view) = TirView::new(
+                            &templates,
+                            reference.root,
+                            reference.phase,
+                            reference.context,
+                        ) {
+                            let _ = walk_tir_view_expression_payloads(
+                                &tir_view,
+                                &context.expression_builder,
+                                &mut |payload| {
+                                    pending.push(payload.id());
+                                    Ok(())
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+                view.visit_children(|child| pending.push(child.id()));
+            }
+            if !direct.is_empty() {
+                provenance_by_path.insert(*path, direct);
+            }
+        }
+    }
+
+    // Fixed-point propagation across local call edges (const -> const, generic -> helper, etc.).
+    loop {
+        let mut changed = false;
+        for &(caller, callee) in &call_edges {
+            let Some(callee_prov) = provenance_by_path.get(&callee).cloned() else {
+                continue;
+            };
+            if callee_prov.is_empty() {
+                continue;
+            }
+            let entry = provenance_by_path.entry(caller).or_default();
+            if !callee_prov.is_subset_of(entry) {
+                entry.merge(&callee_prov);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    provenance_by_path
 }

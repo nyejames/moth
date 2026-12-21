@@ -1595,6 +1595,86 @@ fn quoted_text_and_standalone_character_sequences_remain_distinct() {
     }
 }
 
+#[test]
+fn nested_variant_and_field_errors_restore_paths_and_enforce_exact_byte_budget() {
+    let schema = |max_decoded_bytes| {
+        Schema::record(vec![Field::required(
+            "outer",
+            SchemaType::Custom {
+                name: None,
+                fields: Vec::new(),
+                variants: vec![Variant::payload(
+                    "Full",
+                    vec![Field::required("item", SchemaType::I64)],
+                )],
+            },
+        )])
+        .with_limits(Limits {
+            max_decoded_bytes,
+            ..Limits::default()
+        })
+        .prepare()
+        .expect("schema prepares")
+    };
+
+    // Exact decoded bytes for `outer = ::Full(item = 1)`: parser + validation + owned header.
+    let exact_ok = (13..=128)
+        .find(|&limit| decode_document("outer = ::Full(item = 1)", &schema(limit)).is_ok())
+        .unwrap_or_else(|| {
+            panic!(
+                "expected decode to succeed: {:?}",
+                decode_document("outer = ::Full(item = 1)", &schema(1024))
+            )
+        });
+    assert!(matches!(
+        decode_document("outer = ::Full(item = 1)", &schema(exact_ok)).expect("exact budget fits"),
+        Value::Record(_)
+    ));
+    assert_eq!(
+        decode_document("outer = ::Full(item = 1)", &schema(exact_ok - 1))
+            .unwrap_err()
+            .code,
+        MonErrorCode::DecodedBudget
+    );
+
+    // One byte short of each error's own exact budget reports DecodedBudget; exact reports the
+    // distinct choice error with its complete nested variant/field path.
+    for (input, expected_code, expected_field) in [
+        (
+            "outer = ::Full(nope = 1)",
+            MonErrorCode::UnknownArgument,
+            "nope",
+        ),
+        (
+            "outer = ::Full(item = 1, item = 2)",
+            MonErrorCode::DuplicateArgument,
+            "item",
+        ),
+    ] {
+        let exact = (13..=128)
+            .find(|&limit| {
+                decode_document(input, &schema(limit)).unwrap_err().code == expected_code
+            })
+            .expect("exact error budget exists");
+        assert_eq!(
+            decode_document(input, &schema(exact - 1)).unwrap_err().code,
+            MonErrorCode::DecodedBudget,
+            "{input}"
+        );
+        let error = decode_document(input, &schema(exact)).unwrap_err();
+        assert_eq!(error.code, expected_code, "{input}");
+        assert_eq!(
+            error.path,
+            [
+                PathSegment::Field("outer".into()),
+                PathSegment::Variant("Full".into()),
+                PathSegment::Field(expected_field.into()),
+            ],
+            "{input}"
+        );
+    }
+}
+
 #[path = "public_api/numeric.rs"]
 mod numeric;
 #[path = "public_api/resources.rs"]

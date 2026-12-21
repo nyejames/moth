@@ -451,6 +451,7 @@ fn build_draft_with_constants(
         trait_roots: Vec::new(),
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
@@ -1908,6 +1909,7 @@ fn project_struct_with_receiver_method(
         trait_roots: Vec::new(),
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     let declarations = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {

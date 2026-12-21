@@ -211,25 +211,11 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: the same-source ordering check for a `PreviousDeclaration` label calls `context.site_position(primary_site)` once per comparable label, rebuilding that site's display path and line geometry, while terminal and dev-server rendering already resolve the primary site before formatting labels.
 - Investigate: pass the resolved primary position into label rendering so the wording check does not repeat that work. Measure only if a duplicate-declaration report with many comparable labels becomes common.
 
-### An ordinary slot default that reads a body local reports a compiler bug
-
-- Found: 2026-12 shared frontend preparation, Task 1 continuation review. Reproduces on `73cc6472ca`.
-- Where: `ScopeContext::directive_operand_scope` in `src/compiler_frontend/ast/module_ast/scope_context.rs` retains declaration calls for ordinary code without marking the enclosing body as unavailable to the operand.
-- Observed: `render {flag Bool -> [I32]: outside ~I32 = 3` followed by `output = [[:[if flag:[1]][from = [outside]]]:]` and `return output` reports `MOTH-INFRA-0001` with "Constant reference has no folded binding" during constant evaluation. User input must not reach a compiler bug.
-- Investigate: give ordinary directive operands the same enclosing-local rejection as const-body slot defaults, then check style directive operands, which share the scope, keep their accepted operands.
-
-### Mixed multi-bind slots complete an inferred slot before an earlier explicit slot
-
-- Found: 2026-12 shared frontend preparation, Task 1 continuation review.
-- Where: `resolve_multi_bind_slot` and `finish_multi_routes` in `src/compiler_frontend/ast/statements/numeric_body_completion.rs`.
-- Observed: in a const function, `first I32, second = if true then ([[:[value][from = [divide(0)]]]:]).length() + value, ([[:[value][from = [other(0)]]]:]).length() + value else 0, 5` reports the division inside `other`. Binding preparation completes the inferred `second` producer to select its type before the explicit `first` receiver route completes. Each slot default still runs once and the results are unchanged.
-- Investigate: complete explicit forward producers that precede an inferred slot in authored order before that slot resolves, retaining both progress records across waits.
-
 ### Dependency order for extended spans follows target declaration order
 
 - Found: 2026-12 shared frontend preparation, Task 1 fact-key review; narrowed in Task 5.
 - Where: Stage 3 hands each owner's prerequisites to `const_declaration_schedule.rs` in target declaration order, because `Header.local_ordering_hints` is a hash set and `module_dependencies.rs` sorts by `(source_order, path_text, hint_span_order_range(site))`. The scheduler orders a dependency group by inline byte range with a `(u32::MAX, u32::MAX)` fallback for extended spans.
-- Status: the recorded `Holder = (n I32 = right + left)` field-default witness is resolved by Task 3B because constant operands now defer until `parse_signature_default_expression` parses `right + left` directly (verified with >4 MiB padding in `task_5_extended_span_dependency_order_follows_authored_order`). Non-default module constants still read Stage 3's `hard_edges` order when two operand sites both spill to extended spans.
+- Status: the recorded `Holder = (n I32 = right + left)` field-default witness is resolved by Task 3B because constant operands now defer until `parse_signature_default_expression` parses `right + left` directly (verified with >4 MiB padding in `task_5_extended_span_dependency_order_follows_authored_order`). On non-default module constants (`first #I32 = right + left` with `left` then `right` declared after `first`, both inline and padded >4.4 MiB), both inline and extended runs report `right` then `left` identically (same-file forward constant reference diagnostics preserve authored order). On forward const functions (`first #= right() + left()` with `left` before `right`), both inline and >4.4 MiB padded runs report `left` identically (target declaration order). No inline-vs-extended discrepancy reproduced, so Stage 3 was left unchanged.
 - Investigate: if extended-span module-constant diagnostic ordering becomes important, carry authored occurrence order from hint producers through the Stage 3 handoff without a per-insertion scan.
 
 ### A const body cannot name a constant-dependent alias or a choice declared later
@@ -331,10 +317,3 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
-
-### Wrapper template applications with `in` inserts fail inside const function bodies
-
-- Found: Phase 7 Task 7.1 package workload (`const_function_package_html_css_workload_success`).
-- Where: `fold_template_in_body` in `src/compiler_frontend/ast/const_values/const_execution/execute.rs:1534-1541`.
-- Observed: returning `[wrapper:[in first:[accent_summary]][in second:[muted_summary]][in body:[accent_html][muted_html]]]` (directly or inside `[$html:...]`) inside a const function body reports `MOTH-RULE-0053` ("Const function execution does not support 'value expression'") because `fold_template_in_body` returns `Ok(None)` when the preparation outcome is not `Foldable` or its kind is `WrapperTemplate`. Calling the same wrapper at top level works.
-- Investigate: decide whether wrapper applications with `in` inserts belong inside const function bodies and, if so, route them through `fold_prepared_live_template` rather than returning the generic value-expression refusal.

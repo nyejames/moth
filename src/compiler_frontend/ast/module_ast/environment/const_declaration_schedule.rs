@@ -517,7 +517,7 @@ impl<'a> ConstDeclarationSchedule<'a> {
             if let Some(&id) = self.local_ids.get(&path)
                 && matches!(
                     self.lanes.header(id, self.headers)?.kind,
-                    HeaderKind::Constant { .. }
+                    HeaderKind::Constant { .. } | HeaderKind::Function { .. }
                 )
             {
                 continue;

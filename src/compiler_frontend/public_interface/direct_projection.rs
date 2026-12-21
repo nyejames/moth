@@ -193,6 +193,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             trait_roots,
             trait_environment,
             trait_evidence_environment,
+            callable_body_provenance,
         } = public_interface_projection_input;
 
         let trait_environment = trait_environment.ok_or_else(|| {
@@ -362,6 +363,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             path_fork,
             generic_function_templates,
             folded_value_context: &folded_value_context,
+            callable_body_provenance: &callable_body_provenance,
         };
         let mut state = DeclarationRecordProjectionState {
             receiver_seeds_by_receiver: &mut receiver_seeds_by_receiver,
@@ -459,6 +461,7 @@ struct DeclarationTypeProjectionContext<'a> {
     path_fork: &'a PathInternerFork,
     generic_function_templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
     folded_value_context: &'a FoldedValueJoinContext<'a>,
+    callable_body_provenance: &'a FxHashMap<PathId, SyntheticInterfaceProvenance>,
 }
 
 /// Mutable per-binding join state consumed while projecting declaration records.
@@ -540,13 +543,19 @@ fn project_declaration_records<'a>(
                     )
                     .into());
                 };
-                let default_provenance = project_defaults_provenance(
+                let mut provenance = project_defaults_provenance(
                     signature
                         .parameters
                         .iter()
                         .map(|parameter| parameter.default),
                     type_context.folded_value_context.const_values,
                 )?;
+                if (!evaluation.has_runtime_body() || generic_parameter_list_id.is_some())
+                    && let Some(body_provenance) =
+                        type_context.callable_body_provenance.get(&root.path)
+                {
+                    provenance.merge(body_provenance);
+                }
                 let semantics = project_free_function_semantics(
                     function_origin.clone(),
                     *generic_parameter_list_id,
@@ -566,7 +575,7 @@ fn project_declaration_records<'a>(
                 )?;
                 declarations.push(PublicDeclarationRecord {
                     origin: binding.origin().clone(),
-                    synthetic_interface_provenance: default_provenance,
+                    synthetic_interface_provenance: provenance,
                     semantics: PublicDeclarationSemantics::Function(semantics),
                 });
             }
@@ -599,6 +608,7 @@ fn project_declaration_records<'a>(
                             type_origin,
                             state.receiver_seeds_by_receiver,
                             state.receiver_method_signatures,
+                            type_context.callable_body_provenance,
                         )?;
                     let custom = project_custom_type(
                         type_origin.clone(),
@@ -837,6 +847,7 @@ fn receiver_methods_for_origin(
         usize,
         super::type_projection::ProjectedReceiverMethodSignature,
     >,
+    callable_body_provenance: &FxHashMap<PathId, SyntheticInterfaceProvenance>,
 ) -> Result<
     (
         Vec<super::model::PublicReceiverMethodSemantics>,
@@ -874,6 +885,11 @@ fn receiver_methods_for_origin(
                 ))
             })?;
         provenance.merge(&signature.default_provenance);
+        if (!seed.evaluation.has_runtime_body() || seed.generic_template)
+            && let Some(body_provenance) = callable_body_provenance.get(&seed.path)
+        {
+            provenance.merge(body_provenance);
+        }
         methods.push(receiver_method_semantics_from_seed(
             seed,
             receiver_method_signatures,

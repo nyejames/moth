@@ -297,6 +297,9 @@ pub(crate) enum NumericRecipe {
     ///      completion selects its type from the real producers and then completes the block once.
     MultiBindSlot {
         producers: Vec<PendingMultiBindProducer>,
+        /// Explicit-typed `Forward` producers from earlier slots of the same multi-bind
+        /// statement, completed before this inferred slot's `Forward` producers in authored order.
+        preceding_explicit: Vec<(PendingMultiBindProducer, TypeId)>,
         /// The one known shape merged from every producer's known source, when any exists.
         ///
         /// WHY: the slot owns its merged shape once so receivers read it without re-querying each
@@ -1380,6 +1383,18 @@ pub(crate) enum DeferredArmPattern {
     Retained(RetainedPattern),
     PendingChoice(PendingChoicePattern),
     PendingOption(PendingOptionPattern),
+}
+
+impl DeferredArmPattern {
+    /// True only when the resolved Custom Type pattern matches every value of its subject
+    /// (common-field capture with no variant tag restriction).
+    pub(crate) fn is_irrefutable_common(&self) -> bool {
+        matches!(
+            self,
+            Self::Ready(MatchPattern::Custom { tag: None, .. })
+                | Self::PendingChoice(PendingChoicePattern { tag: None, .. })
+        )
+    }
 }
 
 /// The declaration fixes selectors and any tag. Only body completion knows the instance
@@ -2608,7 +2623,9 @@ impl NumericConstructionState {
                 origin.known_shape = *shape;
                 origin.is_forward = shape.is_none();
             }
-            Some(NumericRecipe::MultiBindSlot { producers, shape }) => {
+            Some(NumericRecipe::MultiBindSlot {
+                producers, shape, ..
+            }) => {
                 origin.known_shape = *shape;
                 origin.is_forward = producers.iter().any(|producer| match producer.kind {
                     PendingMultiBindProducerKind::Binding(source) => {
@@ -2765,6 +2782,25 @@ impl NumericConstructionState {
                 ))
             }
         }
+    }
+
+    /// Whether a `then` producer slot has already been completed and returned its expression.
+    pub(crate) fn is_then_value_completed(
+        &self,
+        id: NumericContinuationId,
+        value_index: usize,
+    ) -> bool {
+        let Some(Some(RetainedContinuation {
+            continuation: NumericContinuation::ThenValue(continuation),
+            ..
+        })) = self.continuations.get(id.as_usize())
+        else {
+            return false;
+        };
+        matches!(
+            continuation.values.get(value_index),
+            Some(crate::compiler_frontend::ast::statements::value_production::ThenValueSlot::Completed(_))
+        )
     }
 
     /// Return one completed forward producer to its authored `then` slot.

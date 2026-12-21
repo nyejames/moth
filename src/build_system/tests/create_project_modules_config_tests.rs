@@ -1153,6 +1153,11 @@ fn package_libraries_reject_wrong_elements_and_indirect_config_inputs() {
             "invalid_config.config_qualifier_fixed_field",
             "[",
         ),
+        (
+            "$config\nflag #Bool = true\nlibraries #= if flag then [\"packages\"] else [\"vendor\"]\nproject #= (name = \"app\", package_libraries = libraries)\n",
+            "invalid_config.config_qualifier_fixed_field",
+            "[",
+        ),
     ] {
         fs::write(&path, source).expect("should write config");
         let mut config = Config::new(temp.path().to_path_buf());

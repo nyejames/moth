@@ -1361,3 +1361,257 @@ fn a_compile_time_facade_export_assembles_without_an_executable_root() {
         "a compile-time facade export must not become an executable root"
     );
 }
+
+#[test]
+fn package_facade_rejects_private_project_context_through_const_generic_and_reexport() {
+    use crate::build_system::build::build_project;
+    use crate::compiler_frontend::build_config::BuildConfigInputSet;
+    use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
+    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
+    use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
+    use std::fs;
+
+    let check_case = |label: &str, helper: &str, package: &str, entry: &str| {
+        let temp = tempfile::tempdir().expect("should create temp project");
+        let root = temp.path();
+        let pkg = root.join("packages/renderer/2027.2");
+        fs::create_dir_all(&pkg).expect("should create package dir");
+        fs::write(
+            root.join("@config.moth"),
+            "@renderer::2027.2\nproject #= (name = \"app\", package_libraries = [\"packages\"])\n",
+        )
+        .expect("should write app config");
+        fs::write(
+            pkg.join("@config.moth"),
+            "project #= (name = \"renderer\", version = \"2027.2\")\n",
+        )
+        .expect("should write package config");
+        fs::write(pkg.join("helper.moth"), helper).expect("should write helper");
+        fs::write(pkg.join("@package.moth"), package).expect("should write package facade");
+        fs::write(root.join("@entry.moth"), entry).expect("should write entry");
+
+        let builder = HtmlProjectBuilder::new();
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        build_project(
+            &builder,
+            root.to_str().expect("UTF-8 path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .expect(label)
+    };
+
+    // Indirect const export (unused and used), re-export, generic calling const helper,
+    // generic calling runtime helper, and ordinary runtime control must all reject MOTH-RULE-0086.
+    for (label, helper, package, entry) in [
+        (
+            "indirect const helper used",
+            "@project name\nvalue #{-> String: return name}\n",
+            "@helper value\n$export\nrendered #{-> String: return value()}\n",
+            "@renderer rendered\n[:DONOR=[rendered()]]\n",
+        ),
+        (
+            "indirect const helper unused",
+            "@project name\nvalue #{-> String: return name}\n",
+            "@helper value\n$export\nrendered #{-> String: return value()}\n",
+            "[:OK]\n",
+        ),
+        (
+            "re-exported const helper",
+            "@project name\nvalue #{-> String: return name}\n",
+            "$export\n@helper value\n",
+            "@renderer value\n[:[value()]]\n",
+        ),
+        (
+            "generic calling const helper",
+            "@project name\nvalue #{-> String: return name}\n",
+            "@helper value\n$export\nrendered type T {x T -> String: return value()}\n",
+            "@renderer rendered\nio.line([:[rendered(1)]])\n",
+        ),
+        (
+            "generic calling runtime helper",
+            "@project name\nvalue {-> String: return name}\n",
+            "@helper value\n$export\nrendered type T {x T -> String: return value()}\n",
+            "@renderer rendered\nio.line([:[rendered(1)]])\n",
+        ),
+        (
+            "ordinary runtime control",
+            "@project name\nvalue {-> String: return name}\n",
+            "@helper value\n$export\nrendered {-> String: return value()}\n",
+            "@renderer rendered\nio.line([:[rendered()]])\n",
+        ),
+    ] {
+        let outcome = check_case(label, helper, package, entry);
+        let Ok(CompilationOutcome::Diagnosed(reports)) = outcome else {
+            panic!("{label}: expected MOTH-RULE-0086 diagnostic");
+        };
+        let has_rule_0086 = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .any(|(_, view)| view.descriptor().code == "MOTH-RULE-0086");
+        assert!(has_rule_0086, "{label}: expected MOTH-RULE-0086");
+    }
+
+    // Legal private unreferenced helper + independent exported callable stay accepted.
+    let legal = check_case(
+        "legal private helper",
+        "@project name\nvalue #{-> String: return name}\n",
+        "$export\nok #{-> String: return \"SAFE\"}\n",
+        "@renderer ok\n[:[ok()]]\n",
+    );
+    assert!(
+        matches!(legal, Ok(CompilationOutcome::Success { .. })),
+        "private unreferenced helper must remain legal"
+    );
+
+    // Edit -> break -> preserve last good output -> recover cycle.
+    let temp = tempfile::tempdir().expect("should create temp project");
+    let root = temp.path();
+    let pkg = root.join("packages/renderer/2027.2");
+    fs::create_dir_all(&pkg).expect("should create package dir");
+    fs::write(
+        root.join("@config.moth"),
+        "@renderer::2027.2\nproject #= (name = \"app\", package_libraries = [\"packages\"])\n",
+    )
+    .expect("should write app config");
+    fs::write(
+        pkg.join("@config.moth"),
+        "project #= (name = \"renderer\", version = \"2027.2\")\n",
+    )
+    .expect("should write package config");
+    fs::write(
+        pkg.join("helper.moth"),
+        "value #{-> String: return \"SAFE\"}\n",
+    )
+    .expect("should write safe helper");
+    fs::write(
+        pkg.join("@package.moth"),
+        "@helper value\n$export\nrendered #{-> String: return value()}\n",
+    )
+    .expect("should write package facade");
+    fs::write(
+        root.join("@entry.moth"),
+        "@renderer rendered\n[:R=[rendered()]]\n",
+    )
+    .expect("should write entry");
+    let builder = HtmlProjectBuilder::new();
+    let mut stops = DiagnosticDiscoveryStops::NONE;
+    let first = build_project(
+        &builder,
+        root.to_str().expect("UTF-8 path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut stops,
+    )
+    .expect("first build");
+    let Ok(CompilationOutcome::Success { value, .. }) = first else {
+        panic!("expected first build to succeed");
+    };
+    let good = value
+        .project
+        .output_files
+        .iter()
+        .find(|file| file.relative_output_path().ends_with("index.html"))
+        .and_then(|file| match file.file_kind() {
+            crate::build_system::build::FileKind::Html(html) => Some(html.as_str()),
+            _ => None,
+        })
+        .expect("read good HTML");
+    assert!(good.contains("R=SAFE"));
+
+    // Break helper to read @project name.
+    fs::write(
+        pkg.join("helper.moth"),
+        "@project name\nvalue #{-> String: return name}\n",
+    )
+    .expect("break helper");
+    let broken = build_project(
+        &builder,
+        root.to_str().expect("UTF-8 path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut stops,
+    )
+    .expect("broken build");
+    assert!(matches!(broken, Ok(CompilationOutcome::Diagnosed(_))));
+
+    // Recover helper.
+    fs::write(
+        pkg.join("helper.moth"),
+        "value #{-> String: return \"FIXED\"}\n",
+    )
+    .expect("recover helper");
+    let recovered = build_project(
+        &builder,
+        root.to_str().expect("UTF-8 path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut stops,
+    )
+    .expect("recovered build");
+    let Ok(CompilationOutcome::Success { value, .. }) = recovered else {
+        panic!("expected recovered build to succeed");
+    };
+    let recovered_html = value
+        .project
+        .output_files
+        .iter()
+        .find(|file| file.relative_output_path().ends_with("index.html"))
+        .and_then(|file| match file.file_kind() {
+            crate::build_system::build::FileKind::Html(html) => Some(html.as_str()),
+            _ => None,
+        })
+        .expect("read recovered HTML");
+    assert!(recovered_html.contains("R=FIXED"));
+}
+
+#[test]
+fn imported_and_generic_nonreturning_callees_reject_caller_borrow_conflict() {
+    use crate::build_system::build::build_project;
+    use crate::compiler_frontend::build_config::BuildConfigInputSet;
+    use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
+    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
+    use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
+    use std::fs;
+
+    let builder = HtmlProjectBuilder::new();
+    for (name, dep_source, entry_source) in [
+        (
+            "imported",
+            Some("$export\nload {-> I32: assert(false, \"pending\")}\n"),
+            "@dep load\nn = load()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        ),
+        (
+            "generic",
+            None,
+            "load {-> I32: assert(false, \"pending\")}\ncheck type T {x T -> I32:\n n = load()\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\nio.line([:[check(1)]])\n",
+        ),
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        if let Some(dep_source) = dep_source {
+            let dep = root.join("dep");
+            fs::create_dir_all(&dep).expect("dep dir");
+            fs::write(dep.join("@mod.moth"), dep_source).expect("dep module");
+        }
+        fs::write(root.join("@config.moth"), "project #= (name = \"app\")\n").expect("config");
+        fs::write(root.join("@entry.moth"), entry_source).expect("entry");
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        let outcome = build_project(
+            &builder,
+            root.to_str().expect("UTF-8 path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .expect("build should return compilation outcome");
+        let Ok(CompilationOutcome::Diagnosed(reports)) = outcome else {
+            panic!("{name}: expected MOTH-BORROW-0007 diagnostic");
+        };
+        let codes: Vec<_> = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .map(|(_, view)| view.descriptor().code)
+            .collect();
+        assert_eq!(codes, vec!["MOTH-BORROW-0007"], "{name}");
+    }
+}

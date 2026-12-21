@@ -208,21 +208,27 @@ pub fn create_loop(
         // The match lives inside the loop, so its subject and guard run once
         // on each attempt. The mismatch break and every authored loop exit
         // are handled by the existing nearest-loop machinery.
-        let mut fallback = BodyDraft::new();
-        fallback.push_node(AstNode {
-            kind: NodeKind::Break,
-            span,
-            scope,
-        });
+        let irrefutable = predicate.guard.is_none() && predicate.pattern.is_irrefutable_common();
+        let default = if irrefutable {
+            None
+        } else {
+            let mut fallback = BodyDraft::new();
+            fallback.push_node(AstNode {
+                kind: NodeKind::Break,
+                span,
+                scope,
+            });
+            Some(DeferredBody {
+                draft: fallback,
+                scope,
+            })
+        };
         let selection = build_predicate_match(
             predicate.scrutinee,
             predicate.pattern,
             predicate.guard,
             body,
-            DeferredBody {
-                draft: fallback,
-                scope,
-            },
+            default,
             scope,
         )?;
 

@@ -33,7 +33,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Finish the syntax and const migration](./plans/syntax-integration-and-qualification-plan.md) - **Queued first. Merge gate for `moth-new-syntax`.** Repair project provenance, template execution, borrow checks, Custom Type projections, control flow and diagnostic order. Consolidate duplicated checks, harden the executable corpus and qualify the final tree before merging into `main`. Keep the V1 slot-loop limits through this checkpoint.
+- [Finish the syntax and const migration](./plans/syntax-integration-and-qualification-plan.md) - **ACTIVE. Merge gate for `moth-new-syntax`.** Repair project provenance, template execution, borrow checks, Custom Type projections, control flow and diagnostic order. Consolidate duplicated checks, harden the executable corpus and qualify the final tree before merging into `main`. Keep the V1 slot-loop limits through this checkpoint.
 
 - [Value slots and typed root destinations](./plans/value-slots-and-typed-roots.md) - **Queued after syntax and const qualification.** Deliver whole arguments, typed single values, optional output, predicates and captures. Publish checked static destinations and migrate project and builder configuration. This is the prerequisite for the Core HTML and CSS wrapper rework. Richer per-item slot loops, generated routes and the public SDK can follow independently of that rework.
 
