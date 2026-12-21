@@ -1632,56 +1632,6 @@ fn complete_fields(
                 ..
             } => {
                 named_started = true;
-                let Some(index) = fields.find(name) else {
-                    if let Some(variant) = variant {
-                        charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                    }
-                    charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
-                    let mut field_path = path.to_owned();
-                    if let Some(variant) = variant {
-                        field_path.push(PathSegment::Variant(variant.name.to_owned()));
-                    }
-                    field_path.push(PathSegment::Field(name.to_owned()));
-                    return Err(MonError::new(
-                        if variant.is_some() {
-                            MonErrorCode::UnknownArgument
-                        } else {
-                            MonErrorCode::UnknownField
-                        },
-                        Some(name_span),
-                        &field_path,
-                        if variant.is_some() {
-                            "MON choice contains an unknown field"
-                        } else {
-                            "MON record contains an unknown field"
-                        },
-                    ));
-                };
-                if supplied[index].is_some() {
-                    if let Some(variant) = variant {
-                        charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
-                    }
-                    charge_decoded_bytes(budget, name.len(), Some(name_span), path)?;
-                    let mut field_path = path.to_owned();
-                    if let Some(variant) = variant {
-                        field_path.push(PathSegment::Variant(variant.name.to_owned()));
-                    }
-                    field_path.push(PathSegment::Field(name.to_owned()));
-                    return Err(MonError::new(
-                        if variant.is_some() {
-                            MonErrorCode::DuplicateArgument
-                        } else {
-                            MonErrorCode::DuplicateField
-                        },
-                        Some(name_span),
-                        &field_path,
-                        if variant.is_some() {
-                            "MON choice field is supplied more than once"
-                        } else {
-                            "MON record field is supplied more than once"
-                        },
-                    ));
-                }
                 if let Some(variant) = variant {
                     charge_decoded_bytes(budget, variant.name.len(), Some(variant.span), path)?;
                 }
@@ -1690,9 +1640,46 @@ fn complete_fields(
                     path.push(PathSegment::Variant(variant.name.to_owned()));
                 }
                 path.push(PathSegment::Field(name.to_owned()));
-                let converted = validate_value(value, &fields[index].ty, budget, path, depth + 1)?;
+                let outcome = (|| -> Result<(), MonError> {
+                    let Some(index) = fields.find(name) else {
+                        return Err(MonError::new(
+                            if variant.is_some() {
+                                MonErrorCode::UnknownArgument
+                            } else {
+                                MonErrorCode::UnknownField
+                            },
+                            Some(name_span),
+                            path,
+                            if variant.is_some() {
+                                "MON choice contains an unknown field"
+                            } else {
+                                "MON record contains an unknown field"
+                            },
+                        ));
+                    };
+                    if supplied[index].is_some() {
+                        return Err(MonError::new(
+                            if variant.is_some() {
+                                MonErrorCode::DuplicateArgument
+                            } else {
+                                MonErrorCode::DuplicateField
+                            },
+                            Some(name_span),
+                            path,
+                            if variant.is_some() {
+                                "MON choice field is supplied more than once"
+                            } else {
+                                "MON record field is supplied more than once"
+                            },
+                        ));
+                    }
+                    let converted =
+                        validate_value(value, &fields[index].ty, budget, path, depth + 1)?;
+                    supplied[index] = Some(converted);
+                    Ok(())
+                })();
                 path.truncate(parent_depth);
-                supplied[index] = Some(converted);
+                outcome?;
             }
         }
     }

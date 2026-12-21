@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Active | 6. Remove duplication in owning slices | None | Consolidate scheduling, contract resolution, match exhaustiveness, and MON reader paths |
+| Active | 7. Qualify the integrated corpus | None | Reconcile corpus inventory, boundary checks, and matched performance checks |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,

@@ -808,9 +808,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         }
                     }
                 }
-                HeaderKind::Function { signature, .. }
-                    if signature.evaluation == CallableEvaluation::Runtime =>
-                {
+                HeaderKind::Function { signature, .. } => {
                     match step {
                         DeclarationStep::RequireContract => {
                             if !self
@@ -835,7 +833,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                                     string_table,
                                     SignatureDefaultMode::DeferParameterDefaults,
                                 ) {
-                                    Err(ExpressionParseError::DirectiveOperand(wait)) => {
+                                    Err(ExpressionParseError::DirectiveOperand(wait))
+                                        if signature.evaluation == CallableEvaluation::Runtime =>
+                                    {
                                         schedule.resume_after_wait(
                                             declaration_id,
                                             step,
@@ -849,41 +849,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             }
                             continue;
                         }
-                        _ => {}
-                    }
-                }
-                HeaderKind::Function { signature, .. }
-                    if signature.evaluation == CallableEvaluation::Const =>
-                {
-                    match step {
-                        DeclarationStep::RequireContract => {
-                            if !self
-                                .resolved_function_signatures_by_path
-                                .contains_key(&header.declaration_path)
-                            {
-                                let prerequisites =
-                                    self.unresolved_const_signature_type_dependencies(header)?;
-                                schedule.require_contract_prerequisites(&prerequisites)?;
-                            }
-                            continue;
-                        }
-                        DeclarationStep::ResolveContract => {
-                            if !self
-                                .resolved_function_signatures_by_path
-                                .contains_key(&header.declaration_path)
-                            {
-                                self.resolve_signature_contract(
-                                    declaration_id,
-                                    header,
-                                    trait_environment,
-                                    string_table,
-                                    SignatureDefaultMode::DeferParameterDefaults,
-                                )?;
-                                self.const_body_receiver_catalog(sorted_headers, string_table)?;
-                            }
-                            continue;
-                        }
-                        DeclarationStep::ResolveParameter(index) => {
+                        DeclarationStep::ResolveParameter(index)
+                            if signature.evaluation == CallableEvaluation::Const =>
+                        {
                             let path = signature.parameters[index].id;
                             let directive_resume = directive_waits.remove(&path);
                             #[cfg(test)]
@@ -912,10 +880,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             );
                             continue;
                         }
-                        DeclarationStep::PublishParameter(index) => {
+                        DeclarationStep::PublishParameter(index)
+                            if signature.evaluation == CallableEvaluation::Const =>
+                        {
                             self.publish_const_parameter_default(header, index, string_table)?;
                             continue;
                         }
+                        _ if signature.evaluation == CallableEvaluation::Runtime => continue,
                         _ => {}
                     }
                     if !self

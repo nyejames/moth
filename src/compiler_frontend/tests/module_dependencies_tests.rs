@@ -2645,3 +2645,32 @@ fn bare_struct_field_defaults_do_not_order_the_whole_nominal() {
         assert!(index("Editor") < index("origin"), "{field}");
     }
 }
+
+#[test]
+fn declaration_schedule_activation_covers_all_triggers() {
+    for (source, expects_schedule) in [
+        ("plain {x I32 -> I32: return x}\n", false),
+        ("helper #{x I32 -> I32: return x}\n", true),
+        ("Box = (n I32 = 1)\n", true),
+        ("cap #I32 = 4\nBuf = (items [cap I32])\n", true),
+        ("cap #I32 = 4\nRow as [cap I32]\n", true),
+    ] {
+        let (headers, mut strings, mut paths) =
+            parse_module_headers(&[("src/@entry.moth", source)], "src/@entry.moth");
+        let sorted = resolve_module_dependencies(
+            headers,
+            &ContentSourceTargets::empty(),
+            &mut strings,
+            &mut paths,
+        )
+        .expect("dependency resolution should succeed");
+        assert_eq!(
+            sorted
+                .module_symbols
+                .const_declaration_prerequisites
+                .is_some(),
+            expects_schedule,
+            "{source}"
+        );
+    }
+}
