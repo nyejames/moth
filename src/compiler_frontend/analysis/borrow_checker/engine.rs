@@ -1156,7 +1156,7 @@ impl<'a> BorrowChecker<'a> {
                 if function.params.is_empty() {
                     continue;
                 }
-                let reachable_blocks = self.collect_reachable_blocks(function)?;
+                let reachable_blocks = self.collect_summary_reachable_blocks(function)?;
                 changed |=
                     self.finalize_public_call_summary_effects(function, &reachable_blocks, report)?;
             }

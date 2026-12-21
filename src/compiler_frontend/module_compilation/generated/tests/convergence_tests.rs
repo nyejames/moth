@@ -4452,7 +4452,9 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
             )
         })
         .expect("the push must remain structurally present after the call");
-    assert!(!analysis.statement_facts.contains_key(&write.id));
+    // Mandatory caller validation still checks the ordinary continuation after a callee whose
+    // summary has no returning lane, while public summary effect publication excludes it.
+    assert!(analysis.statement_facts.contains_key(&write.id));
 }
 
 #[test]

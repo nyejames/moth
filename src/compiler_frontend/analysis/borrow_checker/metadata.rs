@@ -862,11 +862,13 @@ impl<'a> BorrowChecker<'a> {
         };
         for block_id in reachable_blocks {
             let block = self.block_by_id_or_error(*block_id, function.id)?;
+            let mut block_diverged = false;
             for statement in &block.statements {
                 // A call with no reachable success lane can stop transfer inside this block.
                 // Do not ascribe effects to a syntactically present but unexecuted suffix.
                 let Some(statement_fact) = report.analysis.statement_facts.get(&statement.id)
                 else {
+                    block_diverged = true;
                     break;
                 };
 
@@ -890,6 +892,10 @@ impl<'a> BorrowChecker<'a> {
                             false,
                             &mut mutation_positions,
                         )?;
+                        if !self.call_lane_can_return(target, false) {
+                            block_diverged = true;
+                            break;
+                        }
                     }
                     HirStatementKind::MapOp { op, receiver, .. }
                         if op.requires_mutable_receiver() =>
@@ -899,7 +905,7 @@ impl<'a> BorrowChecker<'a> {
                     _ => {}
                 }
             }
-            if !report.analysis.terminator_facts.contains_key(block_id) {
+            if block_diverged || !report.analysis.terminator_facts.contains_key(block_id) {
                 continue;
             }
             // A terminating call mutates its arguments before divergence exactly like an ordinary
@@ -1466,6 +1472,63 @@ impl<'a> BorrowChecker<'a> {
             |block_id, visit| {
                 let block = self.block_by_id_or_error(block_id, function.id)?;
                 for_each_terminator_target(&block.terminator, visit);
+                Ok(())
+            },
+        )
+    }
+
+    fn call_lane_can_return(&self, target: &CallTarget, error_lane: bool) -> bool {
+        if let CallTarget::External(_) = target {
+            return true;
+        }
+        let Some(summary) = self.call_signatures().summary(target) else {
+            return true;
+        };
+        let FunctionReturnAliasSummary::Known(facts) = &summary.return_alias else {
+            return true;
+        };
+        if error_lane {
+            facts.error.can_return()
+        } else {
+            facts.success.can_return()
+        }
+    }
+
+    pub(super) fn collect_summary_reachable_blocks(
+        &self,
+        function: &HirFunction,
+    ) -> Result<Vec<BlockId>, BorrowCheckError> {
+        // Follow only lanes whose callee summary can return so mandatory validation of
+        // syntactically present continuations never leaks unexecuted effects into summaries.
+        crate::compiler_frontend::hir::utils::collect_reachable_blocks(
+            function.entry,
+            |block_id, visit| {
+                let block = self.block_by_id_or_error(block_id, function.id)?;
+                if block.statements.iter().any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        HirStatementKind::Call { target, .. }
+                            if !self.call_lane_can_return(target, false)
+                    )
+                }) {
+                    return Ok(());
+                }
+                if let HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { target, .. },
+                    success,
+                    failure,
+                    ..
+                } = &block.terminator
+                {
+                    if self.call_lane_can_return(target, false) {
+                        visit(*success);
+                    }
+                    if self.call_lane_can_return(target, true) {
+                        visit(*failure);
+                    }
+                } else {
+                    for_each_terminator_target(&block.terminator, visit);
+                }
                 Ok(())
             },
         )
