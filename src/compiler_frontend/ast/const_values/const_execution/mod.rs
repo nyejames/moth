@@ -394,13 +394,19 @@ pub(crate) fn execute_const_value_block(
     let mut interpreter = services.interpreter(&mut budget, &mut state);
     let view = interpreter.builder.view(root)?;
     let span = view.span();
-    let provenance = view
+    let mut provenance = view
         .occurrence_facts()
         .map(|facts| facts.provenance.clone())
         .unwrap_or_default();
-    let ast_bytes = values::call_result_ast_bytes(view, 1, &provenance);
     interpreter.budget.span = span;
     let slots = interpreter.execute_body(None, executable, state::FrameBindings::default())?;
+    for slot in slots.iter() {
+        if let Some(metadata) = interpreter.constants.metadata(slot.shape) {
+            provenance.merge(&metadata.synthetic_interface_provenance);
+        }
+    }
+    let view = interpreter.builder.view(root)?;
+    let ast_bytes = values::call_result_ast_bytes(view, 1, &provenance);
     let frozen =
         interpreter.freeze_result_for_ast(&slots, Some(&executable.return_slots), ast_bytes, 0)?;
     values::commit_call_result(

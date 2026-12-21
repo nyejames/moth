@@ -33,7 +33,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Finish the syntax and const migration](./plans/syntax-integration-and-qualification-plan.md) - **Queued first. Merge gate for `moth-new-syntax`.** Repair project provenance, template execution, borrow checks, Custom Type projections, control flow and diagnostic order. Consolidate duplicated checks, harden the executable corpus and qualify the final tree before merging into `main`. Keep the V1 slot-loop limits through this checkpoint.
+- [Finish the syntax and const migration](./plans/syntax-integration-and-qualification-plan.md) - **ACTIVE. Merge gate for `moth-new-syntax`.** Repair project provenance, template execution, borrow checks, Custom Type projections, control flow and diagnostic order. Consolidate duplicated checks, harden the executable corpus and qualify the final tree before merging into `main`. Keep the V1 slot-loop limits through this checkpoint.
 
 - [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued after syntax and const qualification.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
 

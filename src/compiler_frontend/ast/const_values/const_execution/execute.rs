@@ -104,7 +104,10 @@ enum ExecFrame {
     Collection(CollectionFrame),
     /// The receiver of an active value block. The branch's `then` unwinds to it; `return`,
     /// `break` and `continue` discard it with the frames above their own target.
-    ValueBlock(Rc<ValueReceiver>),
+    ValueBlock {
+        receiver: Rc<ValueReceiver>,
+        outer_selection: SyntheticInterfaceProvenance,
+    },
 }
 
 /// Authored source, optional stride and span of one collection-loop instruction.
@@ -150,6 +153,7 @@ impl ConstInterpreter<'_> {
     ) -> Result<ScratchVec<LiveValue>, ConstantFoldError> {
         let saved_handler_bodies = self.state.handler_bodies.take();
         let saved_body = std::mem::replace(&mut self.state.current_body, body);
+        let saved_selection = std::mem::take(&mut self.state.selection_provenance);
         // The budget span names the source that spends the allowance. A callee leaves its last
         // instruction there, and its first frame charges before reading its own instruction span,
         // so enter the callee's source now and restore the caller's span on unwind. Otherwise a
@@ -167,11 +171,16 @@ impl ConstInterpreter<'_> {
         );
         self.state.handler_bodies = saved_handler_bodies;
         self.state.current_body = saved_body;
+        let body_selection =
+            std::mem::replace(&mut self.state.selection_provenance, saved_selection);
         self.budget.span = saved_span;
         let result = result
             .map_err(|error| attach_donor_identity(error, executable.donor_identity.as_ref()))?;
         match result {
-            FrameOutcome::Return(slots) => Ok(slots),
+            FrameOutcome::Return(mut slots) => {
+                self.attach_selection_provenance(&mut slots, &body_selection)?;
+                Ok(slots)
+            }
             _ => Err(InfrastructureFailure::internal(
                 CompilerStage::ConstantEvaluation,
                 "const control transfer escaped its function",
@@ -263,7 +272,7 @@ impl ConstInterpreter<'_> {
                 ExecFrame::Collection(frame) => {
                     self.run_collection_frame(frame, &mut frames, bindings)?;
                 }
-                ExecFrame::ValueBlock(_) => {
+                ExecFrame::ValueBlock { .. } => {
                     // The AST rejects a producing branch that can fall through.
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::ConstantEvaluation,
@@ -392,7 +401,14 @@ impl ConstInterpreter<'_> {
                 }
             }
             ConstInstructionKind::ValueBlock { body, receiver } => {
-                frames.push(ExecFrame::ValueBlock(Rc::clone(receiver)), self.budget)?;
+                let outer_selection = self.state.selection_provenance.clone();
+                frames.push(
+                    ExecFrame::ValueBlock {
+                        receiver: Rc::clone(receiver),
+                        outer_selection,
+                    },
+                    self.budget,
+                )?;
                 frames.push(
                     ExecFrame::Program {
                         instructions: Rc::clone(body),
@@ -565,12 +581,15 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        let Some(slots) = self.evaluate_value_slots(values, bindings)? else {
+        let Some(mut slots) = self.evaluate_value_slots(values, bindings)? else {
             return Ok(());
         };
-        let receiver = loop {
+        let (receiver, outer_selection) = loop {
             match frames.pop() {
-                Some(ExecFrame::ValueBlock(receiver)) => break receiver,
+                Some(ExecFrame::ValueBlock {
+                    receiver,
+                    outer_selection,
+                }) => break (receiver, outer_selection),
                 Some(_) => {}
                 None => {
                     return Err(InfrastructureFailure::internal(
@@ -581,6 +600,9 @@ impl ConstInterpreter<'_> {
                 }
             }
         };
+        let block_selection =
+            std::mem::replace(&mut self.state.selection_provenance, outer_selection);
+        self.attach_selection_provenance(&mut slots, &block_selection)?;
         self.receive_values(&receiver, slots, bindings)
     }
 
@@ -788,6 +810,7 @@ impl ConstInterpreter<'_> {
         let Some(iterable) = self.evaluate_expression(iterable, bindings)? else {
             return Ok(());
         };
+        self.record_selection_provenance(iterable.shape);
         if !matches!(
             self.constants.payload(iterable.shape),
             Some(ConstValuePayload::Collection(_) | ConstValuePayload::String(_))
@@ -1065,6 +1088,7 @@ impl ConstInterpreter<'_> {
     ) -> Result<Option<ConstValueId>, ConstantFoldError> {
         let view = self.builder.view(expression)?;
         if let ExpressionOperationView::Constant(value) = view.operation() {
+            self.record_selection_provenance(value);
             return Ok(Some(value));
         }
         if view.success_shape().single().is_none() {
@@ -1076,7 +1100,10 @@ impl ConstInterpreter<'_> {
         }
         Ok(self
             .evaluate_expression(expression, bindings)?
-            .map(|value| value.shape))
+            .map(|value| {
+                self.record_selection_provenance(value.shape);
+                value.shape
+            }))
     }
 
     fn bind_range_iteration(
@@ -1122,6 +1149,36 @@ impl ConstInterpreter<'_> {
         Ok(())
     }
 
+    pub(super) fn record_selection_provenance(&mut self, value: ConstValueId) {
+        if let Some(metadata) = self.constants.metadata(value)
+            && !metadata.synthetic_interface_provenance.is_empty()
+        {
+            self.state
+                .selection_provenance
+                .merge(&metadata.synthetic_interface_provenance);
+        }
+    }
+
+    pub(super) fn attach_selection_provenance(
+        &mut self,
+        slots: &mut [LiveValue],
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), ConstantFoldError> {
+        if provenance.is_empty() {
+            return Ok(());
+        }
+        for slot in slots {
+            slot.shape = attach_live_provenance(
+                self.constants,
+                self.string_table,
+                self.budget,
+                slot.shape,
+                provenance,
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn evaluate_bool(
         &mut self,
         expression: ExprId,
@@ -1130,6 +1187,7 @@ impl ConstInterpreter<'_> {
         let Some(value) = self.evaluate_expression(expression, bindings)? else {
             return Ok(None);
         };
+        self.record_selection_provenance(value.shape);
         match self.constants.payload(value.shape) {
             Some(ConstValuePayload::Bool(boolean)) => Ok(Some(*boolean)),
             _ => Err(unsupported_error(

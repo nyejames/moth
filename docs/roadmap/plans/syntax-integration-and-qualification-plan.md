@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued first | Activation | None to start | Reproduce the failures on the branch tip and capture the test inventory |
+| Active | 1B. Private dependency project facts | None | Preserve direct/transitive project provenance on const and generic exports |
 
 This is the last integration checkpoint before merging `moth-new-syntax` into
 `main`. Finish the supported grammar, Custom Types, MON, typed templates,
