@@ -1186,10 +1186,10 @@ The `const_receiver_*` integration suite (31 cases under `--tag const --tag rece
 
 ### Task 6.1: Make the acceptance decision from concrete code
 
-- [ ] Inspect `NodeKind::CollectionLoop { iterable, step, bindings, body }`, the current explicit `step.is_some()` rejection and `ExecFrame::Collection`.
-- [ ] Compare the current ordinary loop cursor and collection-length capture to the runtime contract. Check whether the existing frame can retain signed stride, cursor, length and per-iteration bindings without another engine.
-- [ ] Prepare a concise estimate of added code and state, failure paths and unavoidable duplication. Prefer implementing in the current frame rather than copying HIR loop lowering.
-- [ ] If full parity requires broad new machinery, defer. Document the exact blocker and re-entry criterion without adding partial semantics or leaving an unused scaffolding variant.
+- [x] Inspect `NodeKind::CollectionLoop { iterable, step, bindings, body }`, the current explicit `step.is_some()` rejection and `ExecFrame::Collection`.
+- [x] Compare the current ordinary loop cursor and collection-length capture to the runtime contract. Check whether the existing frame can retain signed stride, cursor, length and per-iteration bindings without another engine.
+- [x] Prepare a concise estimate of added code and state, failure paths and unavoidable duplication. Prefer implementing in the current frame rather than copying HIR loop lowering.
+- [x] If full parity requires broad new machinery, defer. Document the exact blocker and re-entry criterion without adding partial semantics or leaving an unused scaffolding variant.
 
 ### Task 6.2: Implement only if the gate passes
 
@@ -1206,12 +1206,23 @@ The runtime contract must remain exact:
 - Stop before overshoot or invalid index construction.
 - Preserve finite work limits and safe signed/unsigned index conversions.
 
-- [ ] Extend the existing collection instruction/frame with only the state these rules need.
-- [ ] Add positive, negative, omitted, overshoot, empty, dynamic-zero, boundary, nested, `break`/`continue` and index-binding parity cases.
-- [ ] Preserve the ordinary evaluation and captured-length contract and accepted const dynamic projection/access rules. Do not let a structural edit silently retarget a live projection or bypass validation.
-- [ ] Remove the explicit stepped-loop rejection only when all parity tests pass.
+- [x] Extend the existing collection instruction/frame with only the state these rules need.
+- [x] Add positive, negative, omitted, overshoot, empty, dynamic-zero, boundary, nested, `break`/`continue` and index-binding parity cases.
+- [x] Preserve the ordinary evaluation and captured-length contract and accepted const dynamic projection/access rules. Do not let a structural edit silently retarget a live projection or bypass validation.
+- [x] Remove the explicit stepped-loop rejection only when all parity tests pass.
 
 **Phase 6 exit:** Either correct stepped-loop execution with meaningful tests, or an evidence-backed deferral. A partial independent stepping contract is unacceptable.
+
+### Phase 6 outcome
+
+**Accepted and implemented.** `ConstCollectionCursor` already implements the exact signed `i128` step contract, zero-before-empty refusal (`MOTH-SYNTAX-0022` / `invalid_template_structure.template_loop_step_is_zero`), start-by-sign selection, overshoot stop and iteration limit. `ConstInstructionKind::Collection` now carries `step: Option<ExprId>`, `eligibility.rs` visits `step` for static checks, and `CollectionFrame` replaces `next`/`end`/`ConstTextCursor` with `ConstCollectionCursor` plus `Option<(StringId, PlainTextCursor)>` (reusing `observed_text` and `live_collection_seek_text_item`, deleting the now-unused `live_collection_next_item`). `const_collection_step_value` shares signed step extraction with `const_collection_step`.
+
+Parity and rejection coverage under `--tag const --tag loops`:
+- `const_function_collection_step_parity`: const/runtime parity for `2`, `-2`, `3`, `-3`, `10`, `-10`, empty sources, `I8`, `I64` (`±9_223_372_036_854_775_807`), omitted `+1`, multibyte UTF-8 `String` (`[Char]`) forward/backward, `continue`/`break`, nested stepped loops and count-only captured length.
+- `const_function_collection_step_zero_rejected`: dynamic zero step on an empty source reports `MOTH-SYNTAX-0022` at the step span.
+- `const_function_collection_step_after_source_rejected`: source evaluates before step.
+- `const_function_collection_step_empty_eval_rejected`: non-zero step still evaluates on an empty source.
+- `const_function_collection_step_mutation_rejected`: mutating a collection while an item-binding stepped loop holds shared access reports `MOTH-BORROW-0010`.
 
 **Docs:** If implemented, update the Const functions matrix row. If deferred, leave the matrix's implementation gap accurate and record the reason and re-entry condition in this plan while active, then migrate the durable deferred item into the roadmap/design-scope reference on plan retirement.
 

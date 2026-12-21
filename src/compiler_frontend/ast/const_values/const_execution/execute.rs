@@ -36,8 +36,8 @@ use crate::compiler_frontend::ast::const_eval::{
     OwnedConstCallSite,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstMemoryCharge, ConstStringValue, ConstTextCursor, ConstValueId, ConstValueMetadata,
-    ConstValuePayload, ConstValueStore, PlainTextCursor,
+    ConstMemoryCharge, ConstStringValue, ConstValueId, ConstValueMetadata, ConstValuePayload,
+    ConstValueStore, PlainTextCursor,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, PlaceId, SuccessShape,
@@ -52,8 +52,9 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    ConstRangeCursor, ConstRangeOperands, TemplateBindingValue, TemplateFoldBinding,
-    const_iteration_index, const_range_operand_value,
+    ConstCollectionCursor, ConstRangeCursor, ConstRangeOperands, TemplateBindingValue,
+    TemplateFoldBinding, const_collection_step_value, const_iteration_index,
+    const_range_operand_value,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     OrderedTemplateItems, PatternSelection, RequiredCallSiteRewriter, TemplateEmission,
@@ -77,6 +78,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
@@ -105,12 +107,21 @@ enum ExecFrame {
     ValueBlock(Rc<ValueReceiver>),
 }
 
+/// Authored source, optional stride and span of one collection-loop instruction.
+struct CollectionLoopSpec {
+    iterable: ExprId,
+    step: Option<ExprId>,
+    span: Option<SourceSpan>,
+}
+
 /// One active collection-loop frame.
 struct CollectionFrame {
     iterable: LiveValue,
-    text_cursor: ConstTextCursor,
-    next: usize,
-    end: usize,
+    /// The text snapshot and seekable cursor of a text source whose scalars are bound. A stride
+    /// jumps between scalar indices, so each visit seeks rather than scanning forward.
+    text: Option<(StringId, PlainTextCursor)>,
+    /// The shared signed-step walk over the source indices captured at loop entry.
+    cursor: ConstCollectionCursor,
     span: Option<SourceSpan>,
     loop_bindings: Box<LoopBindings>,
     body: Rc<[ConstInstruction]>,
@@ -348,13 +359,17 @@ impl ConstInterpreter<'_> {
             ConstInstructionKind::Collection {
                 bindings: loop_bindings,
                 iterable,
+                step,
                 body,
                 span,
             } => self.execute_collection_loop(
                 loop_bindings,
-                *iterable,
+                CollectionLoopSpec {
+                    iterable: *iterable,
+                    step: *step,
+                    span: *span,
+                },
                 body,
-                *span,
                 frames,
                 bindings,
             )?,
@@ -760,12 +775,16 @@ impl ConstInterpreter<'_> {
     fn execute_collection_loop(
         &mut self,
         loop_bindings: &LoopBindings,
-        iterable: ExprId,
+        spec: CollectionLoopSpec,
         body: &Rc<[ConstInstruction]>,
-        span: Option<SourceSpan>,
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
+        let CollectionLoopSpec {
+            iterable,
+            step,
+            span,
+        } = spec;
         let Some(iterable) = self.evaluate_expression(iterable, bindings)? else {
             return Ok(());
         };
@@ -780,20 +799,45 @@ impl ConstInterpreter<'_> {
             ));
         }
         let end = self.live_collection_length(iterable, span)?;
+
+        // The step follows the source and its captured length. The cursor refuses a zero step
+        // before the empty-source shortcut, as runtime lowering does.
+        let (step, step_span) = match step {
+            Some(expression) => {
+                let Some(value) = self.evaluate_range_bound(expression, bindings)? else {
+                    return Ok(());
+                };
+                let step_span = self.builder.view(expression)?.span().or(span);
+                (
+                    const_collection_step_value(value, self.constants, step_span)?,
+                    step_span,
+                )
+            }
+            None => (1, span),
+        };
+        let cursor = ConstCollectionCursor::new(end, step, MAX_LOOP_ITERATIONS, step_span, span)?;
         if end != 0 {
             // An item cursor retains shared access between visits. A count-only
             // loop uses just the already captured length.
-            let iterable = if loop_bindings.item.is_some() {
+            let binds_items = loop_bindings.item.is_some();
+            let iterable = if binds_items {
                 self.acquire_shared_value(iterable, span)?
             } else {
                 iterable
             };
+            let text = if binds_items && self.is_live_text(iterable) {
+                Some((
+                    self.observed_text(iterable, span)?,
+                    PlainTextCursor::default(),
+                ))
+            } else {
+                None
+            };
             frames.push(
                 ExecFrame::Collection(CollectionFrame {
                     iterable,
-                    text_cursor: Default::default(),
-                    next: 0,
-                    end,
+                    text,
+                    cursor,
                     span,
                     loop_bindings: Box::new(loop_bindings.clone()),
                     body: Rc::clone(body),
@@ -975,31 +1019,33 @@ impl ConstInterpreter<'_> {
         frames: &mut ScratchVec<ExecFrame>,
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
-        if frame.next == frame.end {
+        let Some(index) = frame.cursor.next_index()? else {
             return Ok(());
-        }
+        };
         let count = self.constants.value_count();
         if let Some(item) = &frame.loop_bindings.item {
             self.budget.span = frame.span;
-            let value = self
-                .live_collection_next_item(
+            let value = match &mut frame.text {
+                Some((text, cursor)) => self.live_collection_seek_text_item(
                     frame.iterable,
-                    frame.next,
-                    &mut frame.text_cursor,
+                    index,
+                    *text,
+                    cursor,
                     frame.span,
-                )?
-                .ok_or_else(|| {
-                    unsupported_error(
-                        labels::COLLECTION_BOUNDS_ERROR,
-                        frame.span,
-                        self.string_table,
-                    )
-                })?;
+                )?,
+                None => self.live_collection_item(frame.iterable, index, frame.span)?,
+            }
+            .ok_or_else(|| {
+                unsupported_error(
+                    labels::COLLECTION_BOUNDS_ERROR,
+                    frame.span,
+                    self.string_table,
+                )
+            })?;
             self.bind_slot(bindings, item.id, value, Permission::ReadOnly)?;
         }
-        self.bind_iteration_index(&frame.loop_bindings, frame.next, bindings)?;
+        self.bind_iteration_index(&frame.loop_bindings, index, bindings)?;
         charge_new_value_text(self.constants, self.string_table, count, self.budget)?;
-        frame.next += 1;
         let body = Rc::clone(&frame.body);
         frames.push(ExecFrame::Collection(frame), self.budget)?;
         frames.push(

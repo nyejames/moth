@@ -64,6 +64,8 @@ pub(super) enum ConstInstructionKind {
     Collection {
         bindings: Box<LoopBindings>,
         iterable: ExprId,
+        /// The authored step, evaluated once after the source. `None` is the implicit `+1`.
+        step: Option<ExprId>,
         body: Rc<[ConstInstruction]>,
         span: Option<SourceSpan>,
     },
@@ -267,19 +269,13 @@ impl BodyCompiler<'_> {
                     iterable,
                     step,
                     body,
-                } => {
-                    // A stepped collection loop needs the runtime index contract; the bounded core
-                    // supports the ordinary forward walk first.
-                    if step.is_some() {
-                        return reject("stepped collection loop", node.span);
-                    }
-                    ConstInstructionKind::Collection {
-                        bindings: bindings.clone(),
-                        iterable: *iterable,
-                        body: self.nested_body(body, body_context)?,
-                        span: node.span,
-                    }
-                }
+                } => ConstInstructionKind::Collection {
+                    bindings: bindings.clone(),
+                    iterable: *iterable,
+                    step: *step,
+                    body: self.nested_body(body, body_context)?,
+                    span: node.span,
+                },
                 NodeKind::Return(values) => {
                     let block = match values.as_slice() {
                         [value] => self.value_block_body(*value)?,

@@ -518,8 +518,16 @@ fn collect_instruction_expression_roots(
                 }
                 collect_instruction_expression_roots(body, expressions, roots)?;
             }
-            ConstInstructionKind::Collection { iterable, body, .. } => {
+            ConstInstructionKind::Collection {
+                iterable,
+                step,
+                body,
+                ..
+            } => {
                 roots(*iterable);
+                if let Some(step) = step {
+                    roots(*step);
+                }
                 collect_instruction_expression_roots(body, expressions, roots)?;
             }
             ConstInstructionKind::Return(values)

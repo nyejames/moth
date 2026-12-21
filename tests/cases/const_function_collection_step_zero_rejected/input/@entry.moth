@@ -1,0 +1,10 @@
+visit #{items [I32], stride I32  -> I32:
+    visits ~= 0
+    loop items by stride {
+        ~visits += 1
+    }
+    return visits
+}
+
+nothing #[I32] = []
+result #I32 = visit(nothing, 0)

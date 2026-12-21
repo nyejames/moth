@@ -1,0 +1,195 @@
+-- Each const function repeats a runtime function, so every stepped walk is compared against the
+-- runtime loop contract: actual source indices, overshoot, empty sources and captured length.
+
+walk_const #{items [I32], stride I32  -> String:
+    seen ~= ""
+    loop items by stride |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+walk_runtime {items [I32], stride I32  -> String:
+    seen ~= ""
+    loop items by stride |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+walk_i8_const #{items [I32], stride I8  -> String:
+    seen ~= ""
+    loop items by stride |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+walk_i8_runtime {items [I32], stride I8  -> String:
+    seen ~= ""
+    loop items by stride |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+walk_i64_const #{items [I32], stride I64  -> String:
+    seen ~= ""
+    loop items by stride |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+walk_i64_runtime {items [I32], stride I64  -> String:
+    seen ~= ""
+    loop items by stride |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+default_const #{items [I32]  -> String:
+    seen ~= ""
+    loop items |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+default_runtime {items [I32]  -> String:
+    seen ~= ""
+    loop items |item, index| {
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+text_const #{text String, stride I32  -> String:
+    seen ~= ""
+    loop text by stride |letter, index| {
+        ~seen = [:[seen][index]=[letter];]
+    }
+    return seen
+}
+
+text_runtime {text String, stride I32  -> String:
+    seen ~= ""
+    loop text by stride |letter, index| {
+        ~seen = [:[seen][index]=[letter];]
+    }
+    return seen
+}
+
+control_const #{items [I32]  -> String:
+    seen ~= ""
+    loop items by 2 |item, index| {
+        if item is 30 {
+            continue
+        }
+        if item is 50 {
+            break
+        }
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+control_runtime {items [I32]  -> String:
+    seen ~= ""
+    loop items by 2 |item, index| {
+        if item is 30 {
+            continue
+        }
+        if item is 50 {
+            break
+        }
+        ~seen = [:[seen][index]=[item];]
+    }
+    return seen
+}
+
+nested_const #{items [I32]  -> String:
+    seen ~= ""
+    loop items by 2 |outer, outer_index| {
+        loop items by -2 |inner, inner_index| {
+            ~seen = [:[seen][outer_index]/[inner_index];]
+        }
+    }
+    return seen
+}
+
+nested_runtime {items [I32]  -> String:
+    seen ~= ""
+    loop items by 2 |outer, outer_index| {
+        loop items by -2 |inner, inner_index| {
+            ~seen = [:[seen][outer_index]/[inner_index];]
+        }
+    }
+    return seen
+}
+
+count_const #{  -> I32, I32:
+    values ~= [1, 2]
+    visits ~= 0
+    loop values by -1 {
+        ~visits += 1
+        if visits is 1 {
+            ~values.push(3)
+        }
+    }
+    return visits, values.length()
+}
+
+count_runtime {  -> I32, I32:
+    values ~= [1, 2]
+    visits ~= 0
+    loop values by -1 {
+        ~visits += 1
+        if visits is 1 {
+            ~values.push(3)
+        }
+    }
+    return visits, values.length()
+}
+
+source #= [10, 20, 30, 40, 50]
+nothing #[I32] = []
+
+by_two_const = walk_const(source, 2)
+by_two_runtime = walk_runtime(source, 2)
+back_two_const = walk_const(source, -2)
+back_two_runtime = walk_runtime(source, -2)
+by_three_const = walk_const(source, 3)
+by_three_runtime = walk_runtime(source, 3)
+back_three_const = walk_const(source, -3)
+back_three_runtime = walk_runtime(source, -3)
+over_const = walk_const(source, 10)
+over_runtime = walk_runtime(source, 10)
+back_over_const = walk_const(source, -10)
+back_over_runtime = walk_runtime(source, -10)
+empty_const = walk_const(nothing, 2)
+empty_runtime = walk_runtime(nothing, 2)
+empty_back_const = walk_const(nothing, -2)
+empty_back_runtime = walk_runtime(nothing, -2)
+narrow_const = walk_i8_const(source, -3)
+narrow_runtime = walk_i8_runtime(source, -3)
+wide_const = walk_i64_const(source, 9_223_372_036_854_775_807)
+wide_runtime = walk_i64_runtime(source, 9_223_372_036_854_775_807)
+wide_back_const = walk_i64_const(source, -9_223_372_036_854_775_807)
+wide_back_runtime = walk_i64_runtime(source, -9_223_372_036_854_775_807)
+default_result_const = default_const(source)
+default_result_runtime = default_runtime(source)
+text_forward_const = text_const("aé→bc", 2)
+text_forward_runtime = text_runtime("aé→bc", 2)
+text_back_const = text_const("aé→bc", -2)
+text_back_runtime = text_runtime("aé→bc", -2)
+control_result_const = control_const(source)
+control_result_runtime = control_runtime(source)
+nested_result_const = nested_const(source)
+nested_result_runtime = nested_runtime(source)
+count_visits_const, count_length_const = count_const()
+count_visits_runtime, count_length_runtime = count_runtime()
+
+$runtime
+[:by_two=[by_two_const]|[by_two_runtime] back_two=[back_two_const]|[back_two_runtime] by_three=[by_three_const]|[by_three_runtime] back_three=[back_three_const]|[back_three_runtime] over=[over_const]|[over_runtime] back_over=[back_over_const]|[back_over_runtime] empty=[empty_const]|[empty_runtime] empty_back=[empty_back_const]|[empty_back_runtime] narrow=[narrow_const]|[narrow_runtime] wide=[wide_const]|[wide_runtime] wide_back=[wide_back_const]|[wide_back_runtime] default=[default_result_const]|[default_result_runtime] text_forward=[text_forward_const]|[text_forward_runtime] text_back=[text_back_const]|[text_back_runtime] control=[control_result_const]|[control_result_runtime] nested=[nested_result_const]|[nested_result_runtime] count=[count_visits_const]/[count_length_const]|[count_visits_runtime]/[count_length_runtime]]

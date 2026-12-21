@@ -397,21 +397,6 @@ impl ConstInterpreter<'_> {
         self.next_text_scalar(value, &mut cursor, span)
     }
 
-    pub(super) fn live_collection_next_item(
-        &mut self,
-        value: LiveValue,
-        index: usize,
-        text_cursor: &mut ConstTextCursor,
-        span: Option<SourceSpan>,
-    ) -> Result<Option<LiveValue>, ConstantFoldError> {
-        if !self.is_live_text(value) {
-            return self.live_collection_item(value, index, span);
-        }
-        self.validate_live_value(value, span)?;
-        let selected = self.next_text_scalar(value, text_cursor, span)?;
-        self.project_selected_scalar(value, selected, span)
-    }
-
     pub(super) fn live_collection_seek_text_item(
         &mut self,
         value: LiveValue,

@@ -22519,6 +22519,41 @@ contract = "language.loops.unstepped_count_only_collection_loop_uses_captured_le
 role = "primary"
 
 [[case]]
+id = "const_function_collection_step_parity"
+path = "const_function_collection_step_parity"
+tags = ["integration", "functions", "const", "runtime", "loops"]
+contract = "language.loops.const_stepped_collection_loop_matches_runtime_contract"
+role = "primary"
+
+[[case]]
+id = "const_function_collection_step_zero_rejected"
+path = "const_function_collection_step_zero_rejected"
+tags = ["integration", "functions", "const", "diagnostics", "loops"]
+contract = "language.loops.const_collection_step_checks_zero_before_emptiness"
+role = "primary"
+
+[[case]]
+id = "const_function_collection_step_after_source_rejected"
+path = "const_function_collection_step_after_source_rejected"
+tags = ["integration", "functions", "const", "diagnostics", "loops"]
+contract = "language.loops.const_collection_step_evaluates_after_source"
+role = "primary"
+
+[[case]]
+id = "const_function_collection_step_empty_eval_rejected"
+path = "const_function_collection_step_empty_eval_rejected"
+tags = ["integration", "functions", "const", "diagnostics", "loops"]
+contract = "language.loops.const_collection_step_evaluates_on_empty_source"
+role = "primary"
+
+[[case]]
+id = "const_function_collection_step_mutation_rejected"
+path = "const_function_collection_step_mutation_rejected"
+tags = ["integration", "functions", "const", "diagnostics", "loops", "borrowing"]
+contract = "language.loops.const_stepped_collection_loop_keeps_shared_access_between_visits"
+role = "primary"
+
+[[case]]
 id = "const_function_loop_control_success"
 path = "const_function_loop_control_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
