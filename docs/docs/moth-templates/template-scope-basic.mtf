@@ -43,4 +43,4 @@ unless you request it with `in name, $md`.
 
 ### Compile-time only
 
-Everything in a `.mtf` body folds during compilation. A runtime value cannot be used there. The file produces one `content` string and makes no page fragment of its own.
+Everything in a `.mtf` body folds during compilation. A runtime value cannot be used there. `::Content` produces a single string and makes no page fragment of its own.

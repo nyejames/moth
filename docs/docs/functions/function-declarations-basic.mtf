@@ -11,7 +11,7 @@ A function gives a reusable block of code a name.
 The function name comes first. Braces enclose its head and body, separated by
 a colon. Here `name` gives the function a name for its string argument.
 
-When the head is empty, with no parameters and no return contract, keep the
+When the head is empty, with no constraints, parameters or results, keep the
 colon beside the opening brace:
 
 [codeblock, $code "moth":

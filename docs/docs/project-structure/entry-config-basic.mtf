@@ -32,6 +32,11 @@ line to make one direct entry template a runtime body fragment. Bare direct
 builder contribution. Only direct inserts in `@entry.moth` reach the builder.
 API facades, helper files and imported modules cannot contribute.
 
+### Publishing extra pages
+
+Use `in routes` to publish static child pages or files. This slot takes
+`Route` values. See @#html-routing-and-artifacts (HTML routes).
+
 ### Entry selection
 
 A folder becomes an entry when it contains `@entry.moth`. An empty or metadata-only file still counts. `@mod.moth` and `@package.moth` never become entries.

@@ -1,4 +1,4 @@
-Moth template files are the wrong tool when the job stops being content-shaped.
+Use a template file for a document you can finish at compile time.
 
 ### Use `.moth` instead when
 

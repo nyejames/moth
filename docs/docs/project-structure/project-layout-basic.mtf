@@ -43,6 +43,13 @@ An `@package.moth` root creates a scoped support surface. For example, `shared/@
 
 When a folder has both an `@mod.moth` and an `@package.moth`, helpers are shared while each root keeps its own declarations and public interface. A project-root `@package.moth` is the external project package surface. Internal modules cannot import it.
 
+### Testing a module
+
+Put tests for a module in its `tests/` directory. They can use that
+module's private declarations. Put project tests next to `@config.moth`
+in a separate `tests/` directory to exercise the public API. Mark test
+functions with `$test`. Ordinary builds leave out both sets of tests.
+
 ### Outputs are generated
 
 The build command creates hidden output folders. They are not source. The builder cleans up stale artefacts automatically.

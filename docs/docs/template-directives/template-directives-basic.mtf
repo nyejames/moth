@@ -10,13 +10,14 @@ items with a comma.
 `in note` sends the content to the `note` slot and `$md` formats it, so the
 aside shows **Draft** in bold.
 
-### Leave a comment with `$note`
+### Leaving a note
 
-Put a note inside a template body to leave a comment for the next reader.
+Put a line comment inside brackets to leave a note between two pieces of text.
 
 [codeblock, $code "moth":
-    message = [:Build[$note: Version numbers go here later.] complete]
+    message = [:Build[-- Add the version here.] complete]
 ]
 
-The result reads `Build complete`. The space before `complete` comes from the
-outer body. The compiler skips the contents of the note.
+The result is `Build complete`. The space before `complete` comes from
+the surrounding text. Outside the brackets both dashes would appear in
+the output.

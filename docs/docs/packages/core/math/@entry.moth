@@ -21,8 +21,7 @@ listed = sync_navigation(sidebar_id)!
 
     `@core/math` provides finite `F64` constants and functions for
     trigonometry, powers and rounding. Selection and magnitude preserve
-    the input numeric type. See @../../../progress/packages-and-builders/
-    (package progress) for current target support.
+    the input numeric type.
 ]
 
 [section:

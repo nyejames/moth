@@ -1,30 +1,63 @@
-In ordinary Moth code, `--` starts a single-line comment.
+### Writing comments
+
+Use `--` for a note to the next reader. To document a file or declaration,
+start a line with two dashes immediately followed by a template.
 
 [codeblock, $code "moth":
-    -- Explain why this value exists.
-    retry_count = 3
+    --[$md:
+        Helpers for **retrying** requests.
+    ]
+
+    -- TODO: Let the caller choose the delay.
+    --[:Number of attempts, including the first request.]
+    attempts #= 3
 ]
 
-Everything after `--` on that source-code line is comment text.
+The blank line after the first template makes it file documentation.
+The second template documents `attempts`. The TODO is an ordinary comment.
+Leave a space after the dashes when commenting out a line that starts
+with a bracket. A trailing comment after code always ends at the newline.
 
-The accepted structured-comment follow-up introduces multiline documentation
-and line comments in template heads after the syntax cutover. It retires
-`$note` and `$todo`. The rules below apply until that follow-up lands.
-See @../progress/ (Progress Matrix).
+### Attaching documentation
 
-### Template and moth template text
+After optional indentation, [$html:<code>--&#91;</code>] starts documentation at the beginning
+of a logical line of code. The matching bracket ends it. Only whitespace or
+a trailing line comment may follow on that line. Blank lines inside the
+template belong to its content.
 
-Template bodies are content, not ordinary code-token context.
+- A document applies to the next eligible declaration, including a local
+  declaration. Start the declaration on a later line. Modifiers and ordinary
+  comment lines can intervene. A blank line breaks the attachment.
+- Before the first source item, a blank line or the end of the file after
+  the document makes it the file's own documentation. Whitespace and ordinary
+  comments may precede it.
+- Each file and each declaration can have one document. Moth reports a
+  duplicate, missing or unsuitable target at the attachment site. It never
+  skips over a statement to find a declaration.
 
-Inside a template body, `--` is ordinary body text. A moth template `.mtf` file is
-the body of an implicit compile-time Markdown template, so `--` is text there
-too.
+The template builds a `String` at compile time. You can refer to constants,
+expressions and completed wrappers visible where you write it. File
+documentation uses the file's top-level scope. A function's parameters and
+locals aren't in scope above its declaration. Use `$md` for Markdown.
 
-To discard template-authored comment content, use
-[$html:<code>&#91;$note: ...&#93;</code>] as a child of a template body. `--` stays
-the comment marker for Moth code. `$todo` annotates the next source statement or
-declaration and is not a template comment. `$doc` likewise annotates
-declarations. See @../directives (Directives).
+Normal dependency and visibility rules apply. Finish all slots and resolve
+all text at compile time. A document can't leave a resource URL for the
+builder to place, supply a builder slot or run code at startup. Writing
+documentation alone emits no assets or page fragments.
+
+### Comments in templates
+
+In a template body, including a `.mtf` file, both dashes are literal text.
+A following bracket still opens a nested template. Put the comment inside
+that head to leave it out of the output.
+
+[codeblock, $code "moth":
+    message = [:Ready[-- Previously [old_message].]!]
+]
+
+This produces `Ready!`. See @../template-directives/#directive-heads
+(Head syntax and comments) for the balancing rules. Quoted data, code
+listings and embedded languages keep their own text rules.
 
 ### Required naming
 
@@ -125,9 +158,17 @@ MON has no Moth type bindings. It permits `String`, `string` and `_string`
 as labels and qualifiers. `Int`, `Uint`, `Float` and `Number` are ordinary
 user names in both languages. See @../mon/#mon-format (MON format).
 
+The three execution constraints `NOT_FAIL`, `NOT_USE_FAST_MATH` and
+`NOT_SUSPEND` have exact names. You can't redefine, shadow, import or
+alias a declaration to one of them. Other spellings such as `not_fail`,
+`NotFail` and `_NOT_FAIL` follow ordinary naming rules. MON permits
+even the exact names.
+
 ### Configuration names
 
-Source directives use the `$` marker. `$export` marks public declarations and direct-selection re-exports in `@mod.moth` and `@package.moth`. `$config` marks typed build inputs, `$doc` records declaration documentation and `$todo` annotates source statements or declarations. They can share one line or occupy consecutive lines before the same target, but duplicate names are invalid. Project and active-builder settings remain ordinary named configuration values, so `$project`, `$builder` and `$html_builder` are not directives.
+Use `$export` to publish a declaration or direct selection in a facade
+and `$config` to mark a typed build input. Project and builder settings
+are ordinary named values. See @../directives (Directives).
 
 Directive spellings do not reserve ordinary identifiers. Names such as `export`, `project`, `html_builder` and `entry` are available outside directive syntax.
 The reserved build-only filename `@config.moth` and the dependency root `@project` retain their separate path and package semantics.

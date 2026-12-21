@@ -33,9 +33,6 @@ inferred failure route or a compatible builtin `Error!` slot. A custom `E!`
 does not automatically receive implicit built-in failure. Postfix `!` remains
 available for ordinary fallible calls, not casts.
 
-The removed `cast!` spelling diagnoses. Use plain `cast` and the ordinary
-failure route instead.
-
 `catch` protects operand evaluation and the conversion. It can handle a
 fallible cast and other actual compatible failures in the selected expression.
 An infallible cast can also qualify for an authored safety catch; this

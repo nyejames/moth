@@ -32,10 +32,6 @@ cannot be reclaimed as names by changing ASCII case or adding leading
 underscores, so `From`, `IN` and `_in` are also invalid names. Quoted text
 such as `"from"` is still ordinary data.
 
-These forms replace the retired `$slot`, `$supplied` and `$in` directives,
-which now report a diagnostic suggesting the matching `from`, `if from` or
-`in` spelling.
-
 ### Compose style utilities with named inserts
 
 A style utility can be a constant insert. Its name carries both the CSS and
@@ -89,7 +85,7 @@ before a loop in that same head.
 Only a direct, top-level compile-time insert in an active entry routes to a
 builder destination. Nested, stored and aliased inserts keep ordinary
 template routing. The HTML builder recognises `title`, `description`, `lang`,
-`favicon`, `body_style`, `stylesheets` and `head`. An entry cannot send a
+`favicon`, `body_style`, `stylesheets`, `head` and `routes`. An entry cannot send a
 runtime fragment to a named builder destination. `$runtime` therefore cannot
 annotate a direct named `in` contribution.
 

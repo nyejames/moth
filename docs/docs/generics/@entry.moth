@@ -27,13 +27,18 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Generics
 
-    Use `Item = {}` to name a generic that accepts any eligible type.
-    A function uses the name in its signature. A Custom Type lists it
-    after `of`. Each declaration gets its own parameter and each use
-    resolves to a concrete instance at compile time.
+    A box of text and a box of numbers store different types of
+    values. You can describe both with one declaration. The important
+    choice is which parts of a signature need to agree.
 
-    Function calls infer their types from arguments and receiving context.
-    For a generic Custom Type, supply a receiving type such as `Box of String`.
+    - Use `Item = {}` when you just need to store or pass a value.
+    - Use `Number = NUMERIC` when you need arithmetic.
+    - Use a @../traits/ (trait) when you need particular fields or methods.
+
+    Repeat the same name within a signature to link positions. Each new
+    function gets its own parameter. Calls infer the type from arguments
+    and context. Give a constructor a receiving type such as `Box of String`.
+
 ]
 
 [section:

@@ -69,7 +69,7 @@ Backing is semantic, not a file-format choice. Precompiling or emitting a `MothS
         [: MothSource]
     ]
     [td:
-        [: Annotated project-local `.js` file]
+        [: Annotated project-local `.js` or `.wat` file]
         [: ProjectLocal]
         [: ExternalBinding]
     ]
@@ -89,7 +89,7 @@ using Lappet, signatures, a file location or managed package certification.
 Trusted implementations declare closed constraint evidence per callable.
 They may explicitly permit fast arithmetic, traps or recoverable failure.
 Unknown user bindings cannot self-declare these guarantees. The compiler
-checks `$safe_math` and `$infallible` through reachable calls, not by excluding
+checks `must NOT_USE_FAST_MATH` and `must NOT_FAIL` through reachable calls, not by excluding
 an entire package because one foreign function is imported. MothSource
 packages remain analysable regardless of where they are distributed. See
 @../directives/#constraints (Constraints).

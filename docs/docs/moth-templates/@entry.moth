@@ -31,7 +31,7 @@ listed = sync_navigation(sidebar_id)!
     system. It needs no frontmatter, embedded script block or separate template
     engine.
 
-    The compiler exports the folded result as `content`. Use plain `.md` for
+    Use `::Content` to render the template. Choose plain `.md` for
     portable Markdown and normal `.moth` when the file needs declarations,
     dependencies or runtime work.
 ]

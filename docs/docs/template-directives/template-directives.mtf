@@ -5,7 +5,7 @@ operand belongs to the directive immediately before it. Write `$code "moth"`
 without parentheses or an equals sign.
 
 Each directive name may appear once per head. A head accepts one formatter.
-A slot declaration and a note each need the whole head. A presence guard may
+A slot declaration needs the whole head. A presence guard may
 share its head only with one formatter written before it, as in
 `$md, if from note`. A slot loop may share its head only with a formatter. An
 insert may share its head with other compatible items and names exactly one
@@ -32,23 +32,32 @@ Construction requirements do not replace operand or placement rules. A source
 directive can require a particular kind of declaration or statement rather
 than a particular value type.
 
-### Comments and source annotations
-
-`$note` takes no operand and requires a balanced body. It can appear only as
-a child of a template body. The compiler skips the contents without evaluating
-them. A note contributes no output, establishes no receiving type and supplies
-no slot. It cannot stand alone as a value or an entry fragment.
+### Comments in a head
 
 [codeblock, $code "moth":
-    prompt = [:Run [$note: [old_command] used to go here.]tests]
+    prompt = [:Run [-- [old_command] used to go here.]tests]
+    label = [$md, -- Only show the next step when ready.
+        if ready:**Continue**]
 ]
 
-The note can contain balanced brackets. This example produces `Run tests`
-without looking up `old_command`.
+The first template produces `Run tests`. In a head, `--` starts a comment
+even if a bracket immediately follows. The comment ends at the newline
+or just before the head's closing bracket, whichever comes first. Count
+square brackets within the comment on that line. The first closing bracket
+matches the one before `old_command`. The next closes the head. The count
+resets at each newline. Quotes, commas, colons and names in the comment
+have no effect.
 
-Source code uses `$doc` to document a declaration and `$todo` to annotate
-a following declaration or statement. `$runtime` is also a source directive.
-It annotates a following direct entry body fragment and cannot appear in a
-template head. Source files and packages cannot add
-template directives. Builders can register destination names for root inserts.
-See @../directives (Source directives) for source attachment and diagnostics.
+After the newline in `label`, parsing resumes at `if`. Keep the comma
+between the formatter and the condition. A comment can't supply a missing
+operand.
+
+A nested head containing only comments and whitespace disappears before
+Moth routes contributions. It supplies no output, slot, type information
+or dependency. It can't stand alone as a value or page fragment. An empty
+collection `["[]"]` keeps its ordinary meaning.
+
+In body text, `--` stays literal. To document a declaration in code, see
+@../language-overview/#comments-and-naming (Comments and naming).
+`$runtime` belongs above a direct entry fragment. Builders can name root
+destinations but neither builders nor source files can add directives.

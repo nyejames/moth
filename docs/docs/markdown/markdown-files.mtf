@@ -1,48 +1,15 @@
-A `.md` file is plain Markdown content. It uses a separate plain-Markdown renderer and is not a moth template file.
-
-### What it is
-
-A `.md` file is rendered to HTML at compile time and exposed as one generated constant:
+The HTML builder renders `.md` files with a CommonMark-compatible
+renderer and GitHub Flavoured Markdown extensions. Select the file with
+`::Content` to get a compile-time `String`.
 
 [codeblock, $code "moth":
-    content #String = "<rendered html>"
+    readme #= @guide.md::Content
 ]
 
-The renderer is CommonMark-compatible with GFM extensions. It is not the Moth md renderer used by moth template files.
+Plain Markdown has no Moth scope. Two dashes remain text. Dollar signs,
+brackets and names follow Markdown rules. They can't run directives,
+insert Moth expressions or refer to module constants. The renderer
+preserves raw HTML. See @#rendering-contract (Rendering contract).
 
-### What it is not
-
-- It is not a moth template file. Moth template syntax is not interpreted.
-- It has no captures, directives or declarations.
-- It does not see same-directory module root constants or `@core/html` constants.
-- It has no Moth scope at all.
-
-### Moth syntax is not interpreted
-
-- Double-dash is Markdown text, not a Moth comment.
-- Dollar-prefixed text is text, not a template directive.
-- Double-bracket template bodies and single-bracket insertions are text, not template syntax.
-- Template delimiters, insertions and directives are literal text.
-
-### Compile-time dependency content
-
-The rendered HTML is a compile-time string constant. It folds before the consuming file uses it. It is not a runtime value.
-
-### Output type
-
-The exported field is `content`, a compile-time string constant. It is the only generated member.
-
-### Target and builder availability
-
-Plain Markdown is available in HTML project builds. The renderer is registered by the HTML builder.
-
-### File ownership and relative path
-
-A `.md` file belongs to the module that contains its directory. It follows the same dependency-path resolution as `.moth` and `.mtf` files.
-
-### Concepts related to Markdown files
-
-- For dependency syntax see @#markdown-dependencies (Markdown dependencies).
-- For renderer features see @#rendering-contract (Rendering contract).
-- For choosing between formats see @#choosing-a-content-format (Choosing a content format).
-- For Moth template files see @../moth-templates/#moth-template-files-files (Moth template files).
+You can still link to the original file or read it as text without a
+Markdown renderer. See @#markdown-dependencies (Markdown dependencies).

@@ -25,12 +25,11 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Plain Markdown
 
-    A `.md` file remains ordinary Markdown. The compiler renders it at compile
-    time and exports the HTML as `content`, but it never interprets Moth syntax
-    inside the file.
+    You can use the same Markdown document on your site and in a
+    repository. Select `::Content` to turn it into HTML at compile time.
+    Moth leaves template syntax alone. Choose a @../moth-templates/
+    (Moth template file) when you want to insert values or call helpers.
 
-    This keeps plain content portable across Markdown tools. Choose `.mtf` only
-    when content needs Moth constants, templates or `@core/html` helpers.
 ]
 
 [section:

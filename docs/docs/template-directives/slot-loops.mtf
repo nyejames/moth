@@ -40,6 +40,5 @@ also apply to wrappers imported through a facade or re-exported by a package.
 See @../templates/#slot-loops (Slot loops) for element routing, composition
 and evaluation order.
 
-`$before`, `$after` and `$fresh` are retired. Each now reports a diagnostic.
 Use a slot loop for repeated markup and write exceptional children
 explicitly.

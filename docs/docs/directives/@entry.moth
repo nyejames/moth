@@ -2,6 +2,7 @@
 @directives-basic content as directives_basic
 @constraints content as constraints
 @docs_styles navbar,
+    codeblock,
     section,
     language_theme_head,
     doc_level,
@@ -10,19 +11,21 @@
     sync_navigation,
     sidebar_id
 
-[in title:["Directives"]]
-[in description:["Source directives for exports, build inputs, documentation, runtime fragments, regions and numeric constraints, with their attachment and operand rules."]]
+[in title:["Directives and constraints"]]
+[in description:["Publish names, select arithmetic behaviour and require execution guarantees with must."]]
 [in head:[language_theme_head]]
 
 [:[navbar]]
 [:[sidebar]]
 listed = sync_navigation(sidebar_id)!
 [section, $md:
-    # Directives
+    # Directives and constraints
 
-    A source directive annotates the construct that follows it.
-    Use one to publish a name, document a declaration, opt an entry fragment
-    into runtime execution, label a region or set a constraint on a function.
+    A directive changes how Moth treats a piece of code. A constraint
+    asks Moth to prove something about it. For example, `$fast_math`
+    makes byte addition wrap. With `must NOT_FAIL`, Moth also checks
+    that the function can't let an error escape or reach a trap.
+
     For directives written inside brackets, see
     @../template-directives (Template directives). For HTML page metadata, see
     @../project-structure/#entry-config (Entry metadata and builder slots).
@@ -41,15 +44,31 @@ listed = sync_navigation(sidebar_id)!
 [section:
     [doc_level:
         [in key:constraints]
-        [in title:Numeric constraints]
+        [in title:Execution constraints]
         [in advanced:[constraints]]
 
         [$md:
-            Ordinary arithmetic checks for failure. Use `$fast_math` to select
-            fast semantics for eligible arithmetic on a function or complete
-            statement. Use `$safe_math` to require that reachable work avoids
-            fast arithmetic. Use `$infallible` to require that the boundary
-            lets no error escape and can reach no Moth panic or trap.
+            [codeblock, $code "moth":
+                $fast_math
+                increment {
+                    must NOT_FAIL,
+                    value U8 -> U8
+                :
+                    return value + 1
+                }
+            ]
+
+            `increment(255)` returns zero. Remove `$fast_math` and the
+            addition can overflow. Moth then rejects the function because
+            the error could escape.
+
+            - `must NOT_FAIL` rules out escaping errors and reachable traps.
+            - `must NOT_USE_FAST_MATH` rules out fast arithmetic, including in callees.
+            - `must NOT_SUSPEND` rules out waiting, including when joining child tasks.
+
+            Put constraints first in a callable's head. For a single runtime
+            statement, put either of the first two constraints on its own
+            line above it. A constraint never changes how the code runs.
         ]
     ]
 ]

@@ -143,6 +143,7 @@ Explicit-extension paths select a registered provider:
 [codeblock, $code "moth":
     @drawing.js draw
     @drawing.js as drawing
+    @vendor/limits.wat min_i32
 ]
 
 A bare explicit-extension clause requires `as` or at least one same-line direct selection. An explicit-extension clause with no registered provider gets a targeted diagnostic.

@@ -1,15 +1,19 @@
-In ordinary Moth code, comments begin with two minus signs:
+Use `--` for a line comment. Put a template immediately after the dashes
+to document the next declaration.
 
 [codeblock, $code "moth":
-    -- This source-code line is ignored by the compiler.
-    score = 10
+    --[:The number of points awarded for a win.]
+    win_bonus #= 10
+
+    score = win_bonus  -- The player won the first round.
 ]
 
-Template and moth template bodies are content. Two minus signs inside those bodies
-are text rather than source comments. To discard template content, use
-[$html:<code>&#91;$note: ...&#93;</code>] as a child of a template body. Use `--` for
-comments in Moth code. `$doc` and `$todo` attach to following source constructs
-rather than commenting out template bodies.
+To document the file, put the template at the top and leave a blank line
+after it. To comment out code that begins with a bracket, leave a space
+after the dashes.
+
+In a template body, `--` is text. A comment goes inside a nested head,
+as in @../template-directives/#directive-heads (Head syntax and comments).
 
 Use `snake_case` for values, constants and functions:
 

@@ -138,7 +138,7 @@ infallible catch handler is lowered only as skipped evidence and does not reach
 the step block. A body that always leaves the loop with `break` or `return`
 keeps no ordinal update and cannot fail on one. Under `$fast_math` an emitted
 ordinal update traps instead of returning through a failure lane, and that fatal
-delivery counts as fast range evidence for `$safe_math` even when the loop
+delivery counts as fast range evidence for `must NOT_USE_FAST_MATH` even when the loop
 authors no step.
 
 [codeblock, $code "moth":
@@ -174,7 +174,7 @@ zero step stays a compile-time diagnostic. An `I32` ordinal overflow also traps
 rather than wrapping. A non-finite or out-of-range *uncommitted* floating
 candidate keeps its ordinary termination rule and does not trap.
 
-Fast range-guard delivery is fast use for `$safe_math`, even when the header
+Fast range-guard delivery is fast use for `must NOT_USE_FAST_MATH`, even when the header
 contains no authored arithmetic. See @../directives/#constraints (Constraints)
 and @../../developer-docs/numeric-backend-contract (Numeric backend contract).
 

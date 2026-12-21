@@ -94,7 +94,7 @@ A slot loop body can:
 - apply other wrappers to those pieces
 - contain another slot loop over a different slot
 
-A body cannot yet perform new work on an item or index. Field reads, indexing,
+A slot loop body cannot perform new work on an item or index. Field reads, indexing,
 arithmetic, calls using an item, conditions that depend on an item and a `by`
 step are rejected. The same limits apply to private, stored, imported and
 re-exported wrappers. A wrapper is checked even when every known application
@@ -157,10 +157,3 @@ Compile-time slot loops count towards the project's template loop iteration
 limit. A fixed-capacity receiver needs a proven bound for every element the
 loop can produce. These rules apply to compiled constants, runtime
 applications, imports and re-exports alike.
-
-### Migrating from child decoration
-
-Moth previously wrapped each direct child with `$before` and `$after` and let
-one child opt out with `$fresh`. These directives are retired and report a
-diagnostic. Replace a per-child prefix and suffix with a slot loop over the
-default slot, and compose exceptional children explicitly as shown above.
