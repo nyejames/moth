@@ -1594,11 +1594,19 @@ fn numeric_slot_wait_keeps_enclosing_constructors_and_return_channels() {
         assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 2);
     }
     let length = format!("({template}).length()");
-    // Header completion must reach the ordinary const eligibility boundary.
+    // Stepped collection headers now execute through the shared cursor; verify the completed step
+    // runs (stride 2 over two elements visits index 0 only).
     let stepped = format!(
-        "render #{{ -> I32:\n    value ~= 1\n    loop [0, 1] by {length} {{ return 1 }}\n    return 9\n}}\nnumber #{{ -> I32: return 2}}\n"
+        "render #{{ -> I32:\n    value ~= 1\n    visits ~= 0\n    loop [0, 1] by {length} {{ ~visits += 1 }}\n    return visits\n}}\nnumber #{{ -> I32: return 2}}\nout #I32 = render()\nresult = out\n"
     );
-    let failure = parse_single_file_ast_diagnostic(&stepped);
+    let (ast, _, _) = parse_single_file_ast(&stepped);
+    assert_eq!(folded_result_i32(&ast), i32_value(1));
+    // Unsupported expressions completed through the same wait must still reach the ordinary const
+    // eligibility boundary.
+    let unsupported = format!(
+        "render #{{ -> I32:\n    value ~= 1\n    entries [I32 = I32] = [1 = {length}]\n    return 9\n}}\nnumber #{{ -> I32: return 2}}\n"
+    );
+    let failure = parse_single_file_ast_diagnostic(&unsupported);
     assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0053",

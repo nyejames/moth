@@ -22554,6 +22554,13 @@ contract = "language.loops.const_stepped_collection_loop_keeps_shared_access_bet
 role = "primary"
 
 [[case]]
+id = "const_function_package_html_css_workload_success"
+path = "const_function_package_html_css_workload_success"
+tags = ["integration", "functions", "const", "html", "css", "imports", "templates", "loops", "receivers"]
+contract = "language.functions.const_package_helpers_compose_html_css_and_assets"
+role = "primary"
+
+[[case]]
 id = "const_function_loop_control_success"
 path = "const_function_loop_control_success"
 tags = ["integration", "functions", "const", "constant-evaluation"]
