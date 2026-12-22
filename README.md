@@ -28,7 +28,7 @@ Data is shared by default, mutation and copying are explicit and the compiler ha
 <div align="center">
 
 [Docs](https://nyejames.github.io/moth/docs/) |
-[Quick-reference cheatsheet](./docs/docs/cheatsheet/moth-language-cheatsheet.mtf) |
+[Quick-reference cheatsheet](https://nyejames.github.io/moth/docs/cheatsheet/) |
 [Getting started](#getting-started)
 
 </div>
@@ -231,12 +231,10 @@ The compiler itself is a Rust library with a builder SDK for creating specialise
 
 <div align="center">
 
-[Compiler Design](./docs/compiler-design-overview.md) |
-[Build System Design](./docs/build-system-design.md) | 
+[Progress Matrix](https://nyejames.github.io/moth/docs/progress/) |
 [Developer Docs](https://nyejames.github.io/moth/developer-docs/)
 
 </div>
-
 
 
 ## Development
