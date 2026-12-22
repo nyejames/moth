@@ -268,6 +268,11 @@ Use the ordinary [map storage rules](docs/collections/hash-maps.mtf) for text. R
 
 ### 10. Typed slots
 
+Sections 10 and 11 describe the syntax migration baseline. After qualification,
+the [value slot design](template-value-slots-design.md) extends these rules
+with typed direct reads, whole inserts and colonless applications with
+arguments. The collecting behaviour below still applies to untyped reads.
+
 A slot collects ordered contributions. It does not require exactly one value. Use an ordinary parameter or Custom Type field to express an exactly-one requirement.
 
 Use `[from]` for default content, `[from title]` for a named slot and `[from 1]` for the first position. Keys are bare names or positive integer positions. Read a slot without introducing a binding. A read owns its whole head and has no body. Its optional fallback follows the key, as in `[from = "Body"]` or `[from title = "Draft"]`. Ordinary reads have no type annotation. Pipes introduce bindings only where the grammar calls for them.

@@ -18,6 +18,11 @@ one. Use `[if from title:...]` for presence. In
 Only the trailing capture introduces a binding. Ordinary reads infer their
 type from the receiving construction.
 
+The next [value slot and root design](template-value-slots-design.md)
+adds typed parameters, optional rendering and whole arguments after syntax
+qualification. It also replaces the named config records shown in this
+migration baseline. The ordinary collection grammar stays intact.
+
 The [constraint and comment design](constraint-and-structured-comments-design.md)
 follows that cutover and the required frontend/const work. It does not
 expand the active migration. The current grammar remains the reference
@@ -182,7 +187,9 @@ render {
 
 A [trait](docs/traits/trait-declarations.mtf) uses `=` and a nonempty, comma-separated list of common fields and head-only method requirements. Keep `This` and `~This` for method receivers. A type satisfies the requirements structurally. No claim, marker or user-defined incompatibility is available. Keep `must` for execution constraints. An empty list declares an unrestricted generic, even if the name also passes trait casing.
 
-Each required direct trait input of an ordinary free function introduces an independent generic parameter. Use a repeated named generic to relate inputs and results. A trait never denotes a runtime value.
+Each required direct trait input of an ordinary free function introduces an independent generic parameter. Use a repeated named generic to relate inputs and results. A trait never denotes a runtime value in this design. The later
+[composition study](trait-composition-design.md) considers closed collections
+of implementations separately.
 
 ## 5. Custom Types and anonymous values
 

@@ -33,7 +33,9 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued after syntax and const qualification.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
+- [Value slots and typed root destinations](./plans/value-slots-and-typed-roots.md) - **Accepted design, queued after syntax and const qualification.** Deliver whole arguments, typed single values, optional output, predicates and captures. Publish checked static destinations and migrate project and builder configuration. This is the prerequisite for the Core HTML and CSS wrapper rework. Richer per-item slot loops, generated routes and the public SDK can follow independently of that rework.
+
+- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued after value slots and config migration.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
 
 - [Structured documentation and template head comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued after constraint contracts.** Replace `$doc` with `--[...]` documentation in code. Support balanced line comments in template heads. Remove `$note` and `$todo` and keep TODOs ordinary comment text. Preserve body text and reuse compile-time documentation folding.
 
@@ -41,7 +43,9 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 
-- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after the coordinated syntax, Custom Type and const preparation work. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
+- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after constrained closures. Reuse the qualified syntax, Custom Types, const preparation and typed entry destinations. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
+
+- [Typed builder SDK for static content](./plans/typed-builder-sdk-plan.md) - Queued immediately after the HTML route proof. Expose exported nominal receivers, ordered folded data, logical schemas and source diagnostics. Prove an external Rust catalogue builder before any guest execution. Mothagy can use this checkpoint for a first content-only experiment.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
 
@@ -54,6 +58,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - [Reusable generics and trusted Core bindings](./plans/reusable-generics-and-core-bindings-plan.md) - **Accepted design, queued.** Consume structural matching. Introduce `Item = {}`, `Textual = DISPLAY_TEXT` and independent required trait inputs on ordinary free functions. Keep linked results named. Release `type` in Moth and MON. Deliver closed numeric families, bounded call context, explicit nominal receivers and trusted scalar binding instances.
 
 - [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Accepted design, queued.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
+
+- [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
 
 - TODO plan: Custom Type layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm aggregate lowering consume them. The nominal type model stays unchanged. Needs to be done before Wasm backend hardening.
 
@@ -70,6 +76,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - Large review and tidy up of the core documentation. Reduction of bloat, repetition and redundant or verbose terminology to tighten them up. This is sequenced here due to a large number of features having been implemented that are close to the final feature set for Moth, and its worth trimming the compiler design and build system design docs down particularly around that hardened design state. The Cheatsheet and advanced user facing language docs also need attention.
 
 - [HTML mixed JavaScript and Wasm backend](./plans/html_project_backend_wasm_final_implementation_plan.md) **Plan needs major review before activation** - it is very stale and old compared to current compiler state and a full review of the wasm backend implementation and final direction needs to be done before this activates. 
+
+- [Native Wasm embedding](./plans/native-wasm-embedding-plan.md) - Queued compiler work. Reuse structured Wasm lowering and validated memory plans for selected facade exports, native imports and a matching host manifest. Lappet owns real game and server execution under its separate [application integration gate](../../crates/lappet/roadmap.md#7-connect-real-moth-applications).
 
 - TODO plan: Structural feature selection and config-only feature declarations. Add pre-graph $feature source selection, declared feature names, builder identity predicates and selection-aware graph/interface/cache validation. Promote this to a hard prerequisite before enabling multi-builder projects.
 
@@ -127,25 +135,27 @@ on the Never return contracts row.
 
 ## Builder slot and template constraints
 
-Runtime top-level named builder slots remain unsettled. Direct const root inserts
-supply the builder's declared destinations. The queued HTML `routes` destination
-accepts `[Route]`. Its pages still receive explicitly rendered `String` bodies.
-Other typed destinations need separate design. A stylesheet insert contributes
-one tracked CSS origin and head deduplication compares each complete rendered
+The [slot design](../template-value-slots-design.md) governs the next
+cutover. Direct named inserts in entries and config stay const-required.
+Runtime named root inserts remain deferred. HTML adds the first production
+nominal sequence, `routes`, after the shared receiving contract. Its page
+bodies still require rendered text. The public SDK follows that proof.
+A root destination grants no special meaning to nested fields.
+
+A stylesheet insert contributes one tracked CSS origin and head deduplication compares each complete rendered
 contribution. Multiple resources per stylesheet insert and finer head
 deduplication remain open.
 
-An imported insert declared with a collection type fills a matching ordered
+For stored colon bodies, an imported insert declared with a collection type fills a matching ordered
 slot. An imported text insert still fills only character-text slots. Routing
 its operands into an ordered receiver needs receiver-dependent facts the public
 pattern does not carry, such as numeric intake and element versus splice roles.
-This extension remains separate from the sequenced slot-loop work. CSS utilities still target a
+A stored whole argument already carries its operand type and needs no such reinterpretation. CSS utilities still target a
 text style slot even when another slot in the same wrapper collects strings.
 
-`$required` is a later candidate whose value and exact behaviour need
-reconsideration. `$unique` is deferred. Neither is accepted or implemented.
-Loop-level uniqueness is excluded. Const-function implementation stays separate
-from builder slots.
+Value slots express required inputs and reject duplicate supplies. Keep
+collection deduplication, loop uniqueness and required accumulating content
+outside this change. Do not introduce `$required` or `$unique`.
 
 ## File selection and static route follow-ups
 
@@ -277,11 +287,16 @@ Separately deferred:
 
 ## Trait ecosystem follow-ups
 
+Keep [standalone trait values](./standalone-trait-values.md) outside the sequence.
+Reopen Level 1 only for a demonstrated package need. Indexed selection and
+first-class storage remain research. None blocks the SDK, composition study
+or native embedding.
+
 After the structural migration, review these extensions separately:
 
 - opaque trait results only as future research, separate from caller-selected named results
 - diagnostics and tooling polish
-- broader standard trait taxonomy that keeps traits as static contracts only
+- broader standard trait taxonomy with structural matching
 
 ## Time package follow-ups
 

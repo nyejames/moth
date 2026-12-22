@@ -2,13 +2,17 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Design and baseline | Qualified V1 templates, migrated callable constraints and settled head comments | Compare the portable representation with ordinary loop semantics |
+| Queued | Design and baseline | Qualified V1 templates, published value slots and captures, migrated callable constraints and settled head comments | Compare the portable representation with ordinary loop semantics |
 
 A package author should be able to render a product's price and conditionally
 include a row without first building an array of strings. Keep the same
 behaviour when the wrapper moves behind a module or package facade.
 
-This work follows the syntax merge. The [slot-loop reference](../../docs/templates/slot-loops.mtf),
+Reuse the [value slot](../../template-value-slots-design.md) predicate and
+capture machinery. This plan adds computation over each collected element.
+Keep whole-value predicates and their publication in the earlier cutover.
+
+The [slot-loop reference](../../docs/templates/slot-loops.mtf),
 [header grammar](../../docs/template-directives/slot-loops.mtf) and
 [bracket design](../../unified-bracket-construction-design.md) define today's
 boundary. [Ordinary collection loops](../../docs/loops/collection-loops.mtf)
