@@ -29,5 +29,30 @@ a loose contribution by position.
 
 The HTML helper `img` puts the whole path in its first slot. Its body
 composes the characters. Pass `logo` directly. Spreading it in the slot
-argument is an error. See @../template-directives/#slot-directives
-(Slots and inserts) for a positional example and presence guards.
+argument is an error.
+
+### Test for a contribution with `if from`
+
+Use a presence guard when a caller can choose whether a piece of output
+appears. The guard can test a name even when no slot prints its value.
+
+[codeblock, $code "moth":
+    button #= [$html:<button[if from disabled:[" disabled"]]>[from]</button>]
+    active = [button:Save]
+    inactive = [button:[in disabled:]Save]
+]
+
+Both buttons read `Save`. Only the second has the `disabled` attribute.
+Its empty insert still counts. The guard body supplies the leading space
+before the attribute name.
+
+### Supply an HTML page title
+
+An `in` at the top level of an active `@entry.moth` sends a compile-time
+value to the selected builder. The HTML builder accepts a `title`.
+
+[codeblock, $code "moth":
+    [in title:Build report]
+]
+
+Inside a card, `title` names the card's slot. Here it sets the page title.

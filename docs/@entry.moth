@@ -22,35 +22,99 @@ listed = sync_navigation(sidebar_id)!
         ]
     ]
 
-    Moth is a statically typed language for building software you can read
-    one piece at a time. Look at a call to see which arguments it can
-    change. Look at a function's signature to see which errors it can return.
+    Moth is a language for creating reliable software in elegant codebases.
+    It's statically typed, general purpose and designed for WebAssembly
+    and the browser.
 
-    ## From a list of names to a page
+    We want strict guarantees and a language that's a pleasure to write.
+    Four goals shape everything in Moth.
+
+    - **Local reasoning.** The code in front of you tells you what it does. You can change it without holding the whole project in your head.
+    - **Memory safety.** The compiler works out how long your data needs to live, so you don't have to.
+    - **Explicit and predictable behaviour.** Nothing changes, fails or gets copied behind your back.
+    - **Powerful features from simple rules.** Learn a form once and use it for lists, text, components and whole pages.
+
+    [highlight, $md: This site is written in Moth. Browse its @https://github.com/nyejames/moth/tree/main/docs (source on GitHub).]
+
+    ## See what your code can change
 
     [codeblock, $code "moth":
-        names [String] = ["Priya", "Rob"]
+        append_scores {
+            scores ~[I32], extra [I32]
+        :
+            loop extra |score| {
+                ~scores.push(score)
+            }
+        }
 
-        $runtime
-        [$html, loop names |name|:
-            <p>Hello, [name]!</p>
+        scores ~= [10, 20]
+        extra = [30, 40]
+        trial ~= copy scores
+        append_scores(~trial, extra)
+
+        -- scores: [10, 20]
+        -- trial:  [10, 20, 30, 40]
+    ]
+
+    Look at the call. `~trial` tells you that `append_scores` may change
+    `trial`. There's no `~` on `extra`, so you know it stays as it is.
+    Moth shares data by default and only copies it when you ask.
+
+    ## Memory safety without the paperwork
+
+    You don't write lifetimes, reference types or move operators. The
+    compiler checks who can use your data and works out when to let it go.
+    We're aiming for safe, automatic memory management in Wasm release
+    builds with no tracing garbage collector.
+
+    ## One idea, from a list to a website
+
+    [codeblock, $code "moth":
+        names #= ["Priya", "Rob"]
+        greetings #[String] = [loop names |name|:
+            [:Welcome to Moth [name]!]
+        ]
+
+        [$md:
+            # Greetings
+
+            [$html, loop greetings |greeting|:
+                <p>[greeting]</p>
+            ]
         ]
     ]
 
-    `["[String]"]` is a list of strings. Each `String` is itself a
-    collection of characters, also written `["[Char]"]`. The loop builds
-    one page, with a paragraph for each name. Inside the body,
-    `["[name]"]` contributes the characters of that name.
+    This is a complete page. Square brackets build a list of greetings,
+    then the document that shows them. Text is a collection too, so you
+    can loop over it, compose it and pass it around with the same rules.
 
-    At the top level, templates are constant by default. `$runtime` asks
-    the page to produce this fragment at startup. You can mix both kinds
-    of fragment and read the page in the order it appears.
+    You can make components out of the same pieces. There's no separate
+    template language to learn or macro system to decode. The `#` marks
+    work that happens at compile time, so Moth can finish the whole page
+    before anyone visits it.
 
-    Start with @./docs/language-overview/ (Language basics), look up a form
-    in the @./docs/cheatsheet/ (cheatsheet) or check
-    @./docs/progress/ (compiler support).
+    ## Everything designed together
 
-    [highlight, $md: This site is written in Moth. Browse its @https://github.com/nyejames/moth/tree/main/docs (source on GitHub).]
+    The compiler, build system and packages come from one design. Point
+    Moth at a folder and it can check your code, build each page, place
+    your images and reload the browser as you work. You don't need a
+    separate bundler or template engine.
+
+    A project builder decides what your code becomes. The HTML builder
+    makes websites today. The same language can grow into other places
+    without changing what your code means.
+
+    ## Come and try it
+
+    Moth is in early Alpha. You can already use it to build sites in HTML
+    and JavaScript. WebAssembly support, the full memory model, closures
+    and channels are still in development. Expect breaking changes until
+    the first stable release.
+
+    - @./docs/getting-started/ (Build your first page) in a few minutes.
+    - @./docs/language-overview/ (Learn the language) from the basics.
+    - @./docs/cheatsheet/ (Open the cheatsheet) when you need to look something up.
+    - @./docs/progress/ (See what works today) in the compiler support tables.
 
     The project uses AI tools to help write and review code.
     @https://github.com/nyejames/moth/blob/main/HUMANS.md (HUMANS.md)

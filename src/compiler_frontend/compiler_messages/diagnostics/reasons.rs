@@ -2437,7 +2437,6 @@ pub enum CommonSyntaxMistakeReason {
     ConstKeyword,
     MatchKeyword,
     StructKeyword { keyword: StringId },
-    SignatureParenthesisDelimiter,
     SignatureAsKeyword,
     InvalidCompileTimeBindingSpacing,
     InvalidMutableBindingSpacing,

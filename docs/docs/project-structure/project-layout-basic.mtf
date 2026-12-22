@@ -2,17 +2,13 @@ A Moth project is the directory you select. That directory is both the build roo
 
 ### Starter config
 
-`@config.moth` groups settings in anonymous custom values:
+Fill in settings with `in` at the top level of `@config.moth`:
 
 [codeblock, $code "moth":
-    project #= (
-        name = "my_site",
-    )
-
-    html #= ()
+    [in project_name:my_site]
 ]
 
-`name` is optional and falls back to the selected folder name. There are no `$project` or `$html_builder` directives.
+`project_name` is optional and falls back to the selected folder name. See @#project-config (Project config) for the other settings.
 
 ### Where things live
 

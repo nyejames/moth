@@ -64,9 +64,9 @@ collections, `Byte` and `Dec` are outside the input types.
 
 Only `$config` declarations create explicit-only input contracts.
 
-- `project #= (version = "1.0")` is project metadata, not a `version` input provider.
+- `["[in version:1.0]"]` sets project metadata. It is not a `version` input provider.
 - An ordinary `version #String = "1.0"` is a helper constant, not an input provider.
-- Using `version = release_version` inside `project #= (...)` does not rename the input contract.
+- Passing an input to a setting, as in `["[in version, release_version]"]`, does not rename the input contract.
 - `@project` publishes only predefined project fields.
 
 Matching declarations within one compilation boundary agree on name, resolved type, optionality, required or default state and normalised default value. Each project or package boundary owns its own namespace.
@@ -81,18 +81,16 @@ Bootstrap contracts resolve from explicit input, a compatible builder primitive 
 
 ### Inputs in `@config.moth`
 
-In `@config.moth`, the `$config` declaration sits at the top level and the grouped project field carries only `name = expression`; for example:
+In `@config.moth`, the `$config` declaration sits at the top level. An `in` passes its value to a setting. For example:
 
 [codeblock, $code "moth":
     $config
-    version #String = "0.1.0"
+    v #String = "0.1.0"
 
-    project #= (
-        version = version,
-    )
+    [in version, v]
 ]
 
-The `version` binding declares the input and `project #=` passes its resolved value. Only `$config` declarations create explicit-only providers.
+The `v` binding declares the input and `in version` passes its resolved value to the project. Only `$config` declarations create explicit-only providers.
 
 ### Command build-input parsing and resolution
 
@@ -155,6 +153,6 @@ Moth source cannot inspect or branch on operating system, architecture, backend,
 
 ### Concepts related to build inputs
 
-- For `project` and builder settings see @#project-config (Project config).
+- For project and builder settings see @#project-config (Project config).
 - For builder slots see @#entry-config (Entry metadata and builder slots).
 - For general directive grammar see @../directives (Directives).

@@ -452,7 +452,6 @@ unit_code! {
         ConstKeyword = 12,
         MatchKeyword = 13,
         StructKeyword = 14,
-        SignatureParenthesisDelimiter = 15,
         SignatureAsKeyword = 16,
         InvalidCompileTimeBindingSpacing = 17,
         InvalidMutableBindingSpacing = 19,
@@ -509,9 +508,6 @@ impl CommonSyntaxMistakeCode {
             CommonSyntaxMistakeReason::StructKeyword { keyword } => {
                 (Self::StructKeyword, Some(*keyword), None, None)
             }
-            CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-                (Self::SignatureParenthesisDelimiter, None, None, None)
-            }
             CommonSyntaxMistakeReason::SignatureAsKeyword => {
                 (Self::SignatureAsKeyword, None, None, None)
             }
@@ -563,9 +559,6 @@ impl CommonSyntaxMistakeCode {
             Self::ConstKeyword => CommonSyntaxMistakeReason::ConstKeyword,
             Self::MatchKeyword => CommonSyntaxMistakeReason::MatchKeyword,
             Self::StructKeyword => CommonSyntaxMistakeReason::StructKeyword { keyword: keyword? },
-            Self::SignatureParenthesisDelimiter => {
-                CommonSyntaxMistakeReason::SignatureParenthesisDelimiter
-            }
             Self::SignatureAsKeyword => CommonSyntaxMistakeReason::SignatureAsKeyword,
             Self::InvalidCompileTimeBindingSpacing => {
                 CommonSyntaxMistakeReason::InvalidCompileTimeBindingSpacing

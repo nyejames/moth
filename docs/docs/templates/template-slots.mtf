@@ -53,6 +53,9 @@ when both pieces are empty. An empty path still fills the position.
 
 ### Declaration and insert forms
 
+`from` and `in` are keywords. `from` controls where a wrapper places its
+caller's content and `in` controls where the caller's content goes.
+
 [codeblock, $code "moth":
     card #= [:
         <h1>[from title = "Untitled"]</h1>
@@ -84,7 +87,13 @@ its head and cannot open a body.
 
 `in` accepts only a bare named target. Quoted names such as `in "title"`
 and positional targets are invalid. Each insert fills one named slot. A head
-can hold only one `in`.
+can hold only one `in`. It can share that head with other items, such as
+the formatter in `["[in note, $md:**Draft**]"]`.
+
+`from` and `in` are reserved words in Moth and MON. Like other keywords, they
+cannot be reclaimed as names by changing ASCII case or adding leading
+underscores, so `From`, `IN` and `_in` are also invalid names. Quoted text
+such as `"from"` is still ordinary data.
 
 ### Defaults
 
@@ -147,6 +156,14 @@ Declare positions with positive integers. The first loose contribution fills
 the lowest declared position. A positional declaration may have a default.
 Only named slots accept `in`.
 
+[codeblock, $code "moth":
+    link #= [$html:<a href="[from 1 = "/"]" title="[from hint]">[from]</a>]
+    guide = [link, "/guide":[in hint:Read the guide]Guide]
+]
+
+The first loose contribution fills position 1. The named insert supplies the
+hint and the remaining text fills the default slot.
+
 ### Routing rules
 
 - Take loose arguments after the receiver, then loose body contributions, in source order. Fill positional slots in ascending numeric order. A nested construction or a child loop occupies one position even when it emits zero or many elements.
@@ -186,12 +203,36 @@ A nested insert follows its immediate receiver:
     [card:[in title:Guide[in note:Draft]]Body]      -- error: nothing in the title payload declares note
 ]
 
+### Compose style utilities with named inserts
+
+A style utility can be a constant insert. Its name carries both the CSS and
+the destination. Several utilities can target the same receiving wrapper.
+
+[codeblock, $code "moth":
+    heading #= [$html:<h2 style="[from style]">[from]</h2>]
+    heavy #= [in style:font-weight: 700;]
+    red #= [in style:color: red;]
+
+    warning = [heading, heavy, red:Build failed]
+]
+
+The heading receives `font-weight: 700;color: red;` in that order. To style
+only part of the heading, apply an element wrapper inside its body and pass the
+utility to that nested wrapper. A function returning `String` can supply CSS
+text. Its caller still chooses a destination with `in style`.
+
 ### Presence guards
 
 `if from` tests whether routing supplied a key. It never reads the stored or
 rendered value and supplies no type evidence. If a guard is the only use of its key,
-the enclosing construction supplies the receiving type. The directive syntax and head restrictions live on the template
-directives page (see @../template-directives (Template directives)).
+the enclosing construction supplies the receiving type.
+
+A guard accepts the same default, named and positional keys as `from`. It
+requires a colon and body, takes no default and has no `else` form. Write it
+as a child of a template body. It cannot stand as a statement, a value, a
+fragment root or a directive operand. It can share its head only with one
+formatter written before it, as in `$md, if from note`.
+
 Presence follows these rules:
 
 - a guard is true when at least one contribution routes to its key in the
@@ -210,12 +251,28 @@ routed payload and skips its evaluation. It still reports a type error,
 const-required violation or missing resource path. A key that also has a `from`
 occurrence keeps ordinary evaluation and output.
 
+A loop inside a guard-only `in` is part of that payload. A loop that shares
+the receiver's head runs normally. Only its aggregate goes to the slot.
+See @#template-control-flow (Template control flow).
+
+A stored or exported wrapper keeps its unresolved guards. A guard in a plain
+loop body can survive storage. Compilation rejects a guard that would have
+to cross a wrapper applied only when output exists, such as head content
+before a loop in that same head.
+
 ### Builder root slots
 
 A builder can register named destinations for direct top-level const inserts.
 On an active entry root, a direct const `in` routes to that builder destination
 rather than to an ordinary template slot. Only a direct root insert routes. A
 nested, stored or aliased insert remains ordinary template composition.
+A runtime fragment cannot supply a named destination, so `$runtime` cannot
+annotate one of these inserts.
+
+[codeblock, $code "moth":
+    [in stylesheets:[@assets/site.css]]
+    [in head:<meta name="theme-color" content="#222222">]
+]
 
 Builder slot values are builder-interpreted. Their fallbacks and output policies
 belong to the selected builder, not to the language-level occurrence default
@@ -306,7 +363,7 @@ nonempty.
 
 ### Structural helpers in runtime values @#structural-helpers-in-runtime-values
 
-`in`, `from` and `if from` are structural forms. They resolve during
+`in`, `from` and `if from` control composition. They resolve during
 compilation, even when their content executes at runtime. A standalone `in`
 must not escape into a runtime value, including from a function that is never
 called. A `String` return annotation does not make it legal, and a nonconstant

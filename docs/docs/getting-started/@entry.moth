@@ -74,17 +74,23 @@ listed = sync_navigation(sidebar_id)!
     ## Project settings @#project-settings
 
     The directory you selected is the source root. In `@config.moth`,
-    you can change the project name and HTML settings.
+    fill in the settings you want to change. You use the same `in` that
+    set your page's title.
 
     [codeblock, $code "moth":
-        project #= (
-            name = "my_site",
-        )
-
-        html #= ()
+        [in project_name:my_site]
+        [in html_title_postfix: | My site]
+        [in redirect_index_html, false]
     ]
 
-    Both values are optional. An empty `html` uses the builder defaults.
+    Put text after a colon, where a leading space belongs to the setting.
+    Put any other value after a comma. Every setting here is optional and
+    keeps its default until you supply one.
+
+    Support for this form is on its way. Until it arrives, keep the
+    `project` and `html` records that `moth new` writes for you.
+    @../progress/ (Compiler support) tracks the change.
+
     Even an empty `@entry.moth` produces a page. Add another entry in
     `about/` to give your site a second page. See @../project-structure/
     (Project structure) for modules, build inputs and routes.
@@ -126,7 +132,7 @@ listed = sync_navigation(sidebar_id)!
         [data:
             [$md:`new html`]
             [: Creates an HTML project.]
-            [$md: Accepts an optional path and `--force`. Creates `@config.moth`, `@entry.moth` and optionally `.gitignore`. The project and HTML settings are top-level compile-time constants.]
+            [$md: Accepts an optional path and `--force`. Creates `@config.moth`, `@entry.moth` and optionally `.gitignore`.]
         ]
 
         [data:
@@ -196,7 +202,7 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Use an external package
 
-    Place a local copy of the exact build in a package library. For example, with the default library, use `packages/renderer/2027.2-debug/` under your project root. The build directory needs its own `@package.moth` and `@config.moth` with matching name and version fields.
+    Place a local copy of the exact build in a package library. For example, with the default library, use `packages/renderer/2027.2-debug/` under your project root. The build directory needs its own `@package.moth` and an `@config.moth` that sets a matching `project_name` and `version`.
 
     Add the dependency at the top level of your project's `@config.moth`:
 
@@ -206,7 +212,7 @@ listed = sync_navigation(sidebar_id)!
 
     In your source, write `@graphics` to import its public namespace. Then run `moth check .`, `moth dev .` or `moth build .` as usual. These commands use the declared build. They don't download packages or try another version if it is missing.
 
-    Set `project.package_libraries` to replace the default `packages/` library. An explicit empty collection disables lookup, even if `packages/` contains the requested build. See @../project-structure/#project-config (Project config).
+    Set `package_libraries` to replace the default `packages/` library. An explicit empty collection disables lookup, even if `packages/` contains the requested build. See @../project-structure/#project-config (Project config).
 ]
 
 [section, $md:

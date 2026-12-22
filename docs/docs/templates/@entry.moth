@@ -32,8 +32,14 @@ listed = sync_navigation(sidebar_id)!
     brackets build collections of other types, and the same slot rules
     let you compose both. See @../collections (Collections and maps).
 
-    @#template-directives Find every formatter and structural form in
-    the @../template-directives (Template directives reference).
+    A few keywords control what a template contains. `if` includes content
+    when a condition holds and `loop` repeats it. `from` marks a place for
+    your caller's content and `in` sends content there. `if from` and
+    `loop from` combine them to test for that content or repeat over it.
+
+    @#template-directives Directives such as `$md` and `$html` change how
+    Moth reads a template's text. Find them in
+    @../template-directives (Template directives).
 ]
 
 [section:

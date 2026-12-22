@@ -2,19 +2,15 @@ A Moth project is a directory tree rooted at the directory selected by the comma
 
 ### Starter shape
 
-The optional project config uses compile-time anonymous custom values:
+The optional project config supplies each setting with a direct top-level `in`:
 
 [codeblock, $code "moth":
-    project #= (
-        name = "my_site",
-    )
-
-    html #= ()
+    [in project_name:my_site]
 ]
 
-The `project` value and its `name` field are optional. An omitted name uses the selected directory name. The active builder section follows its own required or optional presence rule. HTML permits an omitted section and applies its defaults.
+An omitted `project_name` uses the selected directory name. A builder can require some of its own settings. Every HTML setting is optional and has a default.
 
-A configurable value uses `$config` before one explicitly typed top-level `#` binding. `project` and `html` stay ordinary compile-time custom values. No `$project`, `$builder` or `$html_builder` directive exists.
+A configurable value uses `$config` before one explicitly typed top-level `#` binding. See @#project-config (Project config) for the settings and their types.
 
 ### Project root contents
 
@@ -93,10 +89,7 @@ For the full package contract see @../packages/#project-local-packages (Project-
 `moth new html` creates an `@config.moth` with an explicit valid project name, a root-level `@entry.moth` and a `.gitignore` containing `/_dev` and `/_release`. The generated config is:
 
 [codeblock, $code "moth":
-    project #= (
-        name = "my_site",
-    )
-    html #= ()
+    [in project_name:my_site]
 ]
 
 The generated entry contributes document metadata and a starter page through direct root inserts. Deleting the generated config is valid when the directory name is a valid project identifier.

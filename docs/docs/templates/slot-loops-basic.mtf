@@ -17,10 +17,26 @@ each of its members.
     people = [list:[names]]
 ]
 
-Here `people` lists Priya and Rob. A second binding names each item's
-position, starting from zero.
+Here `people` lists Priya and Rob.
 
-A slot loop places each item directly. To show something calculated from an
-item, such as a formatted price, prepare the strings with an ordinary loop and
-supply them to the wrapper. See @../template-directives/#slot-loops (Slot
-loops) for the header rules.
+### Loop over a named slot
+
+Put a slot name between `from` and the type. A second binding gives each
+item's position, starting from zero.
+
+[codeblock, $code "moth":
+    ranking #String = [loop from names [String] |name, index|:[index]=[name];]
+    result = [ranking:[in names:[:Priya][:Rob]]]
+]
+
+The result reads `0=Priya;1=Rob;`.
+
+### Prepare calculated values first
+
+A slot loop places each item as it is. Prepare a calculated value, such as
+a formatted price, with an ordinary loop and supply the resulting strings.
+
+[codeblock, $code "moth":
+    prices [String] = [loop products |product|:[:[product.price] GBP]]
+    price_list = [list:[prices]]
+]

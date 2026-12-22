@@ -1160,7 +1160,6 @@ define_stable_reason_keys! {
     &CommonSyntaxMistakeCode::ConstKeyword => "common_syntax_mistake.const_keyword",
     &CommonSyntaxMistakeCode::MatchKeyword => "common_syntax_mistake.match_keyword",
     &CommonSyntaxMistakeCode::StructKeyword => "common_syntax_mistake.struct_keyword",
-    &CommonSyntaxMistakeCode::SignatureParenthesisDelimiter => "common_syntax_mistake.signature_parenthesis_delimiter",
     &CommonSyntaxMistakeCode::SignatureAsKeyword => "common_syntax_mistake.signature_as_keyword",
     &CommonSyntaxMistakeCode::InvalidCompileTimeBindingSpacing => "common_syntax_mistake.invalid_compile_time_binding_spacing",
     &CommonSyntaxMistakeCode::InvalidMutableBindingSpacing => "common_syntax_mistake.invalid_mutable_binding_spacing",

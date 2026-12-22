@@ -1533,7 +1533,14 @@ fn package_facade_rejects_private_project_context_through_const_generic_and_reex
         &mut stops,
     )
     .expect("broken build");
-    assert!(matches!(broken, Ok(CompilationOutcome::Diagnosed(_))));
+    let Ok(CompilationOutcome::Diagnosed(reports)) = broken else {
+        panic!("expected the broken helper to be diagnosed");
+    };
+    let codes: Vec<_> = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .map(|(_, view)| view.descriptor().code)
+        .collect();
+    assert_eq!(codes, ["MOTH-RULE-0086"]);
 
     // Recover helper.
     fs::write(

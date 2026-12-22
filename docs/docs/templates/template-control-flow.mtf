@@ -64,7 +64,7 @@ the body runs, its const calls must fold during compilation.
 `if from` is not a runtime condition. It tests routed slot presence during
 composition. If a contribution reaches a slot, a runtime condition inside
 its payload may produce no text and the slot still counts as supplied. See
-@../template-directives/#slot-directives (Slots and inserts).
+@#template-slots (Template slots).
 
 For richer decisions in `.moth` code, choose a value with ordinary
 value-producing `if` and then interpolate it:

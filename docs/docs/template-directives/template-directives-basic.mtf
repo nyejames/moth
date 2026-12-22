@@ -7,8 +7,9 @@ items with a comma.
     message = [card:[in note, $md:**Draft**]Ready to ship.]
 ]
 
-`in note` sends the content to the `note` slot and `$md` formats it, so the
-aside shows **Draft** in bold.
+`$md` formats the note, so the aside shows **Draft** in bold. The keyword
+`in` shares the head and sends the note to the card's `note` slot. See
+@../templates/#template-slots (Template slots).
 
 ### Leaving a note
 

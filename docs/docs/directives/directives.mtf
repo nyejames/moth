@@ -189,5 +189,5 @@ place. It reports invalid operands, missing targets and duplicate names
 where you wrote them. A source file or builder can't add directives.
 
 File names determine the roles of `@mod.moth`, `@package.moth` and
-`@entry.moth`. Project and builder settings are ordinary anonymous Custom
-Type values in the build-only file `@config.moth`.
+`@entry.moth`. A direct `in` supplies each project and builder setting in the
+build-only file `@config.moth`.

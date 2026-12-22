@@ -19,17 +19,23 @@ supplies one string and produces one cell. Each cell receives the same
 
 The header names the slot, then its collection type, then the bindings.
 
+[codeblock, $code "text":
+    [loop from [key] [Type] |item, index|: body]
+]
+
+Leave the key out to read the default slot.
+
 [codeblock, $code "moth":
     [loop from [String] |item|:<li>[item]</li>]
     [loop from rows [String] |row, index|:[index]. [row]]
     [loop from 1 [String] |label|:[label]]
 ]
 
-`loop from` alone reads the default slot. A bare name reads a named slot and a
-positive whole number reads a position. Every slot loop states the collection
+A bare name reads a named slot and a positive whole number reads a position.
+Quoted keys and zero are invalid. Every slot loop states the collection
 type, even when another occurrence of the same key has already done so. The
-bindings are immutable. The first names the item. The optional second is the
-item's `I32` index in the supplied collection.
+bindings are immutable and follow the type, never the key. The first names the
+item. The optional second is the item's `I32` index in the supplied collection.
 
 The source must be a growable ordered collection such as `["[String]"]`,
 `["[I32]"]` or a collection of a Custom Type. Maps and fixed-capacity

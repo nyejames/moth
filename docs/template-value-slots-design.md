@@ -2,9 +2,10 @@
 
 This is the accepted design for the cutover after syntax and const
 qualification. The
-[current slot reference](docs/templates/template-slots.mtf) and
+[current slot reference](docs/templates/template-slots.mtf)
+describes the starting point. The examples below and the
 [project configuration](docs/project-structure/project-config.mtf)
-describe the starting point. The examples below describe the target.
+reference describe the target.
 The [progress matrix](docs/progress/@entry.moth) tracks delivery.
 
 ## A slot receives values inside a construction

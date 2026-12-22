@@ -1,9 +1,5 @@
 @template-directives content as template_directives
 @template-directives-basic content as template_directives_basic
-@slots content as slots
-@slots-basic content as slots_basic
-@slot-loops content as slot_loops
-@slot-loops-basic content as slot_loops_basic
 @formatters content as formatters
 @formatters-basic content as formatters_basic
 @docs_styles navbar,
@@ -16,7 +12,7 @@
     sidebar_id
 
 [in title:["Template directives"]]
-[in description:["A reference to all Moth template directives, with examples of slots, slot loops, comments and text formatting."]]
+[in description:["A reference to Moth's template directives, with head syntax, comments and text formatting."]]
 [in head:[language_theme_head]]
 
 [:[navbar]]
@@ -25,15 +21,15 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Template directives
 
-    A template directive changes how one bracket construction builds its result.
-    Write its name in the head, before the colon. A slot can collect contributions
-    from a caller, a slot loop can repeat markup for each supplied value and a
-    formatter can turn authored text into HTML.
+    A template directive changes how one bracket construction reads its body.
+    Write its name in the head, before the colon. For example, `$md` turns
+    the text you write into HTML.
 
     - @#directive-heads (Head syntax and comments) covers commas, operands and line comments.
-    - @#slot-directives (Slots and inserts) covers `from`, `in` and `if from`.
-    - @#slot-loops (Slot loops) covers `loop from` and its body limits.
     - @#text-formatters (Text formatters) covers `$raw`, `$md`, `$html`, `$escape_html`, `$css` and `$code`.
+
+    To compose templates with keywords such as `from`, `in`, `if` and `loop`,
+    see @../templates/ (Templates).
 ]
 
 [section:
@@ -42,24 +38,6 @@ listed = sync_navigation(sidebar_id)!
         [in title:Head syntax and comments]
         [in advanced:[template_directives]]
         [template_directives_basic]
-    ]
-]
-
-[section:
-    [doc_level:
-        [in key:slot-directives]
-        [in title:Slots and inserts]
-        [in advanced:[slots]]
-        [slots_basic]
-    ]
-]
-
-[section:
-    [doc_level:
-        [in key:slot-loops]
-        [in title:Slot loops]
-        [in advanced:[slot_loops]]
-        [slot_loops_basic]
     ]
 ]
 

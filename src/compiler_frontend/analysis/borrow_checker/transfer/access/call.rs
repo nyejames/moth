@@ -13,7 +13,7 @@ use super::call_capture::{
     CallActuals, EntryCapture, capture_typed_actuals, qualified_ordered_factor,
 };
 use super::call_match::{account_permissions, match_call_actuals};
-use super::call_opaque::{CallLane, capture_native_post};
+use super::call_opaque::{CallLane, Inputs, capture_native_post};
 use super::call_sparse::{SparseCall, prepare_sparse_actuals};
 use super::collection::{
     CallStorage, call_receiver_allocs, capture_builtin_store, capture_typed_builtin_element_batch,
@@ -416,13 +416,11 @@ pub(super) fn transfer_call_arguments_and_result(
     if let Some((error, post)) = error.zip(error_post) {
         input.stats.invoke.success.unreachable = success.is_none();
         input.stats.invoke.success.captured = success;
-        input.stats.invoke.error.captured = Some(CapturedCallBatch {
-            post: CapturedLane::Single(post),
-            destinations: capture_call_destinations(input, std::iter::once(error))?,
-            checkpoints: Vec::new(),
-            member_reads: Demand::default(),
-            detachment: None,
-        });
+        input.stats.invoke.error.captured = Some(capture_lane_batch(
+            input,
+            CapturedLane::Single(post),
+            std::iter::once(error),
+        )?);
     } else {
         publish_immediate_call(input, success)?;
     }
@@ -676,6 +674,10 @@ fn transfer_typed_user_call(
         input.stats.diverges = true;
         return Ok(());
     }
+    if inferred_divergence {
+        // Neither lane has a typed post to match, so skip port capture and matching.
+        return transfer_unknown_continuation(input, actuals, results, error, site);
+    }
     let success_lane = success.expect("known facts have a success lane");
     let uniform_reach = if input.stats.schedule_only {
         success_lane
@@ -783,10 +785,9 @@ fn transfer_typed_user_call(
         }
         return Ok(());
     }
-    let mut success =
-        capture_typed_user_lane(input, &entries, &parameters, facts, results.clone(), false)?;
+    let success = capture_typed_user_lane(input, &entries, &parameters, facts, results, false)?;
     if let Some(error) = error {
-        let mut failure = capture_typed_user_lane(
+        let failure = capture_typed_user_lane(
             input,
             &entries,
             &parameters,
@@ -794,42 +795,11 @@ fn transfer_typed_user_call(
             std::iter::once(error),
             true,
         )?;
-        if inferred_divergence {
-            let arg_value_roots = compute_call_argument_value_roots(input, args)?;
-            if success.is_none() {
-                success = Some(capture_unknown_user_lane(
-                    input,
-                    &mut actuals,
-                    results,
-                    InvokeLane::Success,
-                    &arg_value_roots,
-                )?);
-            }
-            if failure.is_none() {
-                failure = Some(capture_unknown_user_lane(
-                    input,
-                    &mut actuals,
-                    std::iter::once(error),
-                    InvokeLane::Error,
-                    &arg_value_roots,
-                )?);
-            }
-        }
         input.stats.invoke.success.unreachable = success.is_none();
         input.stats.invoke.error.unreachable = failure.is_none();
         input.stats.invoke.success.captured = success;
         input.stats.invoke.error.captured = failure;
     } else {
-        if inferred_divergence && success.is_none() {
-            let arg_value_roots = compute_call_argument_value_roots(input, args)?;
-            success = Some(capture_unknown_user_lane(
-                input,
-                &mut actuals,
-                results,
-                InvokeLane::Success,
-                &arg_value_roots,
-            )?);
-        }
         publish_immediate_call(input, success)?;
     }
     Ok(())
@@ -864,25 +834,61 @@ fn compute_call_argument_value_roots(
 /// not to the caller's static access obligations. Treating the continuation as
 /// returning unknown provenance lets the caller still check later borrows,
 /// updates and error handlers without altering the callee summary.
-fn capture_unknown_user_lane(
+fn transfer_unknown_continuation(
     input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
-    actuals: &mut CallActuals<'_>,
-    destinations: impl Iterator<Item = HirLocalDestination> + Clone,
-    outcome: InvokeLane,
-    arg_value_roots: &[RootSet],
-) -> Result<CapturedCallBatch<CapturedLane>, BorrowCheckError> {
-    let post = capture_native_post(
+    mut actuals: CallActuals<'_>,
+    results: impl Iterator<Item = HirLocalDestination> + Clone,
+    error: Option<HirLocalDestination>,
+    site: Option<CallOperandSiteId>,
+) -> Result<(), BorrowCheckError> {
+    let lane = CallLane::Opaque(Inputs::Any);
+    let arg_value_roots = compute_call_argument_value_roots(input, actuals.arguments())?;
+
+    // Capture both posts before closing the operand scope and receiving addresses after it.
+    let success_post = capture_native_post(
         input,
-        actuals,
-        destinations.clone(),
-        CallLane::new(CallReturns::External(&[]), outcome),
-        outcome,
-        arg_value_roots,
+        &mut actuals,
+        results.clone(),
+        lane,
+        InvokeLane::Success,
+        &arg_value_roots,
     )?;
-    let destinations = capture_call_destinations(input, destinations)?;
+    let error_post = error
+        .map(|error| {
+            capture_native_post(
+                input,
+                &mut actuals,
+                std::iter::once(error),
+                lane,
+                InvokeLane::Error,
+                &arg_value_roots,
+            )
+        })
+        .transpose()?;
+    input.consume_site(site);
+
+    let success = capture_lane_batch(input, CapturedLane::Single(success_post), results)?;
+    let Some((error, error_post)) = error.zip(error_post) else {
+        return publish_immediate_call(input, Some(success));
+    };
+    input.stats.invoke.success.captured = Some(success);
+    input.stats.invoke.error.captured = Some(capture_lane_batch(
+        input,
+        CapturedLane::Single(error_post),
+        std::iter::once(error),
+    )?);
+    Ok(())
+}
+
+/// Pair one captured post with its receiving addresses.
+fn capture_lane_batch(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    post: CapturedLane,
+    destinations: impl Iterator<Item = HirLocalDestination>,
+) -> Result<CapturedCallBatch<CapturedLane>, BorrowCheckError> {
     Ok(CapturedCallBatch {
-        post: CapturedLane::Single(post),
-        destinations,
+        post,
+        destinations: capture_call_destinations(input, destinations)?,
         checkpoints: Vec::new(),
         member_reads: Demand::default(),
         detachment: None,
@@ -969,14 +975,7 @@ fn capture_typed_user_lane(
     if post.is_unreachable() {
         return Ok(None);
     }
-    let destinations = capture_call_destinations(input, destinations)?;
-    Ok(Some(CapturedCallBatch {
-        post,
-        destinations,
-        checkpoints: Vec::new(),
-        member_reads: Demand::default(),
-        detachment: None,
-    }))
+    capture_lane_batch(input, post, destinations).map(Some)
 }
 
 pub(super) fn capture_call_destinations(

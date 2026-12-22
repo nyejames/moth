@@ -1149,16 +1149,21 @@ impl<'a> BorrowChecker<'a> {
             .sum::<usize>();
         let max_iterations = parameter_count.saturating_add(1);
 
+        // Only parameter mutation changes below. The return facts that decide lane reachability
+        // are already final, so one traversal per function serves every iteration.
+        let module = self.module;
+        let mut summary_blocks = Vec::with_capacity(module.functions.len());
+        for function in &module.functions {
+            if !function.params.is_empty() {
+                summary_blocks.push((function, self.collect_summary_reachable_blocks(function)?));
+            }
+        }
+
         for _ in 0..max_iterations {
             let mut changed = false;
-            let module = self.module;
-            for function in &module.functions {
-                if function.params.is_empty() {
-                    continue;
-                }
-                let reachable_blocks = self.collect_summary_reachable_blocks(function)?;
+            for (function, reachable_blocks) in &summary_blocks {
                 changed |=
-                    self.finalize_public_call_summary_effects(function, &reachable_blocks, report)?;
+                    self.finalize_public_call_summary_effects(function, reachable_blocks, report)?;
             }
 
             if !changed {

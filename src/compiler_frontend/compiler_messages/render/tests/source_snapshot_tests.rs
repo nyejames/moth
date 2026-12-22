@@ -1334,7 +1334,6 @@ fn compilation_root_primary_spans_render_without_a_physical_source_frame() {
 
 #[test]
 fn retired_field_delimiters_and_terse_pipe_messages_use_current_syntax() {
-    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
     use crate::compiler_frontend::tests::parse_support::parse_single_file_ast_diagnostic;
 
     for (source, expected_code, forbidden_in_all, forbidden_in_terse, expected_in_guidance) in [
@@ -1361,10 +1360,7 @@ fn retired_field_delimiters_and_terse_pipe_messages_use_current_syntax() {
         ),
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
-        let Ok(CompilationOutcome::Diagnosed(reports)) = failure else {
-            panic!("expected diagnosed outcome for {source}");
-        };
-        let (report, view) = reports
+        let (report, view) = diagnosed_reports(&failure)
             .iter_severity(crate::compiler_frontend::compiler_messages::DiagnosticSeverity::Error)
             .next()
             .expect("expected one error diagnostic");
@@ -1378,8 +1374,17 @@ fn retired_field_delimiters_and_terse_pipe_messages_use_current_syntax() {
 
         let guidance = format_guidance_view(view, context).join("\n");
         assert!(!guidance.contains(forbidden_in_all), "{guidance}");
+
+        let labels = format_label_messages_view(view, context).join("\n");
+        assert!(!labels.contains(forbidden_in_all), "{labels}");
+
+        let html = render_compilation_result_html(&failure, std::path::Path::new("."));
+        assert!(html.contains(expected_code), "{html}");
+        assert!(!html.contains(forbidden_in_all), "{html}");
+
         if !expected_in_guidance.is_empty() {
             assert!(guidance.contains(expected_in_guidance), "{guidance}");
+            assert!(html.contains(expected_in_guidance), "{html}");
         }
     }
 }

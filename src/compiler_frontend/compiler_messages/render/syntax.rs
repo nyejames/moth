@@ -349,9 +349,6 @@ pub(crate) fn common_syntax_mistake_message(
                 "Custom Types are declared with `Name = (fields)` in Moth, not with `{keyword}`."
             )
         }
-        CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Trait requirement parameters, struct fields and choice payload fields are listed directly inside `(...)`, not nested `()`.".to_string()
-        }
         CommonSyntaxMistakeReason::SignatureAsKeyword => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }
@@ -452,9 +449,6 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
         }
         CommonSyntaxMistakeReason::StructKeyword { .. } => {
             "Write `Name = (field Type)` instead of `struct Name { ... }`".to_owned()
-        }
-        CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Remove the nested parentheses and declare fields directly inside `(...)`".to_owned()
         }
         CommonSyntaxMistakeReason::InvalidCompileTimeBindingSpacing => {
             "Remove the space after `#` so it is immediately followed by `=` or the type annotation".to_owned()

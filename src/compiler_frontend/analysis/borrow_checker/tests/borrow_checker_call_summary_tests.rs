@@ -28,7 +28,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
     InvalidMutableAccessView, MultipleMutableBorrowsView, ReadOnlyAccess, SharedMutableConflictView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
-use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
+    CompactDiagnosticBagForTest, compact_bag_for_test,
+};
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticBag, DiagnosticPlace, InvalidMutableAccessReason,
 };
@@ -2986,7 +2988,7 @@ pub(super) fn assert_borrow_code_at(
     source: &str,
     access: &str,
     code: &str,
-) {
+) -> CompactDiagnosticBagForTest {
     let draft = error
         .into_draft_or_infrastructure()
         .expect("borrow diagnostic");
@@ -3002,6 +3004,7 @@ pub(super) fn assert_borrow_code_at(
         ),
         "diagnostic should point inside {access}",
     );
+    bag
 }
 
 #[test]

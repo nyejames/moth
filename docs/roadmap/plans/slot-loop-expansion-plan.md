@@ -12,8 +12,7 @@ Reuse the [value slot](../../template-value-slots-design.md) predicate and
 capture machinery. This plan adds computation over each collected element.
 Keep whole-value predicates and their publication in the earlier cutover.
 
-The [slot-loop reference](../../docs/templates/slot-loops.mtf),
-[header grammar](../../docs/template-directives/slot-loops.mtf) and
+The [slot-loop reference](../../docs/templates/slot-loops.mtf) and
 [bracket design](../../unified-bracket-construction-design.md) define today's
 boundary. [Ordinary collection loops](../../docs/loops/collection-loops.mtf)
 own step and index semantics. The [original implementation results](../evidence/structural-slot-loops.md#phase-8b-results)

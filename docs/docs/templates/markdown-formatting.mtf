@@ -72,7 +72,7 @@ A target beginning with a single `/` is a site route. It renders through the sit
     ]
 ]
 
-Under `origin #= "/moth"` that renders `href="/moth/docs/packages"`, and `href="/docs/packages"` when no origin is configured. This is the same site-root piece that bare `@/` produces in expression position. See @../resources/#file-paths (File paths).
+With `origin` set to `/moth`, that renders `href="/moth/docs/packages"`, and `href="/docs/packages"` when no origin is configured. This is the same site-root piece that bare `@/` produces in expression position. See @../resources/#file-paths (File paths).
 
 To check a generated route, write `@::hello (Read)`, `@blog::hello (Read)`
 or `@/blog::hello (Read)`. Link targets can't evaluate expressions.

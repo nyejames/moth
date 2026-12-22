@@ -136,8 +136,6 @@ materialisation.
 ### Template directives
 
 - `docs/docs/template-directives/template-directives.mtf`
-- `docs/docs/template-directives/slots.mtf`
-- `docs/docs/template-directives/slot-loops.mtf`
 - `docs/docs/template-directives/formatters.mtf`
 
 ### Directives

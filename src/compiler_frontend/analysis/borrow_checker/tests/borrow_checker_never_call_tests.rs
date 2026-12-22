@@ -5,12 +5,14 @@
 //! WHY: a Never call must apply its argument effects before divergence without inventing a
 //!       result, a successor or a normal-return shape.
 
+use super::borrow_checker_call_summary_tests::assert_borrow_code_at;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::borrow_checker::problem::{
     EventKind, TerminatorEventKind, from_hir,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::ValueAccessClassification;
 use crate::compiler_frontend::compiler_messages::InvalidMutableAccessReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
@@ -455,7 +457,7 @@ wrapper {value ~String  -> !:
 
 #[test]
 fn ordinary_nonreturning_callees_still_validate_caller_continuations() {
-    let assert_conflict = |source: &str| {
+    let assert_conflict = |source: &str, push: &str| {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
         let external_package_registry = default_external_package_registry(&mut string_table);
         let hir = lower_hir(
@@ -466,36 +468,62 @@ fn ordinary_nonreturning_callees_still_validate_caller_continuations() {
         );
         let error = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
             .expect_err("caller borrow conflict after ordinary non-returning call must fail");
-        assert_invalid_mutable_access_reason(
-            error,
-            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        let bag = assert_borrow_code_at(error, source, push, "MOTH-BORROW-0007");
+        let facts = bag
+            .first()
+            .and_then(|view| view.family_view::<InvalidMutableAccessView>())
+            .expect("the conflict should retain its typed mutable-access facts");
+        assert_eq!(
+            facts.reason,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
         );
     };
 
-    for source in [
+    for (source, push) in [
         // Placeholder assertion (`s3` witness)
-        "load {-> I32: assert(false, \"pending\")}\n\
-         n = load()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        (
+            "load {-> I32: assert(false, \"pending\")}\n\
+             n = load()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+            "~items.push(n)",
+        ),
         // Endless loop callee
-        "spin {-> I32: loop true {}}\n\
-         n = spin()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        (
+            "spin {-> I32: loop true {}}\n\
+             n = spin()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+            "~items.push(n)",
+        ),
         // Non-returning recursive callee
-        "rec {x I32 -> I32: return rec(x)}\n\
-         n = rec(1)\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        (
+            "rec {x I32 -> I32: return rec(x)}\n\
+             n = rec(1)\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+            "~items.push(n)",
+        ),
         // Unknown result provenance may alias argument
-        "forward {xs [I32] -> [I32]: assert(false, \"pending\")}\n\
-         items ~= [1]\nalias = forward(items)\n~items.push(2)\nio.line([:[alias.length()]])\n",
+        (
+            "forward {xs [I32] -> [I32]: assert(false, \"pending\")}\n\
+             items ~= [1]\nalias = forward(items)\n~items.push(2)\nio.line([:[alias.length()]])\n",
+            "~items.push(2)",
+        ),
         // Fallible callee with neither lane returning: conflict in catch handler
-        "load {-> I32, Error!: assert(false, \"pending\")}\n\
-         run {-> I32:\n n = load() catch {\n bad ~= [1]\n bv = bad\n ~bad.push(2)\n then bv.length()\n }\n return n\n}\n",
+        (
+            "load {-> I32, Error!: assert(false, \"pending\")}\n\
+             run {-> I32:\n n = load() catch {\n bad ~= [1]\n bv = bad\n ~bad.push(2)\n then bv.length()\n }\n return n\n}\n",
+            "~bad.push(2)",
+        ),
         // Fallible callee with neither lane returning: conflict in success continuation
-        "load {-> I32, Error!: assert(false, \"pending\")}\n\
-         run {-> I32:\n n = load() catch then 0\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+        (
+            "load {-> I32, Error!: assert(false, \"pending\")}\n\
+             run {-> I32:\n n = load() catch then 0\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+            "~items.push(n)",
+        ),
         // Fallible callee with neither lane returning: conflict after `!` propagation
-        "load {-> I32, Error!: assert(false, \"pending\")}\n\
-         run {-> I32, Error!:\n n = load()!\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+        (
+            "load {-> I32, Error!: assert(false, \"pending\")}\n\
+             run {-> I32, Error!:\n n = load()!\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+            "~items.push(n)",
+        ),
     ] {
-        assert_conflict(source);
+        assert_conflict(source, push);
     }
 
     // Last-use neighbours stay legal for both scalar and potentially aliasing results.
@@ -508,5 +536,51 @@ fn ordinary_nonreturning_callees_still_validate_caller_continuations() {
          run {flag Bool -> I32:\n if flag {\n stop()\n }\n return 1\n}\n",
     ] {
         let _ = check_source(passing);
+    }
+}
+
+#[test]
+fn caller_summaries_publish_only_mutations_before_inferred_divergence() {
+    // `relay_before` precedes its callee, so its write needs a second summary iteration.
+    let source = check_source(
+        r#"relay_before {value ~String -> I32:
+    return before(~value)
+}
+
+before {value ~String -> I32:
+    ~value = "x"
+    return stop()
+}
+
+after {value ~String -> I32:
+    n = stop()
+    ~value = "x"
+    return n
+}
+
+relay_after {value ~String -> I32:
+    return after(~value)
+}
+
+after_invoke {value ~String -> I32:
+    n = load() catch then 0
+    ~value = "x"
+    return n
+}
+
+stop {-> I32: assert(false, "pending")}
+
+load {-> I32, Error!: assert(false, "pending")}"#,
+    );
+
+    for (name, expected) in [
+        ("before", PublicCallMutationEffect::Writes),
+        ("relay_before", PublicCallMutationEffect::Writes),
+        ("after", PublicCallMutationEffect::NoWrite),
+        ("relay_after", PublicCallMutationEffect::NoWrite),
+        ("after_invoke", PublicCallMutationEffect::NoWrite),
+    ] {
+        let summary = &source.report.analysis.public_call_summaries[&function_id(&source, name)];
+        assert_eq!(summary.parameters[0].mutation, expected, "{name}");
     }
 }
