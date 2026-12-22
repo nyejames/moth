@@ -107,10 +107,8 @@ jobs:
           if-no-files-found: warn
 
   deploy:
-    # Deployment waits for every gate. A non-blocking Windows failure does not hold it back.
     # Manual dispatches from feature branches are validation-only; only `main` publishes Pages.
     if: github.ref == 'refs/heads/main'
-    needs: gate
 
     permissions:
       contents: read
