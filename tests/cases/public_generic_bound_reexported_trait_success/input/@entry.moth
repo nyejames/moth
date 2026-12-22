@@ -1,14 +1,15 @@
 @sub PUBLIC_DISPLAY, identity
 
-Label = |
+Label = (
     text String,
-|
+)
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must PUBLIC_DISPLAY
 
 label = identity(Label("reexported"))
-~[:public_generic_bound_reexported_trait_success [label.text]]
+$runtime
+[:public_generic_bound_reexported_trait_success [label.text]]

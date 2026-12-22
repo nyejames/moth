@@ -1,14 +1,14 @@
-find_name || -> String?, Error!:
+find_name {  -> String?, Error!:
     return! Error("boom")
-;
+}
 
-recover || -> String?:
-    return find_name() catch:
+recover {  -> String?:
+    return find_name() catch {
         then none
-    ;
-;
+    }
+}
 
 value = recover()
-if value is none:
+if value is none {
     io.line("then_none_ok")
-;
+}

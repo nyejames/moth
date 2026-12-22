@@ -23,7 +23,9 @@ use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
 use crate::compiler_frontend::ast::expressions::source_function_calls::{
     SourceCallableMemberInput, parse_source_callable_member,
 };
-use crate::compiler_frontend::ast::field_access::reference_expression_from_declaration;
+use crate::compiler_frontend::ast::field_access::{
+    StoredTemplateUse, reference_expression_from_declaration,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -47,6 +49,7 @@ pub(super) struct LeafDispatchContext<'a, 'env, 'tokens> {
     pub(super) const_values: &'a mut ConstValueStore,
     pub(super) expression: &'a mut Vec<ExpressionRpnItem>,
     pub(super) allow_boundary_catch: bool,
+    pub(super) stored_template_use: StoredTemplateUse,
     pub(super) string_table: &'a mut StringTable,
     pub(super) path_fork: &'a mut PathInternerFork,
 }
@@ -105,6 +108,7 @@ fn resolve_source_value_member(
         const_values,
         expression,
         allow_boundary_catch,
+        stored_template_use,
         string_table,
         path_fork,
     } = context;
@@ -154,12 +158,14 @@ fn resolve_source_value_member(
         }
         let reference_expression = reference_expression_from_declaration(
             declaration,
+            None,
             context,
-            type_interner,
             expression_builder,
             const_values,
             string_table,
+            path_fork,
             member_span,
+            StoredTemplateUse::at_reference(token_stream, *stored_template_use),
         )?;
         token_stream.advance();
 
@@ -175,6 +181,7 @@ fn resolve_source_value_member(
             ExpressionOperandInput {
                 operand: reference_expression,
                 wrapper_span: member_span,
+                stored_template_use: *stored_template_use,
             },
             path_fork,
         )
@@ -206,6 +213,7 @@ fn resolve_external_value_member(
         allow_boundary_catch,
         string_table,
         path_fork,
+        ..
     } = context;
 
     match symbol_id {

@@ -1,4 +1,4 @@
 $export
-exported_function || -> String:
+exported_function {  -> String:
     return "hello"
-;
+}

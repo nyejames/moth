@@ -18,5 +18,5 @@ root = root_value
 bare = route_ns.button("bare")
 parent = child.root_item
 expression = @child/forms button("expr")
-mtf = [@intro content]
+mtf String = [:[@intro content]]
 io.line([:primary=[primary] badge=[badge] safe=[safe] mirror=[mirror] alternate=[alternate] shared=[shared] root=[root] bare=[bare] parent=[parent] expression=[expression] mtf=[mtf]])

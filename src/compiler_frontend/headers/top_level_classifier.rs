@@ -6,18 +6,15 @@
 
 use crate::compiler_frontend::declaration_syntax::type_syntax::builtin_scalar_type_name_for_tag;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-use crate::compiler_frontend::tokenizer::line_scanning::find_top_level_fat_arrow_on_line_in_scanned_tokens;
 use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRef, TokenTag};
-use crate::compiler_frontend::utilities::token_scan::TokenFactView;
+use crate::compiler_frontend::utilities::token_scan::{TokenFactView, logical_line_continues};
 
 pub(super) enum HeaderFileItem {
     Symbol(StringId),
     BuiltinTypeConformanceTarget(&'static str),
     Dependency,
-    /// A bare direct top-level template that must fold as compile-time output.
-    DirectTemplate,
-    /// A `~`-marked top-level template captured as one runtime body fragment.
-    RuntimeTemplate,
+    /// A direct entry bracket. Its attached run selects runtime output or const metadata.
+    DirectBracketFragment,
     ReservedTraitSyntax,
     /// A registered `$name` directive token at a top-level statement boundary.
     StyleDirective(StringId),
@@ -58,16 +55,9 @@ pub(super) fn classify_tagged_item(
         return HeaderFileItem::Dependency;
     }
 
-    if current_tag == TokenTag::MUTABLE
-        && at_statement_boundary
-        && follower_tag == Some(TokenTag::TEMPLATE_HEAD)
-    {
-        return HeaderFileItem::RuntimeTemplate;
-    }
-
     if current_tag == TokenTag::TEMPLATE_HEAD {
         if at_statement_boundary {
-            return HeaderFileItem::DirectTemplate;
+            return HeaderFileItem::DirectBracketFragment;
         }
         return HeaderFileItem::StartBodyToken;
     }
@@ -96,39 +86,34 @@ pub(super) fn classify_tagged_item(
 ///       source token without cloning cold payloads and retains no durable reference.
 /// WHY: branch classification observes canonical shapes/spans through `SourceTokens`.
 pub(super) fn classify_current_item_ref(
+    canonical: &SourceTokens,
     current: TokenRef<'_>,
     follower: Option<TokenRef<'_>>,
-    at_boundary: bool,
 ) -> HeaderFileItem {
     classify_tagged_item(
         current.tag(),
         current.string_id(),
         follower.map(|token| token.tag()),
-        at_boundary,
+        statement_boundary_at_source(canonical, current),
     )
 }
 
-/// Statement-boundary test for one source-owned token index.
-///
-/// WHAT: reports whether the token before `current_index` is a file or physical-line boundary
-///       (`ModuleStart`/`Newline`) or absent at the start of the source.
-/// WHY: the outer walk keeps its source-token index while reading boundary facts from canonical
-///      shapes/spans. A `;` alone is not a boundary: another declaration or statement on the same
-///      physical line as a closer is invalid layout, and classifying it as a header would hide
-///      the authored trailing content from AST. A closer that really ends its line has a
-///      `NEWLINE` after it in this token stream.
-pub(super) fn statement_boundary_at_source(canonical: &SourceTokens, current_index: usize) -> bool {
-    let Some(previous) = current_index.checked_sub(1) else {
-        return true;
-    };
-    let Some(previous_index) = TokenIndex::try_from_index(previous) else {
-        return true;
-    };
-    let Ok(previous_token) = canonical.token(previous_index) else {
-        return true;
-    };
-    let tag = previous_token.tag();
-    tag == TokenTag::MODULE_START || tag == TokenTag::NEWLINE
+/// A closer does not itself start a new statement. Only a source boundary or a
+/// non-continuing newline can put a declaration or page fragment in the root lane.
+fn statement_boundary_at_source(canonical: &SourceTokens, current: TokenRef<'_>) -> bool {
+    let mut preceding = (0..current.index().index())
+        .rev()
+        .filter_map(TokenIndex::try_from_index)
+        .filter_map(|index| canonical.token(index).ok())
+        .map(TokenRef::tag);
+    match preceding.next() {
+        None | Some(TokenTag::MODULE_START) => true,
+        Some(TokenTag::NEWLINE) => {
+            let previous = preceding.find(|tag| *tag != TokenTag::NEWLINE);
+            !logical_line_continues(previous, Some(current.tag()))
+        }
+        _ => false,
+    }
 }
 
 /// Classification of the token following a top-level symbol name.
@@ -140,20 +125,20 @@ pub(super) fn statement_boundary_at_source(canonical: &SourceTokens, current_ind
 ///      second hard-coded token list in the dependency parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SymbolStatementStart {
-    /// `name = ...` or `name = |...|` (struct).
+    /// `name = ...` with a value initializer.
     ValueBinding,
     /// `name #= ...` or `name #Type = ...`.
     CompileTimeBinding,
-    /// `name |...|` or `name type T |...|`.
+    /// A named callable with `{`, `#{` or a `type` generic clause.
     Function,
-    /// `name = |...|`.
-    Struct,
-    /// `name :: ...`.
-    Choice,
+    /// `Name = (fields : variants)`.
+    Custom,
     /// `name as ...`.
     TypeAlias,
-    /// `name must:` or `name must TRAIT`.
+    /// `NAME = { ... }`.
     Trait,
+    /// `Type must TRAIT` or `NAME must not OTHER`.
+    TraitRelation,
     /// `Name of T must TRAIT` (specialized generic conformance).
     SpecializedGenericConformance,
     /// Not a declaration start.
@@ -173,8 +158,7 @@ pub(crate) fn classify_symbol_statement_start_at_source(
 
 /// Tag-based follower classification over short-lived indexed facts.
 ///
-/// WHAT: classifies the token after an already-read symbol over short-lived indexed
-///       facts, preserving match-arm/choice disambiguation and declaration kinds.
+/// WHAT: classifies the token after an already-read symbol over short-lived indexed facts.
 /// WHY: indexed views read only the follower and its bounded lookahead instead of
 ///      retaining a second indexed copy per query.
 pub(crate) fn classify_symbol_statement_start_at_scanned(
@@ -185,29 +169,25 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
         return SymbolStatementStart::Other;
     };
 
-    if follower.tag == TokenTag::DOUBLE_COLON
-        && find_top_level_fat_arrow_on_line_in_scanned_tokens(tokens, follower_index).is_some()
-    {
-        return SymbolStatementStart::Other;
-    }
-
     match follower.tag {
-        TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE => SymbolStatementStart::Function,
-        TokenTag::ASSIGN => {
-            if follower_index
-                .checked_add(1)
-                .and_then(|index| tokens.get(index))
-                .is_some_and(|token| token.tag == TokenTag::TYPE_PARAMETER_BRACKET)
-            {
-                SymbolStatementStart::Struct
-            } else {
-                SymbolStatementStart::ValueBinding
+        TokenTag::OPEN_CURLY | TokenTag::TYPE => SymbolStatementStart::Function,
+        TokenTag::ASSIGN => match tokens.get(follower_index + 1).map(|token| token.tag) {
+            Some(TokenTag::OPEN_CURLY) => SymbolStatementStart::Trait,
+            Some(TokenTag::OPEN_PARENTHESIS) if starts_custom_type(tokens, follower_index + 2) => {
+                SymbolStatementStart::Custom
             }
-        }
-        TokenTag::DOUBLE_COLON => SymbolStatementStart::Choice,
+            _ => SymbolStatementStart::ValueBinding,
+        },
         TokenTag::AS => SymbolStatementStart::TypeAlias,
+        TokenTag::HASH
+            if tokens
+                .get(follower_index + 1)
+                .is_some_and(|token| token.tag == TokenTag::OPEN_CURLY) =>
+        {
+            SymbolStatementStart::Function
+        }
         TokenTag::HASH => SymbolStatementStart::CompileTimeBinding,
-        TokenTag::MUST => SymbolStatementStart::Trait,
+        TokenTag::MUST => SymbolStatementStart::TraitRelation,
         TokenTag::OF => {
             if starts_specialized_generic_conformance_at_scanned(tokens, follower_index) {
                 SymbolStatementStart::SpecializedGenericConformance
@@ -216,6 +196,51 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
             }
         }
         _ => SymbolStatementStart::Other,
+    }
+}
+
+/// At module scope, empty members, a variant colon or a declared field identify a type.
+/// Grouped value expressions and ordinary named-entry literals remain initializers.
+fn starts_custom_type(tokens: TokenFactView<'_>, first: usize) -> bool {
+    starts_custom_members(
+        (first..tokens.len()).filter_map(|index| tokens.get(index).map(|token| token.tag)),
+        true,
+    )
+}
+
+/// Empty parentheses at any depth indicate a declaration only at module scope.
+pub(crate) fn starts_custom_members(
+    tags: impl Iterator<Item = TokenTag>,
+    module_scope: bool,
+) -> bool {
+    use crate::compiler_frontend::declaration_syntax::type_syntax::token_can_start_type_specification;
+    let mut tags = tags.filter(|tag| *tag != TokenTag::NEWLINE);
+    loop {
+        return match tags.next() {
+            Some(TokenTag::CLOSE_PARENTHESIS) if module_scope => true,
+            Some(TokenTag::COLON | TokenTag::STYLE_DIRECTIVE) => true,
+            Some(TokenTag::THIS) => tags.next().is_some_and(token_can_start_type_specification),
+            Some(TokenTag::SYMBOL) => match tags.next() {
+                Some(TokenTag::OPEN_CURLY | TokenTag::BANG) => true,
+                Some(TokenTag::ASSIGN) if tags.next() == Some(TokenTag::OPEN_PARENTHESIS) => {
+                    continue;
+                }
+                Some(tag) => token_can_start_type_specification(tag),
+                None => false,
+            },
+            Some(TokenTag::BANG) => {
+                // Invalid punctuation may precede a field. Require an actual following field
+                // shape rather than treating an arbitrary grouped expression as a declaration.
+                let next = tags.find(|tag| *tag != TokenTag::BANG);
+                match next {
+                    Some(TokenTag::SYMBOL) => {
+                        tags.next().is_some_and(token_can_start_type_specification)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
     }
 }
 
@@ -231,68 +256,13 @@ impl SymbolStatementStart {
             self,
             Self::CompileTimeBinding
                 | Self::Function
-                | Self::Struct
-                | Self::Choice
+                | Self::Custom
                 | Self::TypeAlias
                 | Self::Trait
+                | Self::TraitRelation
                 | Self::SpecializedGenericConformance
         )
     }
-}
-
-/// Detect whether a repeated top-level symbol is starting another header declaration through the
-/// canonical source owner.
-///
-/// WHAT: reuses the indexed tag classifier over a checked source-local follower index.
-/// WHY: duplicate-header lookahead reads bounded `SourceTokens` facts without cloning.
-pub(super) fn starts_duplicate_top_level_header_declaration_at_source(
-    tokens: &SourceTokens,
-    follower_index: TokenIndex,
-) -> bool {
-    classify_symbol_statement_start_at_source(tokens, follower_index.index())
-        .starts_header_declaration()
-}
-
-/// Detect whether the current canonical `must` token starts a trait declaration rather than
-/// conformance.
-///
-/// The shared scanned body keeps source and bounded fact-view callers on the same lookahead.
-pub(super) fn starts_trait_declaration_after_must_at_source(
-    tokens: &SourceTokens,
-    current_index: TokenIndex,
-) -> bool {
-    starts_trait_declaration_after_must_scanned(
-        TokenFactView::from_source(tokens),
-        current_index.index(),
-    )
-}
-
-fn starts_trait_declaration_after_must_scanned(
-    tokens: TokenFactView<'_>,
-    current_index: usize,
-) -> bool {
-    let Some(current) = tokens.get(current_index) else {
-        return false;
-    };
-    current.tag == TokenTag::MUST
-        && current_index
-            .checked_add(1)
-            .and_then(|index| tokens.get(index))
-            .is_some_and(|token| token.tag == TokenTag::COLON)
-}
-
-/// Detect whether the canonical follower starts specialized generic conformance.
-///
-/// The implementation shares the scanned lookahead core with all remaining source and bounded
-/// fact-view callers.
-pub(super) fn starts_specialized_generic_conformance_declaration_at_source(
-    tokens: &SourceTokens,
-    start_index: TokenIndex,
-) -> bool {
-    starts_specialized_generic_conformance_at_scanned(
-        TokenFactView::from_source(tokens),
-        start_index.index(),
-    )
 }
 
 #[cfg(test)]

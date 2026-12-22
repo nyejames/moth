@@ -56,16 +56,48 @@ impl std::fmt::Debug for PreparedDiagnosticBatch {
 
 const _: () = assert!(std::mem::size_of::<PreparedDiagnosticBatch>() <= 48);
 
+/// Check required paths and their ancestors first, then the remaining table nodes in order.
+fn unpaired_path_table_component_index(
+    path_table: &PathTable,
+    string_table: &StringTable,
+    required_paths: &[PathId],
+) -> Option<usize> {
+    for &required in required_paths {
+        let mut current = Some(required);
+        while let Some(path) = current {
+            if path != PathId::ROOT
+                && path_table
+                    .try_component(path)
+                    .is_none_or(|component| string_table.try_resolve(component).is_none())
+            {
+                return Some(path.index());
+            }
+            current = path_table.try_parent(path);
+        }
+    }
+
+    for index in 1..path_table.len() {
+        let Some(path) = PathId::try_from_index(index) else {
+            continue;
+        };
+        let Some(component) = path_table.try_component(path) else {
+            continue;
+        };
+        if string_table.try_resolve(component).is_none() {
+            return Some(index);
+        }
+    }
+    None
+}
+
 fn validate_path_table_pairing(
     path_table: &PathTable,
     string_table: &StringTable,
     required_paths: &[PathId],
 ) -> Result<(), InfrastructureFailure> {
-    if let Some(index) = super::compiler_errors::unpaired_path_table_component_index(
-        path_table,
-        string_table,
-        required_paths,
-    ) {
+    if let Some(index) =
+        unpaired_path_table_component_index(path_table, string_table, required_paths)
+    {
         return Err(InfrastructureFailure::internal(
             CompilerStage::DiagnosticReporting,
             format!(

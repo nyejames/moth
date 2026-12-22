@@ -309,3 +309,49 @@ fn top_level_usage_lists_every_audit_mode() {
         );
     }
 }
+
+#[test]
+fn release_modes_require_explicit_context_when_supplied() {
+    for (arguments, expected) in [
+        (
+            vec!["release-check"],
+            BenchmarkMode::ReleaseCheck(ReleaseCheckTarget::Candidate),
+        ),
+        (
+            vec!["release-check", "--revision", "abc123"],
+            BenchmarkMode::ReleaseCheck(ReleaseCheckTarget::Revision("abc123".into())),
+        ),
+        (
+            vec!["release-check", "--tag", "v2026.0-alpha"],
+            BenchmarkMode::ReleaseCheck(ReleaseCheckTarget::Tag("v2026.0-alpha".into())),
+        ),
+        (
+            vec!["release-tag", "abc123"],
+            BenchmarkMode::ReleaseTag("abc123".into()),
+        ),
+    ] {
+        assert_eq!(
+            unwrap_mode(BenchmarkMode::parse_args(&args(&arguments))),
+            expected
+        );
+    }
+
+    for rejected in [
+        vec!["release-check", "--tag"],
+        vec!["release-check", "2026.0-alpha"],
+        vec![
+            "release-check",
+            "--tag",
+            "v2026.0-alpha",
+            "--revision",
+            "abc123",
+        ],
+        vec!["release-tag"],
+        vec!["release-tag", "abc123", "extra"],
+    ] {
+        assert!(matches!(
+            BenchmarkMode::parse_args(&args(&rejected)),
+            ModeParseResult::Error(_)
+        ));
+    }
+}

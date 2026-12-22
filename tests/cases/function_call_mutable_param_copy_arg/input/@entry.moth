@@ -1,8 +1,9 @@
-mutate |value ~I32| -> I32:
+mutate {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
 source = 5
 out = mutate(copy source)
-~[:function_call_mutable_param_copy_arg out=[out]]
+$runtime
+[:function_call_mutable_param_copy_arg out=[out]]

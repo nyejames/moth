@@ -1,17 +1,17 @@
 `break` and `continue` are statement-only controls for the nearest active loop.
 
 [codeblock, $code "moth":
-    loop 0 to 10 |value|:
-        if value is 2:
+    loop 0 to 10 |value| {
+        if value is 2 {
             continue
-        ;
+        }
 
-        if value is 7:
+        if value is 7 {
             break
-        ;
+        }
 
         io.line([: [value]])
-    ;
+    }
 ]
 
 ### `break`
@@ -26,19 +26,21 @@ loop body do not run for the current iteration.
 The next action depends on the loop form:
 
 - a conditional loop checks its condition again
+- a repeated pattern loop evaluates its subject and tests the pattern again
 - a collection loop advances by its step to the next visited item
 - a range loop advances its counter by the step, then checks the next bound
 
 ### Rules
 
 - `break` and `continue` are valid only inside a loop.
-- They may appear inside a branch or nested block that is itself inside a loop.
-- They target the nearest enclosing loop.
+- They may appear inside a branch or plain scope that is itself inside a loop.
+- They target the nearest enclosing loop in the same callable body. A closure establishes a new callable boundary and cannot control a loop in its forming body.
 - A `break` or `continue` that targets a loop outside a value-producing branch completes that branch without producing a value.
 - A loop nested inside the branch consumes its own `break` and `continue`, so they cannot complete the branch. The branch must still produce, exit or diverge after the loop.
 - Moth does not have labelled loop control.
+- A `$region` label names an allocation lifetime, not a loop target. Exits perform the ordinary cleanup for regions they leave before control continues.
 - Neither statement produces a value.
-- `return` and `return!` leave the function rather than only leaving the loop.
+- `return` and `return!` leave the current function or closure invocation rather than only leaving the loop.
 - `break` targeting a loop does not prove divergence. A `-> !` body still
   needs every reachable path, including that post-loop continuation, to
   diverge.

@@ -1,0 +1,13 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-BORROW-0007"]
+message_contains = ["Cannot mutate the value stored in"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-BORROW-0007"
+reason = "invalid_mutable_access.immutable_place"
+path = "input/@entry.moth"
+line = 10
+column = 4
+count = 1

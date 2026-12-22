@@ -1,8 +1,7 @@
 //! Qualified choice separator spacing parity.
 //!
 //! WHAT: checks that source and MON both reject trivia around a qualified `::` separator.
-//! WHY: `Choice::Variant` is one lexical header in both parsers, while spaced `Name ::` remains
-//! valid only for source choice declarations.
+//! WHY: `Choice::Variant` is one lexical header in both parsers.
 
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::TypeUsedAsValueView;
 use crate::compiler_frontend::compiler_messages::{
@@ -20,8 +19,9 @@ use super::support::{
 fn theme_schema() -> Schema {
     Schema::record(vec![Field::required(
         "status",
-        SchemaType::Choice {
-            name: "Theme".into(),
+        SchemaType::Custom {
+            name: Some("Theme".into()),
+            fields: Vec::new(),
             variants: vec![Variant::unit("Ready")],
         },
     )])
@@ -67,7 +67,7 @@ fn invalid_separator_fixture(
     fixture(
         name,
         literal,
-        "Theme :: Ready;\n",
+        "Theme = (: Ready)\n",
         theme_schema(),
         SourceExpectation::Reject {
             code: source_code,
@@ -143,7 +143,7 @@ fn source_and_mon_reject_pre_separator_line_breaks_and_comments() {
             "status = Theme -- note\n::Ready",
         ),
     ] {
-        let source = format!("Theme :: Ready;\n{literal}");
+        let source = format!("Theme = (: Ready)\n{literal}");
         let failure =
             crate::compiler_frontend::tests::parse_support::parse_single_file_ast_diagnostic(
                 &source,

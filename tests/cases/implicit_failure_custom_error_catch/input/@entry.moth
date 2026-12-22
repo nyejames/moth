@@ -1,19 +1,20 @@
-Failure = | message String |
+Failure = ( message String )
 
-check |value Bool| -> Bool, Failure!:
-    if value:
+check {value Bool  -> Bool, Failure!:
+    if value {
         return true
-    ;
+    }
     return! Failure("not ready")
-;
+}
 
 saved_message ~= ""
-recovered = check(false) catch |err|:
+recovered = check(false) catch |err| {
     saved Failure = err
-    ~saved_message = saved.message
+    ~saved_message = copy saved.message
     then true
-;
+}
 
 exact = check(true) catch then false
 
-~[: custom error catch recovered=[recovered] message=[saved_message] exact=[exact]]
+$runtime
+[: custom error catch recovered=[recovered] message=[saved_message] exact=[exact]]

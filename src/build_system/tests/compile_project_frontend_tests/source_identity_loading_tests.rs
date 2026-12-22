@@ -33,7 +33,7 @@ fn directory_graph_retains_independent_diagnostics_without_blocked_consumer_casc
     .expect("should write second blocked consumer");
     fs::write(
         dir.join("provider/@package.moth"),
-        "$export\nrun || -> I32:\n    return missing_provider_value\n;\n",
+        "$export\nrun {  -> I32:\n    return missing_provider_value\n}\n",
     )
     .expect("should write diagnosed provider");
     fs::write(
@@ -48,7 +48,6 @@ fn directory_graph_retains_independent_diagnostics_without_blocked_consumer_casc
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(string_table);
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -116,13 +115,13 @@ fn registered_source_database_retains_exact_text_for_multiple_compiled_sources()
     let build_config_inputs = BuildConfigInputSet::new();
     let frontend = successful_compilation_value(compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut builder_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ));
@@ -171,7 +170,6 @@ fn selected_preload_invalid_utf8_is_a_source_diagnostic() {
     let mut builder_surface = BuilderSurface::with_mandatory_core();
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut builder_surface,
@@ -222,13 +220,13 @@ fn unselected_preload_read_failure_stays_inert() {
     let build_config_inputs = BuildConfigInputSet::new();
     let frontend = successful_compilation_value(compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut builder_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ));
@@ -279,9 +277,9 @@ fn project_facade_rejects_own_project_globals_dependency_before_semantic_use() {
     // reachability analysis to reject the facade's self-dependency.
     fs::write(
         dir.join("@package.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
-    .expect("should write project facade with a header naming warning");
+    .expect("should write project facade");
 
     let mut config = Config::new(dir.clone());
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -289,7 +287,6 @@ fn project_facade_rejects_own_project_globals_dependency_before_semantic_use() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(string_table);
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -299,7 +296,7 @@ fn project_facade_rejects_own_project_globals_dependency_before_semantic_use() {
     assert_eq!(
         reports.counts().warnings,
         0,
-        "the facade precheck must not include discarded preparation warnings"
+        "the facade precheck must report only the dependency error"
     );
     let matching = reports
         .iter()
@@ -339,19 +336,19 @@ fn project_facade_rejects_own_project_globals_dependency_for_paired_root_surface
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project entry");
     fs::write(
         dir.join("@package.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
     .expect("should write paired project facade");
     fs::create_dir_all(dir.join("components")).expect("should create nested support directory");
     fs::write(
         dir.join("components/@package.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
     .expect("should write unrelated nested support module");
     fs::create_dir_all(dir.join("pages")).expect("should create nested normal directory");
     fs::write(
         dir.join("pages/@mod.moth"),
-        "SITE_TITLE #= \"Moth\"\n@project\n",
+        "site_title #= \"Moth\"\n@project\n",
     )
     .expect("should write unrelated nested normal module");
 
@@ -361,7 +358,6 @@ fn project_facade_rejects_own_project_globals_dependency_for_paired_root_surface
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(string_table);
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -426,7 +422,6 @@ fn failed_directory_preparation_keeps_unfinished_module_metadata_out_of_completi
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -504,7 +499,7 @@ fn directory_frontend_registers_package_and_project_boundaries() {
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nhelper || -> I32:\n    return 7\n;\n",
+        "$export\nhelper {  -> I32:\n    return 7\n}\n",
     )
     .expect("should write package module");
 
@@ -523,7 +518,6 @@ fn directory_frontend_registers_package_and_project_boundaries() {
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -727,7 +721,6 @@ fn directory_frontend_records_incremental_file_prepare_with_module_attribution()
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -796,7 +789,6 @@ fn single_file_frontend_records_file_prepare_with_module_attribution() {
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -857,7 +849,6 @@ fn ast_aggregate_metrics_recorded_with_timers() {
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -939,7 +930,6 @@ fn ast_aggregate_metrics_are_not_double_recorded_with_detailed_timers() {
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -1056,7 +1046,6 @@ fn unguarded_parallel_compile_registers_into_an_active_timing_session() {
         crate::timing::start_benchmark_collection(true).expect("timing session should start");
     let result_a = compile_project_frontend(
         &mut config_a,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -1082,7 +1071,6 @@ fn unguarded_parallel_compile_registers_into_an_active_timing_session() {
                 let mut thread_surface = BuilderSurface::with_mandatory_core();
                 let thread_result = compile_project_frontend(
                     &mut thread_config,
-                    BuildProfile::Dev,
                     None,
                     &thread_style,
                     &mut thread_surface,
@@ -1107,7 +1095,6 @@ fn unguarded_parallel_compile_registers_into_an_active_timing_session() {
         BoundaryAccumulator::with_root_string_table(StringTable::new());
     let unrelated_result = compile_project_frontend(
         &mut unrelated_config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -1219,12 +1206,12 @@ fn dormant_dependency_root_grouped_delimiters_report_eof_in_child_source() {
     // The entry is HTML-selected by its authored root fragment and imports the public value.
     fs::write(
         dir.join("src/@entry.moth"),
-        "@components label\n~[:[label]]\n",
+        "@components label\n$runtime\n[:[label]]\n",
     )
     .expect("should write entry page");
 
     for (case, dormant_work, expected_delimiter) in [
-        ("collection", "values = {\n    1,\n    2,\n", "}"),
+        ("collection", "values = [\n    1,\n    2,\n", "]"),
         ("grouping", "value = (\n    1 + 2\n", ")"),
     ] {
         let facade_source = "$export\nlabel #= \"components\"\n";
@@ -1240,7 +1227,6 @@ fn dormant_dependency_root_grouped_delimiters_report_eof_in_child_source() {
         let mut warning_owner = BoundaryAccumulator::with_root_string_table(string_table);
         let result = compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut BuilderSurface::with_mandatory_core(),

@@ -5,6 +5,6 @@
 -- provider, so this scope must not reach the sibling `.mtf` template.
 selected_local_center #= local_center
 
-render_center || -> String:
+render_center {  -> String:
     return center()
-;
+}

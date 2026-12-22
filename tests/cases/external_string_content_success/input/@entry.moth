@@ -2,4 +2,12 @@
 
 result = string_content.echo("literal")
 template_result = string_content.echo([: template])
-~[:external_string_content_success [result][template_result]]
+letters [Char] = ['λ', '🙂']
+chars_result [Char] = string_content.echo(letters)
+$runtime
+[:external_string_content_success [result][template_result]/[chars_result]]
+
+TextBox = (text String)
+kept = TextBox(letters)
+$runtime
+[:[string_content.echo(kept.text)]]

@@ -14,15 +14,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Values and bindings"]]
-[$in description:["Bindings, mutability, shared access, explicit copies and shadowing in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Values and bindings"]]
+[in description:["Bindings, mutability, shared access, explicit copies and shadowing in Moth."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Values and bindings
 
@@ -36,9 +37,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:bindings]
-        [$in title:Bindings]
-        [$in advanced:[bindings]]
+        [in key:bindings]
+        [in title:Bindings]
+        [in advanced:[bindings]]
 
         [bindings_basic]
     ]
@@ -46,9 +47,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:mutable-bindings]
-        [$in title:Mutable bindings]
-        [$in advanced:[mutable_bindings]]
+        [in key:mutable-bindings]
+        [in title:Mutable bindings]
+        [in advanced:[mutable_bindings]]
 
         [mutable_bindings_basic]
     ]
@@ -56,9 +57,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:shared-access]
-        [$in title:Shared access]
-        [$in advanced:[shared_access]]
+        [in key:shared-access]
+        [in title:Shared access]
+        [in advanced:[shared_access]]
 
         [shared_access_basic]
     ]
@@ -66,9 +67,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:explicit-copies]
-        [$in title:Explicit copies]
-        [$in advanced:[explicit_copies]]
+        [in key:explicit-copies]
+        [in title:Explicit copies]
+        [in advanced:[explicit_copies]]
 
         [explicit_copies_basic]
     ]
@@ -76,9 +77,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:shadowing]
-        [$in title:Shadowing]
-        [$in advanced:[shadowing]]
+        [in key:shadowing]
+        [in title:Shadowing]
+        [in advanced:[shadowing]]
 
         [shadowing_basic]
     ]
@@ -92,9 +93,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../language-overview/]
-        [$in previous_title:Language basics]
-        [$in next_path:../numbers/]
-        [$in next_title:Numbers]
+        [in previous_path:../language-overview/]
+        [in previous_title:Language basics]
+        [in next_path:../numbers/]
+        [in next_title:Numbers]
     ]
 ]

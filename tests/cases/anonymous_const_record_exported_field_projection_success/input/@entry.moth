@@ -1,3 +1,5 @@
 @helper labels
 
 io.line([: exported-first=[labels.first] exported-nested=[labels.inner.x]])
+copied = copy labels.inner.x
+io.line([: exported-copy=[copied]])

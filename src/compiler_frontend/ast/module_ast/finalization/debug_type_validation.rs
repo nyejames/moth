@@ -9,9 +9,7 @@ use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 
@@ -56,7 +54,10 @@ pub(super) fn debug_validate_type_ids_for_hir(
             continue;
         };
 
-        let Some(variants) = type_environment.variants_for(type_id) else {
+        let Some(definition) = type_environment
+            .custom_type_for(type_id)
+            .filter(|definition| definition.has_variants())
+        else {
             debug_assert!(
                 false,
                 "AST choice definition TypeId is missing variant metadata"
@@ -64,11 +65,12 @@ pub(super) fn debug_validate_type_ids_for_hir(
             continue;
         };
 
-        for variant in variants {
-            if let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload {
-                for field in fields {
-                    debug_validate_type_id(field.type_id, type_environment, "choice field");
-                }
+        for field in &definition.fields {
+            debug_validate_type_id(field.type_id, type_environment, "choice common field");
+        }
+        for variant in &definition.variants {
+            for field in &variant.payload {
+                debug_validate_type_id(field.type_id, type_environment, "choice field");
             }
         }
     }

@@ -150,6 +150,12 @@ impl OriginSolution {
         &self.relations
     }
 
+    pub(crate) fn has_exact_origins_after_event(&self, event: EventId, place: PlaceId) -> bool {
+        self.state_after_event
+            .get(&(event, place))
+            .is_some_and(|origins| !origins.is_empty())
+    }
+
     pub(crate) fn origins_for_place_after_event(
         &self,
         problem: &BorrowProblem,
@@ -650,12 +656,20 @@ fn emit_aggregate_child_rows(
 
     let mut explained_pairs = BTreeSet::new();
     for field in fields.iter() {
-        let Some(child_place) = projected_place(problem, destination.place(), field.projection)
-        else {
-            continue;
+        let field_origins = if let Some(child_place) =
+            projected_place(problem, destination.place(), field.projection)
+        {
+            origins_recovered_after_event(problem, state_after_event, trace.event, child_place)
+        } else {
+            // Aggregate fields retain their source even when no consumer interned the
+            // destination projection. Do not invent a post-write source after self-rebind.
+            origins_recovered_after_event(problem, state_after_event, trace.event, field.source)
+                .into_vec()
+                .into_iter()
+                .filter(|origin| trace.input_origins.contains(origin))
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
         };
-        let field_origins =
-            origins_recovered_after_event(problem, state_after_event, trace.event, child_place);
         for field_origin in field_origins {
             for output in &trace.output_origins {
                 if field_origin != *output {

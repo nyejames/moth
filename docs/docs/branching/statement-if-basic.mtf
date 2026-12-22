@@ -1,24 +1,36 @@
 Use `if` when code should run only under one condition.
 
 [codeblock, $code "moth":
-    if ready:
+    if ready {
         io.line("Ready!")
-    ;
+    }
 ]
 
-Add `else` for the other path:
+Add `else:` for the other path:
 
 [codeblock, $code "moth":
-    if ready:
+    if ready {
         io.line("Ready!")
-    else
+    else:
         io.line("Not ready yet")
-    ;
+    }
 ]
 
-One semicolon closes the whole structure.
+One closing brace ends the whole conditional. Each branch has its own scope.
+
+An `is` pattern can select a Custom Type variant and read only the fields the
+body needs:
+
+[codeblock, $code "moth":
+    if response is Complete |body| {
+        io.line(body)
+    }
+]
+
+If the variant doesn't match, execution continues after the conditional.
 
 Moth does not have an `else if` chain. Nest another `if` inside `else`, or use pattern matching when several cases belong to one value.
 
-A `$config`-marked Bool input can specialise this same ordinary `if` before HIR; both branches remain
-valid source. `$config if` is not a Moth form.
+A `$config`-marked Bool input can specialise this same ordinary `if` during
+compilation. Both branches still have to be valid source. `$config if` is not
+a Moth form.

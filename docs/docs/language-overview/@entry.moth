@@ -11,35 +11,110 @@
 
 @docs_styles navbar,
     section,
+    codeblock,
     language_theme_head,
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Language basics"]]
-[$in description:["Blocks, comments, naming, core values, strings and MON syntax in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Language basics"]]
+[in description:["Blocks, comments, naming, core values, strings and constructor syntax in Moth."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Language basics
 
-    Moth uses a compact set of syntax rules across the whole language. Colons
-    open blocks, semicolons close them and square brackets build strings rather
-    than index collections.
+    Imagine you're opening a window. You want to choose a width each
+    time, but a height of 720 works for most windows. Let's describe
+    that choice once and use it in two calls.
 
-    These choices keep declarations, supplied values and blocks visually distinct.
-    Start here before moving to bindings, control flow and user-defined types.
+    ## Declare fields and supply arguments
+
+    [codeblock, $code "moth":
+        Size = (width I32, height I32 = 720)
+
+        screen = Size(1280)
+        wide = Size(height = 900, width = 1440)
+    ]
+
+    `Size` is a Custom Type with two fields. In `Size(1280)` the
+    argument supplies the width. Moth fills in the default height, so
+    `screen` measures 1280 by 720.
+
+    The second call names both arguments. You can supply them in either
+    order. Here `height = 900` sets a field on `wide`. It doesn't introduce
+    a local variable called `height`.
+
+    ## Pass a value to a function
+
+    [codeblock, $code "moth":
+        describe {
+            size Size -> String
+        :
+            return [:[size.width] x [size.height]]
+        }
+
+        caption = describe(screen)
+    ]
+
+    Read `size Size -> String` as "take a size and return text".
+    The colon starts the body. The template reads the two fields and
+    inserts their values into the text. `caption` now holds `"1280 x 720"`.
+    Passing `wide` gives `"1440 x 900"`. The template controls the order.
+
+    ## Keep the parts or join them
+
+    [codeblock, $code "moth":
+        first = "Moth"
+        second = " Guide"
+        parts = [first, second]
+        title = [..first, ..second]
+        sizes [String = Size] = ["screen" = screen]
+    ]
+
+    `String` is a built-in alias for `["[Char]"]`, a collection of
+    characters. Each ordinary head item adds one element, so `parts` is
+    a `["[String]"]` containing two strings. Spread each string with `..`
+    to add its characters. That gives `title` the type `String` and the
+    value `"Moth Guide"`. The keyed entry in `sizes` maps one string to a
+    `Size`.
+
+    ## Follow a name through a block
+
+    [codeblock, $code "moth":
+        State = (: Waiting, Ready = (size Size))
+
+        label {
+            state State -> String
+        :
+            return if state {
+                case Waiting:
+                    then "waiting"
+                case Ready |size|:
+                    then describe(size)
+            }
+        }
+
+        message = label(State::Ready(screen))
+    ]
+
+    `State` declares two variants after a mandatory colon. Only `Ready` has a payload field. At the call site, `::` selects that variant and parentheses supply its field. In a pattern, `Ready |size|` selects the stored field by name for that arm.
+
+    The match subject precedes the braces. Both arms belong to the same match block, but only the `Ready` arm can use its capture. `then` supplies the chosen arm's result and `return` sends it back to the caller. Braces also enclose callable signatures and trait requirements, so their role follows the surrounding construct.
+
+    Pipes give a local name to a value supplied by a loop, pattern or `catch`. A closure uses the same braced head and body as a function. In `{item: return item.title}` the callback signature supplies the type of `item`. See the @../cheatsheet (cheatsheet) for more examples.
 ]
 
 [section:
     [doc_level:
-        [$in key:blocks-and-statements]
-        [$in title:Blocks and statements]
-        [$in advanced:[blocks_and_statements]]
+        [in key:blocks-and-statements]
+        [in title:Blocks and statements]
+        [in advanced:[blocks_and_statements]]
 
         [blocks_and_statements_basic]
     ]
@@ -47,9 +122,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:comments-and-naming]
-        [$in title:Comments and naming]
-        [$in advanced:[comments_and_naming]]
+        [in key:comments-and-naming]
+        [in title:Comments and naming]
+        [in advanced:[comments_and_naming]]
 
         [comments_and_naming_basic]
     ]
@@ -57,9 +132,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:core-values]
-        [$in title:Core values]
-        [$in advanced:[core_values]]
+        [in key:core-values]
+        [in title:Core values]
+        [in advanced:[core_values]]
 
         [core_values_basic]
     ]
@@ -67,9 +142,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:strings-and-characters]
-        [$in title:Strings and characters]
-        [$in advanced:[strings_and_characters]]
+        [in key:strings-and-characters]
+        [in title:Strings and characters]
+        [in advanced:[strings_and_characters]]
 
         [strings_and_characters_basic]
     ]
@@ -77,9 +152,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:mon-syntax]
-        [$in title:MON syntax]
-        [$in advanced:[mon_syntax]]
+        [in key:mon-syntax]
+        [in title:Constructor syntax and MON]
+        [in advanced:[mon_syntax]]
 
         [mon_syntax_basic]
     ]
@@ -87,9 +162,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../getting-started/]
-        [$in previous_title:Getting Started]
-        [$in next_path:../bindings/]
-        [$in next_title:Values and bindings]
+        [in previous_path:../getting-started/]
+        [in previous_title:Getting Started]
+        [in next_path:../bindings/]
+        [in next_title:Values and bindings]
     ]
 ]

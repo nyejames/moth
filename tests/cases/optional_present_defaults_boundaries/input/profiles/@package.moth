@@ -1,15 +1,15 @@
 
 $export
-PackageProfile = |
+PackageProfile = (
     name String? = "guest",
-|
+)
 
 $export
-package_greeting |name String? = "guest"| -> String:
-    label = if name is:
-        none => then "ABSENT"
-        "" => then "EMPTY"
-        |text| => then text
-    ;
+package_greeting {name String? = "guest"  -> String:
+    label = if name {
+        case none: then "ABSENT"
+        case "": then "EMPTY"
+        case |text|: then text
+    }
     return label
-;
+}

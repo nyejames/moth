@@ -109,7 +109,8 @@ define_source_words! {
     Catch => ("catch", Keyword, None);
     Then => ("then", Keyword, None);
     Else => ("else", Keyword, None);
-    Checked => ("checked", Keyword, None);
+    Case => ("case", Keyword, None);
+    When => ("when", Keyword, None);
     Cast => ("cast", Keyword, None);
     Break => ("break", Keyword, None);
     Continue => ("continue", Keyword, None);
@@ -117,10 +118,12 @@ define_source_words! {
     This => ("this", Keyword, None);
     ThisType => ("This", Keyword, None);
     Assert => ("assert", Keyword, None);
-    Async => ("async", Keyword, None);
-    Yield => ("yield", Keyword, None);
     Loop => ("loop", Keyword, None);
+    From => ("from", Keyword, None);
+    In => ("in", Keyword, None);
+    Into => ("into", Keyword, None);
     To => ("to", Keyword, None);
+    Through => ("through", Keyword, None);
     By => ("by", Keyword, None);
     Is => ("is", WordOperator, None);
     Not => ("not", WordOperator, None);
@@ -130,7 +133,6 @@ define_source_words! {
     FalseLiteral => ("false", Literal, Some(false));
     NoneLiteral => ("none", Literal, None);
     BoolType => ("Bool", BuiltinType, None);
-    StringType => ("String", BuiltinType, None);
     CharType => ("Char", BuiltinType, None);
     NoneType => ("None", BuiltinType, None);
     TrueType => ("True", BuiltinType, None);

@@ -1,0 +1,8 @@
+frame #[8 Char] = [:[from]]
+project #= (
+    name = frame,
+    const_work_limit = true,
+)
+html #= (
+    dev_output = "../outside",
+)

@@ -8,7 +8,7 @@
 
 use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::builtins::error_type::{
-    is_reserved_builtin_symbol, is_reserved_parameter_contract_symbol, register_builtin_error_types,
+    is_reserved_builtin_symbol, register_builtin_error_types,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -17,7 +17,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionSignatureSyntax, SignatureMemberKind,
+};
+use crate::compiler_frontend::headers::binding_environment::predefined_type_alias_collision;
 use crate::compiler_frontend::headers::module_symbols::{
     GenericDeclarationKind, ModuleSymbols, register_declared_symbol,
 };
@@ -165,13 +168,12 @@ fn validate_declared_name(
         return Some(diagnostic);
     }
 
-    if is_reserved_parameter_contract_symbol(symbol_name_text) {
-        return Some(names_declarations::reserved_name_collision(
-            symbol_name,
-            ReservedNameOwner::ParameterContract,
-            header.name_span,
-        ));
+    if let Some(diagnostic) =
+        predefined_type_alias_collision(symbol_name, header.name_span, string_table)
+    {
+        return Some(diagnostic);
     }
+
     if is_reserved_builtin_symbol(symbol_name_text) {
         return Some(names_declarations::reserved_name_collision(
             symbol_name,
@@ -214,7 +216,6 @@ pub(super) fn is_receiver_method_candidate(
 
 /// Extract the parsed receiver type name from a receiver-method candidate.
 ///
-/// WHAT: records `Counter` from `tick |this Counter|` before semantic type resolution.
 /// WHY: header binding preparation can then bind only methods attached to a provider
 ///      nominal type from the same surface instead of every receiver method in that file.
 fn receiver_method_receiver_name(
@@ -231,7 +232,11 @@ fn receiver_method_receiver_name(
         return None;
     }
 
-    match &first_parameter.type_annotation {
+    let annotation = match &first_parameter.kind {
+        SignatureMemberKind::DeclaredType(annotation) => annotation,
+        SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return None,
+    };
+    match annotation {
         ParsedTypeRef::Named { name, .. } => Some(*name),
         ParsedTypeRef::Qualified { path, .. } => {
             // Receiver type name is the final segment of a namespace-qualified path.
@@ -239,7 +244,6 @@ fn receiver_method_receiver_name(
         }
         // Builtin scalar types are parsed directly; map them to their language-visible names.
         ParsedTypeRef::BuiltinBool { .. } => Some(string_table.intern("Bool")),
-        ParsedTypeRef::BuiltinString { .. } => Some(string_table.intern("String")),
         ParsedTypeRef::BuiltinChar { .. } => Some(string_table.intern("Char")),
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
             Some(string_table.intern(scalar.name()))
@@ -302,7 +306,7 @@ fn register_header_symbol(
             }
         }
 
-        HeaderKind::Struct {
+        HeaderKind::Custom {
             generic_parameters, ..
         } => {
             register_declared_symbol(
@@ -319,32 +323,11 @@ fn register_header_symbol(
                 module_symbols,
                 header,
                 generic_parameters,
-                GenericDeclarationKind::Struct,
+                GenericDeclarationKind::Custom,
             );
         }
 
-        HeaderKind::Choice {
-            generic_parameters, ..
-        } => {
-            register_declared_symbol(
-                module_symbols,
-                &header.declaration_path,
-                &source_file,
-                is_dependency_bindable_for_symbol_collection(header),
-                path_fork,
-            );
-            module_symbols
-                .nominal_type_paths
-                .insert(header.declaration_path.to_owned());
-            register_generic_declaration_kind(
-                module_symbols,
-                header,
-                generic_parameters,
-                GenericDeclarationKind::Choice,
-            );
-        }
-
-        HeaderKind::StartFunction => {
+        HeaderKind::StartFunction { .. } => {
             // Entry assembly owns this synthetic callable. Stage 3 retains its declaration
             // separately, so it must not enter source binding or name-collision inventories.
         }
@@ -416,8 +399,8 @@ fn register_builtin_symbols(
         .resolved_struct_fields_by_path
         .extend(builtin_manifest.resolved_struct_fields_by_path);
     module_symbols
-        .struct_source_by_path
-        .extend(builtin_manifest.struct_source_by_path);
+        .nominal_source_by_path
+        .extend(builtin_manifest.nominal_source_by_path);
     module_symbols
         .folded_defaults_by_field_path
         .extend(builtin_manifest.folded_defaults_by_field_path);

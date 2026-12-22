@@ -1,0 +1,30 @@
+module_names #[String] = [: ["a"]["b"]]
+
+local_count #{-> I32:
+    names #[String] = [: ["a"]["b"]]
+    return names.length()
+}
+
+ordinary_count {-> I32:
+    names #[String] = [: ["a"]["b"]]
+    return names.length()
+}
+
+local_text #{-> String:
+    text #String = [:plain]
+    return text
+}
+
+nested_row #{-> I32:
+    rows #[[I32]] = [:[[:[4][5]]]]
+    first = rows.get(0) catch then []
+    value = first.get(1) catch then 0
+    return rows.length() * 100 + first.length() * 10 + value
+}
+
+folded_count #= local_count()
+folded_text #= local_text()
+folded_row #= nested_row()
+
+$runtime
+[:[folded_count]/[module_names.length()]/[ordinary_count()]|[folded_text]|[folded_row]]

@@ -3,4 +3,5 @@
 negated #= -length("a😊b")
 inverted #= not is_empty("")
 
-~[:negated=[negated] inverted=[inverted]]
+$runtime
+[:negated=[negated] inverted=[inverted]]

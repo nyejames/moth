@@ -1,7 +1,7 @@
 -- AST rejects multiple-return value passed to io.line([: []])
 
-multi || -> String, I32:
+multi {  -> String, I32:
     return "hello", 42
-;
+}
 
 io.line(multi())

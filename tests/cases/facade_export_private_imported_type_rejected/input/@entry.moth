@@ -1,3 +1,4 @@
 @sub render
 
-~[: loaded]
+$runtime
+[: loaded]

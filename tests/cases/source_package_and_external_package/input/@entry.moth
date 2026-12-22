@@ -1,7 +1,7 @@
-@core/math sin, PI
+@core/math sin, pi
 @helper double
 
-angle = PI / 2.0
+angle = pi / 2.0
 s = sin(angle)
 result = double(5)
 io.line([: [s]])

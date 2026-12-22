@@ -1,4 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0031"]
+diagnostic_codes = ["MOTH-RULE-0028"]
+message_contains = ["Expected a parameter declaration (`name Type`)."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.expected_parameter"
+path = "input/@entry.moth"
+line = 2
+column = 13

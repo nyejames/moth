@@ -1,5 +1,5 @@
 /**
- * @moth.sig fail_external || -> String, Error!
+ * @moth.sig fail_external {-> String, Error!}
  */
 export function failExternal() {
     return {

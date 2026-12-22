@@ -4,11 +4,15 @@
 //! constructing a complete TIR template.
 
 use super::*;
-use crate::compiler_frontend::ast::const_values::store::ConstExecutionMeter;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstAttemptCounters, ConstExecutionMeter, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateOutputMeter, TemplateWorkBudget,
 };
-use rustc_hash::FxHashMap;
+use crate::compiler_frontend::synthetic_interface_provenance::{
+    SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -27,16 +31,21 @@ fn template_iterations_consume_the_shared_work_meter() {
         const_values: &mut ConstValueStore::default(),
         template_const_loop_iteration_limit: 10,
         template_output_limits: None,
+        binding_charge: None,
         template_work: Some(TemplateWorkBudget {
             meter: Rc::clone(&meter),
-            attempt_steps: Rc::new(Cell::new(9)),
+            attempt: Rc::new(ConstAttemptCounters {
+                steps: Cell::new(9),
+                ..ConstAttemptCounters::default()
+            }),
             span: None,
         }),
         bindings: vec![],
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        open_slot_loops: 0,
+        eager_ordered_types: None,
     };
     charge_template_iteration(&context).expect("the final step is accepted");
     match charge_template_iteration(&context) {
@@ -55,10 +64,8 @@ fn limits(max_bytes: usize, max_structural_pieces: usize) -> TemplateOutputLimit
     TemplateOutputLimits {
         max_bytes,
         byte_limit: max_bytes,
-        byte_aggregate: false,
         max_structural_pieces,
         piece_limit: max_structural_pieces,
-        piece_aggregate: false,
         span: None,
         meter: Rc::new(TemplateOutputMeter::default()),
     }
@@ -111,6 +118,54 @@ fn retained_pieces(state: &FoldOutputState) -> usize {
 }
 
 #[test]
+fn bounded_provenance_checks_heap_bytes_before_retaining_facts() {
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "displayName",
+    ));
+    let bytes = provenance.cloned_allocation_bytes();
+
+    let mut output = output_state(bytes, 0);
+    output.record_selected_provenance(&provenance).unwrap();
+    output.record_selected_provenance(&provenance).unwrap();
+    assert_eq!(output.provenance, provenance);
+    assert_eq!(retained_bytes(&output), bytes);
+
+    // A positioned projection must fit both allocations before changing the semantic result.
+    let mut projection = projected_output_state(2 * bytes - 1, 1);
+    assert!(matches!(
+        projection.record_selected_provenance(&provenance),
+        Err(TemplateError::Budget(_))
+    ));
+    assert!(projection.provenance.is_empty());
+    assert!(projection.projection_pieces.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn nested_fold_checks_the_parent_provenance_copy_before_merging() {
+    let provenance = SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "displayName",
+    ));
+    let bytes = provenance.cloned_allocation_bytes();
+    let shared = limits(2 * bytes - 1, 0);
+    let mut child = output_state_from(shared.clone());
+    child
+        .record_selected_provenance(&provenance)
+        .expect("the child can retain its selected dependency");
+
+    let mut parent = output_state_from(shared);
+    assert!(matches!(
+        parent.merge_provenance(&child.provenance),
+        Err(TemplateError::Budget(_))
+    ));
+    assert_eq!(child.provenance, provenance);
+    assert!(parent.provenance.is_empty());
+}
+
+#[test]
 fn bounded_output_rejects_growth_before_appending_past_the_limit() {
     let mut state = output_state(4, 1);
     state
@@ -143,7 +198,6 @@ fn structural_piece_refusal_names_pieces() {
     assert_eq!(exhaustion.unit, ConstBudgetUnit::Pieces);
     assert_eq!(exhaustion.limit, 0);
     assert_eq!(exhaustion.setting, None);
-    assert!(!exhaustion.aggregate);
 }
 
 #[test]
@@ -160,21 +214,24 @@ fn bounded_output_charges_projection_text_and_structural_pieces() {
 
 #[test]
 fn originated_slots_charge_pieces_but_received_slots_do_not() {
-    let occurrence = SlotOccurrenceId::new(0);
+    let source = TemplateIrNodeId::new(0);
 
     let mut origin = projected_output_state(16, 1);
     origin
-        .append_slot(occurrence)
+        .append_slot(source, false)
         .expect("the first slot fits the piece ceiling");
     assert_eq!(retained_pieces(&origin), 1);
     assert!(
-        origin.append_slot(occurrence).is_err(),
+        origin.append_slot(source, false).is_err(),
         "an originated slot must pay the piece ceiling"
     );
 
     let mut receiver = projected_output_state(16, 1);
     receiver
-        .append_pieces(Some(&[FoldedConstTemplatePiece::Slot(occurrence)]))
+        .append_pieces(Some(&[FoldedConstTemplatePiece::Slot {
+            source,
+            selected_default: false,
+        }]))
         .expect("a received slot is already charged by its producer");
     assert_eq!(retained_pieces(&receiver), 0);
     assert_eq!(
@@ -184,6 +241,74 @@ fn originated_slots_charge_pieces_but_received_slots_do_not() {
             .len(),
         1
     );
+}
+
+#[test]
+fn child_projection_joins_text_but_keeps_slot_boundaries() {
+    use FoldedConstTemplatePiece::{Slot, Text};
+    let mut state = projected_output_state(32, 4);
+    let slot = Slot {
+        source: TemplateIrNodeId::new(0),
+        selected_default: false,
+    };
+    state.append_text("left").unwrap();
+    state
+        .append_owned_pieces(Some(vec![
+            Text("!".into()),
+            slot.clone(),
+            Text("right".into()),
+        ]))
+        .unwrap();
+    assert_eq!(
+        state.projection_pieces.unwrap(),
+        [Text("left!".into()), slot, Text("right".into())]
+    );
+}
+
+#[test]
+fn projected_groups_pay_once_before_transfer_and_again_on_replay() {
+    let mut state = projected_output_state(32, 1);
+    let group = |limits: &TemplateOutputLimits| {
+        project_group(
+            Some(limits),
+            ConstructionOutput::Ordered {
+                collection_type: builtin_type_ids::STRING,
+                element_type: builtin_type_ids::CHAR,
+            },
+            None,
+            vec![],
+        )
+    };
+    let limits = state.limits.clone().unwrap();
+    let body = group(&limits).unwrap();
+    state.append_owned_pieces(Some(body)).unwrap();
+    assert_eq!(retained_pieces(&state), 1);
+    assert!(matches!(group(&limits), Err(TemplateError::Budget(_))));
+    let stored = state.projection_pieces.unwrap();
+    let mut replay = projected_output_state(32, 0);
+    assert!(matches!(
+        replay.replay_pieces(&stored),
+        Err(TemplateError::Budget(_))
+    ));
+}
+
+#[test]
+fn projected_replay_charges_nested_occurrences_before_copying() {
+    let mut output = projected_output_state(16, 3);
+    let pieces = [FoldedConstTemplatePiece::SuppliedGuard {
+        key: SlotKey::Default,
+        body: vec![FoldedConstTemplatePiece::Slot {
+            source: TemplateIrNodeId::new(0),
+            selected_default: false,
+        }],
+        span: None,
+    }];
+    output.replay_pieces(&pieces).unwrap();
+    assert!(matches!(
+        output.replay_pieces(&pieces),
+        Err(TemplateError::Budget(_))
+    ));
+    assert_eq!(output.projection_pieces.as_deref(), Some(pieces.as_slice()));
 }
 
 #[test]
@@ -239,4 +364,38 @@ fn nested_folds_charge_each_retained_copy_once() {
     grandparent.append_emission_value(&parent_emission, &mut string_table);
     assert_eq!(retained_bytes(&grandparent), 6);
     assert_eq!(grandparent.output_buffer, "abc");
+}
+
+#[test]
+fn splicing_an_existing_collection_charges_element_slots_before_extending() {
+    let mut constants = ConstValueStore::default();
+    let element_type = crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
+        moth_lexical::numeric::fixed_scalar::FixedScalar::I32,
+    );
+    let mut items = Vec::new();
+    for value in [1, 2, 3] {
+        let scalar = moth_lexical::numeric::fixed_scalar::FixedScalarValue::signed(
+            moth_lexical::numeric::fixed_scalar::FixedScalar::I32,
+            value,
+        )
+        .expect("test literal fits I32");
+        items.push(
+            constants
+                .insert_resolved(element_type, ConstValuePayload::FixedScalar(scalar), None)
+                .expect("const element"),
+        );
+    }
+    let mut state = output_state(32, 2);
+    state.enable_ordered_lane(element_type, element_type, false);
+    assert!(
+        state.append_ordered_items(&items).is_err(),
+        "three spliced elements must exceed a two-piece ceiling"
+    );
+    assert!(
+        state
+            .ordered
+            .as_ref()
+            .is_some_and(|ordered| matches!(&ordered.items, OrderedTemplateItems::Folded(items) if items.values.is_empty())),
+        "a refused splice must not extend the ordered items"
+    );
 }

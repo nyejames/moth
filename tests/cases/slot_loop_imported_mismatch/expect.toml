@@ -1,0 +1,21 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+# A wrong element type into an imported slot loop names the caller's fill and the
+# donor loop's receiving collection type.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 3
+column = 23
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 2
+column = 35

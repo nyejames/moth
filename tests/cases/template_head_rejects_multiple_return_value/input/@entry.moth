@@ -1,7 +1,8 @@
 -- AST rejects multiple-return value in template head expression
 
-multi || -> String, I32:
+multi {  -> String, I32:
     return "hello", 42
-;
+}
 
-~[: [multi()]]
+$runtime
+[: [multi()]]

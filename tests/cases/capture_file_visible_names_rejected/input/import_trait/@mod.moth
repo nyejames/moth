@@ -1,5 +1,5 @@
-@types ACTIVE as LOCAL_ACTIVE
+@types 活 as 動
 
-capture_binding |maybe I32?| -> I32:
-    return if maybe is |LOCAL_ACTIVE| then LOCAL_ACTIVE else 0
-;
+capture_binding {maybe I32?  -> I32:
+    return if maybe is |動| then 動 else 0
+}

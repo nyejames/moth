@@ -1,9 +1,9 @@
 $export
-Box type T is CASTABLE_TO_STRING = |
+Box type T is CASTABLE_TO_STRING = (
     value T,
-|
+)
 
-to_string type T is CASTABLE_TO_STRING |this Box of T| -> String:
+to_string type T is CASTABLE_TO_STRING {this Box of T  -> String:
     return cast this.value
-;
+}
 Box must CASTABLE_TO_STRING

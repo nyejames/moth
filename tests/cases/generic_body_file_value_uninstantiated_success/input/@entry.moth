@@ -1,5 +1,6 @@
-draw type T |name T| -> String:
+draw type T {name T  -> String:
     return @vendor/drawing.js
-;
+}
 
-~[: no call site]
+$runtime
+[: no call site]

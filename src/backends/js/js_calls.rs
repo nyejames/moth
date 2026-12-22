@@ -9,7 +9,10 @@ use crate::backends::js::{JsEmitter, NEVER_RETURNED_MESSAGE};
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
 };
-use crate::compiler_frontend::external_packages::{CallTarget, ExternalJsLowering};
+use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::external_packages::{
+    CallTarget, ExternalFunctionId, ExternalJsLowering,
+};
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
 use crate::compiler_frontend::hir::statements::HirLocalDestination;
 
@@ -146,19 +149,66 @@ impl<'hir> JsEmitter<'hir> {
         target: &CallTarget,
         args: HirValueRange,
     ) -> Result<String, InfrastructureFailure> {
-        let lowered_target = self.lower_call_target(target)?;
         let hir = self.hir;
         let args = hir.expressions.values(args);
-
-        let args = if matches!(target, CallTarget::External(_)) {
-            args.iter()
-                .map(|arg| self.lower_expression_for_use(*arg, JsValueUse::HostCallArgument))
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            args.iter()
-                .map(|arg| self.lower_expression_for_use(*arg, JsValueUse::MothCallArgument))
-                .collect::<Result<Vec<_>, _>>()?
+        let text_call = match (target, args.first()) {
+            (CallTarget::External(id), Some(receiver))
+                if hir.expressions.expression(*receiver).ty == builtin_type_ids::STRING =>
+            {
+                match id {
+                    ExternalFunctionId::CollectionLength => {
+                        self.used_collection_text_length = true;
+                        Some(("__moth_text_length", false))
+                    }
+                    ExternalFunctionId::CollectionGet => {
+                        Some(("__moth_char_collection_get", false))
+                    }
+                    ExternalFunctionId::CollectionPushGrowable => {
+                        Some(("__moth_char_collection_push", true))
+                    }
+                    ExternalFunctionId::CollectionSet => Some(("__moth_char_collection_set", true)),
+                    ExternalFunctionId::CollectionRemove => {
+                        Some(("__moth_char_collection_remove", true))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
         };
+        let lowered_target = match text_call {
+            Some((name, _)) => LoweredCallTarget::FunctionName(name.to_owned()),
+            None => self.lower_call_target(target)?,
+        };
+        let args = args
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| {
+                if text_call.is_none()
+                    && matches!(
+                        (target, index),
+                        (CallTarget::External(ExternalFunctionId::CollectionSet), 2)
+                            | (
+                                CallTarget::External(
+                                    ExternalFunctionId::CollectionPushGrowable
+                                        | ExternalFunctionId::CollectionPushFixed
+                                        | ExternalFunctionId::CollectionAppendProven
+                                ),
+                                1
+                            )
+                    )
+                {
+                    return self.lower_retained_edge(*arg);
+                }
+                let use_context = if !matches!(target, CallTarget::External(_))
+                    || (index == 0 && text_call.is_some_and(|(_, needs_place)| needs_place))
+                {
+                    JsValueUse::MothCallArgument
+                } else {
+                    JsValueUse::HostCallArgument
+                };
+                self.lower_expression_for_use(*arg, use_context)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         let call = match &lowered_target {
             LoweredCallTarget::FunctionName(name) => {

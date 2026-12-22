@@ -1,0 +1,15 @@
+fill #= [in who:X]
+card #= [:P[from]Q]
+
+insert { -> String:
+    out #= [(fill)]
+    return out
+}
+
+wrapper { -> String:
+    out #= [((card))]
+    return out
+}
+
+body_bare { -> String: return [card:[card]] }
+body_grouped { -> String: return [card:[((card))]] }

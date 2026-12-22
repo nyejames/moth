@@ -6,7 +6,7 @@
 //!      dependency edges break everything downstream.
 
 use super::*;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -23,9 +23,11 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidDependencyClauseReason, InvalidSignatureMemberReason, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
+};
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    SignatureDefaultView, SignatureDependency, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -52,7 +54,7 @@ use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{LexedSource, tokenize};
-use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenRange, TokenizerEntryMode};
+use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenizerEntryMode};
 use crate::compiler_frontend::traits::syntax::ConformanceTargetKind;
 
 fn source_span_for(source: &str, needle: &str, occurrence: usize) -> SourceSpan {
@@ -163,17 +165,6 @@ fn diagnostic_has_family<View: FamilyView>(view: &DiagnosticView<'_>) -> bool {
     view.family_view::<View>().is_some()
 }
 
-/// The related-site role a scope-layout diagnostic must attach.
-///
-/// WHAT: distinguishes the active opener from the legal closer that a later token conflicts with.
-/// WHY: header tests assert label roles and spans directly, so a swapped role or wrong token
-///      cannot hide behind an assertion that only counts labels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExpectedScopeLayoutLabel {
-    OpenerStartsHere,
-    EarlierCloser,
-}
-
 /// Assert the first header diagnostic is one exact scope-layout report.
 ///
 /// WHAT: checks the stable code, typed reason, primary token and every related label role/span.
@@ -185,7 +176,7 @@ fn assert_scope_layout_diagnostic(
     case: &str,
     reason_key: &str,
     primary_span: SourceSpan,
-    expected_labels: &[(ExpectedScopeLayoutLabel, SourceSpan)],
+    expected_closer: SourceSpan,
 ) {
     let errors = match outcome {
         HeaderTestOutcome::Headers(headers) => panic!(
@@ -219,37 +210,23 @@ fn assert_scope_layout_diagnostic(
         "{case}: primary span is not the offending token"
     );
 
-    let labels = diagnostic.durable_labels().collect::<Vec<_>>();
-    assert_eq!(
-        labels.len(),
-        expected_labels.len(),
+    let mut labels = diagnostic.durable_labels();
+    let label = labels
+        .next()
+        .expect("scope-layout diagnostic needs a closer label");
+    assert!(
+        labels.next().is_none(),
         "{case}: unexpected related-label count"
     );
-    for (label, (expected_role, expected_span)) in labels.iter().zip(expected_labels) {
-        let role_matches = match expected_role {
-            ExpectedScopeLayoutLabel::OpenerStartsHere => {
-                matches!(label.message, DurableLabelMessage::ScopeOpenerStartsHere)
-            }
-            ExpectedScopeLayoutLabel::EarlierCloser => {
-                matches!(label.message, DurableLabelMessage::ScopeCloserBeforeThis)
-            }
-        };
-        assert!(
-            role_matches,
-            "{case}: unexpected label role {:?}",
-            label.message
-        );
-        let span = match label.site {
-            SiteRef::Local(span) => span,
-            SiteRef::Absent | SiteRef::Foreign { .. } => {
-                panic!("{case}: the related scope site should bind local authored source")
-            }
-        };
-        assert_eq!(
-            &span, expected_span,
-            "{case}: label bound to the wrong site"
-        );
-    }
+    assert!(
+        matches!(label.message, DurableLabelMessage::ScopeCloserBeforeThis),
+        "{case}: unexpected label role {:?}",
+        label.message
+    );
+    assert!(
+        matches!(label.site, SiteRef::Local(span) if span == expected_closer),
+        "{case}: label bound to the wrong site"
+    );
 }
 
 fn find_diagnostic_family<View: FamilyView>(
@@ -592,7 +569,7 @@ fn prepare_and_bind_headers_result(
     mut prepared_outputs: Vec<FileFrontendPrepareOutput>,
     _span_builders: &mut [ExtendedSpanBuilder],
     external_package_registry: &ExternalPackageRegistry,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     project_path_resolver: Option<&ProjectPathResolver>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
@@ -611,7 +588,7 @@ fn prepare_and_bind_headers_result(
     bind_module_headers(
         prepared,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
         project_path_resolver,
         &crate::compiler_frontend::source::SourceDatabase::empty(),
@@ -637,41 +614,12 @@ pub(crate) fn parse_single_file_headers(source: &str) -> BoundModuleHeaders {
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
     )
     .expect("headers should parse")
-}
-
-fn parse_single_file_headers_with_warnings(
-    source: &str,
-) -> (BoundModuleHeaders, CompactDiagnosticBagForTest) {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let file_path = PathBuf::from("src/@entry.moth");
-    let (mut output, mut span_builder) = prepare_single_file_with_fork(
-        source,
-        &file_path,
-        &file_path,
-        &mut string_table,
-        &mut path_fork,
-    );
-    let warnings = compact_bag_for_test(std::mem::take(&mut output.warnings), None);
-
-    let headers = prepare_and_bind_headers_result(
-        vec![output],
-        std::slice::from_mut(&mut span_builder),
-        &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
-        None,
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("headers should parse");
-
-    (headers, warnings)
 }
 
 pub(crate) fn parse_single_file_headers_with_table(
@@ -692,7 +640,7 @@ pub(crate) fn parse_single_file_headers_with_table(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -791,7 +739,7 @@ fn parse_single_file_headers_with_options(
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -832,7 +780,7 @@ fn start_function_header(headers: &BoundModuleHeaders) -> &Header {
     headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .find(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .expect("expected start function header")
 }
 
@@ -876,16 +824,27 @@ fn header_body_tokens<'a>(headers: &'a BoundModuleHeaders, header: &Header) -> T
 }
 fn default_tokens<'a>(
     headers: &'a BoundModuleHeaders,
-    range: Option<TokenRange>,
+    member: &SignatureMemberSyntax,
 ) -> TokenCursor<'a> {
-    let range = range.expect("expected a retained default-expression range");
-    headers
+    let source = headers
         .source_token_owners
-        .get(&range.source())
-        .expect("default range has no prepared source owner")
-        .tokens_ref()
-        .cursor(range)
-        .expect("default range should resolve")
+        .get(
+            &member
+                .span
+                .expect("expected authored parameter span")
+                .source(),
+        )
+        .expect("default has no prepared source owner")
+        .tokens_ref();
+    match member
+        .default
+        .expect("expected a retained default")
+        .view(source)
+        .unwrap()
+    {
+        SignatureDefaultView::Range(range) => source.cursor(range).unwrap(),
+        SignatureDefaultView::Sequence(sequence) => sequence.cursor().unwrap(),
+    }
 }
 
 fn symbol_tokens_in_header_body(
@@ -914,7 +873,7 @@ fn start_function_dependencies_stay_empty_even_with_imported_runtime_template_to
     let start_header = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::StartFunction))
+        .find(|header| matches!(header.kind, HeaderKind::StartFunction { .. }))
         .expect("expected start function header");
 
     assert!(
@@ -940,7 +899,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let file_path = PathBuf::from("src/test.moth");
-    let source = "make |items ~{capacity MyType}| -> I32:\n    return 1\n;\n";
+    let source = "make {items ~[capacity MyType]  -> I32:\n    return 1\n}\n";
     let (output, mut span_builder) = prepare_single_file_with_fork(
         source,
         &file_path,
@@ -953,7 +912,7 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
         vec![output],
         std::slice::from_mut(&mut span_builder),
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -984,6 +943,55 @@ fn capacity_references_extract_value_refs_without_treating_element_type_as_value
     );
 }
 
+#[test]
+fn custom_inline_and_payload_capacities_bind_in_authored_order() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let file = PathBuf::from("src/test.moth");
+    let source = "size #= 3\nShape = (child = (items [size I32], cb {values [size I32]}) : Ready = (nested = (items [size I32])))\n";
+    let (output, mut spans) =
+        prepare_single_file_with_fork(source, &file, &file, &mut strings, &mut paths);
+    let headers = prepare_and_bind_headers_result(
+        vec![output],
+        std::slice::from_mut(&mut spans),
+        &ExternalPackageRegistry::new(),
+        ExternalImportSourceResolutions::default(),
+        None,
+        &mut strings,
+        &mut paths,
+    )
+    .expect("custom capacity references should bind");
+    let header = headers
+        .headers
+        .iter()
+        .find(|header| matches!(header.kind, HeaderKind::Custom { .. }))
+        .expect("custom header");
+    let mut bindings = Vec::new();
+    header
+        .kind
+        .visit_member_lists(|members| {
+            for member in members {
+                member.visit_dependencies(&mut |dependency| {
+                    if let SignatureDependency::Type(ParsedTypeRef::Collection {
+                        fixed_capacity:
+                            Some(ParsedCollectionCapacity::BareConstant { local_binding, .. }),
+                        ..
+                    }) = dependency
+                    {
+                        bindings.push(*local_binding);
+                    }
+                    Ok::<_, std::convert::Infallible>(())
+                })?;
+            }
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap_or_else(|never| match never {});
+    assert_eq!(bindings.len(), 3);
+    assert!(bindings[0].is_some());
+    assert_eq!(bindings[0], bindings[1]);
+    assert_eq!(bindings[1], bindings[2]);
+}
+
 fn prepare_source_contract_syntax(source: &str) -> Result<PreparedHeaderSyntax, DiagnosticBag> {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1009,16 +1017,16 @@ fn prepare_source_contract_syntax(source: &str) -> Result<PreparedHeaderSyntax, 
 }
 
 #[test]
-fn malformed_nested_decorator_wrapper_constant_initializer_reports_eof_delimiter_error() {
+fn malformed_nested_template_constant_initializer_reports_eof_delimiter_error() {
     let result = parse_single_file_headers_with_entry(
-        "broken #= [$before [:<tr>]:\n<table>\n    [$before [:<td>]:[$slot]]\n</table>\n",
+        "broken #= [:\n<table>\n    [:<tr>[:<td>[from]]]\n</table>\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
 
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
-        "nested unterminated decorator wrapper templates should fail instead of hanging"
+        "nested unterminated templates should fail instead of hanging"
     );
     let errors = expect_header_error(result, "expected parse errors");
 
@@ -1030,40 +1038,29 @@ fn malformed_nested_decorator_wrapper_constant_initializer_reports_eof_delimiter
     );
 }
 
-/// A symbol-shaped malformed match arm must keep the function body scope balanced.
-///
-/// WHAT: captures the function body that contains a `Busy:` or `Ready:` arm instead of `=>`, and
-///       a real `request:` region after a preceding statement.
-/// WHY: the body scan runs before AST diagnostics, so a phantom declared-region scope would
-///      replace the arm's real diagnostic with an unexpected end-of-file report. The genuine
-///      region case proves the scan still recognises a region outside a match body.
+/// Match punctuation and contextual closure delimiters must not change the owned function range.
 #[test]
-fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
+fn function_body_retains_closures_and_malformed_arm_headers() {
     let sources = [
         (
-            "Status :: Ready, Busy;\nwork |s Status|:\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            2usize,
+            "work {:\n    if accepts({candidate: return candidate}) {\n        wrapped = [accepts({candidate: return candidate}):accepted]\n    }\n}\nnext {:}\n",
+            3,
         ),
         (
-            "work ||:\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            1usize,
-        ),
-        (
-            "work ||:\n    value = 1\n    request:\n        value = 2\n    ;\n;\n",
-            1usize,
+            "work {:\n    label = [:héllo]\n    if value {\n        case -1\n        case 0: use_it([:case Ready: {ok}; =>])\n        else:\n    }\n}\nnext {:}\n",
+            2,
         ),
     ];
 
-    for (source, final_semicolon_occurrence) in sources {
+    for (source, closer_occurrence) in sources {
         let headers = parse_single_file_headers(source);
         let header = headers
             .headers
             .iter()
-            .find(|header| matches!(header.kind, HeaderKind::Function { .. }))
+            .find(|header| header.name_span == Some(source_span_for(source, "work", 0)))
             .expect("expected the function header");
-        let final_semicolon = source_span_for(source, ";", final_semicolon_occurrence);
-        // The body range ends just before its closing `;`, so the token at its end proves which
-        // `;` the scan matched.
+        let closing_brace = source_span_for(source, "}", closer_occurrence);
+        // The half-open range excludes the callable's own `}` but includes every nested scope.
         let range = header_body_tokens(&headers, header).range();
         let terminator = headers
             .source_token_owners
@@ -1074,13 +1071,13 @@ fn symbol_shaped_match_arms_keep_the_function_body_scope_balanced() {
             .expect("the function body terminator should resolve");
         assert_eq!(
             terminator.tag(),
-            crate::compiler_frontend::tokenizer::tokens::TokenTag::END,
-            "the captured function body should end at a ';': {source:?}"
+            crate::compiler_frontend::tokenizer::tokens::TokenTag::CLOSE_CURLY,
+            "the captured function body should end at a brace: {source:?}"
         );
         assert_eq!(
             terminator.source_span(),
-            final_semicolon,
-            "the captured function body should end at its own closing ';': {source:?}"
+            closing_brace,
+            "the captured function body should end at its own closing brace: {source:?}"
         );
     }
 }
@@ -1150,7 +1147,7 @@ pub(crate) fn parse_multi_file_headers(
         prepared_outputs,
         &mut span_builders,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
@@ -1158,19 +1155,14 @@ pub(crate) fn parse_multi_file_headers(
     .expect("headers should parse")
 }
 
-/// Parse multiple files and return the full result together with collected warnings and the
-/// string table so tests can inspect both success and failure paths.
+/// Parse multiple files and retain their string table for success and failure assertions.
 fn parse_multi_file_headers_with_result(
     sources: &[(String, String)],
     entry_path: &str,
-) -> (
-    Result<BoundModuleHeaders, DiagnosticBag>,
-    CompactDiagnosticBagForTest,
-    StringTable,
-) {
-    let (result, warnings, string_table, _path_fork) =
+) -> (Result<BoundModuleHeaders, DiagnosticBag>, StringTable) {
+    let (result, string_table, _path_fork) =
         parse_multi_file_headers_with_path(sources, entry_path);
-    (result, warnings, string_table)
+    (result, string_table)
 }
 
 fn parse_multi_file_headers_with_path(
@@ -1178,7 +1170,6 @@ fn parse_multi_file_headers_with_path(
     entry_path: &str,
 ) -> (
     Result<BoundModuleHeaders, DiagnosticBag>,
-    CompactDiagnosticBagForTest,
     StringTable,
     PathInternerFork,
 ) {
@@ -1196,7 +1187,6 @@ fn parse_multi_file_headers_with_path(
 
     let mut prepared_outputs = Vec::new();
     let mut span_builders = Vec::with_capacity(sources.len());
-    let mut warnings = DiagnosticBag::new();
     let mut diagnostic_bag = DiagnosticBag::new();
     let mut const_template_offset = 0usize;
     let mut runtime_fragment_offset = 0usize;
@@ -1227,18 +1217,15 @@ fn parse_multi_file_headers_with_path(
             &mut span_builder,
             &mut path_fork,
         ) {
-            Ok(mut output) => {
+            Ok(output) => {
                 const_template_offset += output.const_template_count;
                 runtime_fragment_offset += output.runtime_fragment_count;
-                warnings.append(std::mem::take(&mut output.warnings));
                 prepared_outputs.push(output);
             }
             Err(FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-                warnings: file_warnings,
                 diagnostic,
                 ..
             })) => {
-                warnings.append(file_warnings);
                 diagnostic_bag.push(diagnostic);
             }
             Err(FileFrontendPrepareFailure::Infrastructure(error)) => {
@@ -1249,30 +1236,20 @@ fn parse_multi_file_headers_with_path(
     }
 
     if diagnostic_bag.has_errors() {
-        return (
-            Err(diagnostic_bag),
-            compact_bag_for_test(warnings, None),
-            string_table,
-            path_fork,
-        );
+        return (Err(diagnostic_bag), string_table, path_fork);
     }
 
     let result = prepare_and_bind_headers_result(
         prepared_outputs,
         &mut span_builders,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         None,
         &mut string_table,
         &mut path_fork,
     );
 
-    (
-        result,
-        compact_bag_for_test(warnings, None),
-        string_table,
-        path_fork,
-    )
+    (result, string_table, path_fork)
 }
 
 fn empty_void_function_def(name: &str) -> ExternalFunctionDef {
@@ -1423,10 +1400,10 @@ fn collect_parsed_type_anchor_snapshots(
 ) {
     match parsed_type {
         ParsedTypeRef::Inferred => {}
-        ParsedTypeRef::Named { name, span } => {
+        ParsedTypeRef::Named { name, span, .. } => {
             push_parsed_type_anchor(*span, string_table.resolve(*name).to_owned(), snapshots)
         }
-        ParsedTypeRef::Qualified { path, span } => {
+        ParsedTypeRef::Qualified { path, span, .. } => {
             push_parsed_type_anchor(*span, string_table.resolve(path[0]).to_owned(), snapshots)
         }
         ParsedTypeRef::Applied {
@@ -1440,12 +1417,9 @@ fn collect_parsed_type_anchor_snapshots(
                 collect_parsed_type_anchor_snapshots(argument, string_table, snapshots);
             }
         }
-        ParsedTypeRef::BuiltinBool { span }
-        | ParsedTypeRef::BuiltinString { span }
-        | ParsedTypeRef::BuiltinChar { span } => {
+        ParsedTypeRef::BuiltinBool { span } | ParsedTypeRef::BuiltinChar { span } => {
             let expected_text = match parsed_type {
                 ParsedTypeRef::BuiltinBool { .. } => "Bool",
-                ParsedTypeRef::BuiltinString { .. } => "String",
                 ParsedTypeRef::BuiltinChar { .. } => "Char",
                 _ => unreachable!("matched builtin type"),
             };
@@ -1462,14 +1436,14 @@ fn collect_parsed_type_anchor_snapshots(
             span,
             fixed_capacity,
         } => {
-            push_parsed_type_anchor(*span, "{".to_owned(), snapshots);
+            push_parsed_type_anchor(*span, "[".to_owned(), snapshots);
             collect_parsed_type_anchor_snapshots(element, string_table, snapshots);
             if let Some(capacity) = fixed_capacity {
                 match capacity {
                     ParsedCollectionCapacity::Literal { value, span } => {
                         push_parsed_type_anchor(*span, value.to_string(), snapshots)
                     }
-                    ParsedCollectionCapacity::BareConstant { name, span } => {
+                    ParsedCollectionCapacity::BareConstant { name, span, .. } => {
                         push_parsed_type_anchor(
                             *span,
                             string_table.resolve(*name).to_owned(),
@@ -1480,7 +1454,7 @@ fn collect_parsed_type_anchor_snapshots(
             }
         }
         ParsedTypeRef::Map { key, value, span } => {
-            push_parsed_type_anchor(*span, "{".to_owned(), snapshots);
+            push_parsed_type_anchor(*span, "[".to_owned(), snapshots);
             collect_parsed_type_anchor_snapshots(key, string_table, snapshots);
             collect_parsed_type_anchor_snapshots(value, string_table, snapshots);
         }

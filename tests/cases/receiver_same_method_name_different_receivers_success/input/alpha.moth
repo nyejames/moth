@@ -1,7 +1,7 @@
-Alpha = |
+Alpha = (
     value I32,
-|
+)
 
-label |this Alpha| -> String:
+label {this Alpha  -> String:
     return "alpha"
-;
+}

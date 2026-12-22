@@ -3,13 +3,11 @@
 //! Constructors consume canonical resolved types and facts. Constant content belongs to the
 //! separate constant store; expression rows retain occurrence metadata and immutable ID edges.
 
-use super::call_argument::CallArgument;
+use super::call_argument::{CallAccessMode, CallArgument};
 use super::expression_kind::Operator;
 use super::expression_rpn::{ResolvedOperation, ResolvedOperationKind};
 use super::expression_store::*;
-pub use super::expression_types::{
-    ConstRecordState, ConstValueKind, FallibleExpressionHandling, FallibleHandling,
-};
+pub use super::expression_types::{ConstValueKind, FallibleExpressionHandling, FallibleHandling};
 use super::failure_facts::{
     ExpressionFailureFacts, ImplicitFailureContributor, ImplicitFailureSource, TypedErrorProducer,
 };
@@ -73,15 +71,6 @@ pub(crate) struct ChoiceConstructInput<F> {
     pub(crate) value_mode: ValueMode,
 }
 
-pub(crate) struct RouteConstructInput<F> {
-    pub(crate) tag: usize,
-    pub(crate) fields: F,
-    pub(crate) type_id: TypeId,
-    pub(crate) span: Option<SourceSpan>,
-    pub(crate) value_mode: ValueMode,
-    pub(crate) future_input: bool,
-}
-
 impl From<ConstValueStoreError> for ExpressionConstructionFailure {
     fn from(error: ConstValueStoreError) -> Self {
         match error {
@@ -96,18 +85,21 @@ impl AstExpressionBuilder {
         &mut self,
         base: OwnedExpr,
         field: StringId,
+        common_index: u32,
         type_id: TypeId,
         span: Option<SourceSpan>,
         value_mode: ValueMode,
-        const_record_state: ConstRecordState,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
-        let mut input = self.completed_input(
-            ExpressionOp::FieldAccess { base, field },
+        let input = self.completed_input(
+            ExpressionOp::FieldAccess {
+                base,
+                field,
+                common_index,
+            },
             SuccessShape::One(type_id),
             span,
             value_mode,
         )?;
-        input.classification.const_record_state = const_record_state;
         self.append_completed(input)
     }
 
@@ -150,7 +142,6 @@ impl AstExpressionBuilder {
         let failure =
             ExpressionFailureFacts::from_operation(self.operation_view(raw_operation)?, span);
         let mut classification = ExpressionClassification {
-            const_record_state: ConstRecordState::RuntimeValue,
             contains_regular_division: false,
         };
         let mut provenance = SyntheticInterfaceProvenance::empty();
@@ -320,15 +311,30 @@ impl AstExpressionBuilder {
         type_id: TypeId,
         span: Option<SourceSpan>,
         mode: ValueMode,
-        state: ConstRecordState,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
-        let mut input = self.completed_input(
+        let input = self.completed_input(
             ExpressionOp::Reference(path),
             SuccessShape::One(type_id),
             span,
             mode,
         )?;
-        input.classification.const_record_state = state;
+        self.append_completed(input)
+    }
+
+    /// Build a temporary omitted-field slot leaf carrying the canonical field identity and exact
+    /// receiving type until declaration completion substitutes the folded default graph.
+    pub(crate) fn pending_default(
+        &mut self,
+        path: PathId,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
+        let input = self.completed_input(
+            ExpressionOp::PendingDefault(path),
+            SuccessShape::One(type_id),
+            span,
+            ValueMode::ImmutableOwned,
+        )?;
         self.append_completed(input)
     }
 
@@ -407,6 +413,7 @@ impl AstExpressionBuilder {
             value,
             target_param: argument.target_param,
             parameter_slot,
+            authored_ordinal: argument.authored_ordinal,
             access_mode: argument.access_mode,
             passing_mode: argument.passing_mode,
             span: argument.span,
@@ -472,7 +479,7 @@ impl AstExpressionBuilder {
         &mut self,
         target: ResolvedCallableTarget,
         evaluation: CallableEvaluation,
-        receiver: Option<OwnedExpr>,
+        receiver: Option<(OwnedExpr, CallAccessMode)>,
         args: impl Into<ExpressionInputs<'a, CallArgument, CallArgument<OwnedExpr>>>,
         slots: Vec<TypeId>,
         handling: Option<HandlingRecord>,
@@ -480,7 +487,7 @@ impl AstExpressionBuilder {
         span: Option<SourceSpan>,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let args = args.into();
-        self.preflight_call_inputs(receiver, &args)?;
+        self.preflight_call_inputs(receiver.map(|(value, _)| value), &args)?;
         let arguments = self.resolved_arguments(args, span)?;
         let success = self.success_from_slots(slots, span)?;
         let error_type = handling.as_ref().and_then(|record| record.error_type);
@@ -491,6 +498,7 @@ impl AstExpressionBuilder {
             ResolvedCall {
                 target,
                 evaluation,
+                receiver_access: receiver.map(|(_, access)| access),
                 arguments,
                 handling,
                 requires_external_float_validation: external_validation,
@@ -500,7 +508,7 @@ impl AstExpressionBuilder {
             span,
         )?;
         let operation = match receiver {
-            Some(receiver) => ExpressionOp::MethodCall { receiver, call },
+            Some((receiver, _)) => ExpressionOp::MethodCall { receiver, call },
             None => ExpressionOp::Call(call),
         };
         self.append_with_success_shape(operation, span, success, ValueMode::MutableOwned)
@@ -549,15 +557,16 @@ impl AstExpressionBuilder {
 
     pub(crate) fn method_call_with_typed_arguments<'a>(
         &mut self,
-        receiver: OwnedExpr,
+        receiver: (OwnedExpr, CallAccessMode),
         name: PathId,
+        evaluation: CallableEvaluation,
         args: impl Into<ExpressionInputs<'a, CallArgument, CallArgument<OwnedExpr>>>,
         slots: Vec<TypeId>,
         span: Option<SourceSpan>,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         self.call_with_target(
             ResolvedCallableTarget::Function(name),
-            CallableEvaluation::Runtime,
+            evaluation,
             Some(receiver),
             args,
             slots,
@@ -712,8 +721,7 @@ impl AstExpressionBuilder {
         let child = self.view_owned(value)?;
         let span = child.span();
         let mode = child.value_mode();
-        let state = child.classification().const_record_state;
-        let mut input = self.completed_input(
+        let input = self.completed_input(
             ExpressionOp::Coerce {
                 value,
                 operation: CoercionOperation::ToType(to_type),
@@ -722,7 +730,6 @@ impl AstExpressionBuilder {
             span,
             mode,
         )?;
-        input.classification.const_record_state = state;
         self.append_completed(input)
     }
 
@@ -801,18 +808,14 @@ impl AstExpressionBuilder {
         type_id: TypeId,
         span: Option<SourceSpan>,
         mode: ValueMode,
-        const_record: bool,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let fields = self.append_constructor_fields(fields, span)?;
-        let mut input = self.completed_input(
+        let input = self.completed_input(
             ExpressionOp::Struct { fields },
             SuccessShape::One(type_id),
             span,
             mode,
         )?;
-        if const_record {
-            input.classification.const_record_state = ConstRecordState::ConstRecord;
-        }
         self.append_completed(input)
     }
 
@@ -837,31 +840,6 @@ impl AstExpressionBuilder {
         )
     }
 
-    pub(crate) fn route_construct<'a>(
-        &mut self,
-        input: RouteConstructInput<
-            impl Into<ExpressionInputs<'a, ConstructorField, ConstructorField<OwnedExpr>>>,
-        >,
-    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
-        let tag = u32::try_from(input.tag).map_err(|_| {
-            ExpressionConstructionFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
-                AstCapacityResource::ChoiceTags,
-                input.span,
-            ))
-        })?;
-        let fields = self.append_constructor_fields(input.fields, input.span)?;
-        self.append_expression(
-            ExpressionOp::RouteConstruct {
-                tag,
-                fields,
-                future_input: input.future_input,
-            },
-            input.span,
-            input.type_id,
-            input.value_mode,
-        )
-    }
-
     pub(crate) fn value_block(
         &mut self,
         block: ValueBlock,
@@ -878,14 +856,18 @@ impl AstExpressionBuilder {
         template: Template,
         mode: ValueMode,
     ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
+        self.typed_template(template, builtin_type_ids::STRING, mode)
+    }
+
+    pub(crate) fn typed_template(
+        &mut self,
+        template: Template,
+        type_id: TypeId,
+        mode: ValueMode,
+    ) -> Result<OwnedExpr, ExpressionConstructionFailure> {
         let span = template.span;
         let template = self.append_template(template, span)?;
-        self.append_expression(
-            ExpressionOp::Template(template),
-            span,
-            builtin_type_ids::STRING,
-            mode,
-        )
+        self.append_expression(ExpressionOp::Template(template), span, type_id, mode)
     }
 
     pub(crate) fn resolved_operation(
@@ -1011,13 +993,8 @@ impl AstExpressionBuilder {
         {
             let metadata = call.metadata();
             let mut record = ResolvedCall {
-                target: metadata.target,
-                evaluation: metadata.evaluation,
-                arguments: metadata.arguments,
-                handling: metadata.handling,
-                requires_external_float_validation: metadata.requires_external_float_validation,
                 error_type: Some(error),
-                span: metadata.span,
+                ..metadata.clone()
             };
             let handling = call.handling().map(|handling| HandlingRecord {
                 handling: handling.handling,
@@ -1106,7 +1083,6 @@ impl AstExpressionBuilder {
         let authored = self.view_owned(authored)?;
         input.span = authored.span();
         input.value_mode = authored.value_mode();
-        input.classification.const_record_state = authored.classification().const_record_state;
         input.classification.contains_regular_division |=
             authored.classification().contains_regular_division;
         input.failure = authored.failure_facts().cloned();
@@ -1165,13 +1141,8 @@ impl AstExpressionBuilder {
                 };
                 let metadata = call.metadata();
                 let record = ResolvedCall {
-                    target: metadata.target,
-                    evaluation: metadata.evaluation,
-                    arguments: metadata.arguments,
                     handling: Some(handling),
-                    requires_external_float_validation: metadata.requires_external_float_validation,
-                    error_type: metadata.error_type,
-                    span: metadata.span,
+                    ..metadata.clone()
                 };
                 let call = self.append_call(record, input.span)?;
                 match input.operation {
@@ -1192,10 +1163,6 @@ impl AstExpressionBuilder {
 }
 
 impl ExpressionView<'_> {
-    pub(crate) fn is_const_record_value(self) -> bool {
-        self.classification().const_record_state == ConstRecordState::ConstRecord
-    }
-
     pub(crate) fn propagation_span(self) -> Option<SourceSpan> {
         match self.operation() {
             ExpressionOperationView::HandleFallible { handling, .. } => handling.propagation_span,
@@ -1243,10 +1210,20 @@ impl ExpressionView<'_> {
             }
             V::Collection(values) => {
                 for value in values.iter() {
-                    if value.is_const_record_value()
-                        || !value
-                            .const_value_kind_with_template_classifier(constants, classify)?
-                            .is_compile_time_value()
+                    if !value
+                        .const_value_kind_with_template_classifier(constants, classify)?
+                        .is_compile_time_value()
+                    {
+                        return Ok(ConstValueKind::NonConst);
+                    }
+                }
+                ConstValueKind::Composite
+            }
+            V::Map(entries) => {
+                for value in entries.keys_and_values() {
+                    if !value
+                        .const_value_kind_with_template_classifier(constants, classify)?
+                        .is_compile_time_value()
                     {
                         return Ok(ConstValueKind::NonConst);
                     }
@@ -1281,7 +1258,10 @@ impl ExpressionView<'_> {
                 TemplateConstValueKind::SlotInsertHelper => ConstValueKind::SlotInsertTemplate,
                 TemplateConstValueKind::NonConst => ConstValueKind::NonConst,
             },
-            V::Reference(_) if self.is_const_record_value() => ConstValueKind::Composite,
+            V::Reference(path) => constants
+                .value_for_path(&path)
+                .and_then(|id| constants.metadata(id))
+                .map_or(ConstValueKind::NonConst, |metadata| metadata.value_kind),
             V::Coerce { value, .. } => {
                 value.const_value_kind_with_template_classifier(constants, classify)?
             }

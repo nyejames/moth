@@ -1,0 +1,7 @@
+-- A missing fallback colon belongs to the arm, not the end of the match.
+value = 1
+label = if value {
+    case 1: then "one"
+    else then "other"
+}
+io.line([: [label]])

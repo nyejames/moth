@@ -1,5 +1,5 @@
-@types AccountId as LocalId
+@types 帳 as 地
 
-parameter_binding |LocalId I32| -> I32:
-    return LocalId
-;
+parameter_binding {地 I32  -> I32:
+    return 地
+}

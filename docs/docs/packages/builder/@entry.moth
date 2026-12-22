@@ -1,12 +1,12 @@
-@docs_styles navbar, section, language_theme_head, doc_pager, sidebar, init_docs_sidebar
+@docs_styles navbar, section, language_theme_head, doc_pager, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Builder packages"]]
-[$in description:["Static site URLs, canvas drawing, WebGL2 graphics and live page state from the HTML builder."]]
-[$in head:[language_theme_head]]
+[in title:["Builder packages"]]
+[in description:["Static site URLs, canvas drawing, WebGL2 graphics and live page state from the HTML builder."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Builder packages
 
@@ -24,9 +24,7 @@ init_docs_sidebar()!
     rendering through `@builder/web/graphics` and live browser state through
     `@builder/web/page`. The universal `@core/html` and `@core/css` Core
     packages are available under every builder and documented in
-    @../core/ (Core packages). The
-    @../../progress/packages-and-builders (packages and builders progress matrix)
-    records current support and accepted next gaps.
+    @../core/ (Core packages).
 
     ## Package pages
 
@@ -38,9 +36,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../core/]
-        [$in previous_title:Core packages]
-        [$in next_path:../../memory/]
-        [$in next_title:Memory and lifetimes]
+        [in previous_path:../core/]
+        [in previous_title:Core packages]
+        [in next_path:../../memory/]
+        [in next_title:Memory and lifetimes]
     ]
 ]

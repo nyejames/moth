@@ -28,8 +28,8 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, function_signature_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -57,6 +57,19 @@ fn assert_invalid_cast(source: &str, expected_reason: InvalidCastReason) {
     };
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(&failure, "MOTH-RULE-0083", Some(reason_key));
+}
+
+#[test]
+fn pending_capture_compound_operand_has_no_cast_target() {
+    assert_invalid_cast(
+        r#"Event type T = (count I32 : Open = (amount T))
+run {small I8:
+    event ~= Event::Open(0, 1)
+    if event is Open |~count| { ~count += cast small }
+}
+"#,
+        InvalidCastReason::MissingExplicitTarget,
+    );
 }
 
 fn assert_invalid_call_shape(source: &str, expected_reason_key: &'static str) {
@@ -98,9 +111,9 @@ fn resolved_cast<'a>(expression: ExpressionView<'a>) -> &'a CastFacts {
 fn unknown_named_parameter_with_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, missing = cast "2")
 "#,
@@ -112,9 +125,9 @@ value = draw(x = 0, missing = cast "2")
 fn duplicate_named_parameter_with_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, x = cast "2")
 "#,
@@ -125,9 +138,9 @@ value = draw(x = 0, x = cast "2")
 #[test]
 fn duplicate_named_parameter_preserves_exact_target_span() {
     let source = r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, x = cast "2")
 "#;
@@ -151,12 +164,32 @@ value = draw(x = 0, x = cast "2")
 }
 
 #[test]
+fn duplicate_received_field_labels_both_anonymous_supplies() {
+    let source =
+        "Window = (bounds = (width I32))\nwindow = Window(bounds = (width = 1, width = 2))\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0054",
+        Some("invalid_call_shape.duplicate_argument"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("width", 2).span_in(source))
+    );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(LayoutSite::nth("width", 1).span_in(source))]
+    );
+}
+
+#[test]
 fn positional_after_named_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32, y I32| -> I32:
+draw {x I32, y I32  -> I32:
     return x + y
-;
+}
 
 value = draw(x = 0, cast "2")
 "#,
@@ -168,9 +201,9 @@ value = draw(x = 0, cast "2")
 fn extra_positional_cast_reports_call_shape() {
     assert_invalid_call_shape(
         r#"
-draw |x I32| -> I32:
+draw {x I32  -> I32:
     return x
-;
+}
 
 value = draw(0, cast "2")
 "#,
@@ -182,9 +215,9 @@ value = draw(0, cast "2")
 fn generic_function_parameter_rejects_cast_target() {
     assert_invalid_cast(
         r#"
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 value I32 = identity(cast "1")
 "#,
@@ -200,9 +233,9 @@ value I32 = identity(cast "1")
 fn generic_struct_constructor_field_rejects_cast_target() {
     assert_invalid_cast(
         r#"
-Box type A = |
+Box type A = (
     value A,
-|
+)
 
 value = Box(value = cast "1")
 "#,
@@ -218,17 +251,17 @@ value = Box(value = cast "1")
 fn receiver_method_parameter_records_plain_fallible_cast_facts() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         r#"
-Item = |
+Item = (
     price I32,
-|
+)
 
-add |this Item, amount I32| -> Item:
+add {this Item, amount I32  -> Item:
     return Item(price = this.price + amount)
-;
+}
 
-apply_text |text String| -> Item:
+apply_text {text String  -> Item:
     return Item(price = 1).add(amount = cast text)
-;
+}
 "#,
     );
     let expression = returned_expression(&ast, &path_fork, &string_table, "apply_text");
@@ -274,9 +307,9 @@ apply_text |text String| -> Item:
 fn struct_field_default_keeps_static_cast_failure_diagnostic() {
     assert_invalid_cast(
         r#"
-Options = |
+Options = (
     count I32 = cast "not an integer",
-|
+)
 
 value = Options()
 "#,
@@ -292,9 +325,9 @@ value = Options()
 fn generic_function_without_cast_bound_rejects_cast() {
     assert_invalid_cast(
         r#"
-render type T |value T| -> String:
+render type T {value T  -> String:
     return cast value
-;
+}
 "#,
         InvalidCastReason::NoEvidence,
     );
@@ -304,9 +337,9 @@ render type T |value T| -> String:
 fn generic_function_with_wrong_cast_bound_rejects_cast() {
     assert_invalid_cast(
         r#"
-render type T is CASTABLE_TO_I32 |value T| -> String:
+render type T is CASTABLE_TO_I32 {value T  -> String:
     return cast value
-;
+}
 "#,
         InvalidCastReason::NoEvidence,
     );
@@ -319,9 +352,9 @@ render type T is CASTABLE_TO_I32 |value T| -> String:
 #[test]
 fn concrete_fallible_cast_records_plain_error_slot_delivery() {
     let source = r#"
-parse_count |text String| -> I32, Error!:
+parse_count {text String  -> I32, Error!:
     return cast text
-;
+}
 "#;
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let signature = function_signature_by_name(&ast, &path_fork, &string_table, "parse_count");
@@ -353,9 +386,9 @@ parse_count |text String| -> I32, Error!:
 fn concrete_fallible_cast_rejects_removed_bang_spelling() {
     assert_invalid_cast(
         r#"
-parse_count |text String| -> I32, Error!:
+parse_count {text String  -> I32, Error!:
     return cast ! text
-;
+}
 "#,
         InvalidCastReason::CastPropagationRemoved,
     );
@@ -365,9 +398,9 @@ parse_count |text String| -> I32, Error!:
 fn constant_receiver_keeps_successful_foldable_cast_catch() {
     let (ast, _, _) = parse_single_file_ast(
         r#"
-value I32 = cast "42" catch:
+value I32 = cast "42" catch {
     then 0
-;
+}
 "#,
     );
     let body = start_function_body(&ast);
@@ -388,11 +421,11 @@ value I32 = cast "42" catch:
 fn concrete_fallible_cast_rejects_removed_bang_even_with_recovery() {
     assert_invalid_cast(
         r#"
-parse_count |text String| -> I32, Error!:
-    return cast! text catch:
+parse_count {text String  -> I32, Error!:
+    return cast! text catch {
         then 0
-    ;
-;
+    }
+}
 "#,
         InvalidCastReason::CastPropagationRemoved,
     );
@@ -406,7 +439,7 @@ parse_count |text String| -> I32, Error!:
 fn builtin_named_parameter_with_cast_reports_builtin_call_shape() {
     let failure = parse_single_file_ast_diagnostic(
         r#"
-values ~= {1}
+values ~= [1]
 ~values.push(value = cast "2")
 "#,
     );

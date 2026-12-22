@@ -8,9 +8,7 @@
 
 use super::{choice_definition, empty_path_table, struct_definition, test_path};
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot_builder::TypeDisplaySnapshotBuilder;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerBuilder;
@@ -25,7 +23,267 @@ fn builder_returns_one_display_id_per_type_id() {
     let second = builder.display_id(string_type).expect("test snapshot fits");
     let snapshot = builder.finish();
     assert_eq!(first, second);
-    assert_eq!(snapshot.records.len(), 1);
+    assert_eq!(
+        snapshot.records.len(),
+        2,
+        "String includes its Char element type"
+    );
+}
+
+#[test]
+fn builder_preserves_hidden_owner_routes_when_snapshots_are_appended() {
+    use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+    use crate::compiler_frontend::semantic_identity::{
+        ConstSiteOrigin, ConstSiteOwner, CustomTypeMemberRouteSegment,
+        GeneratedDeclarationIdentity, GeneratedFunctionIdentity, ModuleRootRole, OriginFunctionId,
+        OriginTypeCategory, OriginTypeId, StableModuleOriginIdentity, StablePackageIdentity,
+    };
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerBuilder::new();
+    let first_path = test_path(&mut paths, &mut strings, "first");
+    let second_path = test_path(&mut paths, &mut strings, "second");
+    let mut environment = TypeEnvironment::new();
+    let (first_nominal, first) =
+        environment.register_inline_shell(struct_definition(first_path), None);
+    let (_, second) = environment.register_inline_shell(struct_definition(second_path), None);
+    let module = StableModuleOriginIdentity::from_portable_path(
+        StablePackageIdentity::project_local("test-project"),
+        "library".to_owned(),
+        ModuleRootRole::Normal,
+    );
+    for (type_id, owner) in [(first, "Left"), (second, "Right")] {
+        let origin =
+            OriginTypeId::new(module.clone(), owner.to_owned(), OriginTypeCategory::Custom)
+                .with_member(CustomTypeMemberRouteSegment::CommonField(
+                    "child".to_owned(),
+                ));
+        environment
+            .register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+            .expect("distinct origins");
+    }
+    let mut first_builder = TypeDisplaySnapshotBuilder::new(Some(&environment));
+    let first_id = first_builder.display_id(first).expect("first type fits");
+    let mut snapshot = first_builder.finish();
+    let mut second_builder = TypeDisplaySnapshotBuilder::new(Some(&environment));
+    let second_id = second_builder.display_id(second).expect("second type fits");
+    let offset = snapshot
+        .append(second_builder.finish())
+        .expect("snapshots fit");
+    let merged_second =
+        crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId::from_index(
+            second_id.index() + offset as usize,
+        )
+        .expect("merged type fits");
+    assert!(
+        snapshot
+            .anonymous_origin(first_id)
+            .expect("first origin")
+            .contains("Left.child")
+    );
+    assert!(
+        snapshot
+            .anonymous_origin(merged_second)
+            .expect("second origin")
+            .contains("Right.child")
+    );
+
+    // Substitution interns a concrete instance without registering a second canonical identity.
+    let argument = environment.builtins().string;
+    let instance =
+        environment.intern_generic_instance(first_nominal, vec![argument].into_boxed_slice());
+    let mut builder = TypeDisplaySnapshotBuilder::new(Some(&environment));
+    let instance = builder.display_id(instance).expect("substituted type fits");
+    let snapshot = builder.finish();
+    assert!(
+        snapshot
+            .anonymous_origin(instance)
+            .expect("base origin")
+            .contains("Left.child")
+    );
+
+    use crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType;
+    let mut generated = TypeEnvironment::new();
+    let (_, first) = generated.register_inline_shell(struct_definition(first_path), None);
+    let (_, second) = generated.register_inline_shell(struct_definition(second_path), None);
+    let function = OriginFunctionId::new_free(module, "make".to_owned());
+    for (type_id, argument) in [
+        (first, CanonicalBuiltinType::Bool),
+        (second, CanonicalBuiltinType::Char),
+    ] {
+        let origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::GeneratedFunction(GeneratedFunctionIdentity::new(
+                GeneratedDeclarationIdentity::Public(function.clone()),
+                vec![CanonicalTypeIdentity::Builtin(argument)].into_boxed_slice(),
+                Box::new([]),
+            )),
+            ordinal: 0,
+        });
+        generated
+            .register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+            .expect("distinct generated origins");
+    }
+    let mut builder = TypeDisplaySnapshotBuilder::new(Some(&generated));
+    let first = builder
+        .display_id(first)
+        .expect("first generated type fits");
+    let second = builder
+        .display_id(second)
+        .expect("second generated type fits");
+    let snapshot = builder.finish();
+    assert!(
+        snapshot
+            .anonymous_origin(first)
+            .expect("first generated origin")
+            .contains("specialised with Bool")
+    );
+    assert!(
+        snapshot
+            .anonymous_origin(second)
+            .expect("second generated origin")
+            .contains("specialised with Char")
+    );
+
+    use crate::compiler_frontend::semantic_identity::{OriginConstantId, OriginDeclarationId};
+    let mut imported = TypeEnvironment::new();
+    let (_, first) = imported.register_inline_shell(struct_definition(first_path), None);
+    let (_, second) = imported.register_inline_shell(struct_definition(second_path), None);
+    for (type_id, path) in [(first, "left"), (second, "right")] {
+        let module = StableModuleOriginIdentity::from_portable_path(
+            StablePackageIdentity::project_local("test-project"),
+            path.to_owned(),
+            ModuleRootRole::Normal,
+        );
+        let origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::Declaration(OriginDeclarationId::Constant(
+                OriginConstantId::new(module, "settings".to_owned()),
+            )),
+            ordinal: 0,
+        });
+        imported
+            .register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+            .expect("distinct imported origins");
+    }
+    let mut builder = TypeDisplaySnapshotBuilder::new(Some(&imported));
+    let first = builder.display_id(first).expect("first imported type fits");
+    let second = builder
+        .display_id(second)
+        .expect("second imported type fits");
+    let snapshot = builder.finish();
+    let first = snapshot
+        .anonymous_origin(first)
+        .expect("first imported origin");
+    let second = snapshot
+        .anonymous_origin(second)
+        .expect("second imported origin");
+    assert!(first.contains(":left ") && first.contains("::settings"));
+    assert!(second.contains(":right ") && second.contains("::settings"));
+    assert_ne!(first, second);
+
+    use crate::compiler_frontend::semantic_identity::{
+        ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
+    };
+    let module = StableModuleOriginIdentity::from_portable_path(
+        StablePackageIdentity::project_local("test-project"),
+        "shared".to_owned(),
+        ModuleRootRole::Normal,
+    );
+    let mut generated = TypeEnvironment::new();
+    let (_, first) = generated.register_inline_shell(struct_definition(first_path), None);
+    let (_, second) = generated.register_inline_shell(struct_definition(second_path), None);
+    for (type_id, source) in [(first, "one.moth"), (second, "two.moth")] {
+        let function = ModulePrivateExecutableIdentity::new(
+            module.clone(),
+            source.to_owned(),
+            ModulePrivateExecutableCategory::GenericFunction,
+            "make".to_owned(),
+            None,
+        );
+        let origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::GeneratedFunction(GeneratedFunctionIdentity::new(
+                GeneratedDeclarationIdentity::ModulePrivate(function),
+                Box::new([]),
+                Box::new([]),
+            )),
+            ordinal: 0,
+        });
+        generated
+            .register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+            .expect("distinct private generated origins");
+    }
+    let mut builder = TypeDisplaySnapshotBuilder::new(Some(&generated));
+    let first = builder.display_id(first).expect("first private type fits");
+    let second = builder
+        .display_id(second)
+        .expect("second private type fits");
+    let snapshot = builder.finish();
+    assert!(
+        snapshot
+            .anonymous_origin(first)
+            .expect("first private origin")
+            .contains("one.moth")
+    );
+    assert!(
+        snapshot
+            .anonymous_origin(second)
+            .expect("second private origin")
+            .contains("two.moth")
+    );
+
+    let mut generated = TypeEnvironment::new();
+    let (_, first) = generated.register_inline_shell(struct_definition(first_path), None);
+    let (_, second) = generated.register_inline_shell(struct_definition(second_path), None);
+    for (type_id, receiver) in [(first, "Alpha"), (second, "Beta")] {
+        let receiver = OriginTypeId::new(
+            module.clone(),
+            receiver.to_owned(),
+            OriginTypeCategory::Custom,
+        );
+        let function = OriginFunctionId::new_receiver(module.clone(), "make".to_owned(), receiver);
+        let origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::GeneratedFunction(GeneratedFunctionIdentity::new(
+                GeneratedDeclarationIdentity::Public(function),
+                Box::new([]),
+                Box::new([]),
+            )),
+            ordinal: 0,
+        });
+        generated
+            .register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+            .expect("distinct receiver origins");
+    }
+    let mut builder = TypeDisplaySnapshotBuilder::new(Some(&generated));
+    let first = builder.display_id(first).expect("first receiver type fits");
+    let second = builder
+        .display_id(second)
+        .expect("second receiver type fits");
+    let snapshot = builder.finish();
+    assert!(
+        snapshot
+            .anonymous_origin(first)
+            .expect("first receiver")
+            .contains("::Alpha")
+    );
+    assert!(
+        snapshot
+            .anonymous_origin(second)
+            .expect("second receiver")
+            .contains("::Beta")
+    );
+
+    let mut long = TypeEnvironment::new();
+    let (_, type_id) = long.register_inline_shell(struct_definition(first_path), None);
+    let origin = OriginTypeId::new(module, "x".repeat(10_000), OriginTypeCategory::Custom)
+        .with_member(CustomTypeMemberRouteSegment::CommonField(
+            "y".repeat(10_000),
+        ));
+    long.register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), type_id)
+        .expect("long origin");
+    let mut builder = TypeDisplaySnapshotBuilder::new(Some(&long));
+    let type_id = builder.display_id(type_id).expect("long type fits");
+    let snapshot = builder.finish();
+    let origin = snapshot.anonymous_origin(type_id).expect("long origin");
+    assert!(origin.len() < 1024 && origin.contains('…'));
 }
 
 #[test]
@@ -60,14 +318,15 @@ fn builder_terminates_on_recursive_struct_field_types() {
     let node_path = test_path(&mut paths, &mut strings, "Node");
     let next_path = test_path(&mut paths, &mut strings, "next");
     let mut environment = TypeEnvironment::new();
-    let (_, node) = environment.register_nominal_struct(struct_definition(node_path, false));
-    environment.update_struct_fields(
+    let (_, node) = environment.register_nominal_custom(struct_definition(node_path));
+    environment.update_nominal_members(
         node,
         Box::new([FieldDefinition {
             name: next_path,
             type_id: node,
             span: None,
         }]),
+        Box::new([]),
     );
     let table = paths.freeze();
     let mut builder = TypeDisplaySnapshotBuilder::new(Some(&environment));
@@ -86,19 +345,18 @@ fn builder_terminates_on_recursive_choice_payload_types() {
     let ready = strings.intern("Ready");
     let mut environment = TypeEnvironment::new();
     let (_, status) =
-        environment.register_nominal_choice(choice_definition(status_path, Box::new([])));
-    environment.update_choice_variants(
+        environment.register_nominal_custom(choice_definition(status_path, Box::new([])));
+    environment.update_nominal_members(
         status,
-        Box::new([ChoiceVariantDefinition {
+        Box::new([]),
+        Box::new([CustomVariantDefinition {
             name: ready,
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: Box::new([FieldDefinition {
-                    name: field_path,
-                    type_id: status,
-                    span: None,
-                }]),
-            },
+            payload: Box::new([FieldDefinition {
+                name: field_path,
+                type_id: status,
+                span: None,
+            }]),
             span: None,
         }]),
     );

@@ -1,0 +1,7 @@
+make {value Bool -> [Bool]:
+    return [:[value]]
+}
+
+items = make(true)
+$runtime
+[:ordered construction reachable]

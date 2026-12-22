@@ -2,12 +2,12 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0049"]
-message_contains = ["Capture 'text' does not match payload field 'message' in variant 'Err'.", "write 'message as text'"]
+message_contains = ["Field 'text' is not available in this pattern."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0049"
-reason = "invalid_match_pattern.capture_binding_name_mismatch"
+reason = "invalid_match_pattern.unknown_selected_field"
 path = "input/@entry.moth"
 line = 11
-column = 9
+column = 15
 count = 1

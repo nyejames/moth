@@ -8,12 +8,13 @@
 //! because that is where a missing blueprint is observable.
 
 use super::frozen_body_tests::{
-    closure_request, materialise_closure_request, prepare_closure_fixture,
+    closure_request, materialise_closure_request, parse_closure_files, prepare_closure_fixture,
 };
 use super::preparation_freeze::ModuleMaterialisationPreparationBuilder;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
@@ -85,6 +86,7 @@ fn prepared_module(source: &str, package: &str) -> PreparedModule {
             declarations: Vec::new(),
             reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
         },
         path_fork,
         string_table,
@@ -94,10 +96,10 @@ fn prepared_module(source: &str, package: &str) -> PreparedModule {
 const ALIAS_SOURCE: &str = concat!(
     "Count as I32\n",
     "\n",
-    "probe type T |value T| -> T:\n",
+    "probe type T {value T  -> T:\n",
     "    seen Count = 1\n",
     "    return value\n",
-    ";\n",
+    "}\n",
     "\n",
     "probe(1)\n",
 );
@@ -149,9 +151,10 @@ fn unprojectable_retained_alias_target_fails_at_the_alias_declaration() {
         &ModuleResourceTable::new(),
         &prepared.path_fork,
     );
-    let Err(error) = detach_result else {
-        panic!("an unprojectable alias target must not detach");
+    let Err(PreparedFailure::Infrastructure(errors)) = detach_result else {
+        panic!("an unprojectable alias target must fail with infrastructure");
     };
+    let error = errors.primary;
 
     assert_eq!(error.kind, InfrastructureFailureKind::Internal);
     // The message renders the alias path through PathId's debug form (the fixture has no
@@ -170,13 +173,13 @@ fn selected_alias_and_folded_default_survive_nested_sibling_release_in_rebased_d
         "Count as I32\n",
         "fallback #I32 = 41\n",
         "hidden #I32 = 7\n",
-        "inner type T |value T, suffix Count = fallback| -> I32:\n",
+        "inner type T {value T, suffix Count = fallback  -> I32:\n",
         "    seen Count = suffix\n",
         "    return hidden\n",
-        ";\n",
-        "outer type T |value T| -> I32:\n",
+        "}\n",
+        "outer type T {value T  -> I32:\n",
         "    return inner(value)\n",
-        ";\n",
+        "}\n",
     ))
     .expect("the alias and folded-default sibling source should build");
     // The helper consumes the entire declaring build, including its constant and expression
@@ -359,4 +362,95 @@ fn selected_alias_and_folded_default_survive_nested_sibling_release_in_rebased_d
         }),
         "inner must return its exact sibling-only constant after all declaring captures are released",
     );
+}
+
+#[test]
+fn qualified_const_call_captures_only_its_resolved_helper() {
+    for (body, expected_file) in [
+        ("return @helpers read_value(6)", "helpers"),
+        ("return util.read_value(6)", "helpers"),
+        ("return other.read_value(6)", "other"),
+        ("return helper_read(6)", "helpers"),
+        (
+            "offset_copy #I32 = @helpers offset\n    return read_value(6)",
+            "@entry",
+        ),
+    ] {
+        let entry = format!(
+            "@helpers as util\n\
+             @helpers read_value as helper_read\n\
+             @other as other\n\
+             read_value #{{value I32 -> I32: return value}}\n\
+             probe type T {{ignored T -> I32:\n    {body}\n}}\n"
+        );
+        let (module, paths, strings) = parse_closure_files(&[
+            ("@entry.moth", &entry),
+            (
+                "helpers.moth",
+                "offset #I32 = 9\n\
+                 read_value #{value I32 -> I32: return value}\n\
+                 unused_one #{value I32 -> I32: return value}\n\
+                 unused_two #{value I32 -> I32: return value}\n",
+            ),
+            (
+                "other.moth",
+                "read_value #{value I32 -> I32: return value}\n\
+                 unused_one #{value I32 -> I32: return value}\n\
+                 unused_two #{value I32 -> I32: return value}\n",
+            ),
+        ]);
+        let result = prepare_closure_fixture(module, &paths);
+        let rows = &result.stable_context.artefacts[0].const_callable_rows;
+        assert_eq!(rows.len(), 1, "only the called const function is retained");
+        let mut scratch = Vec::new();
+        let captured = paths.render_portable(rows[0].0, &strings, &mut scratch);
+        assert!(
+            captured.contains(expected_file),
+            "expected {expected_file} helper, captured {captured}"
+        );
+    }
+}
+
+#[test]
+fn private_free_const_capture_requires_a_call_not_a_constructor_label() {
+    let source = "Box = (read_value I32)\nread_value #{value I32 -> I32: return value}\n";
+    for (body, expected_callables) in [
+        (
+            "probe type T {ignored T -> I32: return Box(read_value = 6).read_value}\n",
+            0,
+        ),
+        ("probe type T {ignored T -> I32: return read_value(6)}\n", 1),
+    ] {
+        let (module, paths, _) = parse_single_file_ast_build_result(&format!("{source}{body}"))
+            .expect("valid private function and generic declaration");
+        let result = prepare_closure_fixture(module, &paths);
+        assert_eq!(
+            result.stable_context.artefacts[0].const_callable_rows.len(),
+            expected_callables
+        );
+    }
+}
+
+#[test]
+fn private_const_receiver_capture_requires_a_member_call_in_the_template() {
+    let source = "Other = (pick I32)\nBox = (value I32)\npick #{this Box  -> I32:\n    return this.value\n}\n";
+    for (body, expected_methods) in [
+        ("probe type T {pick T  -> T:\n    return pick\n}\n", 0),
+        (
+            "probe type T {ignored T  -> I32:\n    return Other(3).pick\n}\n",
+            0,
+        ),
+        (
+            "probe type T {ignored T  -> I32:\n    return Box(6).pick()\n}\n",
+            1,
+        ),
+    ] {
+        let (module, paths, _) = parse_single_file_ast_build_result(&format!("{source}{body}"))
+            .expect("valid private method and generic declaration");
+        let result = prepare_closure_fixture(module, &paths);
+        assert_eq!(
+            result.stable_context.artefacts[0].const_callable_rows.len(),
+            expected_methods
+        );
+    }
 }

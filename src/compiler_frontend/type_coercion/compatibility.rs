@@ -7,9 +7,9 @@
 //! that structural compatibility rules are applied consistently.
 //! `datatypes` owns type structure only and carries no compatibility logic.
 
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::datatypes::queries::TypeKind;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use rustc_hash::FxHashMap;
 
@@ -103,7 +103,7 @@ impl TypeCompatibilityCache {
 ///
 /// Rules:
 /// - `Option<T>` accepts `None`, `T`, and `Option<T>`.
-/// - Struct types follow `struct_types_compatible` (const-record and generic-instance rules).
+/// - Field-only base Custom Types can also match by nominal path.
 /// - All other cases require `TypeId` equality.
 pub(crate) fn is_type_compatible(
     expected_id: TypeId,
@@ -114,10 +114,13 @@ pub(crate) fn is_type_compatible(
         return true;
     }
 
-    // Struct compatibility includes const-record and generic-instance rules.
-    if is_struct_type(expected_id, type_environment) && is_struct_type(actual_id, type_environment)
+    if let (Some(TypeDefinition::Custom(expected)), Some(TypeDefinition::Custom(actual))) = (
+        type_environment.get(expected_id),
+        type_environment.get(actual_id),
+    ) && expected.is_field_only()
+        && actual.is_field_only()
     {
-        return struct_types_compatible(expected_id, actual_id, type_environment);
+        return expected.path == actual.path;
     }
 
     // Option compatibility: Option<T> accepts T, None, and Option<T>.
@@ -171,37 +174,6 @@ pub(crate) fn is_postfix_error_compatible(
 // --------------------------------------------------------
 // Internal helpers
 // --------------------------------------------------------
-
-fn is_struct_type(id: TypeId, type_environment: &TypeEnvironment) -> bool {
-    matches!(
-        type_environment.type_kind(id),
-        Some(TypeKind::Struct | TypeKind::GenericInstance)
-    )
-}
-
-fn struct_types_compatible(
-    expected: TypeId,
-    actual: TypeId,
-    type_environment: &TypeEnvironment,
-) -> bool {
-    if type_environment.is_const_record(expected) != type_environment.is_const_record(actual) {
-        return false;
-    }
-
-    // Generic instances are interned, so equality is the right check.
-    if matches!(
-        type_environment.type_kind(expected),
-        Some(TypeKind::GenericInstance)
-    ) || matches!(
-        type_environment.type_kind(actual),
-        Some(TypeKind::GenericInstance)
-    ) {
-        return expected == actual;
-    }
-
-    // For base structs, compare by nominal path.
-    type_environment.nominal_path(expected) == type_environment.nominal_path(actual)
-}
 
 fn fresh_mutable_rvalue_type_compatible(
     expected_id: TypeId,

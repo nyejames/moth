@@ -10,16 +10,16 @@
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterInput, FormatterOutput,
+    FormatterAnchorId, FormatterInput, FormatterOutput,
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrStore, TemplateTirPhase, TemplateTirReference, TemplateWrapperReference,
+    TemplateIrStore, TemplateTirPhase, TemplateTirReference,
 };
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
-use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use std::sync::Arc;
 
@@ -28,11 +28,11 @@ use std::sync::Arc;
 // -------------------------
 
 /// Unique identifier for a template slot.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKey {
-    /// The default unnamed slot (`$slot`).
+    /// The default unnamed slot (`from`).
     Default,
-    /// A named slot (`$slot name`).
+    /// A named slot (`from name`).
     Named(StringId),
     /// A positional slot used in composition.
     Positional(usize),
@@ -44,7 +44,7 @@ impl SlotKey {
     }
 }
 
-/// One parsed `$slot` declaration.
+/// One parsed `from` declaration.
 ///
 /// WHAT: keeps the routing key apart from the compile-time default authored on
 ///       this specific slot occurrence.
@@ -78,11 +78,11 @@ pub enum TemplateType {
     /// slots, which makes it a compile-time wrapper rather than a direct string value.
     String,
 
-    /// `[$slot]`, `[$slot name]` and `[$slot 1]` parse as dedicated template
+    /// `[from]`, `[from name]` and `[from 1]` parse as dedicated template
     /// nodes, then become structural slot placeholders in the parent parser TIR.
     SlotDefinition(SlotDeclaration),
 
-    /// `[$supplied key: ...]` parses as a dedicated conditional child template.
+    /// `[if from key: ...]` parses as a dedicated conditional child template.
     ///
     /// WHAT: carries the receiving slot key from the head parser to the parent body
     /// recorder, which pairs it with the guard's own template as a TIR `SuppliedGuard`.
@@ -91,7 +91,7 @@ pub enum TemplateType {
     /// so no kind-based consumer sees `Supplied` past parsing.
     Supplied(SlotKey),
 
-    /// `[$in name: ...]` helpers carry contribution content that only an
+    /// `[in name: ...]` helpers carry contribution content that only an
     /// immediate parent template can consume during slot composition.
     SlotInsert(SlotKey),
 
@@ -112,7 +112,7 @@ pub enum TemplateConstValueKind {
     /// This is not automatically a backend-facing constant string in runtime paths.
     WrapperTemplate,
 
-    /// AST composition helper (e.g., `$in name: ...`) that must not escape as a
+    /// AST composition helper (e.g., `in name: ...`) that must not escape as a
     /// backend-facing runtime value. Helper identity alone is not sufficient to
     /// prove validity when nested under a wrapper-owned final template value.
     SlotInsertHelper,
@@ -121,43 +121,21 @@ pub enum TemplateConstValueKind {
     NonConst,
 }
 
-// -------------------------
-//  Slot Placeholder
-// -------------------------
-
-/// Parser-side slot metadata converted immediately into a TIR placeholder.
-#[derive(Clone, Debug)]
-pub struct SlotPlaceholder {
-    pub key: SlotKey,
-    /// Compile-time `String` default authored on this slot occurrence.
-    ///
-    /// The id belongs to the module's `ConstValueStore`. TIR may resolve it
-    /// while that store is alive, but public projection must lower it to the
-    /// stable folded String representation.
-    pub default: Option<ConstValueId>,
-    pub applied_child_wrappers: Vec<TemplateWrapperReference>,
-    pub child_wrappers: Vec<TemplateWrapperReference>,
-    pub skip_parent_child_wrappers: bool,
-    #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
-    pub span: Option<SourceSpan>,
+/// A template that is still a composition operand, not a storable value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StoredTemplateKind {
+    OpenWrapper,
+    Insert,
 }
 
-impl SlotPlaceholder {
-    pub fn with_wrappers(
-        declaration: SlotDeclaration,
-        applied_child_wrappers: Vec<TemplateWrapperReference>,
-        child_wrappers: Vec<TemplateWrapperReference>,
-        skip_parent_child_wrappers: bool,
-        span: Option<SourceSpan>,
-    ) -> Self {
-        let SlotDeclaration { key, default } = declaration;
-        Self {
-            key,
-            default,
-            applied_child_wrappers,
-            child_wrappers,
-            skip_parent_child_wrappers,
-            span,
+impl StoredTemplateKind {
+    pub(crate) fn escape_reason(
+        self,
+    ) -> crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason {
+        use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason::*;
+        match self {
+            Self::OpenWrapper => OpenHeadWrapperRequiresBody,
+            Self::Insert => HelperOutsideWrapperSlot,
         }
     }
 }
@@ -192,6 +170,21 @@ pub(crate) trait TemplateFormatter: Send + Sync {
     /// that pass so diagnostics keep exact source locations.
     fn requires_authored_text_spans(&self) -> bool {
         false
+    }
+
+    /// Whether unresolved slots can remain opaque within one formatting run.
+    fn accepts_slot_anchors(&self) -> bool {
+        false
+    }
+
+    /// Return the unchanged IDs of `SlotBoundary` anchors that join their run.
+    /// These are neither input positions nor the dense IDs of final formatting.
+    fn inline_slot_anchors(
+        &self,
+        _input: FormatterInput,
+        _string_table: &StringTable,
+    ) -> Result<Vec<FormatterAnchorId>, TemplateError> {
+        Ok(Vec::new())
     }
 
     fn format(
@@ -244,27 +237,25 @@ pub(crate) struct FormatterResult {
 //  Template Style Configuration
 // -------------------------
 
+pub(super) const RAW_STYLE_ID: &str = "raw";
+
 /// Configuration passed into a template head to define how it should be parsed and rendered.
 ///
 /// WHAT: non-recursive style metadata for a template: formatter, style ID,
 ///       whitespace policy, and suppress-child-template behavior.
-/// WHY: parser-local wrapper references and TIR wrapper-context overlays own
-///      `$before`/`$after` wrapper application, so `Style` remains a non-recursive config
-///      shape that can be stored on TIR entries without recursive wrapper
-///      payloads.
+/// WHY: `Style` remains a non-recursive config shape that can be stored on TIR
+///      entries without recursive wrapper payloads.
 #[derive(Clone, Debug)]
 pub struct Style {
-    /// Semantic style label for this parsed template. Set by directive effects
-    /// (`StyleDirectiveEffects.style_id`) or built-in directive handlers.
+    /// Semantic style label set by `StyleDirectiveHandlerSpec.style_id` or core directives.
     pub id: &'static str,
 
     /// A callback function for how the string content of the template should be parsed
     /// If at all. Compiler will determine if this can be run at compile-time, or need a runtime call.
     pub(crate) formatter: Option<Formatter>,
 
-    /// When true, nested child templates skip the parent-applied `$before`/`$after`
-    /// wrappers while still allowing wrappers declared on the child itself.
-    pub skip_parent_child_wrappers: bool,
+    /// The authored directive that disallows ordered output, retained through copying.
+    pub(crate) ordered_directive_site: Option<(OrderedConstructionRestriction, SourceSpan)>,
 
     pub body_whitespace_policy: BodyWhitespacePolicy,
 
@@ -278,10 +269,44 @@ impl Style {
         Style {
             id: "",
             formatter: None,
-            skip_parent_child_wrappers: false,
+            ordered_directive_site: None,
             body_whitespace_policy: BodyWhitespacePolicy::DefaultTemplateBehavior,
             suppress_child_templates: false,
         }
+    }
+
+    /// Character-only styles cannot be committed as ordered element bodies.
+    pub(crate) fn ordered_output_restriction(&self) -> Option<OrderedConstructionRestriction> {
+        if self.formatter.is_some() {
+            Some(OrderedConstructionRestriction::Formatter)
+        } else if self.id == RAW_STYLE_ID {
+            Some(OrderedConstructionRestriction::RawFormatter)
+        } else {
+            None
+        }
+    }
+
+    /// Retain the first authored formatter span for ordered named-fill routing.
+    pub(super) fn record_ordered_directive(
+        &mut self,
+        restriction: OrderedConstructionRestriction,
+        span: SourceSpan,
+    ) {
+        if self.ordered_directive_site.is_none() {
+            self.ordered_directive_site = Some((restriction, span));
+        }
+    }
+
+    /// Restrictions on this template's own directives.
+    pub(crate) fn ordered_directive_restriction(
+        &self,
+    ) -> Option<(OrderedConstructionRestriction, Option<SourceSpan>)> {
+        self.ordered_directive_site
+            .map(|(restriction, span)| (restriction, Some(span)))
+            .or_else(|| {
+                self.ordered_output_restriction()
+                    .map(|restriction| (restriction, None))
+            })
     }
 }
 
@@ -292,7 +317,7 @@ impl Style {
 /// The central template representation in the AST.
 ///
 /// A `Template` is a narrow durable handle carrying its TIR identity and source
-/// span. Effective style, kind and wrapper context are owned by the `TemplateIr`
+/// span. Effective style and kind are owned by the `TemplateIr`
 /// entry resolved through `tir_reference`. The `Template` is the durable value
 /// passed between parsing, composition, formatting, folding and AST finalization.
 #[derive(Clone, Debug)]
@@ -307,15 +332,11 @@ pub struct Template {
     /// Exact authored source range for this template, when available.
     pub span: Option<SourceSpan>,
 
-    /// Authored `$note` or `$supplied` token span when this template carries one.
-    ///
-    /// WHAT: keeps the placement-bearing directive location beside the durable template handle.
-    /// WHY: `$note` and `$supplied` are valid only as children of a template body, and every
-    ///      diagnostic that rejects one elsewhere reports at the authored directive, not at the
-    ///      template opener. Its consumers are the expression-position rejection, the direct
-    ///      source-fragment root rejection (const fragment and `~[...]` runtime fragment) and the
-    ///      statement-position rejection.
-    pub(crate) body_only_directive_span: Option<SourceSpan>,
+    /// Authored `$note`, `if from` or `from` site. Expression, fragment and statement
+    /// checks use the template kind to reject misplaced notes and guards, then report
+    /// this site rather than the opening bracket. A plain slot read also records a
+    /// site, so the span alone doesn't identify a child-only form.
+    pub(crate) body_only_directive_span: Option<SourceSpanCover>,
 }
 
 impl Template {
@@ -336,9 +357,9 @@ impl Template {
         }
     }
 
-    /// Returns the diagnostic site for a rejected standalone `$in` helper.
+    /// Returns the diagnostic site for a rejected standalone `in` helper.
     ///
-    /// WHAT: the authored `$in` token when the store retains it, otherwise the template opener.
+    /// WHAT: the authored `in` token when the store retains it, otherwise the template opener.
     /// WHY: a rebuilt or imported helper may have no authored site in this store, so the opener
     ///      keeps the diagnostic local instead of dropping its location.
     pub(crate) fn slot_insert_diagnostic_span(

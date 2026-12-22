@@ -45,32 +45,24 @@ pub enum HirTypeClass {
 
 impl HirTypeClass {
     /// Classifies one registered type definition.
-    ///
-    /// WHAT: returns `None` for the compile-time-only anonymous const-record marker, which has no
-    ///       executable HIR representation.
-    /// WHY: the marker needs its own error at the `classify_hir_type` boundary, while the
-    ///      executable class rule stays in one place for every caller.
-    fn from_definition(definition: &TypeDefinition) -> Option<Self> {
+    fn from_definition(definition: &TypeDefinition) -> Self {
         match definition {
-            TypeDefinition::Builtin(builtin) => Some(match builtin.key {
+            TypeDefinition::Builtin(builtin) => match builtin.key {
                 BuiltinTypeKey::Bool => Self::Bool,
                 BuiltinTypeKey::Number(scale) => Self::Number(scale),
                 BuiltinTypeKey::Char => Self::Char,
                 BuiltinTypeKey::None => Self::Unit,
                 BuiltinTypeKey::FixedScalar(scalar) => Self::FixedScalar(scalar),
-                BuiltinTypeKey::String | BuiltinTypeKey::Range => Self::HeapAllocated,
-            }),
+                BuiltinTypeKey::Range => Self::HeapAllocated,
+            },
 
-            TypeDefinition::Struct(..)
-            | TypeDefinition::Choice(..)
+            TypeDefinition::Custom(..)
             | TypeDefinition::Constructed(..)
             | TypeDefinition::External(..)
             | TypeDefinition::GenericInstance(..)
-            | TypeDefinition::GenericParameter(..) => Some(Self::HeapAllocated),
+            | TypeDefinition::GenericParameter(..) => Self::HeapAllocated,
 
-            TypeDefinition::Function(..) => Some(Self::Function),
-
-            TypeDefinition::AnonymousConstRecordMarker => None,
+            TypeDefinition::Function(..) => Self::Function,
         }
     }
 
@@ -105,10 +97,5 @@ pub fn classify_hir_type(
         ));
     };
 
-    HirTypeClass::from_definition(definition).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::HirConstruction,
-            "compile-time-only anonymous const-record marker reached executable HIR type classification",
-        )
-    })
+    Ok(HirTypeClass::from_definition(definition))
 }

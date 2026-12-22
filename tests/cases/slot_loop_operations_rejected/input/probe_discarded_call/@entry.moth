@@ -1,0 +1,10 @@
+id #{
+    text String -> String
+:
+    return text
+}
+
+guard #String = [:[if from flag:Y]]
+w #String = [loop from [String] |word|:
+    [guard:[in flag:[id(word)]]]
+]

@@ -1,6 +1,6 @@
 -- Intermediate module in strict top-level cycle.
 @b B
 
-A = |
+A = (
     peer B,
-|
+)

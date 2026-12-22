@@ -86,6 +86,42 @@ family and move no layout ownership: aggregate layout, allocation and every
 cleanup, count, ownership and coalescing decision remain with the
 `ValidatedMemoryPlan`. Other targets provide their own physical layout policy.
 
+## Custom Type layout and materialisation
+
+The semantic type owner supplies one Custom Type definition for named and
+hidden nominal values, with common fields and an optional closed set of
+variants. Each value of a variant-bearing type selects one variant and carries
+its payload. The physical plan supplies field locations, any discriminant storage and
+allocation-family relationships. Common fields have one semantic identity
+across variants. Types without variants need no discriminant.
+
+Construction, projection, pattern aliases, equality, copy and whole-value
+replacement consume the same resolved field mapping. Pattern captures retain
+their actual place and family base. A scalar payload capture cannot silently
+become a detached value when its contract is a write-through alias. Guards
+preserve the ordered readonly-view and mutable-activation control flow already
+present in HIR.
+
+Equality uses the active tag, common fields and active payload after static
+eligibility has checked every possible field. Copy uses the actual reachable
+graph, preserves internal sharing and shares no mutable allocation with the
+source. Constant and default materialisation instead consumes an owned frozen
+graph and creates one new runtime graph per independent receiving occurrence.
+Repeated references remain shared within that graph and equal independent
+allocations remain distinct. Interpreter handles and generations never cross
+this boundary.
+
+JavaScript representation metadata stays separate from user field keys.
+`tag` remains an ordinary field, and any accepted `__proto__` field must remain
+data without prototype mutation. One layout map governs all construction and
+access operations so a special key cannot disagree between reading, matching,
+equality and copy.
+
+Reachable aggregate or mutable-alias operations require the target's explicit
+capability. Wasm rejects them through ordinary target validation until the
+required lowering exists. These contracts do not claim full Wasm aggregate,
+ownership or memory-plan implementation. The progress matrix owns support.
+
 ## Planning order
 
 Physical memory strategy is chosen after target assignment, not before it.
@@ -249,17 +285,57 @@ The component may use any private allocation or garbage-collection strategy. Tha
 
 ### Fixed facts
 
-| Fact | WIT value-only V1 |
-|---|---|
-| Parameter source access | Shared read |
-| Boundary crossing | Independent semantic value |
-| Retained Moth reference | Never |
-| Result provenance | Independent result graph |
-| Result aliases an argument | Never |
-| Source call consumes argument | Never |
-| Destruction responsibility crosses | Never |
-| External lifetime owner | Component-private |
-| Cross-runtime allocation cycle | Impossible by contract |
+[table:
+    [th:
+        [: Fact]
+        [: WIT value-only V1]
+    ]
+
+    [td:
+        [: Parameter source access]
+        [: Shared read]
+    ]
+
+    [td:
+        [: Boundary crossing]
+        [: Independent semantic value]
+    ]
+
+    [td:
+        [: Retained Moth reference]
+        [: Never]
+    ]
+
+    [td:
+        [: Result provenance]
+        [: Independent result graph]
+    ]
+
+    [td:
+        [: Result aliases an argument]
+        [: Never]
+    ]
+
+    [td:
+        [: Source call consumes argument]
+        [: Never]
+    ]
+
+    [td:
+        [: Destruction responsibility crosses]
+        [: Never]
+    ]
+
+    [td:
+        [: External lifetime owner]
+        [: Component-private]
+    ]
+
+    [td:
+        [: Cross-runtime allocation cycle]
+        [: Impossible by contract]
+    ]
+]
 
 ### Supported V1 WIT value families
 
@@ -341,12 +417,11 @@ A future resource-capable profile requires a separate complete design for
 identity, transfer, teardown, callbacks, async suspension, reentrancy, cycles
 and failures. It is not part of V1.
 
-
 ## JavaScript lowering
 
 - Host references realise validated aliases.
 - JS does not weaken topology.
-- Explicit copy remains graph-independent semantically even if current implementation lags.
+- Explicit copies have independent value graphs.
 - Ownership-specific advisory facts may be ignored.
 - JS host behaviour must not silently mutate shared aliases or duplicate values contrary to Moth semantics.
 - Builder-owned state follows its explicit lifecycle roots. Runtime reachability may realise only already-validated retention.
@@ -367,10 +442,6 @@ and failures. It is not part of V1.
 - The unified ownership ABI applies across ownership-aware calls.
 - Source semantics remain backend independent.
 
-### Current implementation debt
-
-`src/backends/wasm/hir_to_lir/ownership.rs` is the ownership projection seam, and Wasm LIR includes conditional `DropIfOwned` plus reserved retained-edge transition support. The current direct path from borrow-checker advisory drop sites to `DropIfOwned` remains scaffolding: final lowering must consume a validated memory plan and support affine, inferred-region, declared-region and REC strategies. Treat the present implementation as migration debt, not as the accepted architecture.
-
 ## Runtime ownership metadata
 
 - two tag bits on allocation-family handles: affine responsibility and REC representation
@@ -380,7 +451,7 @@ and failures. It is not part of V1.
 - propagation of ownership metadata through calls
 - no source-visible owned/borrowed overload
 - scalar values need not use tagged handles
-- representation details can evolve while preserving the accepted contract
+- representation details can evolve while preserving the memory contract
 
 ## Planned discharge and retained-edge transitions
 
@@ -422,7 +493,7 @@ Backends may consume:
 - external boundary classifications
 - canonical exact numeric types, operation domains and failure facts already carried by HIR
 
-Advisory drop sites never form final backend input. The current Wasm path that consumes them remains explicitly labelled implementation debt above.
+Advisory drop sites never form final backend input.
 
 Backends must not:
 
@@ -439,10 +510,9 @@ validated lifetime. A GC representation may realise that topology with reachabil
 reachability does not define the semantic owner or legalise an escape. Ordinary runtime fragment
 insertion does not implicitly create an observer.
 
-Wire and Route parameter contracts add no automatic observation, template updates or event
-delivery. A backend consumes their validated reads, forwarding and captures. Future observation
-and event lifecycles require a separate accepted contract before they become memory-planning
-inputs.
+For a stored callback, lowering follows the validated plan for its environment on installation,
+replacement and owner teardown. A failure after a committed store keeps that store's effects.
+A consuming library or runtime owns any event registration and delivery.
 
 ## Backend specialisation
 
@@ -495,9 +565,8 @@ Conservative retention is valid. Semantic divergence isn't. In a capable full-co
 
 - Treating the JS path as semantically weaker because it uses GC.
 - Treating GC as permission for invalid topology.
-- Presenting current Wasm scaffolding as the whole accepted memory architecture.
 - Treating every runtime value as a tagged heap pointer.
-- Lowering advisory drops without checking ownership.
+- Lowering advisory drops without a validated cleanup plan.
 - Freeing captured or builder-owned state before its validated lifetime ends.
 - Treating imprecise cleanup placement as an error.
 - Treating missing topology proof as backend GC fallback.

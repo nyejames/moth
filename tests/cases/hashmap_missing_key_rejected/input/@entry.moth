@@ -1,2 +1,3 @@
-bad = { = 1}
-~[:test]
+bad = [ = 1]
+$runtime
+[:test]

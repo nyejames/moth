@@ -6,15 +6,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["@builder/web/page"]]
-[$in description:["Live browser state and navigation from the HTML builder."]]
-[$in head:[language_theme_head]]
+[in title:["@builder/web/page"]]
+[in description:["Live browser state and navigation from the HTML builder."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # @builder/web/page
 
@@ -24,9 +25,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:page]
-        [$in title:Browser page state]
-        [$in advanced:[page_advanced]]
+        [in key:page]
+        [in title:Browser page state]
+        [in advanced:[page_advanced]]
 
         [page_basic]
     ]
@@ -34,9 +35,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../site/]
-        [$in previous_title:@builder/web/site]
-        [$in next_path:../../../memory/]
-        [$in next_title:Memory and lifetimes]
+        [in previous_path:../site/]
+        [in previous_title:@builder/web/site]
+        [in next_path:../../../memory/]
+        [in next_title:Memory and lifetimes]
     ]
 ]

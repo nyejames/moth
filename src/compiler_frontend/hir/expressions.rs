@@ -35,8 +35,9 @@ pub enum HirVariantCarrier {
     Option,
 }
 
-/// Variant index used for `some` inside `HirVariantCarrier::Option`.
+/// Variant and payload field indices used for `some` inside `HirVariantCarrier::Option`.
 pub const OPTION_SOME_VARIANT_INDEX: usize = 1;
+pub const OPTION_SOME_FIELD_INDEX: usize = 0;
 
 /// One field inside a `VariantConstruct`.
 ///
@@ -199,27 +200,9 @@ pub enum HirExpressionKind {
         variant_index: usize,
         fields: HirVariantFieldRange,
     },
-    /// Form a constructor route from already-evaluated leading choice payload captures.
-    ///
-    /// WHY: route values retain only captured values; a future input fills the remaining tail
-    ///      when the external route consumer later completes the constructor.
-    RouteConstruct {
-        choice_id: ChoiceId,
-        variant_index: usize,
-        fields: HirVariantFieldRange,
-        future_input: bool,
-    },
-
-    /// Extract a payload field from a variant-shaped value.
-    ///
-    /// WHY: match-arm capture bindings are materialized as local assignments from the
-    /// scrutinee. Using a dedicated HIR expression keeps backend lowering uniform and
-    /// preserves the carrier type for field-name resolution.
-    VariantPayloadGet {
-        carrier: HirVariantCarrier,
+    /// Extract the present value during option propagation. Choice captures use places.
+    OptionPayloadGet {
         source: HirValueId,
-        variant_index: usize,
-        field_index: usize,
     },
 
     // -------------------------
@@ -231,6 +214,22 @@ pub enum HirExpressionKind {
     ///       preserved before the literal value is produced.
     /// WHY: map literals are first-class compiler-owned values, not external calls.
     MapLiteral(HirMapEntryRange),
+}
+
+impl HirExpressionKind {
+    /// Whether this expression builds a new aggregate from its child values.
+    ///
+    /// WHY: construction stores existing heap values by reference, so borrow analysis records
+    ///      the stored values as held by the result instead of treating it as unrelated.
+    pub(crate) fn is_aggregate_construction(&self) -> bool {
+        matches!(
+            self,
+            Self::StructConstruct { .. }
+                | Self::VariantConstruct { .. }
+                | Self::Collection(_)
+                | Self::MapLiteral(_)
+        )
+    }
 }
 
 // Option none/some are represented through VariantConstruct with HirVariantCarrier::Option.

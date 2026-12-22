@@ -1,0 +1,4 @@
+$export
+card #= [:<p>[from = "Draft"]</p>]
+$export
+holder #= (open = card)

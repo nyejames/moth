@@ -1,4 +1,4 @@
-//! Server-Sent Events helpers for hot reload.
+//! Server-Sent Events helpers for same-origin hot reload.
 //!
 //! Each connection announces the published build generation when it opens and again whenever a
 //! publication wakes it. The browser compares that generation with its page's own and reloads
@@ -82,12 +82,14 @@ pub(super) fn handle_sse_connection_with_timeouts(
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(write_timeout))?;
 
+    // The live-reload client opens an origin-relative URL under the site's path prefix.
+    // Without a CORS grant, browsers cannot read this stream from another origin.
     let headers = concat!(
         "HTTP/1.1 200 OK\r\n",
         "Content-Type: text/event-stream\r\n",
         "Cache-Control: no-cache\r\n",
         "Connection: keep-alive\r\n",
-        "Access-Control-Allow-Origin: *\r\n\r\n"
+        "\r\n"
     );
     stream.write_all(headers.as_bytes())?;
     stream.write_all(b": connected\n\n")?;

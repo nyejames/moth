@@ -12,9 +12,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
     InvalidLoopHeaderCode, InvalidLoopHeaderView, InvalidMatchArmView,
     InvalidStandaloneStatementView, InvalidStatementPositionView,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    InvalidParameterContractView, InvalidThisUsageView,
-};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::InvalidThisUsageView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::InvalidTypeAnnotationView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::UnknownDirectiveView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::ExpectedTokenView;
@@ -27,19 +25,16 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
     ChoiceVariantSeparatorGap, CommonSyntaxMistakeReason, CompilerStage, InvalidLoopHeaderReason,
-    InvalidMatchArmReason, InvalidParameterContractReason, InvalidScopeLayoutReason,
-    InvalidStandaloneStatementReason, InvalidStatementPositionReason, InvalidStringEscapeReason,
-    InvalidThisUsageReason, InvalidTypeAnnotationReason, MissingWhitespace,
-    OperatorOperandPosition, ParameterContractKind, SourceScopeConstruct, SymbolicSpacingConstruct,
-    SymbolicSpacingError,
+    InvalidMatchArmReason, InvalidScopeLayoutReason, InvalidStandaloneStatementReason,
+    InvalidStatementPositionReason, InvalidStringEscapeReason, InvalidThisUsageReason,
+    InvalidTypeAnnotationReason, MissingWhitespace, OperatorOperandPosition, SourceScopeConstruct,
+    SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::style_directives::DirectiveOccurrence;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
 
-/// WHAT: renders an expected-token diagnostic from its compact facts.
-/// WHY: the record stores the expected and found tokens that `expected_token_message` consumes.
 pub(crate) fn render_expected_token(
     _diagnostic: &DiagnosticView<'_>,
     facts: &ExpectedTokenView,
@@ -55,8 +50,6 @@ pub(crate) fn render_expected_token(
     }
 }
 
-/// WHAT: renders the typed reason for an invalid expression.
-/// WHY: the compact row stores the reason `invalid_expression_message` consumes.
 pub(crate) fn render_invalid_expression(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidExpressionView,
@@ -68,81 +61,6 @@ pub(crate) fn render_invalid_expression(
     }
 }
 
-pub(crate) fn invalid_parameter_contract_message(reason: InvalidParameterContractReason) -> String {
-    let contract_name = |contract: ParameterContractKind| contract.spelling();
-
-    match reason {
-        InvalidParameterContractReason::MissingSpecification { contract } => {
-            format!(
-                "`{}` parameter contracts require an `of` specification.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::InvalidPosition { contract } => {
-            format!(
-                "`{}` parameter contracts are only valid on function parameters.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::WireArrowNotAllowed => {
-            "`Wire` parameter contracts do not accept an `->` input specification.".to_owned()
-        }
-        InvalidParameterContractReason::RouteOutputMissing => {
-            "`Route` parameter contracts require an output type after `->`.".to_owned()
-        }
-        InvalidParameterContractReason::RouteRepeatedArrow => {
-            "`Route` parameter contracts accept only one `->` input/output separator.".to_owned()
-        }
-        InvalidParameterContractReason::NestedContract { outer, inner } => {
-            format!(
-                "A `{}` parameter contract cannot contain a nested `{}` contract.",
-                contract_name(outer),
-                contract_name(inner)
-            )
-        }
-        InvalidParameterContractReason::MutableParameter { contract } => {
-            format!(
-                "A `{}` parameter contract cannot use the `~` mutable marker.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::ParameterDefault { contract } => {
-            format!(
-                "A `{}` parameter contract cannot have a default value.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::ReceiverContract { contract } => {
-            format!(
-                "A receiver parameter cannot carry a `{}` contract.",
-                contract_name(contract)
-            )
-        }
-        InvalidParameterContractReason::MultipleSpecificationTypes { contract } => {
-            format!(
-                "A `{}` parameter contract accepts one type specification.",
-                contract_name(contract)
-            )
-        }
-    }
-}
-
-/// WHAT: renders an invalid parameter contract from its reason code and optional kinds.
-/// WHY: the code determines which contract facts the reason requires.
-pub(crate) fn render_invalid_parameter_contract(
-    _diagnostic: &DiagnosticView<'_>,
-    facts: &InvalidParameterContractView,
-    _context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    let reason = facts
-        .code
-        .to_reason(facts.contract, facts.nested_contract)
-        .expect("a parameter-contract code stores its required kinds");
-    RenderedPayload {
-        message: invalid_parameter_contract_message(reason),
-        guidance: Vec::new(),
-    }
-}
 pub(crate) fn invalid_string_escape_message(reason: InvalidStringEscapeReason) -> String {
     match reason {
         InvalidStringEscapeReason::UnsupportedEscape { escaped } => format!(
@@ -304,8 +222,6 @@ pub(crate) fn unknown_directive_message(
     }
 }
 
-/// WHAT: renders an unknown-directive diagnostic from its compact fact view.
-/// WHY: the row stores both string ids and the occurrence needed by the message helper.
 pub(crate) fn render_unknown_directive(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnknownDirectiveView,
@@ -334,13 +250,13 @@ pub(crate) fn invalid_type_annotation_message(
             "Reserved trait keywords are not valid in type annotations.".to_string()
         }
         InvalidTypeAnnotationReason::TraitThisMustBeDirect => {
-            "`This` must be used directly in trait requirements. Composed forms such as `This?`, `{This}`, and `This of T` are deferred.".to_string()
+            "`This` must be used directly in trait requirements. Composed forms such as `This?`, `[This]`, and `This of T` are deferred.".to_string()
         }
         InvalidTypeAnnotationReason::AsNotValidHere => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }
         InvalidTypeAnnotationReason::UnexpectedColon => {
-            "Unexpected ':' after declaration name. Declarations use `name Type = value`; immediate `name:` headers in executable bodies are reserved for declared regions.".to_string()
+            "Unexpected ':' after declaration name. Declarations use `name Type = value`.".to_string()
         }
         InvalidTypeAnnotationReason::InvalidTokenAfterName { token } => {
             format!(
@@ -425,22 +341,22 @@ pub(crate) fn common_syntax_mistake_message(
             "Constants don't use `const` in Moth.".to_string()
         }
         CommonSyntaxMistakeReason::MatchKeyword => {
-            "Use `if value is:` for pattern matching, not `match`.".to_string()
+            "Use `if value { ... }` for pattern matching, not `match`.".to_string()
         }
         CommonSyntaxMistakeReason::StructKeyword { keyword } => {
             let keyword = string_table.resolve(*keyword);
             format!(
-                "Structs are declared with `Name = | fields |` in Moth, not with `{keyword}`."
+                "Custom Types are declared with `Name = (fields)` in Moth, not with `{keyword}`."
             )
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Parameters and struct fields are delimited with `|`, not `()`.".to_string()
+            "Trait requirement parameters, struct fields and choice payload fields are listed directly inside `(...)`, not nested `()`.".to_string()
         }
         CommonSyntaxMistakeReason::SignatureAsKeyword => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }
         CommonSyntaxMistakeReason::InvalidCompileTimeBindingSpacing => {
-            "Invalid compile-time binding syntax. Use `name #= value` for inferred constants or `name #Type = value` for explicit constant types. For collection and option types, attach `#` to the first token of the type: `names #{String} = ...` or `value #String? = ...`.".to_string()
+            "Invalid compile-time binding syntax. Use `name #= value` for inferred constants or `name #Type = value` for explicit constant types. For collection and option types, attach `#` to the first token of the type: `names #[String] = ...` or `value #String? = ...`.".to_string()
         }
         CommonSyntaxMistakeReason::InvalidChoiceVariantSpacing { gap } => {
             let gap_description = match gap {
@@ -453,7 +369,7 @@ pub(crate) fn common_syntax_mistake_message(
             )
         }
         CommonSyntaxMistakeReason::InvalidMutableBindingSpacing => {
-            "Invalid mutable binding syntax. Use `name ~= value` for inferred mutable bindings or `name ~Type = value` for explicit mutable types. For collection types, attach `~` to the first token of the type: `values ~{String} = ...`.".to_string()
+            "Invalid mutable binding syntax. Use `name ~= value` for inferred mutable bindings or `name ~Type = value` for explicit mutable types. For collection types, attach `~` to the first token of the type: `values ~[String] = ...`.".to_string()
         }
         CommonSyntaxMistakeReason::InvalidSymbolicSpacing { error } => {
             symbolic_spacing_message(*error)
@@ -524,7 +440,7 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Remove `as` or use it only in a supported renaming context".to_owned()
         }
         CommonSyntaxMistakeReason::StatementLineComment => "Replace `//` with `--` for a comment".to_owned(),
-        CommonSyntaxMistakeReason::FunctionKeyword { .. } => "Write `name |args| -> Type:` instead".to_owned(),
+        CommonSyntaxMistakeReason::FunctionKeyword { .. } => "Write `name {value I32 -> I32: return value}` instead".to_owned(),
         CommonSyntaxMistakeReason::LetOrVarKeyword => {
             "Write `name Type = value` for an immutable binding, or `name ~Type = value` for a mutable one".to_owned()
         }
@@ -532,13 +448,13 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
             "Write `name #= value` for an inferred compile-time constant or `name #Type = value` for an explicit constant type".to_owned()
         }
         CommonSyntaxMistakeReason::MatchKeyword => {
-            "Replace `match value {` with `if value is:` and use `<pattern> =>` arms".to_owned()
+            "Replace `match value {` with `if value { ... }` and use `case pattern:` arms".to_owned()
         }
         CommonSyntaxMistakeReason::StructKeyword { .. } => {
-            "Write `Name = | field Type, |` instead of `struct Name { ... }`".to_owned()
+            "Write `Name = (field Type)` instead of `struct Name { ... }`".to_owned()
         }
         CommonSyntaxMistakeReason::SignatureParenthesisDelimiter => {
-            "Replace `(` with `|` and `)` with `|`".to_owned()
+            "Remove the nested parentheses and declare fields directly inside `(...)`".to_owned()
         }
         CommonSyntaxMistakeReason::InvalidCompileTimeBindingSpacing => {
             "Remove the space after `#` so it is immediately followed by `=` or the type annotation".to_owned()
@@ -601,8 +517,6 @@ pub(crate) fn missing_operator_operand_message(
     }
 }
 
-/// WHAT: renders the missing operator's position and authored spelling.
-/// WHY: the compact row retains only the string id and the three-way operand position.
 pub(crate) fn render_missing_operator_operand(
     _diagnostic: &DiagnosticView<'_>,
     facts: &MissingOperatorOperandView,
@@ -637,8 +551,6 @@ pub(crate) fn invalid_standalone_statement_message(
     }
 }
 
-/// WHAT: renders an invalid standalone statement from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_standalone_statement_message` consumes.
 pub(crate) fn render_invalid_standalone_statement(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidStandaloneStatementView,
@@ -656,30 +568,15 @@ pub(crate) fn expected_symbol_statement_message() -> String {
 
 /// The user-facing explanation for one invalid scope layout reason.
 ///
-/// WHAT: says which layout rule the authored token broke and what to move or remove.
-/// WHY: a `;` that was meant as a statement terminator is the most common cause, so the message
-///      names that misunderstanding first instead of blaming a later token.
+/// Says which layout rule the authored token broke and how to correct it.
 pub(crate) fn invalid_scope_layout_message(reason: InvalidScopeLayoutReason) -> String {
     match reason {
-        InvalidScopeLayoutReason::NestedScopeOpenerOnLine => {
-            "Move the nested scope opener to a new line. Each scope that a `;` closes opens on its own physical line.".to_string()
-        }
-        InvalidScopeLayoutReason::MultilineCloserAfterCode => {
-            "`;` closes a scope, not a statement. Place this closer on its own line, after the scope's body.".to_string()
-        }
-        // An `else` after a premature `;` is the common beginner case, so the inside-the-scope
-        // repair comes first.
         InvalidScopeLayoutReason::ContentAfterCloser => {
-            "No code may follow a scope closer on the same line. If this code belongs inside the scope, move the `;` after it. Otherwise move the code to the next line.".to_string()
-        }
-        InvalidScopeLayoutReason::AdditionalCloserOnLine => {
-            "Only one scope closer may end a line. Remove this `;` if it is extra, or move it to its own line if it closes an outer scope.".to_string()
+            "No code may follow a scope closer on the same line. If this code belongs inside the scope, put it before the closer. Otherwise start a new line.".to_string()
         }
     }
 }
 
-/// WHAT: renders an invalid scope layout from its typed reason.
-/// WHY: the compact row stores the reason code that `invalid_scope_layout_message` consumes.
 pub(crate) fn render_invalid_scope_layout(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidScopeLayoutView,
@@ -693,41 +590,32 @@ pub(crate) fn render_invalid_scope_layout(
 
 /// The user-facing explanation for one source construct that the file ended without closing.
 ///
-/// WHAT: names the still-open construct and the `;` that must close it.
+/// WHAT: names the still-open construct and the delimiter that must close it.
 /// WHY: end-of-file without a known construct is a token failure. Once the parser names the open
 ///      scope, the reader needs to know which construct to close rather than where the file ended.
 pub(crate) fn unclosed_source_scope_message(construct: SourceScopeConstruct) -> String {
     match construct {
+        SourceScopeConstruct::PlainScope => "This scope is never closed. Add `}` after its body.",
         SourceScopeConstruct::FunctionBody => {
-            "This function body is never closed. Add `;` on its own line after its body."
+            "This function body is never closed. Add `}` after its body."
         }
-        SourceScopeConstruct::IfBlock => {
-            "This `if` block is never closed. Add `;` on its own line after its body."
-        }
+        SourceScopeConstruct::IfBlock => "This `if` block is never closed. Add `}` after its body.",
         SourceScopeConstruct::LoopBlock => {
-            "This `loop` block is never closed. Add `;` on its own line after its body."
+            "This `loop` block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::CatchHandler => {
-            "This `catch` block is never closed. Add `;` on its own line after its body."
+            "This `catch` block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::MatchBlock => {
-            "This match block is never closed. Add `;` on its own line after its body."
-        }
-        SourceScopeConstruct::ChoiceDeclaration => {
-            "This choice declaration is never closed. Add `;` on its own line after its variants."
+            "This match block is never closed. Add `}` after its body."
         }
         SourceScopeConstruct::TraitDeclaration => {
-            "This trait declaration is never closed. Add `;` on its own line after its requirements."
-        }
-        SourceScopeConstruct::DeclaredRegion => {
-            "This declared region is never closed. Add `;` on its own line after its body."
+            "This trait declaration is never closed. Add `}` after its requirements."
         }
     }
     .to_string()
 }
 
-/// WHAT: renders an unclosed source scope from its typed construct.
-/// WHY: the compact row stores the construct that `unclosed_source_scope_message` consumes.
 pub(crate) fn render_unclosed_source_scope(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnclosedSourceScopeView,
@@ -739,8 +627,6 @@ pub(crate) fn render_unclosed_source_scope(
     }
 }
 
-/// WHAT: renders the fixed symbol-led-statement message.
-/// WHY: the family has no payload facts, and its fixed message is not empty.
 pub(crate) fn render_expected_symbol_statement(
     _diagnostic: &DiagnosticView<'_>,
     _facts: &ExpectedSymbolStatementView,
@@ -756,8 +642,6 @@ pub(crate) fn missing_collection_item_message() -> String {
     "Expected a collection item after the comma".to_string()
 }
 
-/// WHAT: renders the fixed missing-collection-item message.
-/// WHY: the family has no payload facts, and its fixed message is not empty.
 pub(crate) fn render_missing_collection_item(
     _diagnostic: &DiagnosticView<'_>,
     _facts: &MissingCollectionItemView,
@@ -771,20 +655,17 @@ pub(crate) fn render_missing_collection_item(
 
 pub(crate) fn invalid_match_arm_message(reason: InvalidMatchArmReason) -> String {
     match reason {
-        InvalidMatchArmReason::SemicolonDelimiter => {
-            "Match arms are not closed with semicolons. Use the next line-initial arm, 'else', or the final match ';' to delimit arms.".to_string()
-        }
-        InvalidMatchArmReason::InvalidArrow => {
-            "Unexpected '->' in match arm. Match arms use '=>'.".to_string()
-        }
+        InvalidMatchArmReason::ExpectedArmColon => "Expected `:` between the arm header and its body.".to_string(),
+        InvalidMatchArmReason::MixedCaseAndWhen => "Use only `case` arms or only `when` arms in the same selection.".to_string(),
+        InvalidMatchArmReason::ArmAfterElse => "The `else:` arm must be last.".to_string(),
         InvalidMatchArmReason::ArmMustStartNewLine => {
-            "Match arms must start at the beginning of a logical line.".to_string()
+            "Arm headers must start at the beginning of a logical line.".to_string()
         }
         InvalidMatchArmReason::ExpectedArmHeader => {
-            "Expected a match arm like `<pattern> => <body>` or `else => <body>`.".to_string()
+            "Expected a match arm like `case pattern: ...` or `else: ...`.".to_string()
         }
         InvalidMatchArmReason::MissingBody => {
-            "This match arm has no body. Add a statement after `=>`. Only `else =>` may be bodyless.".to_string()
+            "This arm has no body. Add a statement after `:`. Only a final statement `else:` may be empty.".to_string()
         }
         InvalidMatchArmReason::ExpressionBodyInStatementMatch => {
             "This is a statement match, so this arm body must contain statements. To compute a value, place the match at a declaration, assignment, return or multi-bind receiver and use `then` in every producing arm.".to_string()
@@ -792,8 +673,6 @@ pub(crate) fn invalid_match_arm_message(reason: InvalidMatchArmReason) -> String
     }
 }
 
-/// WHAT: renders an invalid match arm from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_match_arm_message` consumes.
 pub(crate) fn render_invalid_match_arm(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidMatchArmView,
@@ -807,11 +686,9 @@ pub(crate) fn render_invalid_match_arm(
 
 pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> String {
     match reason {
-        InvalidLoopHeaderReason::EmptyHeader => {
-            "Loop header is empty. Expected a condition or iteration source after 'loop'.".to_string()
-        }
-        InvalidLoopHeaderReason::MissingColon => {
-            "A loop must have ':' after the loop header.".to_string()
+        InvalidLoopHeaderReason::RemovedInclusiveRangeMarker => "Use `through` instead of `to &` for an inclusive range.".to_string(),
+        InvalidLoopHeaderReason::MissingOpeningBrace => {
+            "Expected `{` after the loop header.".to_string()
         }
         InvalidLoopHeaderReason::MissingClosingPipe => {
             "Missing closing pipe in loop bindings.".to_string()
@@ -899,7 +776,7 @@ pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> St
 ///      has no type to name yet.
 fn invalid_loop_header_collection_source_message(found_type: Option<&str>) -> String {
     const GUIDANCE: &str = "Use a collection after 'loop'. For numeric iteration, use range \
-                            syntax such as 'loop 0 to 10 |i|:'.";
+                            syntax such as 'loop 0 to 10 |i| { ... }'.";
     match found_type {
         Some(found_type) => {
             format!("Collection loop source must be a collection, found '{found_type}'. {GUIDANCE}")
@@ -946,19 +823,16 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
             "Unexpected ')' in function body. This usually means an earlier '(' was not parsed in a valid expression or call.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedCloseCurly => {
-            "Unexpected '}' in function body. Curly braces are only valid for collection syntax.".to_string()
+            "Unexpected '}' with no matching opening brace.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedPipe => {
-            "Unexpected '|' in function body. '|' is valid in function signatures, struct field/type declarations, and loop binding headers.".to_string()
+            "Unexpected pipe token in function body. Pipes delimit pattern captures.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedArrow => {
             "Unexpected '->' in function body. Arrow syntax is only valid in function signatures.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedWildcard => {
             "Unexpected wildcard '_' in function body. Wildcards are not standalone statements.".to_string()
-        }
-        InvalidStatementPositionReason::AnonymousDeclaredRegion => {
-            "Declared regions require a value-like name before ':'. Exact `_:` is not an anonymous region.".to_string()
         }
         InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader => {
             "`type` is valid only in a top-level generic declaration header after the declaration name.".to_string()
@@ -972,25 +846,38 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
         InvalidStatementPositionReason::UnexpectedScopeCloseInTemplate => {
             "Unexpected use of ';' inside a template. Templates are not closed with ';'.".to_string()
         }
+        InvalidStatementPositionReason::UnexpectedScopeCloseInBody => {
+            "Unexpected ';' in a braced body. Start the next statement on a new line or close the body with '}'.".to_string()
+        }
         InvalidStatementPositionReason::UnexpectedScopeCloseAtTopLevel => {
             "Unexpected ';' at the top level. It does not close any open block.".to_string()
         }
         InvalidStatementPositionReason::ContentAfterRootFragment => {
             "A top-level template must end its line. Move the code after it to the next line.".to_string()
         }
+        InvalidStatementPositionReason::FromOutsideTemplateHead => {
+            "`from` is only valid in a template head. Use `[from]` to declare a slot, `[if from key: ...]` to test one or `[loop from key [Type] ...]` for a slot loop.".to_string()
+        }
+        InvalidStatementPositionReason::InOutsideTemplateHead => {
+            "`in` is only valid in a template head. Use `[in key: ...]` to fill a named slot.".to_string()
+        }
     }
 }
 
-/// WHAT: renders an invalid statement position from its compact reason code.
-/// WHY: the compact view carries the reason `invalid_statement_position_message` consumes.
 pub(crate) fn render_invalid_statement_position(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidStatementPositionView,
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
+    let guidance = match facts.reason {
+        InvalidStatementPositionReason::UnexpectedPipe => {
+            vec!["Write pattern captures as `case |name|:` or `if value is |name|`.".to_owned()]
+        }
+        _ => Vec::new(),
+    };
     RenderedPayload {
         message: invalid_statement_position_message(facts.reason),
-        guidance: Vec::new(),
+        guidance,
     }
 }
 
@@ -1001,9 +888,6 @@ pub(crate) fn invalid_this_usage_message(
     match reason {
         InvalidThisUsageReason::NotInReceiverMethod => {
             "'this' can only be used inside the body of a receiver method.".to_string()
-        }
-        InvalidThisUsageReason::Reassignment => {
-            "'this' is a reserved receiver parameter and cannot be reassigned.".to_string()
         }
         InvalidThisUsageReason::LoopBinding => {
             "'this' cannot be used as a loop variable name.".to_string()

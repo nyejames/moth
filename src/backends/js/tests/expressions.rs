@@ -1,6 +1,7 @@
 //! Expression lowering tests for JavaScript output.
 
 use super::support::*;
+use crate::backends::js::JsEmitter;
 use crate::backends::structural_string::StructuralStringUrlMap;
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
@@ -10,10 +11,49 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, LocalId, RegionId};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use std::sync::Arc;
+
+#[test]
+fn string_escape_keeps_nul_separate_from_following_digits() {
+    for digit in '0'..='9' {
+        let input = format!("a\0{digit}");
+        let escaped = crate::backends::js::escape_js_string(&input);
+        assert_eq!(escaped, format!("\"a\\u0000{digit}\""));
+    }
+}
+
+#[test]
+fn char_nul_lowers_to_standalone_nul_escape() {
+    let (type_environment, _) = build_type_environment();
+    let mut hir = HirModule::new();
+    let value = expression(
+        HirExpressionKind::Char('\0'),
+        type_environment.builtins().char,
+        RegionId(0),
+        ValueKind::RValue,
+        &mut hir.expressions,
+    );
+    let numeric_proofs = NumericProofs::default();
+    let string_table = StringTable::new();
+    let path_table = PathInternerFork::empty().snapshot_table();
+    let mut emitter = JsEmitter::new(
+        &hir,
+        &numeric_proofs,
+        &string_table,
+        &path_table,
+        default_config(),
+        &type_environment,
+    );
+
+    assert_eq!(
+        emitter.lower_expr(value).expect("Char should lower"),
+        "\"\\0\""
+    );
+}
 
 // Clone / explicit copy tests [clone]
 // ---------------------------------------------------------------------------
@@ -258,76 +298,79 @@ fn growable_collection_expression_lowers_to_array() {
     );
 }
 
-/// Verifies that a fixed collection expression lowers to a __moth_fixed_collection call. [fixed-collection]
 #[test]
-fn fixed_collection_expression_lowers_to_wrapper() {
+fn folded_collection_views_share_growable_backing_within_one_materialisation() {
+    use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
+
     let mut expressions = HirExpressionStore::default();
-    let mut path_fork = PathInternerFork::empty();
-    let mut string_table = StringTable::new();
     let (mut type_environment, types) = build_type_environment();
-
-    let fixed_type = type_environment.intern_collection(types.i32, Some(4));
-
-    let collection_expr = expression(
-        HirExpressionKind::Collection(append_values(
-            &[
-                i32_expression(10, types.i32, RegionId(0), &mut expressions),
-                i32_expression(20, types.i32, RegionId(0), &mut expressions),
-            ],
-            &mut expressions,
-        )),
-        fixed_type,
-        RegionId(0),
+    let fixed = type_environment.intern_collection(types.i32, Some(4));
+    let region = RegionId(0);
+    let items = [10, 20].map(|n| i32_expression(n, types.i32, region, &mut expressions));
+    let backing = expression(
+        HirExpressionKind::Collection(append_values(&items, &mut expressions)),
+        fixed,
+        region,
         ValueKind::RValue,
         &mut expressions,
     );
-
-    let collection_statement = statement(1, HirStatementKind::Expr(collection_expr));
-
+    // Folded publication gives both occurrences the same backing local.
+    let source = expression(
+        HirExpressionKind::Load(HirPlace::local(LocalId(0))),
+        fixed,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let views = [(); 2].map(|()| {
+        expression(
+            HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            },
+            types.collection_i32,
+            region,
+            ValueKind::RValue,
+            &mut expressions,
+        )
+    });
     let block = HirBlock {
         id: BlockId(0),
-        region: RegionId(0),
-        locals: vec![],
-        statements: vec![collection_statement],
-        terminator: HirTerminator::Return(HirValueRange::empty()),
+        region,
+        locals: vec![local(0, fixed, region)],
+        statements: vec![statement(
+            1,
+            HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(LocalId(0)),
+                value: backing,
+            },
+        )],
+        terminator: HirTerminator::Return(append_values(&views, &mut expressions)),
     };
-
     let function = HirFunction {
         id: FunctionId(0),
         entry: BlockId(0),
         params: vec![],
         return_contract: HirFunctionReturnContract::Returns(CallableReturnShape::from_slots(
-            vec![],
+            vec![types.collection_i32; 2],
             None,
         )),
     };
-
-    let module = build_module(
-        expressions,
-        &mut path_fork,
-        &mut string_table,
-        "main",
-        vec![block],
-        function,
-        &[],
-    );
-
-    let output = lower_hir_to_js(
-        &module,
-        &NumericProofs::default(),
-        &string_table,
-        default_config(),
-        &type_environment,
-        &path_fork.snapshot_table(),
-    )
-    .expect("JS lowering should succeed");
-
+    let output = lower_single_entry_module(type_environment, expressions, block, function);
     assert!(
         output
             .source
-            .contains("__moth_fixed_collection([10, 20], 4)"),
-        "fixed collection must lower to __moth_fixed_collection(items, capacity)"
+            .contains("__moth_fixed_collection([10, 20], 4)")
     );
+    let make_views = &output.function_name_by_id[&FunctionId(0)];
+    let script = format!(
+        "{source}\nconst [writer, observer] = {make_views}();
+        const [independent] = {make_views}();
+        for (const item of [30, 40, 50]) __moth_collection_push_growable(writer, item);
+        console.log(JSON.stringify([observer, independent]));",
+        source = output.source
+    );
+    assert_eq!(run_javascript(&script).trim(), "[[10,20,30,40,50],[10,20]]");
 }
 
 /// Verifies that a fixed collection expression with zero elements emits the wrapper. [fixed-collection]

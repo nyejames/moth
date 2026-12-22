@@ -1,0 +1,18 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+# The receiving construction's mismatch labels the imported wrapper's declaration, not its slot.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.receiver_output_mismatch"
+path = "input/@entry.moth"
+line = 5
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/typed/@mod.moth"
+line = 2

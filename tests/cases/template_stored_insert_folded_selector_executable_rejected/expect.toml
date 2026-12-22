@@ -1,0 +1,23 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0086"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0086"
+reason = "project_context_escape.reachable_executable"
+path = "input/client/@mod.moth"
+line = 7
+column = 1
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0086"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0086"
+reason = "project_context_escape.reachable_executable"
+path = "input/client/@mod.moth"
+line = 7
+column = 1

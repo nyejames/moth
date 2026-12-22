@@ -25,7 +25,7 @@ use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, Infrastru
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -91,16 +91,9 @@ fn function_kind() -> HeaderKind {
 }
 
 fn struct_kind() -> HeaderKind {
-    HeaderKind::Struct {
+    HeaderKind::Custom {
         generic_parameters: Default::default(),
-        fields: Vec::new(),
-    }
-}
-
-fn choice_kind() -> HeaderKind {
-    HeaderKind::Choice {
-        generic_parameters: Default::default(),
-        variants: Vec::new(),
+        members: Default::default(),
     }
 }
 
@@ -130,7 +123,6 @@ fn resolved_free_signature(int_type_id: TypeId) -> ResolvedFunctionSignature {
         value_mode: ValueMode::default(),
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     };
     ResolvedFunctionSignature {
         receiver: None,
@@ -152,7 +144,6 @@ fn receiver_signature(int_type_id: TypeId) -> FunctionSignature {
         value_mode: ValueMode::default(),
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     };
     FunctionSignature {
         parameters: vec![parameter],
@@ -192,7 +183,10 @@ fn receiver_entry(
         source_file: path_fork
             .try_intern_portable_path("root.moth", string_table)
             .expect("test path fits"),
+        declaration_span: None,
         receiver_mutable: false,
+        evaluation: CallableEvaluation::Runtime,
+        imported_origin: None,
         value_carried: true,
         signature,
     }
@@ -223,7 +217,8 @@ fn build_table(
         .unwrap_or(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT);
     build_resolved_public_type_roots(BuildResolvedPublicTypeRootsInput {
         sorted_headers: &headers,
-        resolved_struct_fields_by_path: &struct_fields,
+        resolved_struct_fields_by_path: &std::rc::Rc::new(struct_fields),
+        choice_variant_shells_by_path: &Default::default(),
         resolved_function_signatures_by_path: &signatures,
         nominal_type_ids_by_path: &nominal_ids,
         resolved_type_aliases_by_path: &aliases,
@@ -254,17 +249,23 @@ fn retains_every_public_root_category_in_sorted_header_order() {
 
     // Register real struct and choice definitions so bound-trait collection resolves the
     // nominal TypeIds. The function, alias and constant still use the builtin int TypeId.
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
-    let (_, choice_type_id) = type_environment.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, choice_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
-        variants: Box::new([]),
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
+            name: string_table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
         generic_parameters: None,
     });
 
@@ -288,7 +289,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
             &mut path_fork,
         ),
         header(
-            choice_kind(),
+            struct_kind(),
             choice_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -325,6 +326,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
 
     let mut struct_fields = FxHashMap::default();
     struct_fields.insert(struct_path.to_owned(), Vec::new());
+    struct_fields.insert(choice_path, Vec::new());
 
     let table = build_table(
         headers,
@@ -351,7 +353,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
     assert_eq!(table.roots[0].path, struct_path);
     assert!(matches!(
         &table.roots[0].kind,
-        ResolvedPublicTypeRootKind::Struct { type_id, .. } if *type_id == struct_type_id
+        ResolvedPublicTypeRootKind::Custom { type_id } if *type_id == struct_type_id
     ));
 
     assert_eq!(table.roots[1].path, func_path);
@@ -372,7 +374,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
     assert_eq!(table.roots[2].path, choice_path);
     assert!(matches!(
         &table.roots[2].kind,
-        ResolvedPublicTypeRootKind::Choice { type_id } if *type_id == choice_type_id
+        ResolvedPublicTypeRootKind::Custom { type_id } if *type_id == choice_type_id
     ));
 
     assert_eq!(table.roots[3].path, alias_path);
@@ -427,7 +429,7 @@ fn excludes_imported_root_private_and_non_declaration_headers() {
             &mut path_fork,
         ),
         header(
-            HeaderKind::StartFunction,
+            HeaderKind::StartFunction { runs: Vec::new() },
             start_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -485,20 +487,20 @@ fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_indepe
 
     // Register real struct definitions so bound-trait collection resolves the nominal TypeIds.
     let (_, public_struct_type_id) =
-        type_environment.register_nominal_struct(StructTypeDefinition {
+        type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: public_struct,
             fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
     let (_, private_struct_type_id) =
-        type_environment.register_nominal_struct(StructTypeDefinition {
+        type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: private_struct,
             fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
 
     // The private method header for the public receiver precedes the public struct in
@@ -540,8 +542,8 @@ fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_indepe
         ),
     ];
 
-    let public_receiver = ReceiverKey::Struct(public_struct.to_owned());
-    let private_receiver = ReceiverKey::Struct(private_struct.to_owned());
+    let public_receiver = ReceiverKey::Custom(public_struct.to_owned());
+    let private_receiver = ReceiverKey::Custom(private_struct.to_owned());
 
     let mut signatures = FxHashMap::default();
     signatures.insert(
@@ -621,7 +623,7 @@ fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_indepe
     assert_eq!(table.receiver_methods[0].function_path, public_method_path);
     assert!(matches!(
         &table.receiver_methods[0].receiver,
-        ReceiverKey::Struct(retained) if *retained == public_struct
+        ReceiverKey::Custom(retained) if *retained == public_struct
     ));
 }
 
@@ -810,7 +812,7 @@ fn missing_receiver_catalog_entry_is_internal_error() {
         ),
     ];
 
-    let receiver = ReceiverKey::Struct(public_struct.to_owned());
+    let receiver = ReceiverKey::Custom(public_struct.to_owned());
     let mut signatures = FxHashMap::default();
     signatures.insert(
         method_path.to_owned(),
@@ -833,7 +835,7 @@ fn missing_receiver_catalog_entry_is_internal_error() {
         nominal_ids,
         FxHashMap::default(),
         Vec::new(),
-        FxHashMap::default(),
+        [(public_struct, Vec::new())].into_iter().collect(),
         ReceiverMethodCatalog::default(),
         &type_environment,
         &trait_environment,
@@ -876,7 +878,7 @@ fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
             &mut path_fork,
         ),
         header(
-            HeaderKind::StartFunction,
+            HeaderKind::StartFunction { runs: Vec::new() },
             start_path.to_owned(),
             FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
             HeaderExportMode::Public { route: None },
@@ -911,7 +913,7 @@ fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
         nominal_ids,
         FxHashMap::default(),
         Vec::new(),
-        FxHashMap::default(),
+        [(public_struct, Vec::new())].into_iter().collect(),
         ReceiverMethodCatalog::default(),
         &type_environment,
         &trait_environment,
@@ -997,12 +999,12 @@ fn retains_source_trait_fact_for_generic_struct_bound() {
     );
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: Box::new([]),
         generic_parameters: Some(list_id),
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let headers = vec![header(
@@ -1063,12 +1065,12 @@ fn retains_core_trait_fact_for_generic_struct_bound() {
     );
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: Box::new([]),
         generic_parameters: Some(list_id),
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let headers = vec![header(
@@ -1126,12 +1128,12 @@ fn missing_trait_definition_for_bound_is_infrastructure_failure() {
     );
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: Box::new([]),
         generic_parameters: Some(list_id),
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let headers = vec![header(
@@ -1175,12 +1177,12 @@ fn missing_resolved_struct_fields_is_internal_error() {
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);
 
-    let (_, struct_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: struct_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let headers = vec![header(

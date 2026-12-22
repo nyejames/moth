@@ -3,6 +3,6 @@ point #= (
     from_arithmetic = sum,
 )
 
-compare_projected_arithmetic |value I32| -> Bool:
+compare_projected_arithmetic {value I32  -> Bool:
     return point.from_arithmetic is value catch then false
-;
+}

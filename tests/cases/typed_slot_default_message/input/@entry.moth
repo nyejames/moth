@@ -1,0 +1,5 @@
+make { -> [I32]:
+    pending = 1
+    return [:[from title = [pending]]]
+}
+[:ok]

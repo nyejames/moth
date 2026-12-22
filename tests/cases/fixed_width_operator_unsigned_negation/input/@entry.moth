@@ -1,7 +1,8 @@
 zero #U8 = 0
 
-hidden ||:
+hidden { :
     value = -zero
-;
+}
 
-~[:unreachable]
+$runtime
+[:unreachable]

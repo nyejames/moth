@@ -44,11 +44,13 @@ pub(crate) use target_resolution::{
     ResolvedNamespaceTarget, SourceDependencyAccess, resolve_dependency_target,
     resolve_external_package_symbol, resolve_namespace_target,
 };
-pub(crate) use visible_names::{VisibleNameBinding, VisibleNameRegistry, check_alias_case_warning};
+pub(crate) use visible_names::{
+    VisibleNameBinding, VisibleNameRegistry, predefined_type_alias_collision,
+};
 
 pub(crate) use builder::BindingEnvironmentBuilder;
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -91,7 +93,7 @@ impl From<InfrastructureFailure> for BindingEnvironmentError {
 pub(crate) struct BindingEnvironmentInput<'a> {
     pub(crate) module_symbols: &'a ModuleSymbols,
     pub(crate) external_package_registry: &'a ExternalPackageRegistry,
-    pub(crate) external_dependency_resolution_table: &'a ExternalImportResolutionTable,
+    pub(crate) external_imports: ExternalImportSourceResolutions<'a>,
     pub(crate) source_provider_dependencies: &'a SourceProviderDependencySet<'a>,
     pub(crate) source_files: &'a SourceDatabase,
     pub(crate) string_table: &'a mut StringTable,
@@ -104,8 +106,7 @@ pub(crate) struct BindingEnvironmentInput<'a> {
 /// names, and resolved dependency clauses.
 /// WHY: this is the single entry point that AST will call to receive prepared visibility.
 /// BOUNDARY: returns one `HeaderPreparationFailure` for the first binding failure. Inner helpers use
-/// `Result<..., DiagnosticDraft>` to avoid repeated `StringTable` cloning. Warnings collected
-/// before a failure are discarded.
+/// `Result<..., DiagnosticDraft>` to avoid repeated `StringTable` cloning.
 pub(crate) fn prepare_binding_environment(
     input: BindingEnvironmentInput<'_>,
 ) -> Result<HeaderBindingEnvironment, HeaderPreparationFailure> {
@@ -116,14 +117,13 @@ pub(crate) fn prepare_binding_environment(
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: input.module_symbols,
         external_package_registry: input.external_package_registry,
-        external_dependency_resolution_table: input.external_dependency_resolution_table,
+        external_imports: input.external_imports,
         source_provider_dependencies: input.source_provider_dependencies,
         source_files: input.source_files,
         string_table: input.string_table,
         path_fork: input.path_fork,
         environment: HeaderBindingEnvironment::default(),
-        warnings: DiagnosticBag::new(),
-        provider_semantics_registered: rustc_hash::FxHashSet::default(),
+        provider_semantics_registered: rustc_hash::FxHashMap::default(),
     };
 
     let source_files = builder
@@ -152,7 +152,5 @@ pub(crate) fn prepare_binding_environment(
         }
     }
 
-    // CRITICAL: propagate collected warnings into the environment so downstream stages see them.
-    builder.environment.warnings = builder.warnings;
     Ok(builder.environment)
 }

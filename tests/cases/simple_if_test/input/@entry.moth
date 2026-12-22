@@ -2,22 +2,23 @@
 
 condition = true
 result ~= 0
-if condition:
+if condition {
     ~result = 42
-else
+else:
     ~result = 0
-;
+}
 
 x = 10
 nested_result ~= -1
-if x > 5:
-    if x > 8:
+if x > 5 {
+    if x > 8 {
         ~nested_result = 1
-    else
+    else:
         ~nested_result = 2
-    ;
-else
+    }
+else:
     ~nested_result = 0
-;
+}
 
-~[:simple_if result=[result] nested=[nested_result]]
+$runtime
+[:simple_if result=[result] nested=[nested_result]]

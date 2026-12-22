@@ -1,9 +1,0 @@
-list #= [$before [:<li class="parent-wrapper">], $after [:</li>]:
-    <ul>[$slot]</ul>
-]
-
-~[list:
-    [$fresh, if true:
-        fresh child
-    ]
-]

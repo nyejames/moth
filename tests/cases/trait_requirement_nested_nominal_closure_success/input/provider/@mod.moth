@@ -1,30 +1,30 @@
 $export
-BOX_SOURCE must:
-    boxed |This| -> Box of Helper
-;
+BOX_SOURCE = {
+    boxed {This -> Box of Helper}
+}
 
 $export
-Helper = |
+Helper = (
     text String,
-|
+)
 
 $export
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 $export
-Maker = |
+Maker = (
     label String,
-|
+)
 
 $export
-make_maker || -> Maker:
+make_maker {  -> Maker:
     return Maker(label = "maker")
-;
+}
 
-boxed |this Maker| -> Box of Helper:
+boxed {this Maker  -> Box of Helper:
     return Box(Helper(text = this.label))
-;
+}
 
 Maker must BOX_SOURCE

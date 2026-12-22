@@ -1,6 +1,7 @@
-double |this I32| -> I32:
+double {this I32  -> I32:
     return this + this
-;
+}
 
 value = 21
-~[:receiver_method_html_wasm_basic result=[value.double()]]
+$runtime
+[:receiver_method_html_wasm_basic result=[value.double()]]

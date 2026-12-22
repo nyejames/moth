@@ -1,2 +1,3 @@
-scores ~= {"Priya" = true}
-~[:hashmap reachable literal]
+scores ~= ["Priya" = true]
+$runtime
+[:hashmap reachable literal]

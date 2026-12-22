@@ -1,6 +1,12 @@
 //! Postfix entry rejects foreign receiver handles before their owner token is erased.
 
-use super::{ParsedPostfixExpression, PostfixChainAccess, parse_postfix_chain_expression};
+use super::parse_chain::unknown_member_reason;
+use super::{
+    ParsedPostfixExpression, PostfixChainAccess, StoredTemplateUse, parse_postfix_chain_expression,
+};
+use crate::compiler_frontend::ast::ast_nodes::{
+    ChoiceVariant, ChoiceVariantPayload, Declaration, DeclarationValue,
+};
 use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -10,7 +16,10 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_messages::InvalidFieldAccessReason;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -18,6 +27,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenTag};
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use crate::compiler_frontend::value_mode::ValueMode;
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -33,6 +43,78 @@ fn storage_state(builder: &AstExpressionBuilder) -> [usize; 8] {
         statistics.side_bytes,
         statistics.side_capacity_bytes,
     ]
+}
+
+#[test]
+fn unpublished_shell_payloads_remain_distinct_from_unknown_members() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let owner = paths
+        .try_intern_portable_path("Response", &mut strings)
+        .unwrap();
+    let payload_name = strings.intern("message");
+    let missing_name = strings.intern("missing");
+    let payload_path = paths.try_intern_child(owner, payload_name).unwrap();
+    let mut types = TypeEnvironment::new();
+    let bool_type = types.builtins().bool;
+    let (_, receiver) = types.register_nominal_shell(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: owner,
+        generic_parameters: None,
+        fields: Box::new([]),
+        variants: Box::new([]),
+    });
+    let variant = ChoiceVariant {
+        id: strings.intern("Failed"),
+        payload: ChoiceVariantPayload::Record {
+            fields: vec![Declaration {
+                id: payload_path,
+                type_id: bool_type,
+                type_syntax: None,
+                value_mode: ValueMode::ImmutableOwned,
+                value: DeclarationValue::Absent,
+                binding_span: None,
+                config_contract: None,
+            }],
+        },
+        span: None,
+    };
+    let shells = FxHashMap::from_iter([(owner, vec![variant])]);
+    let context = ScopeContext::new_for_tests(
+        ContextKind::Expression,
+        owner,
+        Rc::new(TopLevelDeclarationTable::new(vec![], &paths)),
+        Arc::new(ExternalPackageRegistry::new()),
+        0,
+    )
+    .with_choice_variant_shells_by_path(Rc::new(shells));
+    let mut cache = TypeCompatibilityCache::new();
+    let interner = AstTypeInterner::new(&mut types, &mut cache);
+
+    assert_eq!(
+        unknown_member_reason(receiver, payload_name, None, &context, &interner, &paths),
+        InvalidFieldAccessReason::ChoicePayloadProjection
+    );
+    assert_eq!(
+        unknown_member_reason(
+            receiver,
+            payload_name,
+            Some(TokenTag::ASSIGN),
+            &context,
+            &interner,
+            &paths
+        ),
+        InvalidFieldAccessReason::ChoicePayloadMutation
+    );
+    for (name, next) in [
+        (missing_name, None),
+        (payload_name, Some(TokenTag::OPEN_PARENTHESIS)),
+    ] {
+        assert_eq!(
+            unknown_member_reason(receiver, name, next, &context, &interner, &paths),
+            InvalidFieldAccessReason::UnknownMember
+        );
+    }
 }
 
 #[test]
@@ -95,6 +177,7 @@ fn foreign_postfix_receiver_at_eof_is_rejected_before_token_erasure() {
         None,
         PostfixChainAccess::shared(),
         false,
+        StoredTemplateUse::ORDINARY,
         &context,
         &mut type_interner,
         &mut second,
@@ -115,6 +198,7 @@ fn foreign_postfix_receiver_at_eof_is_rejected_before_token_erasure() {
         None,
         PostfixChainAccess::shared(),
         false,
+        StoredTemplateUse::ORDINARY,
         &context,
         &mut type_interner,
         &mut second,

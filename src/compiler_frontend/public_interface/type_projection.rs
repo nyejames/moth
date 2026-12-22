@@ -35,26 +35,25 @@
 
 use super::direct_projection::{FoldedValueJoinContext, PublicInterfaceDraftBuildFailure};
 use super::model::{
-    PublicCallableReturnContract, PublicChoiceVariantSurface, PublicFieldTypeSlot,
-    PublicFunctionCategory, PublicFunctionSemantics, PublicGenericParameterSurface,
-    PublicGenericTemplateDescriptor, PublicParameterContract, PublicParameterTypeSlot,
+    PublicCallableReturnContract, PublicChoiceVariantSurface, PublicCustomSemantics,
+    PublicFieldTypeSlot, PublicFunctionCategory, PublicFunctionSemantics,
+    PublicGenericParameterSurface, PublicGenericTemplateDescriptor, PublicParameterTypeSlot,
     PublicReturnTypeSlot,
 };
 use crate::compiler_frontend::ast::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::ResolvedTraitSourceFact;
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
-use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, ParameterContract,
-};
+use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::{
     ResolvedPublicTypeRoot, ResolvedPublicTypeRootKind, ResolvedPublicTypeRootTable,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalCoreTraitIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
     CanonicalTypeProjectionContext, ExportedGenericParameterIdentity, GenericDeclarationOrigin,
-    GenericParameterOriginResolver, NominalOriginResolver, project_type_id_to_canonical_identity,
+    GenericParameterOriginResolver, NominalOriginResolver, custom_member_route,
+    project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -66,7 +65,7 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantPayloadDefinition, StructTypeDefinition, TypeDefinition,
+    CustomTypeDefinition, FieldDefinition, TypeDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
@@ -118,16 +117,22 @@ pub(super) struct ProjectedReceiverMethodSignature {
 pub(super) struct TransientNominalOriginResolver<'a> {
     type_environment: &'a TypeEnvironment,
     public_source_nominal_type_origins: &'a FxHashMap<PathId, OriginTypeId>,
+    string_table: &'a StringTable,
+    path_fork: &'a PathInternerFork,
 }
 
 impl<'a> TransientNominalOriginResolver<'a> {
     pub(super) fn new(
         type_environment: &'a TypeEnvironment,
         public_source_nominal_type_origins: &'a FxHashMap<PathId, OriginTypeId>,
+        string_table: &'a StringTable,
+        path_fork: &'a PathInternerFork,
     ) -> Self {
         Self {
             type_environment,
             public_source_nominal_type_origins,
+            string_table,
+            path_fork,
         }
     }
 }
@@ -151,6 +156,23 @@ impl NominalOriginResolver for TransientNominalOriginResolver<'_> {
         self.public_source_nominal_type_origins
             .get(path)
             .cloned()
+            .or_else(|| {
+                let (root, route) = custom_member_route(
+                    nominal_id,
+                    self.type_environment,
+                    self.path_fork,
+                    self.string_table,
+                )?;
+                let root_path = self.type_environment.nominal_path_by_id(root)?;
+                let mut origin = self
+                    .public_source_nominal_type_origins
+                    .get(root_path)?
+                    .clone();
+                for segment in route {
+                    origin = origin.with_member(segment);
+                }
+                Some(origin)
+            })
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -455,16 +477,7 @@ pub(super) fn register_generic_parameter_origins(
                 ..
             } => {}
 
-            ResolvedPublicTypeRootKind::Struct { type_id, .. } => {
-                register_nominal_generic_origins(
-                    generic_resolver,
-                    *type_id,
-                    type_environment,
-                    nominal_resolver,
-                    string_table,
-                )?;
-            }
-            ResolvedPublicTypeRootKind::Choice { type_id } => {
+            ResolvedPublicTypeRootKind::Custom { type_id } => {
                 register_nominal_generic_origins(
                     generic_resolver,
                     *type_id,
@@ -501,14 +514,13 @@ fn register_nominal_generic_origins(
     string_table: &StringTable,
 ) -> Result<(), InfrastructureFailure> {
     let (nominal_id, generic_parameter_list_id) = match type_environment.get(type_id) {
-        Some(TypeDefinition::Struct(def)) => (def.id, def.generic_parameters),
-        Some(TypeDefinition::Choice(def)) => (def.id, def.generic_parameters),
+        Some(TypeDefinition::Custom(def)) => (def.id, def.generic_parameters),
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "defined public type-surface projection: a nominal root TypeId({}) is neither a \
-                 struct nor a choice definition",
+                    "defined public type-surface projection: a nominal root TypeId({}) is not a \
+                 custom type definition",
                     type_id.0
                 ),
             ));
@@ -531,8 +543,8 @@ fn register_nominal_generic_origins(
 /// Alias receiver-method local generic parameter IDs to their receiver nominal's stable
 /// exported generic parameter identities.
 ///
-/// WHAT: for each receiver method with a validated `GenericFunctionTemplate`, resolves the
-/// method's `GenericParameterListId` and the receiver nominal's `GenericParameterListId` from
+/// WHAT: for each receiver method with a validated `GenericFunctionTemplate`, joins its
+/// generic parameters to the receiver nominal's stable parameter identities.
 fn register_receiver_method_generic_parameter_aliases(
     generic_resolver: &mut TransientGenericParameterOriginResolver,
     receiver_method_entries: &[ReceiverMethodEntry],
@@ -546,7 +558,7 @@ fn register_receiver_method_generic_parameter_aliases(
         };
 
         let receiver_path = match &entry.receiver {
-            ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => path,
+            ReceiverKey::Custom(path) => path,
             ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -574,25 +586,20 @@ fn register_receiver_method_generic_parameter_aliases(
                 )
             })?;
 
-        let nominal_generic_list_id = match type_environment.struct_definition(nominal_id) {
-            Some(def) => def.generic_parameters,
-            None => match type_environment.choice_definition(nominal_id) {
-                Some(def) => def.generic_parameters,
-                None => {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "defined public type-surface projection: a generic receiver method's \
-                         nominal ID ({}) is neither a struct nor a choice definition",
-                            nominal_id.0
-                        ),
-                    )
-                    .into());
-                }
-            },
-        };
+        let nominal = type_environment
+            .custom_type_definition(nominal_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!(
+                        "defined public type-surface projection: a generic receiver method's \
+                         nominal ID ({}) does not resolve to a custom type definition",
+                        nominal_id.0
+                    ),
+                )
+            })?;
 
-        let Some(nominal_list_id) = nominal_generic_list_id else {
+        let Some(nominal_list_id) = nominal.generic_parameters else {
             return Err(generics_traits_api::invalid_receiver_declaration(
                 InvalidReceiverDeclarationReason::GenericOwnerAlignment,
                 template.declaration_span,
@@ -904,11 +911,6 @@ pub(super) fn project_free_function_semantics(
                 type_identity,
                 access,
                 folded_default,
-                contract: project_parameter_contract(
-                    declaration.contract,
-                    type_environment,
-                    context,
-                )?,
             })
         })
         .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
@@ -932,31 +934,24 @@ pub(super) fn project_free_function_semantics(
     })
 }
 
-/// Project one struct root into its exported generic parameter surfaces and ordered field slots.
-///
-/// WHAT: validates the nominal resolves to the export binding's origin, projects the exported
-/// generic parameter surfaces and joins the retained field declarations against the canonical
-/// `StructTypeDefinition` fields. Returns the parts the declaration join assembles into a
-/// [`super::model::PublicStructSemantics`] after attaching receiver methods.
+/// Join common and selected payload declarations to their canonical fields and defaults.
 #[allow(
     clippy::too_many_arguments,
     reason = "struct projection keeps nominal origin and runtime type identity, retained fields, shared type and canonical projection contexts, trait fact and origin tables, string/path tables and folded-value join context separate"
 )]
-pub(super) fn project_struct_parts(
+pub(super) fn project_custom_type(
     type_origin: OriginTypeId,
     type_id: TypeId,
     fields: &[Declaration],
+    variant_declarations: &[ChoiceVariant],
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
     trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
     string_table: &StringTable,
-    path_fork: &PathInternerFork,
     folded_value_context: &FoldedValueJoinContext<'_>,
-) -> Result<
-    (Vec<PublicGenericParameterSurface>, Vec<PublicFieldTypeSlot>),
-    PublicInterfaceDraftBuildFailure,
-> {
+    receiver_methods: Vec<super::model::PublicReceiverMethodSemantics>,
+) -> Result<PublicCustomSemantics, PublicInterfaceDraftBuildFailure> {
     let definition = type_environment.get(type_id).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -969,7 +964,7 @@ pub(super) fn project_struct_parts(
     })?;
 
     let struct_definition = match definition {
-        TypeDefinition::Struct(def) => def,
+        TypeDefinition::Custom(def) => def,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -1000,7 +995,12 @@ pub(super) fn project_struct_parts(
         .into());
     }
 
-    let expected_origin = GenericDeclarationOrigin::nominal_type(type_origin.clone())?;
+    let generic_owner = OriginTypeId::new(
+        type_origin.module_origin().clone(),
+        type_origin.defining_name().to_owned(),
+        type_origin.category(),
+    );
+    let expected_origin = GenericDeclarationOrigin::nominal_type(generic_owner)?;
 
     let generic_parameters = project_exported_generic_parameter_surfaces(
         struct_definition.generic_parameters,
@@ -1014,105 +1014,29 @@ pub(super) fn project_struct_parts(
 
     let projected_fields = project_fields_with_defaults(
         type_id,
-        struct_definition,
+        &struct_definition.fields,
         fields,
         type_environment,
         context,
         string_table,
-        path_fork,
         folded_value_context,
     )?;
 
-    Ok((generic_parameters, projected_fields))
-}
-
-/// Project one choice root into its exported generic parameter surfaces and ordered variants.
-///
-/// WHAT: validates the nominal resolves to the export binding's origin, projects the exported
-/// generic parameter surfaces and the choice variants. Returns the parts the declaration join
-#[allow(
-    clippy::too_many_arguments,
-    reason = "choice projection keeps the origin and runtime type ids, type environment, projection context, trait fact and origin tables, and string/path state as separate borrows"
-)]
-pub(super) fn project_choice_parts(
-    type_origin: OriginTypeId,
-    type_id: TypeId,
-    type_environment: &TypeEnvironment,
-    context: &CanonicalTypeProjectionContext,
-    trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
-    public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
-) -> Result<
-    (
-        Vec<PublicGenericParameterSurface>,
-        Vec<PublicChoiceVariantSurface>,
-    ),
-    PublicInterfaceDraftBuildFailure,
-> {
-    let definition = type_environment.get(type_id).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "defined public type-surface projection: choice root TypeId({}) is not registered \
-             in the TypeEnvironment",
-                type_id.0
-            ),
-        )
-    })?;
-
-    let choice_definition = match definition {
-        TypeDefinition::Choice(def) => def,
-        _ => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "defined public type-surface projection: choice root TypeId({}) does not \
-                 resolve to a choice definition",
-                    type_id.0
-                ),
-            )
-            .into());
-        }
-    };
-
-    // Validate that the nominal resolves through the public nominal origin resolver to the
-    // same origin as the export binding.
-    let resolved_origin = context
-        .nominal_origins()
-        .resolve_nominal_origin(choice_definition.id)?;
-    if resolved_origin != type_origin {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "defined public type-surface projection: choice root TypeId({}) resolves to \
-             origin {:?} but the export binding carries origin {:?}",
-                type_id.0, resolved_origin, type_origin
-            ),
-        )
-        .into());
-    }
-
-    let expected_origin = GenericDeclarationOrigin::nominal_type(type_origin.clone())?;
-
-    let generic_parameters = project_exported_generic_parameter_surfaces(
-        choice_definition.generic_parameters,
-        type_environment,
-        context.generic_parameter_origins(),
-        &expected_origin,
-        trait_source_facts,
-        public_source_trait_origins,
-        None,
-    )?;
-
     let variants = project_choice_variants(
-        choice_definition,
+        type_id,
+        struct_definition,
+        variant_declarations,
         type_environment,
         context,
         string_table,
-        path_fork,
+        folded_value_context,
     )?;
-    Ok((generic_parameters, variants))
+    Ok(PublicCustomSemantics {
+        generic_parameters,
+        fields: projected_fields,
+        variants,
+        receiver_methods,
+    })
 }
 
 /// Project one transparent-alias root into its resolved target type identity.
@@ -1172,30 +1096,26 @@ pub(super) fn project_callable_return_contract(
     Ok(PublicCallableReturnContract::Returns { success, error })
 }
 
-/// Total-join retained struct field declarations against the canonical
-/// [`StructTypeDefinition`] fields and project stable field type slots with folded defaults.
+/// Total-join retained common or variant payload declarations against their canonical fields
+/// and project stable field slots with folded defaults.
 ///
-#[allow(
-    clippy::too_many_arguments,
-    reason = "field projection keeps the root type, struct definition, retained declarations, type environment, projection context, and string/path/folded-value state as separate borrows"
-)]
 fn project_fields_with_defaults(
     root_type_id: TypeId,
-    struct_definition: &StructTypeDefinition,
+    canonical_fields: &[FieldDefinition],
     field_declarations: &[Declaration],
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
     string_table: &StringTable,
-    path_fork: &PathInternerFork,
     folded_value_context: &FoldedValueJoinContext<'_>,
 ) -> Result<Vec<PublicFieldTypeSlot>, InfrastructureFailure> {
-    if struct_definition.fields.len() != field_declarations.len() {
+    let path_fork = folded_value_context.path_fork;
+    if canonical_fields.len() != field_declarations.len() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
                 "defined public type-surface projection: struct root TypeId({}) has {} canonical fields but {} retained field declarations; the retained declaration count must match the canonical struct definition",
                 root_type_id.0,
-                struct_definition.fields.len(),
+                canonical_fields.len(),
                 field_declarations.len(),
             ),
         ));
@@ -1203,12 +1123,8 @@ fn project_fields_with_defaults(
 
     let mut seen_names: FxHashSet<StringId> = FxHashSet::default();
 
-    let mut projected_fields = Vec::with_capacity(struct_definition.fields.len());
-    for (canonical_field, declaration) in struct_definition
-        .fields
-        .iter()
-        .zip(field_declarations.iter())
-    {
+    let mut projected_fields = Vec::with_capacity(canonical_fields.len());
+    for (canonical_field, declaration) in canonical_fields.iter().zip(field_declarations.iter()) {
         let canonical_name_id = path_fork.component(canonical_field.name);
         let declaration_name_id = path_fork.component(declaration.id);
 
@@ -1277,50 +1193,40 @@ fn project_fields_with_defaults(
 
 /// Project choice variants into stable variant type surfaces.
 fn project_choice_variants(
-    choice_definition: &ChoiceTypeDefinition,
+    root_type_id: TypeId,
+    choice_definition: &CustomTypeDefinition,
+    declarations: &[ChoiceVariant],
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
     string_table: &StringTable,
-    path_fork: &PathInternerFork,
+    folded_value_context: &FoldedValueJoinContext<'_>,
 ) -> Result<Vec<PublicChoiceVariantSurface>, InfrastructureFailure> {
+    if choice_definition.variants.len() != declarations.len() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "public type projection: canonical and retained variant counts differ",
+        ));
+    }
     let mut variants = Vec::with_capacity(choice_definition.variants.len());
-    for variant in choice_definition.variants.iter() {
+    for (variant, declaration) in choice_definition.variants.iter().zip(declarations) {
+        if variant.name != declaration.id {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "public type projection: canonical and retained variant names differ",
+            ));
+        }
         let name = string_table.resolve(variant.name).to_owned();
 
-        let payload_fields = match &variant.payload {
-            ChoiceVariantPayloadDefinition::Unit => Vec::new(),
-            ChoiceVariantPayloadDefinition::Record { fields } => {
-                let mut projected_fields = Vec::with_capacity(fields.len());
-                for field in fields.iter() {
-                    let field_name = path_fork
-                        .component(field.name)
-                        .map(|name| string_table.resolve(name).to_owned())
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                format!(
-                                    "defined public type-surface projection: a choice variant \
-                                 payload field has no resolvable name (path: {:?})",
-                                    field.name
-                                ),
-                            )
-                        })?;
-
-                    let type_identity = project_type_id_to_canonical_identity(
-                        field.type_id,
-                        type_environment,
-                        context,
-                    )?;
-
-                    projected_fields.push(PublicFieldTypeSlot {
-                        name: field_name,
-                        type_identity,
-                        folded_default: None,
-                    });
-                }
-                projected_fields
-            }
-        };
+        let fields = declaration.fields();
+        let payload_fields = project_fields_with_defaults(
+            root_type_id,
+            &variant.payload,
+            fields,
+            type_environment,
+            context,
+            string_table,
+            folded_value_context,
+        )?;
 
         variants.push(PublicChoiceVariantSurface {
             name,
@@ -1377,24 +1283,6 @@ pub(super) fn project_parameter_access(parameter: &FunctionParameter) -> PublicC
         PublicCallParameterAccess::Mutable
     } else {
         PublicCallParameterAccess::Shared
-    }
-}
-
-pub(super) fn project_parameter_contract(
-    contract: ParameterContract,
-    type_environment: &TypeEnvironment,
-    context: &CanonicalTypeProjectionContext,
-) -> Result<PublicParameterContract, InfrastructureFailure> {
-    match contract {
-        ParameterContract::Value => Ok(PublicParameterContract::Value),
-        ParameterContract::Wire => Ok(PublicParameterContract::Wire),
-        ParameterContract::Route { input } => Ok(PublicParameterContract::Route {
-            input: input
-                .map(|type_id| {
-                    project_type_id_to_canonical_identity(type_id, type_environment, context)
-                })
-                .transpose()?,
-        }),
     }
 }
 

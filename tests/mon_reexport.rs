@@ -24,16 +24,31 @@ fn facade_and_standalone_share_schemas_and_values() {
     );
 
     let standalone_schema = standalone::Schema::record(vec![standalone::Field::required(
-        "enabled",
-        standalone::SchemaType::Bool,
+        "event",
+        standalone::SchemaType::Custom {
+            name: None,
+            fields: vec![facade::Field::with_default(
+                "count",
+                facade::SchemaType::I32,
+                standalone::Value::I32(7),
+            )],
+            variants: vec![facade::Variant::unit("Ready")],
+        },
     )])
     .prepare()
     .expect("standalone schema prepares");
     let facade_value: standalone::Value =
-        facade::decode_document("enabled = true", &standalone_schema)
+        facade::decode_document("event = ::Ready()", &standalone_schema)
             .expect("facade reader accepts the standalone schema");
     assert_eq!(
         facade_value,
-        facade::Value::Record(vec![("enabled".to_owned(), facade::Value::Bool(true),)]),
+        facade::Value::Record(vec![(
+            "event".into(),
+            facade::Value::Choice {
+                qualifier: None,
+                variant: "Ready".into(),
+                fields: vec![("count".into(), facade::Value::I32(7))],
+            },
+        )]),
     );
 }

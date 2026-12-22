@@ -36,10 +36,13 @@
 // implement the AST pipeline. The rest of the AST surface is split by concern
 // (expressions, statements, templates, field access, etc.).
 pub(crate) mod ast_nodes;
+pub(crate) mod authored_failure_validation;
 pub(crate) mod const_eval;
 pub(crate) mod const_values;
 pub(crate) mod cursor;
+pub(in crate::compiler_frontend) mod directive_wait;
 pub(crate) mod file_value_resolution;
+mod fixed_capacity;
 pub(crate) mod generic_bounds;
 pub(crate) mod generic_functions;
 mod module_ast;
@@ -66,8 +69,8 @@ pub(crate) mod expressions {
     pub(crate) mod call_argument;
     pub(crate) mod call_arguments;
     pub(crate) mod call_validation;
-    pub(crate) mod choice_constructor;
     pub(crate) mod constructor_views;
+    pub(crate) mod custom_type_constructor;
     pub(crate) mod error;
     pub(crate) mod eval_expression;
     pub(crate) mod expression;
@@ -94,7 +97,6 @@ pub(crate) mod expressions {
     pub(crate) mod parse_expression_qualified_references;
     pub(crate) mod parse_expression_templates;
     pub(crate) mod source_function_calls;
-    pub(crate) mod struct_instance;
 }
 
 pub(crate) mod statements {
@@ -104,11 +106,14 @@ pub(crate) mod statements {
     pub(crate) mod body_return;
     pub(crate) mod body_symbol;
     pub(crate) mod branching;
+    pub(crate) mod channels;
     pub(crate) mod collections;
     pub(crate) mod condition_validation;
     pub(crate) mod control_flow_exits;
     pub(crate) mod declarations;
-    pub(crate) mod declared_regions;
+    #[cfg(test)]
+    #[path = "tests/declared_regions_tests.rs"]
+    mod declared_regions_tests;
     pub(crate) mod diagnostics;
     pub(crate) mod fallible_handling;
     pub(crate) mod functions;
@@ -148,7 +153,9 @@ pub(crate) use module_ast::environment::{
 pub(crate) use module_ast::environment::{ResolvedTraitParameterFact, ResolvedTraitReceiverFact};
 pub(crate) use module_ast::scope_context::ScopeDeclarationRef;
 pub use module_ast::scope_context::{ContextKind, ScopeContext};
-pub(crate) use module_ast::scope_context::{FileValueResolutionServices, Stage0ResolutionFacts};
+pub(crate) use module_ast::scope_context::{
+    FileValueResolutionServices, LiteralDomain, Stage0ResolutionFacts,
+};
 pub(crate) use receiver_methods::{ReceiverMethodCatalog, ReceiverMethodEntry};
 
 // Imports for the AST entry point and body-parsing helper.
@@ -156,9 +163,9 @@ use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionStore,
+    AstExpressionBuilder, ExpressionStore,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::PendingFunctionFailureFacts;
+use crate::compiler_frontend::ast::expressions::failure_classification::SelectedFunctionFailureFacts;
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
 use crate::compiler_frontend::ast::module_ast::emission::AstEmitter;
 use crate::compiler_frontend::ast::module_ast::environment::{
@@ -183,7 +190,9 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, PreparedFailure,
 };
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -342,27 +351,6 @@ pub(crate) fn normalize_fast_operation_witnesses(witnesses: &mut Vec<AstFastOper
     witnesses.dedup();
 }
 
-/// One selected ordinary call that release constant folding replaced with its value.
-///
-/// WHAT: the owning callable, the callee's AST declaration path and the authored call span.
-/// WHY: release speculation runs on the completed AST before HIR, so a folded call site is
-///      absent from every HIR block. The erased call is still selected source, though: its callee's
-///      summary bits and fast-use witness must reach the caller exactly as they do in a debug build
-///      that keeps the call. HIR projects each row through the same call-target mapping and
-///      inactive-static-branch filter as authored and skipped call evidence. The span is mandatory
-///      because every projected row carries its authored call site; the release producer declines
-///      to erase a spanless call instead. Catch handler bodies and handled subjects are never
-///      folded, so every recorded row belongs to source HIR lowered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AstReleaseErasedCallSite {
-    /// The callable body whose expression release speculation folded.
-    pub(crate) function: AstFunctionIdentity,
-    /// The callee's ordered declaration path in this module's AST.
-    pub(crate) target: PathId,
-    /// The authored span of the erased call expression.
-    pub(crate) span: SourceSpan,
-}
-
 /// Unified AST output for all source files in one compilation unit.
 ///
 /// WHAT: the fully resolved, typed executable AST produced by Stage 4, ready for HIR lowering.
@@ -389,48 +377,25 @@ pub struct Ast {
     ///
     /// WHAT: one sparse record per selected fast operation, kept from resolution through folding
     ///       and dead-result elimination.
-    /// WHY: `$safe_math` and `$infallible` verification run after optimisation, so evidence of a
+    /// WHY: `$safe_math` and `$infallible` verification run after eager folding, so evidence of a
     ///      selected fast operation cannot live on the (possibly folded) expression node. The
     ///      ledger is recorded beside the executable AST and ordered and deduplicated once in
     ///      finalization after every producer has contributed. HIR then projects it per function
     ///      into constraint evidence before the AST is dropped.
     pub(crate) fast_operation_witnesses: Vec<AstFastOperationWitness>,
 
-    /// Selected ordinary calls erased by release constant folding, in recording order.
-    ///
-    /// WHAT: one sparse row per folded call site, keyed by its owning callable.
-    /// WHY: `$safe_math` and `$infallible` verification run after release speculation, so a folded
-    ///      call has no HIR block that could evidence its callee. The ledger keeps the call site
-    ///      visible to HIR projection without retaining the erased expression tree or disabling a
-    ///      profitable fold. Catch handler bodies and handled subjects stay at runtime, so every
-    ///      row is executable source HIR lowered. It is empty in debug builds because no call is
-    ///      erased there.
-    pub(crate) release_erased_call_sites: Vec<AstReleaseErasedCallSite>,
-
-    /// Pre-fold failure facts for every concrete callable in `nodes`, keyed by callable identity.
+    /// Failure facts for every concrete callable in `nodes`, keyed by callable identity.
     ///
     /// WHAT: the implicit contributors, deferred custom catches and assertion-message calls the
-    ///       AST classifier decided before release folding. Authored-dead statement tails were
-    ///       excluded from executable contributors per occurrence, so each body's contributor
-    ///       lists keep authored order, but those tails still supply their validation-only
-    ///       obligations (deferred custom catches and assertion-message calls). The map itself is
-    ///       only a lookup. Dormant generic-template identities are dropped because HIR never
-    ///       reads them.
-    /// WHY: release folding must not add, remove or reorder failure facts. Finalization always
-    ///      computes these facts, even when no dormant template needs boundary validation, and HIR
-    ///      projects them instead of reclassifying the post-fold AST, so debug and release publish
+    ///       AST classifier decided. Authored-dead statement tails were excluded from executable
+    ///       contributors per occurrence, so each body's contributor lists keep authored order, but
+    ///       those tails still supply their validation-only obligations (deferred custom catches
+    ///       and assertion-message calls). The map itself is only a lookup. Dormant
+    ///       generic-template identities are dropped because HIR never reads them.
+    /// WHY: finalization already computes these facts for generic boundary validation. HIR
+    ///      projects them instead of reclassifying the frozen AST, so validation and HIR publish
     ///      the same contributors and the same witness order.
-    pub(crate) pre_fold_failure_facts: HashMap<AstFunctionIdentity, PendingFunctionFailureFacts>,
-
-    /// Statement-owned `Bool` conditions the folded-Bool authority decided before release folding.
-    ///
-    /// WHAT: one row per `assert`, `if`, value-`if` and conditional-loop condition, keyed by its
-    ///       expression root.
-    /// WHY: HIR lowering classifies these conditions by the pre-optimisation selection fact. A
-    ///      release fold can replace an ordinary call with its constant result, and reading the
-    ///      post-fold store would then omit a loop body or a trap that a debug build keeps. A
-    ///      condition no profile folded has no row.
-    pub(crate) pre_fold_bool_conditions: FxHashMap<ExprId, bool>,
+    pub(crate) function_failure_facts: HashMap<AstFunctionIdentity, SelectedFunctionFailureFacts>,
 
     /// Inactive static-`if` branches, retained so HIR projection can drop their evidence rows.
     ///
@@ -484,22 +449,41 @@ pub struct Ast {
 pub(crate) struct AstImportedFunctionContract {
     pub(crate) target: crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget,
     pub(crate) summary: crate::compiler_frontend::public_call_summary::PublicCallSummary,
+    pub(crate) ordered_descriptor: Option<
+        std::sync::Arc<
+            crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor,
+        >,
+    >,
+    /// Receiver-local declared callable type, not the inferred HIR result channel.
+    /// Bodyless templates and capture-only defining callables need no receiver ABI.
+    pub(crate) function_type_id: Option<TypeId>,
     pub(crate) return_contract: FunctionReturnContract,
 }
 
-/// Closed typed AST construction result carrying executable `Ast` and the three semantic
-/// side results consumed before HIR lowering.
+/// Only a mutable formal that can start a named field route can receive ordered authority.
+pub(crate) fn can_root_ordered_formal(types: &TypeEnvironment, ty: TypeId) -> bool {
+    types
+        .custom_type_for(ty)
+        .is_some_and(CustomTypeDefinition::is_field_only)
+}
+
+/// Closed typed AST construction result carrying executable `Ast` and its semantic side results.
 ///
 /// WHAT: the single result of AST construction. `ast` holds executable state only;
 ///       `public_interface_projection_input` feeds public-interface projection,
 ///       `module_resources` retains the module-local resource table for the HIR executable lane,
-///       and `materialisation_context` retains validated generic templates with their closed
-///       declaring-module semantic context.
+///       `materialisation_context` retains validated generic templates with their closed
+///       declaring-module semantic context, and `authored_failure_validation` carries detached
+///       source obligations into module-owned convergence.
 /// WHY: these side results have distinct downstream owners and do not belong to executable `Ast`;
 ///      direct Moth-template compilation discards them after folded AST data is produced.
 pub struct AstBuildResult {
     /// Executable AST state consumed by HIR lowering.
     pub ast: Ast,
+
+    /// Detached source-validation facts in the AST owner's local identity and type domain.
+    pub(crate) authored_failure_validation:
+        Option<authored_failure_validation::AuthoredFailureValidation>,
 
     /// Direct public-interface projection input consumed by the public-interface draft builder.
     pub public_interface_projection_input: AstPublicInterfaceProjectionInput,
@@ -593,8 +577,11 @@ impl Ast {
 
         let header_count = headers.len();
         let ast_header_counts = AstHeaderCounterSnapshot::from_headers(&headers);
-        let (mut phase_context, string_table, path_fork) =
-            AstPhaseContext::from_build_context(context, source_build_config_contract_names)?;
+        let (mut phase_context, string_table, path_fork) = AstPhaseContext::from_build_context(
+            context,
+            source_build_config_contract_names,
+            recovery_policy,
+        )?;
 
         timing_scope_attributed!(
             timing_guard_ast_total,
@@ -606,6 +593,7 @@ impl Ast {
             .build(
                 &headers,
                 AstEnvironmentInput {
+                    declaring_const_callables: None,
                     module_symbols,
                     binding_environment,
                     source_token_owners: source_token_owners.clone(),
@@ -628,7 +616,7 @@ impl Ast {
                 path_fork,
                 source_token_owners,
             )
-            .emit(headers, string_table, recovery_policy)?
+            .emit(headers, string_table)?
         };
         let generic_instance_count = emitted.generic_instance_count;
         let build_result = {
@@ -692,9 +680,10 @@ impl AstHeaderCounterSnapshot {
             match &header.kind {
                 HeaderKind::Function { .. } => function_count += 1,
 
-                HeaderKind::Struct { .. } => struct_count += 1,
-
-                HeaderKind::Choice { .. } => choice_count += 1,
+                HeaderKind::Custom { members, .. } if members.variants.is_empty() => {
+                    struct_count += 1
+                }
+                HeaderKind::Custom { .. } => choice_count += 1,
 
                 HeaderKind::Constant { .. } => constant_count += 1,
 
@@ -704,7 +693,7 @@ impl AstHeaderCounterSnapshot {
 
                 HeaderKind::TypeAlias { .. }
                 | HeaderKind::ConstTemplate { .. }
-                | HeaderKind::StartFunction
+                | HeaderKind::StartFunction { .. }
                 | HeaderKind::TraitIncompatibility { .. } => {}
             }
         }

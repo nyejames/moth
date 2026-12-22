@@ -13,14 +13,16 @@ use crate::compiler_frontend::ast::const_eval::{
 use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstExecutionServices, rewrite_required_const_calls,
 };
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, ResolvedOperation,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOp, OwnedExpr,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionOperationView, OwnedExpr,
 };
+use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -89,14 +91,74 @@ pub fn evaluate_expression(
     // parsing pays neither the borrow nor a graph walk.
     // A const body is not executed while it is parsed. Its required calls fold with the
     // call-site parameter bindings when the prepared executable runs.
-    if context.is_const_body() || !context.has_const_functions() {
+    if context.is_const_body()
+        || !context.has_const_functions()
+        || context.stages_expression_calls()
+    {
         return Ok(root);
     }
+    if has_deferred_required_call(root.id(), expressions, context)? {
+        return Ok(root);
+    }
+    complete_required_const_calls(
+        context,
+        root,
+        type_interner.environment(),
+        expressions,
+        const_values,
+        string_table,
+        path_fork,
+    )
+}
+
+/// Complete an expression outside an active template iteration.
+pub(crate) fn complete_required_const_calls(
+    context: &ScopeContext,
+    root: OwnedExpr,
+    types: &TypeEnvironment,
+    expressions: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<OwnedExpr, ExpressionTypingError> {
+    complete_required_const_calls_in_scope(
+        &[],
+        context,
+        root,
+        types,
+        expressions,
+        const_values,
+        string_table,
+        path_fork,
+    )
+}
+
+/// Complete a typed expression once the declaration walk has prepared its required callees.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "template arguments retain the source loop bindings of this call site, not callee locals"
+)]
+pub(crate) fn complete_required_const_calls_in_scope(
+    bindings: &[TemplateFoldBinding],
+    context: &ScopeContext,
+    root: OwnedExpr,
+    types: &TypeEnvironment,
+    expressions: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<OwnedExpr, ExpressionTypingError> {
     // The map is attached once the environment knows the module's const callables; it can still
     // be empty while bodies are being prepared, which leaves this expression unchanged.
     let Some(executables) = context.const_function_executables() else {
         return Ok(root);
     };
+    if matches!(
+        expressions.view_owned(root)?.operation(),
+        ExpressionOperationView::Constant(_)
+    ) {
+        return Ok(root);
+    }
     let registry = executables.borrow();
     let original = root.id();
     let rewritten = rewrite_required_const_calls(
@@ -106,10 +168,11 @@ pub fn evaluate_expression(
             executables: &registry,
             scope: context,
             string_table,
-            types: type_interner.environment(),
+            types,
             path_fork,
         },
         original,
+        bindings,
     )
     .map_err(ExpressionTypingError::from)?;
     drop(registry);
@@ -302,8 +365,14 @@ fn evaluate_expression_inner(
         path_fork,
         value_mode.as_owned(),
     )?;
-    // The occurrence anchors at its first operand; operator facts keep the exact operator span.
-    let root = if expressions.view_owned(root)?.span() != span {
+    // Logical operations have no separate resolved facts. Keep their operator
+    // site rather than replacing it with an unrelated left operand.
+    let resolved = expressions.view_owned(root)?;
+    let root = if resolved.span() != span
+        && !matches!(
+            resolved.operation(),
+            ExpressionOperationView::LogicalBinary { .. }
+        ) {
         let mut input = expressions
             .view_owned(root)?
             .to_completed_input(expressions)?;
@@ -875,6 +944,12 @@ fn validate_expression_result_type(
     let Some(expected_type_id) = expected_type.known_type_id() else {
         return Ok(());
     };
+    if expected_type_id == type_environment.builtins().string {
+        // Text now has a collection identity, so the contextual type is visible while parsing
+        // brackets. The enclosing assignment, argument or directive still checks its type
+        // boundary and owns dedicated syntax diagnostics such as direct option fallback.
+        return Ok(());
+    }
 
     if is_type_compatible(expected_type_id, actual_type_id, type_environment) {
         return Ok(());

@@ -1,13 +1,12 @@
 entry = "."
 
-# An entry-start `if` body closes with `;` like any other block. Omitting it is rejected rather
-# than silently taking later statements into the block; the report names the block on its colon.
+# A missing `}` must not absorb later statements into the entry `if` body.
 
 [backends.html]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0042"]
-message_contains = ["This `if` block is never closed. Add `;` on its own line after its body."]
+message_contains = ["This `if` block is never closed. Add `}` after its body."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0042"
@@ -20,4 +19,4 @@ column = 16
 occurrence = 1
 path = "input/@entry.moth"
 line = 2
-column = 9
+column = 10

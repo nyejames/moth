@@ -6,8 +6,8 @@
 //! program. The tests deliberately construct bare statement bodies so each exit fact is visible.
 
 use super::{
-    ControlFlowExitSummary, analyze_control_flow_exits,
-    analyze_control_flow_exits_with_never_targets,
+    ControlFlowExitScratch, ControlFlowExitSummary, analyze_control_flow_exits,
+    analyze_control_flow_exits_in_scratch, analyze_control_flow_exits_with_never_targets,
 };
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, DeclarationValue, LoopBindings, MatchExhaustiveness, NodeKind,
@@ -15,9 +15,8 @@ use crate::compiler_frontend::ast::ast_nodes::{
 use crate::compiler_frontend::ast::const_values::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionOperationView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionStore,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue,
 };
@@ -74,7 +73,6 @@ impl TestExpressions {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableOwned,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture dynamic Bool reference")
             .id()
@@ -87,7 +85,7 @@ impl TestExpressions {
             .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(value), None)
             .expect("fixture named Bool constant");
         self.constants
-            .bind_body_local(PathId::ROOT, value_id)
+            .bind_body_local(PathId::ROOT, value_id, value_id.index())
             .expect("fixture named Bool binding");
         self.builder
             .reference_with_type_id(
@@ -95,7 +93,6 @@ impl TestExpressions {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableOwned,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture named Bool reference")
             .id()
@@ -515,53 +512,6 @@ fn folded_false_loop_does_not_analyse_its_body() {
 }
 
 #[test]
-fn pre_fold_conditions_cover_value_block_bodies_and_skip_dynamic_conditions() {
-    let (ast, path_fork, string_table) = parse_single_file_ast(
-        "probe |condition Bool| -> I32:\n    loop false:\n        marker I32 = 1\n    ;\n    value I32 = if condition:\n        loop false:\n            other I32 = 2\n        ;\n        then 1\n    else\n        then 2\n    ;\n    return value\n;\n",
-    );
-    let body = function_body_by_name(&ast, &path_fork, &string_table, "probe");
-
-    let NodeKind::WhileLoop(top_condition, _) = &body[0].kind else {
-        panic!("expected the outer conditional loop");
-    };
-    assert_eq!(
-        ast.pre_fold_bool_conditions.get(top_condition),
-        Some(&false),
-        "a literal-false loop condition is decided before release folding"
-    );
-
-    let NodeKind::VariableDeclaration(declaration) = &body[1].kind else {
-        panic!("expected the value-if declaration");
-    };
-    let initializer = declaration
-        .value
-        .initializer()
-        .expect("value-if initializer");
-    let ExpressionOperationView::ValueBlock(ValueBlock::If(value_if)) = ast
-        .expressions
-        .view(initializer)
-        .expect("fixture view")
-        .operation()
-    else {
-        panic!("expected a value-producing if");
-    };
-    assert!(
-        !ast.pre_fold_bool_conditions
-            .contains_key(&value_if.condition),
-        "a parameter condition has no folded value"
-    );
-
-    let NodeKind::WhileLoop(nested_condition, _) = &value_if.then_body[0].kind else {
-        panic!("expected the loop inside the then branch");
-    };
-    assert_eq!(
-        ast.pre_fold_bool_conditions.get(nested_condition),
-        Some(&false),
-        "an expression-owned statement body keeps its pre-fold condition fact"
-    );
-}
-
-#[test]
 fn dynamic_loop_keeps_fallthrough_and_inner_returns_as_possible() {
     let mut fx = TestExpressions::new();
     let condition = fx.dynamic_bool();
@@ -595,7 +545,7 @@ fn named_folded_true_loop_diverges() {
 #[test]
 fn hidden_return_in_a_declaration_value_if_sets_return_fact() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "choose |condition Bool| -> I32:\n    value = if condition:\n        then 1\n    else\n        return 0\n    ;\n    return value\n;\n",
+        "choose {condition Bool  -> I32:\n    value = if condition {\n        then 1\n    else:\n        return 0\n    }\n    return value\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let exits = analyze_control_flow_exits(
@@ -618,7 +568,7 @@ fn hidden_return_in_a_declaration_value_if_sets_return_fact() {
 #[test]
 fn value_block_break_inside_a_true_loop_exposes_the_loop_exit() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "keep |condition Bool| -> I32:\n    loop true:\n        value = if condition:\n            then 1\n        else\n            break\n        ;\n    ;\n    return 0\n;\n",
+        "keep {condition Bool  -> I32:\n    loop true {\n        value = if condition {\n            then 1\n        else:\n            break\n        }\n    }\n    return 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
     let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {
@@ -659,9 +609,64 @@ fn value_block_break_inside_a_true_loop_exposes_the_loop_exit() {
 }
 
 #[test]
+fn catch_routing_controls_break_and_tail_after_a_folded_true_loop() {
+    let (ast, path_fork, string_table) = parse_single_file_ast(
+        "probe {value I32  -> I32:
+    return value * 2
+}
+
+keep {value I32  -> I32:
+    loop true {
+        matches = probe(value) is probe(value) catch {
+            break
+        }
+    }
+    return value
+}
+",
+    );
+    let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
+    let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {
+        panic!("the fixture starts with its folded-true loop");
+    };
+    let initializer = ast
+        .expressions
+        .view(declaration_initializer(&loop_body[0]))
+        .expect("the fixture retains its typed initializer");
+    let ExpressionOperationView::ValueBlock(ValueBlock::Catch(catch)) = initializer.operation()
+    else {
+        panic!("the fixture initializer is a handled comparison");
+    };
+
+    for routed in [false, true] {
+        let mut scratch =
+            ControlFlowExitScratch::with_handler_routing(|_: &ExpressionStore, protected| {
+                assert_eq!(protected, catch.handled_value);
+                routed
+            });
+        let inside = analyze_control_flow_exits_in_scratch(
+            loop_body,
+            &ast.expressions,
+            Some(&ast.const_values),
+            &mut scratch,
+        );
+        let whole = analyze_control_flow_exits_in_scratch(
+            body,
+            &ast.expressions,
+            Some(&ast.const_values),
+            &mut scratch,
+        );
+        assert_eq!(inside.breaks_current_loop, routed);
+        assert_eq!(whole.returns_to_caller, routed);
+        assert!(whole.diverges, "the success path starts another iteration");
+        assert!(!whole.breaks_current_loop, "the owning loop consumes break");
+    }
+}
+
+#[test]
 fn catch_on_a_later_return_slot_keeps_the_outer_expression_worklist() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pick |value I32| -> I32, Error!:\n    return value\n;\n\nchoose |value I32| -> I32, I32:\n    return value, pick(value) catch:\n        then 0\n    ;\n;\n",
+        "pick {value I32  -> I32, Error!:\n    return value\n}\n\nchoose {value I32  -> I32, I32:\n    return value, pick(value) catch {\n        then 0\n    }\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let exits = analyze_control_flow_exits(
@@ -793,7 +798,7 @@ fn never_call_argument_value_block_return_reaches_the_function_body() {
     // A value block is not legal as authored call syntax, so the fixture takes the parsed
     // initializer expression and places it in the Never call's argument slot directly.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "choose |condition Bool| -> I32:\n    value = if condition:\n        then 1\n    else\n        return 0\n    ;\n    return value\n;\n",
+        "choose {condition Bool  -> I32:\n    value = if condition {\n        then 1\n    else:\n        return 0\n    }\n    return value\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let statement = never_call_statement_with_argument(declaration_initializer(&body[0]));
@@ -820,7 +825,7 @@ fn never_call_argument_value_block_return_reaches_the_function_body() {
 #[test]
 fn never_call_argument_value_block_break_reaches_the_enclosing_loop() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "keep |condition Bool| -> I32:\n    loop true:\n        value = if condition:\n            then 1\n        else\n            break\n        ;\n    ;\n    return 0\n;\n",
+        "keep {condition Bool  -> I32:\n    loop true {\n        value = if condition {\n            then 1\n        else:\n            break\n        }\n    }\n    return 0\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "keep");
     let NodeKind::WhileLoop(_, loop_body) = &body[0].kind else {

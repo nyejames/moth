@@ -8,8 +8,9 @@
 //!      retained record keeps the authored inputs and the block's own form so completion re-runs
 //!      the existing constructor, slot inference and closure checks exactly once at the root.
 
-use crate::compiler_frontend::ast::ast_nodes::AstNode;
+use crate::compiler_frontend::ast::ast_nodes::{AstNode, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand,
@@ -19,21 +20,17 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::generic_functions::IfGenericRequestRanges;
 use crate::compiler_frontend::ast::numeric_construction::{
-    BodyEntry, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredExpression,
+    BodyDraft, BodyEntry, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredExpression,
     DeferredExpressionCompletion, DeferredExpressionSuffix, DeferredIf, DeferredMatch,
-    MultiBindProducerFact, NumericConstructionState, NumericContinuation, PendingMultiBindProducer,
-    StatementExpression, pending_multi_bind_producer_kind, retained_known_shape,
+    DeferredMatchArm, MultiBindProducerFact, NumericConstructionState, NumericContinuation,
+    PendingMultiBindProducer, StatementExpression, pending_multi_bind_producer_kind,
+    retained_known_shape,
 };
 use crate::compiler_frontend::ast::statements::branching::{
-    DeferredMatchBodyReceiver, resume_deferred_match,
+    DeferredMatchBodyReceiver, ResumedMatchBlock, continue_deferred_match, resume_deferred_match,
 };
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
-    ConditionLookup, ControlFlowExitScratch, ControlFlowExitSummary,
-    analyze_control_flow_exits_in_scratch,
-};
-use crate::compiler_frontend::ast::statements::match_patterns::{
-    ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
-    finish_pending_option_pattern, finish_retained_pattern,
+    ControlFlowExitScratch, ControlFlowExitSummary, analyze_control_flow_exits_in_scratch,
 };
 use crate::compiler_frontend::ast::statements::value_production::completeness::visit_reachable_then_values;
 use crate::compiler_frontend::ast::statements::value_production::multi_bind::finalize_inferred_value_block;
@@ -45,12 +42,12 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
+use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::type_coercion::parse_context::{CastDestination, ExpectedType};
 use crate::compiler_frontend::value_mode::ValueMode;
 
 use super::block_body::ValueBlockBranchBody;
 use super::block_if::{BlockValueIfFinishInput, finish_block_value_if};
-use super::block_match::{BlockValueMatchFinishInput, finish_block_value_match};
 use super::full_match::{ValueMatchFinishInput, finish_full_value_match};
 
 /// Which value-producing constructor owns one retained block.
@@ -64,22 +61,23 @@ use super::full_match::{ValueMatchFinishInput, finish_full_value_match};
 // second allocation per block.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum DeferredValueBlockForm {
-    /// Block bool `if condition: <then> else <else>`.
+    /// Block or inline Bool predicate (including an ordered decision's first test).
     If {
         condition: StatementExpression,
         then_body: ValueBlockBranchBody,
         else_body: ValueBlockBranchBody,
         generic_request_ranges: IfGenericRequestRanges,
     },
-    /// Block single-predicate match (`if <scrutinee> is <pattern>: <then> else <else>`).
+    /// Inline single-predicate match.
     SinglePredicate {
         scrutinee: StatementExpression,
         /// The committed pattern: ready, or retained until the subject type is selected.
         pattern: DeferredArmPattern,
+        guard: Option<StatementExpression>,
         then_body: ValueBlockBranchBody,
         else_body: ValueBlockBranchBody,
     },
-    /// Full value match (`if <subject> is: <arms> else => ...`) at a closed receiver.
+    /// Full or binary block match at a closed receiver.
     ///
     /// WHY: a pending subject, pattern, guard or arm body keeps the whole match until the body
     ///      root has selected every numeric origin's type; the value finish then runs once through
@@ -237,7 +235,10 @@ fn retained_single_result_type(
         Some(ExpressionRpnItem::PendingNumericCall { call, .. }) => {
             call.single_success_return_type_id()
         }
-        Some(ExpressionRpnItem::PendingNumericCast { target_type_id, .. }) => Some(*target_type_id),
+        Some(ExpressionRpnItem::PendingNumericCast {
+            destination: CastDestination::Concrete { target_type_id, .. },
+            ..
+        }) => Some(*target_type_id),
         _ => None,
     };
     Ok(result)
@@ -267,7 +268,7 @@ fn collect_deferred_body_producers(
                 analyze_control_flow_exits_in_scratch(
                     std::slice::from_ref(node),
                     expressions.store(),
-                    ConditionLookup::Constants(Some(constants)),
+                    Some(constants),
                     &mut scratch,
                 )
             }
@@ -328,6 +329,9 @@ fn collect_construct_producers(
         // The deferred loop body is not walked, so a reachable break cannot be ruled out here.
         // Keep the post-loop continuation reachable for producer collection.
         DeferredConstruct::Loop(_) => Ok(ControlFlowExitSummary::FALLS_THROUGH),
+        DeferredConstruct::Scope { body, .. } => {
+            collect_deferred_body_producers(body, state, expressions, constants, slots)
+        }
     }
 }
 
@@ -446,136 +450,272 @@ pub(crate) fn complete_deferred_value_block<'env>(
         target,
         resolved_slot_types,
     } = *block;
-
-    let receiver_kind = target.receiver_kind;
-    let needs_slot_inference = target.needs_slot_inference();
-    let expected_result_type_ids = target.result_type_ids;
-
-    // Known slots win; a resumed inferred multi-bind supplies the slots it completed. Inference
-    // never reads these, so a dead `then` group materialises without contributing a type.
-    let own_contract = (!expected_result_type_ids.is_empty())
-        .then_some(expected_result_type_ids.as_slice())
-        .or(resolved_slot_types.as_deref());
-
-    let finished = match form {
+    let mut frame = NumericValueBlockFrame {
+        span,
+        target,
+        resolved_slot_types,
+        phase: NumericValueBlockPhase::Match,
+    };
+    match form {
         DeferredValueBlockForm::If {
             condition,
             then_body,
             else_body,
             generic_request_ranges,
         } => {
-            let condition = completion.resolve_statement_expression(condition)?;
-            let then_scope = then_body.scope();
-            let else_scope = else_body.scope();
-            let then_body = resolve_branch_body(then_body, own_contract, completion)?;
-            let else_body = resolve_branch_body(else_body, own_contract, completion)?;
-            let services = completion.session_services();
-            finish_block_value_if(BlockValueIfFinishInput {
-                condition: condition.id(),
+            let result = completion.resolve_statement_expression(condition);
+            frame.phase = NumericValueBlockPhase::Condition {
                 then_body,
                 else_body,
-                then_scope,
-                else_scope,
-                span,
                 generic_request_ranges,
-                expected_result_type_ids,
-                receiver_kind,
-                needs_slot_inference,
-                expression_builder: services.expression_builder,
-                const_values: services.const_values,
-            })?
+            };
+            continue_value_condition(frame, result, completion)
         }
         DeferredValueBlockForm::SinglePredicate {
             scrutinee,
             pattern,
+            guard,
             then_body,
             else_body,
         } => {
-            let scrutinee = completion.resolve_statement_expression(scrutinee)?;
-            let subject_type_id = completion
-                .session_services()
-                .expression_builder
-                .view_owned(scrutinee)?
-                .require_single(ValueReceiverContext::MatchScrutinee)?;
-
-            // The pattern materialises at the selected subject type: a retained draft resolves its
-            // fragment there, a ready pattern was parsed before a pending subject's type existed,
-            // and a pending choice or option pattern takes its capture types from the selected
-            // subject.
-            // A numeric literal hint is not a strict expectation, so both shapes are checked
-            // against the resolved subject exactly as the parse path checks a ready one.
-            let pattern = match pattern {
-                DeferredArmPattern::Ready(pattern) => pattern,
-                DeferredArmPattern::PendingChoice(pending) => {
-                    let services = completion.session_services();
-                    finish_pending_choice_pattern(
-                        pending,
-                        subject_type_id,
-                        services.type_interner.environment(),
-                    )?
-                }
-                DeferredArmPattern::PendingOption(pending) => {
-                    finish_pending_option_pattern(pending, subject_type_id, completion)?
-                }
-                DeferredArmPattern::Retained(draft) => {
-                    let value = completion.resolve_fragment(
-                        draft.value.items,
-                        ExpectedType::NumericLiteral(subject_type_id),
-                        &draft.value.value_mode,
-                    )?;
-                    let services = completion.session_services();
-                    finish_retained_pattern(
-                        draft.relational,
-                        services.expression_builder.view_owned(value)?,
-                    )?
-                }
-            };
-
-            let services = completion.session_services();
-            ensure_pattern_compatible_with_subject(
-                &pattern,
-                subject_type_id,
-                services.type_interner.environment(),
-            )?;
-
-            let then_body = resolve_branch_body(then_body, own_contract, completion)?;
-            let else_body = resolve_branch_body(else_body, own_contract, completion)?;
-            let services = completion.session_services();
-            finish_block_value_match(BlockValueMatchFinishInput {
-                scrutinee: scrutinee.id(),
-                pattern,
-                then_body,
-                else_body,
+            let scope = then_body.scope();
+            let match_block = DeferredMatch {
+                scrutinee,
+                arms: vec![DeferredMatchArm {
+                    pattern,
+                    guard,
+                    body: branch_into_deferred(then_body),
+                }],
+                default: Some(branch_into_deferred(else_body)),
+                exhaustiveness: MatchExhaustiveness::HasDefault,
                 span,
-                expected_result_type_ids,
-                receiver_kind,
-                needs_slot_inference,
-                expression_builder: services.expression_builder,
-                const_values: services.const_values,
-            })?
+                scope,
+            };
+            complete_value_match(frame, match_block, completion)
         }
         DeferredValueBlockForm::FullMatch { match_block } => {
-            let resumed = resume_deferred_match(
-                match_block,
-                DeferredMatchBodyReceiver::Own(own_contract),
+            complete_value_match(frame, match_block, completion)
+        }
+    }
+}
+
+/// Retains the exact receiver and only the unfinished value-block position.
+pub(crate) struct NumericValueBlockFrame {
+    span: Option<SourceSpan>,
+    target: ActiveValueProductionTarget,
+    resolved_slot_types: Option<Vec<TypeId>>,
+    phase: NumericValueBlockPhase,
+}
+
+enum NumericValueBlockPhase {
+    Condition {
+        then_body: ValueBlockBranchBody,
+        else_body: ValueBlockBranchBody,
+        generic_request_ranges: IfGenericRequestRanges,
+    },
+    Then {
+        condition: OwnedExpr,
+        then_scope: PathId,
+        else_body: ValueBlockBranchBody,
+        generic_request_ranges: IfGenericRequestRanges,
+    },
+    Else {
+        condition: OwnedExpr,
+        then_scope: PathId,
+        else_scope: PathId,
+        then_body: Vec<AstNode>,
+        generic_request_ranges: IfGenericRequestRanges,
+    },
+    Match,
+}
+
+impl NumericValueBlockFrame {
+    fn contract(&self) -> Option<&[TypeId]> {
+        (!self.target.result_type_ids.is_empty())
+            .then_some(self.target.result_type_ids.as_slice())
+            .or(self.resolved_slot_types.as_deref())
+    }
+}
+
+fn branch_into_deferred(body: ValueBlockBranchBody) -> DeferredBody {
+    match body {
+        ValueBlockBranchBody::Draft(body) => body,
+        ValueBlockBranchBody::Nodes { nodes, scope } => {
+            let mut draft = BodyDraft::new();
+            draft.extend_nodes(nodes);
+            DeferredBody { draft, scope }
+        }
+    }
+}
+
+pub(crate) fn resume_deferred_value_block<'env>(
+    frame: NumericValueBlockFrame,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    match &frame.phase {
+        NumericValueBlockPhase::Condition { .. } => {
+            let result = completion.resume_template_operand();
+            continue_value_condition(frame, result, completion)
+        }
+        NumericValueBlockPhase::Then { .. } | NumericValueBlockPhase::Else { .. } => {
+            let result = completion.resume_deferred_body_with_expectations(frame.contract());
+            continue_value_body(frame, result, completion)
+        }
+        NumericValueBlockPhase::Match => {
+            let nested = completion
+                .session_services()
+                .context
+                .directive_frame_if(|frame| matches!(frame, DirectiveFrame::NumericMatch(_)));
+            let Some(DirectiveFrame::NumericMatch(nested)) = nested else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            let result = continue_deferred_match(
+                *nested,
+                DeferredMatchBodyReceiver::Own(frame.contract()),
                 completion,
-            )?;
+            );
+            finish_value_match(frame, result, completion)
+        }
+    }
+}
+
+fn retain_value_block<T>(
+    result: Result<T, ExpressionParseError>,
+    frame: NumericValueBlockFrame,
+) -> Result<(T, NumericValueBlockFrame), ExpressionParseError> {
+    match result {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::NumericValueBlock(Box::new(frame)));
+            Err(ExpressionParseError::DirectiveOperand(wait))
+        }
+        result => Ok((result?, frame)),
+    }
+}
+
+fn continue_value_condition<'env>(
+    frame: NumericValueBlockFrame,
+    result: Result<OwnedExpr, ExpressionParseError>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let (condition, mut frame) = retain_value_block(result, frame)?;
+    let NumericValueBlockPhase::Condition {
+        then_body,
+        else_body,
+        generic_request_ranges,
+    } = std::mem::replace(&mut frame.phase, NumericValueBlockPhase::Match)
+    else {
+        return Err(DirectiveFrame::wrong_owner().into());
+    };
+    let then_scope = then_body.scope();
+    let result = resolve_branch_body(then_body, frame.contract(), completion);
+    frame.phase = NumericValueBlockPhase::Then {
+        condition,
+        then_scope,
+        else_body,
+        generic_request_ranges,
+    };
+    continue_value_body(frame, result, completion)
+}
+
+fn continue_value_body<'env>(
+    frame: NumericValueBlockFrame,
+    result: Result<Vec<AstNode>, ExpressionParseError>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let (body, mut frame) = retain_value_block(result, frame)?;
+    match std::mem::replace(&mut frame.phase, NumericValueBlockPhase::Match) {
+        NumericValueBlockPhase::Then {
+            condition,
+            then_scope,
+            else_body,
+            generic_request_ranges,
+        } => {
+            let else_scope = else_body.scope();
+            let result = resolve_branch_body(else_body, frame.contract(), completion);
+            frame.phase = NumericValueBlockPhase::Else {
+                condition,
+                then_scope,
+                else_scope,
+                then_body: body,
+                generic_request_ranges,
+            };
+            continue_value_body(frame, result, completion)
+        }
+        NumericValueBlockPhase::Else {
+            condition,
+            then_scope,
+            else_scope,
+            then_body,
+            generic_request_ranges,
+        } => {
+            let mut target = frame.target;
+            let needs_slot_inference = target.needs_slot_inference();
+            let expected_result_type_ids = std::mem::take(&mut target.result_type_ids);
             let services = completion.session_services();
-            finish_full_value_match(ValueMatchFinishInput {
-                scrutinee: resumed.scrutinee,
-                arms: resumed.arms,
-                default: resumed.default,
-                exhaustiveness: resumed.exhaustiveness,
-                span: span.or(resumed.span),
+            let finished = finish_block_value_if(BlockValueIfFinishInput {
+                condition: condition.id(),
+                then_body,
+                else_body: body,
+                then_scope,
+                else_scope,
+                span: frame.span,
+                generic_request_ranges,
                 expected_result_type_ids,
-                receiver_kind,
+                receiver_kind: target.receiver_kind,
                 needs_slot_inference,
                 expression_builder: services.expression_builder,
                 const_values: services.const_values,
-            })?
+            })?;
+            finish_value_block(target, finished, completion)
         }
-    };
+        _ => Err(DirectiveFrame::wrong_owner().into()),
+    }
+}
 
+fn complete_value_match<'env>(
+    frame: NumericValueBlockFrame,
+    match_block: DeferredMatch,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let result = resume_deferred_match(
+        match_block,
+        DeferredMatchBodyReceiver::Own(frame.contract()),
+        completion,
+    );
+    finish_value_match(frame, result, completion)
+}
+
+fn finish_value_match<'env>(
+    frame: NumericValueBlockFrame,
+    result: Result<ResumedMatchBlock, ExpressionParseError>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let (resumed, frame) = retain_value_block(result, frame)?;
+    let mut target = frame.target;
+    let needs_slot_inference = target.needs_slot_inference();
+    let expected_result_type_ids = std::mem::take(&mut target.result_type_ids);
+    let services = completion.session_services();
+    let finished = finish_full_value_match(ValueMatchFinishInput {
+        scrutinee: resumed.scrutinee,
+        arms: resumed.arms,
+        default: resumed.default,
+        exhaustiveness: resumed.exhaustiveness,
+        span: frame.span.or(resumed.span),
+        expected_result_type_ids,
+        receiver_kind: target.receiver_kind,
+        needs_slot_inference,
+        expression_builder: services.expression_builder,
+        const_values: services.const_values,
+    })?;
+    finish_value_block(target, finished, completion)
+}
+
+fn finish_value_block<'env>(
+    target: ActiveValueProductionTarget,
+    finished: ParsedReceiverValue,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<OwnedExpr, ExpressionParseError> {
     match finished {
         ParsedReceiverValue::Complete(expression) => Ok(expression),
         ParsedReceiverValue::NeedsSlotInference { block, span } => {
@@ -604,13 +744,6 @@ pub(crate) fn complete_deferred_value_block<'env>(
     }
 }
 
-/// Resolve one retained value-block branch into its authored statement nodes.
-///
-/// WHAT: publishes a branch that completed at its parse position directly, and asks the
-///       completion session to splice a branch that retained numeric continuations.
-/// WHY: a concrete branch must not be re-wrapped or re-resolved, while a retained branch must
-///      resume through the session's single construction state — under the receiving contract of
-///      the block that owns the branch, never an enclosing site's override.
 fn resolve_branch_body<'env>(
     body: ValueBlockBranchBody,
     contract: Option<&[TypeId]>,

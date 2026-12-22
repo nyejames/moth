@@ -2,4 +2,5 @@
 @helpers DISPLAY_TEXT, Label
 
 value = helpers.render(Label("namespace"))
-~[:trait_bound_cross_file_namespace_success [value]]
+$runtime
+[:trait_bound_cross_file_namespace_success [value]]

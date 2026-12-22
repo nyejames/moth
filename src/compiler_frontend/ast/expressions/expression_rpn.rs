@@ -16,6 +16,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::{
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::type_coercion::parse_context::CastDestination;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 #[derive(Clone, Debug)]
@@ -95,18 +96,17 @@ pub(crate) enum ExpressionRpnItem {
     ///      rejects it through the single value-position choke point while the statement entry
     ///      accepts a fragment made of exactly this item.
     NeverCall(Box<crate::compiler_frontend::ast::statements::never_call::NeverCall>),
-    /// A cast whose source must resolve before its pair can be classified.
+    /// A cast whose destination or source must resolve before its pair can be classified.
     ///
-    /// WHAT: carries the retained source fragment in one operand position plus the already-known
-    ///       concrete cast target and authored recovery ownership. The source is resolved
-    ///       independently; the cast target never constrains or defaults it.
-    /// WHY: `cast` is a prefix keyword whose pair classification needs a concrete source type.
-    ///      Body completion materialises the source, resumes the existing cast constructor and
-    ///      replaces this item with one operand.
+    /// WHAT: carries the retained source fragment in one operand position plus the cast
+    ///       destination and authored recovery ownership. The source is resolved independently;
+    ///       the cast target never constrains or defaults it.
+    /// WHY: `cast` is a prefix keyword whose pair classification needs a concrete source type
+    ///      and a settled destination. Body completion materialises a pending ordered entry
+    ///      target and the source separately, resumes the existing cast constructor and replaces
+    ///      this item with one operand.
     PendingNumericCast {
-        target_type_id: TypeId,
-        target: crate::compiler_frontend::builtins::casts::targets::BuiltinCastTarget,
-        requires_optional_wrap_after_cast: bool,
+        destination: CastDestination,
         handling: CastHandling,
         source: Vec<ExpressionRpnItem>,
         span: Option<SourceSpan>,

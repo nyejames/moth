@@ -84,7 +84,6 @@ fn parameter(
         value_mode,
         default: None,
         binding_span,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     }
 }
 
@@ -146,10 +145,10 @@ fn reference_expr(
     span: Option<SourceSpan>,
     value_mode: ValueMode,
 ) -> ExprId {
-    builder.reference_with_type_id(
-        name, type_id, span, value_mode,
-        crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-    ).expect("fixture reference fits expression store").id()
+    builder
+        .reference_with_type_id(name, type_id, span, value_mode)
+        .expect("fixture reference fits expression store")
+        .id()
 }
 
 /// Builds an immutable reference expression with its resolved semantic type identity.

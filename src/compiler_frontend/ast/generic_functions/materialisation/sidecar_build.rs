@@ -1,5 +1,4 @@
 //! Generated sidecar environment construction, emission and evidence installation.
-use super::super::MaterialisedGenericAst;
 use super::super::{GenericFunctionInstantiationRequest, GenericFunctionTemplate};
 use super::artefact_emit::ModuleMaterialisationContext;
 use super::nominal_blueprints::intern_generated_canonical_type;
@@ -8,7 +7,7 @@ use super::stable_types::{
     GeneratedValueMaterialisationServices, MaterialisationNominalSource,
     const_store_error_into_prepared_failure,
 };
-use crate::compiler_frontend::ast::AstBuildResult;
+use super::{GenericMaterialisationPurpose, MaterialisedGenericAst, MaterialisedGenericBody};
 use crate::compiler_frontend::ast::AstImportedFunctionContract;
 use crate::compiler_frontend::ast::generic_bounds::{BoundEvidenceSelection, evidence_for_type};
 use crate::compiler_frontend::ast::module_ast::build_context::AstPhaseContext;
@@ -18,7 +17,7 @@ use crate::compiler_frontend::ast::module_ast::finalization::{
     AstFinalizer, MaterialisationContextRetention,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, MaterialisedFunctionSignature, ParameterContract,
+    FunctionSignature, MaterialisedFunctionSignature,
 };
 use crate::compiler_frontend::builtins::casts::evidence::builtin_cast_proves_core_trait;
 use crate::compiler_frontend::canonical_type_identity::{
@@ -41,7 +40,7 @@ use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistr
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallParameterSummary, PublicCallTransferEffect,
+    PublicCallParameterSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity,
@@ -65,8 +64,6 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 use std::rc::Rc;
-
-type MaterialisedSidecarOutcome = (AstBuildResult, PathId);
 
 impl ModuleMaterialisationCapture {
     pub(crate) fn generic_function_templates(&self) -> &FxHashMap<PathId, GenericFunctionTemplate> {
@@ -106,6 +103,7 @@ impl ModuleMaterialisationCapture {
 }
 
 impl ModuleMaterialisationPreparation {
+    #[cfg(test)]
     #[cfg_attr(
         feature = "timers",
         allow(
@@ -123,6 +121,35 @@ impl ModuleMaterialisationPreparation {
         provider_materialisations: &ProviderMaterialisationRegistry,
         #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
     ) -> Result<MaterialisedGenericAst, PreparedFailure> {
+        self.materialise_ast_for(
+            identity,
+            requester_context,
+            requester_call_span,
+            string_table,
+            path_fork,
+            provider_materialisations,
+            GenericMaterialisationPurpose::Executable,
+            #[cfg(feature = "timers")]
+            timing_context,
+        )
+        .map(MaterialisedGenericBody::into_executable)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "A concrete request carries its rule purpose alongside requester identity and materialisation services."
+    )]
+    pub(crate) fn materialise_ast_for(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+        requester_context: &ModuleMaterialisationPreparation,
+        requester_call_span: Option<SourceSpan>,
+        string_table: &mut StringTable,
+        path_fork: &mut PathInternerFork,
+        provider_materialisations: &ProviderMaterialisationRegistry,
+        purpose: GenericMaterialisationPurpose,
+        #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
+    ) -> Result<MaterialisedGenericBody, PreparedFailure> {
         let (declaring_context, template_index) = self
             .declaring_context_for_identity(identity.declaration())
             .ok_or_else(|| {
@@ -131,7 +158,7 @@ impl ModuleMaterialisationPreparation {
                     "Generated request has no retained declaring-module generic template",
                 ))
             })?;
-        declaring_context.materialise_ast_at(
+        declaring_context.materialise_ast_at_for(
             template_index,
             super::ModuleMaterialisationInput {
                 identity,
@@ -142,11 +169,11 @@ impl ModuleMaterialisationPreparation {
                 path_fork,
                 style_directives: &self.style_directives,
                 provider_materialisations,
-                build_profile: self.build_profile,
                 template_const_loop_iteration_limit: self.template_const_loop_iteration_limit,
                 #[cfg(feature = "timers")]
                 timing_context,
             },
+            purpose,
         )
     }
 }
@@ -172,7 +199,8 @@ pub(super) fn emit_materialised_sidecar<PrimarySource>(
     primary_source: &PrimarySource,
     path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     string_table: &mut StringTable,
-) -> Result<MaterialisedSidecarOutcome, PreparedFailure>
+    purpose: GenericMaterialisationPurpose,
+) -> Result<MaterialisedGenericBody, PreparedFailure>
 where
     PrimarySource: MaterialisationNominalSource,
 {
@@ -223,6 +251,13 @@ where
             .register_nominal_path_alias(binding.local_path, type_id)
             .map_err(PreparedFailure::from)?;
     }
+    if let Some(services) = &mut phase_context.file_value_resolution {
+        Rc::make_mut(services).literal_domain = Some(
+            crate::compiler_frontend::ast::module_ast::scope_context::LiteralDomain::Generated(
+                Rc::new(identity.clone()),
+            ),
+        );
+    }
     let mut value_services = GeneratedValueMaterialisationServices {
         external_registry: phase_context.external_package_registry.as_ref(),
         template_ir_store: &phase_context.template_ir_store,
@@ -238,8 +273,9 @@ where
                 })?
                 .module_resources,
         ),
-        expression_builder: &mut phase_context.expression_builder,
         const_values: &mut phase_context.const_values,
+        budget_span: requester_call_span,
+        budget_owner: Some(requester_context.frozen_identity_handle.clone()),
     };
     install_generated_request_evidence(
         identity,
@@ -261,6 +297,10 @@ where
         .and_then(|template| template.body_tokens.as_ref())
         .and_then(|body| body.frozen_identity_handle())
         .cloned();
+
+    let source_owner = body_owner
+        .clone()
+        .unwrap_or_else(|| declaring_context.frozen_identity_handle());
 
     let request = GenericFunctionInstantiationRequest::generated(
         identity.declaration(),
@@ -299,31 +339,57 @@ where
         .emit_generated_request(request, string_table)?
     };
 
-    let mut build_result = {
+    let mut body = {
         crate::timing_scope_attributed!(
             timing_guard_generated_ast_finalise,
             crate::timing::TimingMetric::FrontendGeneratedAstFinalise,
             timing_context
         );
-        AstFinalizer::new(phase_context, environment, path_fork)
-            .finalize(
-                emitted,
-                &[],
-                MaterialisationContextRetention::ForDeferredRequests,
-                string_table,
-            )
-            .map_err(|mut failure| {
-                if let (Some(owner), PreparedFailure::Diagnosed(batch)) =
-                    (&body_owner, &mut failure)
-                {
-                    batch.attach_frozen_identity_handle_if_missing(owner.clone());
-                }
-                failure
-            })?
+        let finalizer = AstFinalizer::new(phase_context, environment, path_fork);
+        match purpose {
+            GenericMaterialisationPurpose::Executable => finalizer
+                .finalize(
+                    emitted,
+                    &[],
+                    MaterialisationContextRetention::ForDeferredRequests,
+                    string_table,
+                )
+                .map(|build_result| {
+                    MaterialisedGenericBody::Executable(MaterialisedGenericAst {
+                        build_result,
+                        instance_path,
+                        source_owner,
+                    })
+                }),
+            GenericMaterialisationPurpose::FailureValidation => finalizer
+                .finalize_for_failure_validation(emitted, string_table)
+                .map(
+                    |(validation, requester)| MaterialisedGenericBody::FailureValidation {
+                        validation,
+                        requester: requester.map(Box::new),
+                        source_owner,
+                        instance_path,
+                    },
+                ),
+        }
+        .map_err(|mut failure| {
+            if let (Some(owner), PreparedFailure::Diagnosed(batch)) = (&body_owner, &mut failure) {
+                batch.attach_frozen_identity_handle_if_missing(owner.clone());
+            }
+            failure
+        })?
+    };
+    let materialisation_context = match &mut body {
+        MaterialisedGenericBody::Executable(ast) => {
+            ast.build_result.materialisation_context.as_mut()
+        }
+        MaterialisedGenericBody::FailureValidation { requester, .. } => {
+            requester.as_deref_mut().map(|capture| &mut capture.builder)
+        }
     };
     // The declaring source owns authored field provenance. Imported or synthetic requester
     // blueprints omit those spans, so donor-first merging keeps source ranges stable.
-    if let Some(context) = &mut build_result.materialisation_context {
+    if let Some(context) = materialisation_context {
         context
             .inherit_stable_context(declaring_context)
             .map_err(PreparedFailure::from)?;
@@ -336,7 +402,7 @@ where
         context.inherit_requester_declaring_contexts(requester_context);
     }
 
-    Ok((build_result, instance_path))
+    Ok(body)
 }
 
 /// One evidence row a generated request still has to install.
@@ -672,6 +738,7 @@ where
                     method_path,
                     source_contract.materialise_requester_contract(
                         method_path,
+                        requester_context.ordered_call_descriptor(&source_contract.target),
                         environment,
                         services,
                         &nominal_source,
@@ -754,6 +821,8 @@ fn generated_requester_template_contract(
     Ok(AstImportedFunctionContract {
         target,
         summary: bootstrap_call_summary_from_signature(&template.signature),
+        ordered_descriptor: None,
+        function_type_id: None,
         return_contract: template.signature.return_contract.clone(),
     })
 }
@@ -832,8 +901,7 @@ fn install_generated_requester_template<N: MaterialisationNominalSource>(
             )
         })?;
         let list_id = match environment.type_environment.get(receiver_type) {
-            Some(TypeDefinition::Struct(definition)) => definition.generic_parameters,
-            Some(TypeDefinition::Choice(definition)) => definition.generic_parameters,
+            Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
             _ => None,
         }
         .ok_or_else(|| {
@@ -926,19 +994,30 @@ fn install_generated_requester_template<N: MaterialisationNominalSource>(
         }
         generic_parameter_type_ids.push(type_id);
     }
-    let MaterialisedFunctionSignature { signature, .. } = template.signature.materialise(
-        &method_path,
-        &mut super::artefact_emit::StableFunctionMaterialisationContext {
-            generic_parameter_type_ids: &generic_parameter_type_ids,
-            nominal_source,
-            type_environment: &mut environment.type_environment,
-            const_values: &mut *services.const_values,
-            external_package_registry: services.external_registry,
-            module_resources: Rc::clone(&services.module_resources),
-            path_fork,
-            string_table,
-        },
-    )?;
+    let MaterialisedFunctionSignature { signature, .. } = template
+        .signature
+        .materialise(
+            &method_path,
+            &mut super::artefact_emit::StableFunctionMaterialisationContext {
+                generic_parameter_type_ids: &generic_parameter_type_ids,
+                nominal_source,
+                type_environment: &mut environment.type_environment,
+                const_values: &mut *services.const_values,
+                budget_span: services.budget_span,
+                budget_owner: services.budget_owner.clone(),
+                external_package_registry: services.external_registry,
+                module_resources: Rc::clone(&services.module_resources),
+                path_fork,
+                string_table,
+            },
+        )
+        .map_err(|error| {
+            const_store_error_into_prepared_failure(
+                error,
+                string_table,
+                Some(&environment.type_environment),
+            )
+        })?;
     let receiver = if template.receiver.is_some() {
         Some(super::artefact_emit::materialised_receiver_key(
             &signature,
@@ -1021,13 +1100,12 @@ pub(crate) fn bootstrap_call_summary_from_signature(
             PublicCallParameterSummary {
                 access,
                 mutation: PublicCallMutationEffect::NoWrite,
-                transfer_effect: PublicCallTransferEffect::MayConsume,
             }
         })
         .collect();
     PublicCallSummary {
         parameters,
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Pending,
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -1357,27 +1435,6 @@ fn install_generated_requester_bound_trait<N: MaterialisationNominalSource>(
             .parameters
             .iter()
             .map(|parameter| {
-                let contract = match parameter.contract {
-                    ParameterContract::Value => ParameterContract::Value,
-                    ParameterContract::Wire => ParameterContract::Wire,
-                    ParameterContract::Route { input } => ParameterContract::Route {
-                        input: input
-                            .map(|type_id| {
-                                intern_generated_trait_requirement_slot(
-                                    type_id,
-                                    source.this_type,
-                                    this_type,
-                                    requester_context,
-                                    &mut environment.type_environment,
-                                    external_registry,
-                                    nominal_source,
-                                    string_table,
-                                    path_fork,
-                                )
-                            })
-                            .transpose()?,
-                    },
-                };
                 Ok(ResolvedTraitParameter {
                     name: parameter.name,
                     value_mode: parameter.value_mode,
@@ -1393,7 +1450,6 @@ fn install_generated_requester_bound_trait<N: MaterialisationNominalSource>(
                         path_fork,
                     )?,
                     span: parameter.span,
-                    contract,
                 })
             })
             .collect::<Result<Vec<_>, PreparedFailure>>()?;

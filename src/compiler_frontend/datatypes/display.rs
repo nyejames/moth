@@ -20,7 +20,7 @@ use crate::compiler_frontend::symbols::string_interning::{
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
-use super::definitions::{ChoiceVariantPayloadDefinition, TypeDefinition};
+use super::definitions::TypeDefinition;
 use super::environment::TypeEnvironment;
 use super::ids::{BuiltinTypeConstructor, BuiltinTypeKey, TypeConstructor, TypeId};
 
@@ -99,18 +99,14 @@ pub(crate) enum TypeDisplayShape<Id> {
     /// No definition exists for the id. Renders as the unknown placeholder.
     Unknown,
     Bool,
-    String,
     Char,
     Range,
     NoneType,
     Number(NumberScale),
     FixedScalar(FixedScalar),
-    Struct {
+    Custom {
         path: PathId,
-        const_record: bool,
-    },
-    Choice {
-        path: PathId,
+        has_variants: bool,
     },
     Collection {
         fixed_capacity: Option<usize>,
@@ -127,14 +123,14 @@ pub(crate) enum TypeDisplayShape<Id> {
     GenericInstance {
         base_path: Option<PathId>,
     },
-    AnonymousConstRecord,
+    AnonymousCustomType,
 }
 
-/// One variant of a choice, reduced to the facts the spelling reads.
+/// One custom variant reduced to the facts the spelling reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ChoiceVariantShape {
+pub(crate) struct CustomVariantShape {
     pub(crate) name: StringId,
-    pub(crate) has_record_payload: bool,
+    pub(crate) has_payload: bool,
 }
 
 /// Read access to one source of type definitions, keyed by that source's identity type.
@@ -158,8 +154,9 @@ pub(crate) trait TypeDisplayView {
     /// Success return type ids of a function shape, in declaration order.
     fn function_return_ids(&self, type_id: Self::Id) -> impl Iterator<Item = Self::Id>;
 
-    /// Variants of a choice shape, in declaration order.
-    fn choice_variants(&self, type_id: Self::Id) -> impl Iterator<Item = ChoiceVariantShape>;
+    /// Variants of a variant-bearing custom type, in declaration order.
+    /// A field-only type has none.
+    fn custom_variants(&self, type_id: Self::Id) -> impl Iterator<Item = CustomVariantShape>;
 
     /// True only for generic parameters, which the render layer reports as unresolved names.
     fn is_generic_parameter(&self, type_id: Self::Id) -> bool {
@@ -170,6 +167,18 @@ pub(crate) trait TypeDisplayView {
     }
 }
 
+pub(crate) fn is_text_type<View: TypeDisplayView>(view: &View, type_id: View::Id) -> bool {
+    matches!(
+        view.shape(type_id),
+        TypeDisplayShape::Collection {
+            fixed_capacity: None
+        }
+    ) && view
+        .argument_ids(type_id)
+        .first()
+        .is_some_and(|element| matches!(view.shape(*element), TypeDisplayShape::Char))
+}
+
 impl TypeDisplayView for TypeEnvironment {
     type Id = TypeId;
 
@@ -177,23 +186,22 @@ impl TypeDisplayView for TypeEnvironment {
         let Some(definition) = self.get(type_id) else {
             return TypeDisplayShape::Unknown;
         };
+        if self.is_const_site_type(type_id) {
+            return TypeDisplayShape::AnonymousCustomType;
+        }
 
         match definition {
             TypeDefinition::Builtin(builtin) => match builtin.key {
                 BuiltinTypeKey::Bool => TypeDisplayShape::Bool,
-                BuiltinTypeKey::String => TypeDisplayShape::String,
                 BuiltinTypeKey::Char => TypeDisplayShape::Char,
                 BuiltinTypeKey::Range => TypeDisplayShape::Range,
                 BuiltinTypeKey::None => TypeDisplayShape::NoneType,
                 BuiltinTypeKey::Number(scale) => TypeDisplayShape::Number(scale),
                 BuiltinTypeKey::FixedScalar(scalar) => TypeDisplayShape::FixedScalar(scalar),
             },
-            TypeDefinition::Struct(struct_definition) => TypeDisplayShape::Struct {
-                path: struct_definition.path,
-                const_record: struct_definition.const_record,
-            },
-            TypeDefinition::Choice(choice_definition) => TypeDisplayShape::Choice {
-                path: choice_definition.path,
+            TypeDefinition::Custom(definition) => TypeDisplayShape::Custom {
+                path: definition.path,
+                has_variants: definition.has_variants(),
             },
             TypeDefinition::Constructed(constructed) => match &constructed.constructor {
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Collection { fixed_capacity }) => {
@@ -223,7 +231,6 @@ impl TypeDisplayView for TypeEnvironment {
             TypeDefinition::GenericInstance(instance) => TypeDisplayShape::GenericInstance {
                 base_path: self.nominal_path_by_id(instance.base).copied(),
             },
-            TypeDefinition::AnonymousConstRecordMarker => TypeDisplayShape::AnonymousConstRecord,
         }
     }
 
@@ -263,19 +270,21 @@ impl TypeDisplayView for TypeEnvironment {
             .flatten()
     }
 
-    fn choice_variants(&self, type_id: TypeId) -> impl Iterator<Item = ChoiceVariantShape> {
-        let Some(TypeDefinition::Choice(choice)) = self.get(type_id) else {
+    fn custom_variants(&self, type_id: TypeId) -> impl Iterator<Item = CustomVariantShape> {
+        let Some(TypeDefinition::Custom(definition)) = self.get(type_id) else {
             crate::compiler_bug!(
                 CompilerStage::AstConstruction,
-                "choice variants are read only after the shape reports a choice"
+                "custom variants are read only after the shape reports a custom type"
             );
         };
-        choice.variants.iter().map(|variant| ChoiceVariantShape {
+        let variants = if self.custom_members_published(type_id) {
+            definition.variants.as_ref()
+        } else {
+            &[]
+        };
+        variants.iter().map(|variant| CustomVariantShape {
             name: variant.name,
-            has_record_payload: matches!(
-                variant.payload,
-                ChoiceVariantPayloadDefinition::Record { .. }
-            ),
+            has_payload: !variant.payload.is_empty(),
         })
     }
 }
@@ -288,7 +297,7 @@ impl TypeDisplayView for TypeEnvironment {
 /// type reads this rather than a type environment.
 pub(crate) const BOOL_TYPE_SPELLING: &str = "Bool";
 
-/// The spelling of the builtin `String`.
+/// The canonical spelling of growable character collections.
 pub(crate) const STRING_TYPE_SPELLING: &str = "String";
 
 /// The spelling of the builtin `Char`.
@@ -322,46 +331,39 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
     match view.shape(type_id) {
         TypeDisplayShape::Unknown => "<unknown type>".to_owned(),
         TypeDisplayShape::Bool => BOOL_TYPE_SPELLING.to_owned(),
-        TypeDisplayShape::String => STRING_TYPE_SPELLING.to_owned(),
         TypeDisplayShape::Char => CHAR_TYPE_SPELLING.to_owned(),
         TypeDisplayShape::Range => "Range".to_owned(),
         TypeDisplayShape::NoneType => "None".to_owned(),
         TypeDisplayShape::Number(scale) => scale.to_string(),
         TypeDisplayShape::FixedScalar(scalar) => scalar.name().to_owned(),
-        TypeDisplayShape::Struct { path, const_record } => {
-            let name = path_name(path, path_table, table, "<anonymous struct>");
-            if const_record {
-                format!("const record {name}")
-            } else {
-                name
+        TypeDisplayShape::Custom { path, has_variants } => {
+            if !has_variants {
+                return path_name(path, path_table, table, "<anonymous struct>");
             }
+            let mut display = path_name(path, path_table, table, "<choice>");
+            display.push_str("::{");
+            for (index, variant) in view.custom_variants(type_id).enumerate() {
+                if index != 0 {
+                    display.push_str(", ");
+                }
+                display.push_str(table.resolve(variant.name));
+                if variant.has_payload {
+                    display.push_str("(...)");
+                }
+            }
+            display.push('}');
+            display
         }
-        TypeDisplayShape::Choice { path } => {
-            let name = path_name(path, path_table, table, "<choice>");
-            let variant_names: Vec<String> = view
-                .choice_variants(type_id)
-                .map(|variant| {
-                    let base = table.resolve(variant.name).to_owned();
-                    if variant.has_record_payload {
-                        format!("{base}(...)")
-                    } else {
-                        base
-                    }
-                })
-                .collect();
-            if variant_names.is_empty() {
-                format!("{name}::{{}}")
-            } else {
-                format!("{name}::{{{}}}", variant_names.join(", "))
-            }
+        TypeDisplayShape::Collection { .. } if is_text_type(view, type_id) => {
+            STRING_TYPE_SPELLING.to_owned()
         }
         TypeDisplayShape::Collection { fixed_capacity } => {
             match view.argument_ids(type_id).first() {
                 Some(element) => {
                     let element_display = display_view_type(view, *element, table, path_table);
                     match fixed_capacity {
-                        Some(capacity) => format!("{{{capacity} {element_display}}}"),
-                        None => format!("{{{element_display}}}"),
+                        Some(capacity) => format!("[{capacity} {element_display}]"),
+                        None => format!("[{element_display}]"),
                     }
                 }
                 None => "Collection".to_owned(),
@@ -371,7 +373,7 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
             [key, value] => {
                 let key_display = display_view_type(view, *key, table, path_table);
                 let value_display = display_view_type(view, *value, table, path_table);
-                format!("{{{key_display} = {value_display}}}")
+                format!("[{key_display} = {value_display}]")
             }
             _ => "Map".to_owned(),
         },
@@ -420,9 +422,6 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
                 .collect();
             format!("{base_name} of {}", argument_parts.join(", "))
         }
-        TypeDisplayShape::AnonymousConstRecord => {
-            // Compile-time member group, not a struct: the spelling must not suggest one.
-            "anonymous const record".to_owned()
-        }
+        TypeDisplayShape::AnonymousCustomType => "anonymous Custom Type".to_owned(),
     }
 }

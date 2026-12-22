@@ -56,18 +56,19 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidAssignmentTargetReason, InvalidControlFlowStatementReason, InvalidMultiBindReason,
-    TypeMismatchContext,
+    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason,
+    InvalidControlFlowStatementReason, InvalidMultiBindReason, TypeMismatchContext,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::binding_mode::BindingMode;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_binding_target_syntax;
-use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceSpan};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
-    reject_reserved_word_token,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -121,7 +122,7 @@ struct ResolvedMultiBindTargets {
 /// validation can wait until the whole target list has passed syntax checking and backtracking.
 struct ParsedMultiBindTarget {
     name: StringId,
-    name_span: Option<SourceSpan>,
+    name_span: SourceSpan,
     update: bool,
     binding_mode: BindingMode,
     type_annotation: ParsedTypeRef,
@@ -300,6 +301,23 @@ pub(crate) fn parse_multi_bind_statement(
     register_new_declarations(context, resolved_targets.new_declarations, path_fork);
 
     let statement = match rhs_value {
+        ParsedMultiBindValue::Complete(value)
+            if resolved_targets
+                .targets
+                .iter()
+                .any(|target| matches!(target, DeferredMultiBindTarget::Pending { .. })) =>
+        {
+            let continuation = context.register_numeric_continuation(
+                NumericContinuation::MultiBind(MultiBindContinuation {
+                    targets: resolved_targets.targets,
+                    producer_routes: Vec::new(),
+                    value: DeferredMultiBindValue::Ready(value),
+                    span: node_span,
+                    scope: context.scope,
+                }),
+            )?;
+            MultiBindStatement::Retained(continuation)
+        }
         ParsedMultiBindValue::Complete(value) => MultiBindStatement::Completed(AstNode {
             kind: NodeKind::MultiBind {
                 targets: require_ready_multi_bind_targets(resolved_targets.targets)?,
@@ -327,8 +345,7 @@ pub(crate) fn parse_multi_bind_statement(
     Ok(Some(statement))
 }
 
-/// Check that every target name is legal for assignment and emit naming warnings
-/// for newly introduced identifiers.
+/// Check assignment targets and validate the names of newly introduced bindings.
 fn validate_multi_bind_target_identifiers(
     parsed_targets: &[ParsedMultiBindTarget],
     context: &ScopeContext,
@@ -336,20 +353,31 @@ fn validate_multi_bind_target_identifiers(
     _path_fork: &PathInternerFork,
 ) -> MultiBindResult<()> {
     for target in parsed_targets {
-        ensure_not_keyword_shadow_identifier(target.name, target.span, string_table)?;
+        let existing = if target.update && string_table.resolve(target.name) == "this" {
+            Some(context.resolve_this_reference(target.name, target.name_span)?)
+        } else {
+            ensure_not_keyword_shadow_identifier(target.name, target.span, string_table)?;
+            if context.is_assignment_target_unavailable(target.name) {
+                return Err(names_declarations::invalid_assignment_target(
+                    InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
+                    Some(target.name),
+                    None,
+                    None,
+                    target.span,
+                )
+                .into());
+            }
 
-        if context.is_assignment_target_unavailable(target.name) {
-            return Err(names_declarations::invalid_assignment_target(
-                InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
+            context.get_reference(&target.name)
+        };
+        if context.names_enclosing_initializer_local(target.name, existing.as_ref()) {
+            return Err(choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
                 Some(target.name),
-                None,
-                None,
-                target.span,
+                Some(target.name_span),
             )
             .into());
         }
-
-        let existing = context.get_value_reference(&target.name, target.name_span)?;
         if let Some(existing) = existing {
             if target.binding_mode.is_mutable() {
                 return Err(calls_data::invalid_multi_bind(
@@ -379,7 +407,7 @@ fn validate_multi_bind_target_identifiers(
                 return Err(calls_data::invalid_multi_bind(
                     InvalidMultiBindReason::ExistingTargetImmutable,
                     Some(target.name),
-                    target.name_span,
+                    Some(target.name_span),
                 )
                 .with_label(
                     existing.binding_span(),
@@ -391,7 +419,7 @@ fn validate_multi_bind_target_identifiers(
                 return Err(calls_data::invalid_multi_bind(
                     InvalidMultiBindReason::ExistingTargetNeedsPrefix,
                     Some(target.name),
-                    target.name_span,
+                    Some(target.name_span),
                 )
                 .into());
             }
@@ -400,24 +428,24 @@ fn validate_multi_bind_target_identifiers(
                 return Err(calls_data::invalid_multi_bind(
                     InvalidMultiBindReason::UnknownPrefixedTarget,
                     Some(target.name),
-                    target.name_span,
+                    Some(target.name_span),
                 )
                 .into());
             }
             validate_target_mutability(target)?;
-            if let Some(diagnostic) =
-                context.check_body_binding_visibility(target.name, target.name_span, string_table)
-            {
-                return Err(diagnostic.into());
-            }
-            if let Some(warning) = naming_warning_for_identifier(
+            if let Some(diagnostic) = context.check_body_binding_visibility(
                 target.name,
-                target.span,
-                IdentifierNamingKind::ValueLike,
+                Some(target.name_span),
                 string_table,
             ) {
-                context.emit_warning(warning);
+                return Err(diagnostic.into());
             }
+            validate_identifier_naming(
+                target.name,
+                Some(target.name_span),
+                IdentifierNamingKind::ValueLike,
+                string_table,
+            )?;
         }
     }
 
@@ -432,7 +460,6 @@ fn parse_target_list(
     string_table: &mut StringTable,
 ) -> MultiBindResult<Option<Vec<ParsedMultiBindTarget>>> {
     let start_position = token_stream.position();
-    let mut span_builder = ExtendedSpanBuilder::new();
     let mut parsed_targets = Vec::new();
     let mut saw_comma = false;
     let mut continuation_comma = None;
@@ -442,61 +469,47 @@ fn parse_target_list(
         if update {
             token_stream.advance();
         }
-        if token_stream.current_tag() == TokenTag::THIS {
-            return Err(token_lexical::invalid_multi_bind_syntax(
-                InvalidMultiBindReason::ThisTargetReserved,
-                None,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        // A reserved word in a target slot is an authored name, not a missing target. Report the
-        // collision at the word so the author sees why the binding cannot be declared.
-        if let Some(diagnostic) = reject_reserved_word_token(
-            token_stream.current_tag(),
-            Some(token_stream.current_span()),
-            string_table,
-        ) {
-            return Err(diagnostic.into());
-        }
-
-        if token_stream.current_tag() != TokenTag::SYMBOL {
-            return Err(token_lexical::invalid_multi_bind_syntax(
-                if continuation_comma.is_some() {
-                    InvalidMultiBindReason::MissingTargetAfterComma
+        let name = match token_stream.current_tag() {
+            TokenTag::THIS if update => string_table.intern("this"),
+            TokenTag::THIS => {
+                return Err(token_lexical::invalid_multi_bind_syntax(
+                    InvalidMultiBindReason::ThisTargetReserved,
+                    None,
+                    Some(token_stream.current_span()),
+                )
+                .into());
+            }
+            tag => {
+                if let Some(diagnostic) =
+                    reject_reserved_word_token(tag, Some(token_stream.current_span()), string_table)
+                {
+                    return Err(diagnostic.into());
+                }
+                let name = if tag == TokenTag::SYMBOL {
+                    token_stream.current_string_id_in(string_table)?
                 } else {
-                    InvalidMultiBindReason::ExpectedTargetName
-                },
-                None,
-                continuation_comma.unwrap_or_else(|| Some(token_stream.current_span())),
-            )
-            .into());
-        }
-
-        let Some(name) = token_stream.current_string_id_in(string_table)? else {
-            return Err(token_lexical::invalid_multi_bind_syntax(
-                if continuation_comma.is_some() {
-                    InvalidMultiBindReason::MissingTargetAfterComma
-                } else {
-                    InvalidMultiBindReason::ExpectedTargetName
-                },
-                None,
-                continuation_comma.unwrap_or_else(|| Some(token_stream.current_span())),
-            )
-            .into());
+                    None
+                };
+                name.ok_or_else(|| {
+                    token_lexical::invalid_multi_bind_syntax(
+                        if continuation_comma.is_some() {
+                            InvalidMultiBindReason::MissingTargetAfterComma
+                        } else {
+                            InvalidMultiBindReason::ExpectedTargetName
+                        },
+                        None,
+                        continuation_comma.unwrap_or_else(|| Some(token_stream.current_span())),
+                    )
+                })?
+            }
         };
-        let name_span = Some(token_stream.current_span());
+        let name_span = token_stream.current_span();
         token_stream.advance();
         let target_syntax = {
             let (target_syntax, next_index) = {
                 let mut declaration_cursor = token_stream.declaration_cursor();
-                let target_syntax = parse_binding_target_syntax(
-                    name,
-                    &mut declaration_cursor,
-                    string_table,
-                    &mut span_builder,
-                )?;
+                let target_syntax =
+                    parse_binding_target_syntax(name, &mut declaration_cursor, string_table)?;
                 (target_syntax, declaration_cursor.position())
             };
             token_stream.set_position(next_index)?;
@@ -710,14 +723,27 @@ fn retain_multi_bind_value(error: ExpressionParseError) -> MultiBindResult<Parse
     if !matches!(deferral.suffix, DeferredExpressionSuffix::None) {
         return Err(unsupported_multi_bind_rhs(rhs_span));
     }
+    if single_operand(&deferral.items)
+        .and_then(retained_terminal_call)
+        .is_some()
+    {
+        return Ok(ParsedMultiBindValue::Retained(
+            DeferredMultiBindValue::Call(Box::new(
+                crate::compiler_frontend::ast::numeric_construction::deferred_numeric_expression(
+                    deferral.items,
+                    deferral.expected,
+                    deferral.value_mode,
+                    rhs_span,
+                    deferral.suffix,
+                ),
+            )),
+        ));
+    }
     let Some(item) = into_single_operand(std::mem::take(&mut deferral.items)) else {
         return Err(unsupported_multi_bind_rhs(rhs_span));
     };
 
     match item {
-        ExpressionRpnItem::PendingNumericCall { call, .. } => Ok(ParsedMultiBindValue::Retained(
-            DeferredMultiBindValue::Call(*call),
-        )),
         ExpressionRpnItem::PendingNumericExpression { expression, .. } => match *expression {
             DeferredExpression::CatchHandler(handler) => {
                 let success_slot_count = retained_catch_slots(&handler)?.len();
@@ -729,9 +755,9 @@ fn retain_multi_bind_value(error: ExpressionParseError) -> MultiBindResult<Parse
                 ))
             }
             DeferredExpression::ValueBlock(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
-            DeferredExpression::Collection(_) | DeferredExpression::Map(_) => {
-                Err(unsupported_multi_bind_rhs(rhs_span))
-            }
+            DeferredExpression::Collection(_)
+            | DeferredExpression::Map(_)
+            | DeferredExpression::Template(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
             DeferredExpression::OperandContinuation(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
         },
         _ => Err(unsupported_multi_bind_rhs(rhs_span)),
@@ -756,8 +782,24 @@ fn retained_multi_bind_slot_facts(
     path_fork: &PathInternerFork,
 ) -> MultiBindResult<MultiBindSlotFacts> {
     match value {
+        DeferredMultiBindValue::Ready(expression) => {
+            let view = expression_builder.view(*expression)?;
+            let slots = extract_rhs_slot_types(view)?;
+            let slot_count = slots.len();
+            Ok(MultiBindSlotFacts {
+                rhs_slots: slots
+                    .into_iter()
+                    .map(|type_id| MultiBindSlot::Known(Some(type_id)))
+                    .collect(),
+                producer_facts: (0..slot_count).map(|_| Vec::new()).collect(),
+                rhs_span: view.span(),
+            })
+        }
         DeferredMultiBindValue::Call(call) => {
-            let rhs_slots = retained_bare_call_slots(call, path_fork)?;
+            let terminal = single_operand(&call.items)
+                .and_then(retained_terminal_call)
+                .ok_or_else(|| unsupported_multi_bind_rhs(call.span))?;
+            let rhs_slots = retained_bare_call_slots(terminal, path_fork)?;
             let producers = (0..rhs_slots.len()).map(|_| Vec::new()).collect();
             Ok(MultiBindSlotFacts {
                 rhs_slots,
@@ -833,7 +875,8 @@ fn retained_multi_bind_span(
     expression_builder: &AstExpressionBuilder,
 ) -> MultiBindResult<Option<SourceSpan>> {
     Ok(match value {
-        DeferredMultiBindValue::Call(call) => retained_call_span(call),
+        DeferredMultiBindValue::Ready(expression) => expression_builder.view(*expression)?.span(),
+        DeferredMultiBindValue::Call(call) => call.span,
         DeferredMultiBindValue::Catch { handler, .. } => match &handler.handled {
             StatementExpression::Built(expression) => expression_builder.view(*expression)?.span(),
             StatementExpression::Retained(deferred) => deferred.span,
@@ -897,39 +940,33 @@ fn retained_catch_slots(payload: &DeferredCatchHandler) -> MultiBindResult<Vec<M
     retained_call_slots(terminal)
 }
 
-/// The ordered success slots of a retained call in the bare multi-bind position.
-///
-/// WHAT: reads the retained call's slots for the call kinds the completed classifier accepts:
-///       free source calls, generic source calls and host calls. A receiver method call, struct
-///       constructor, choice constructor or generic nominal constructor reports the completed
-///       path's own `UnsupportedRhs`.
-/// WHY: the retained path must accept exactly what the parse-time path accepts; a bare method call
-///      is not a multi-bind value (only free source calls, host calls and value blocks are), so
-///      its retained form must not become legal by accident of retention.
+/// Mirror the completed RHS check while parameter-dependent numeric arguments are still pending.
+/// Required source methods deliver their slots through the same owner as free const functions.
 fn retained_bare_call_slots(
-    call: &DeferredCall,
+    terminal: RetainedTerminalCall<'_>,
     path_fork: &PathInternerFork,
 ) -> MultiBindResult<Vec<MultiBindSlot>> {
-    // A Never call has no value to destructure, whatever its call kind. Report the same placement
-    // diagnostic a completed Never call uses instead of a call-kind or arity diagnostic.
-    if let Some(diagnostic) = call.never_value_diagnostic(path_fork) {
-        return Err(diagnostic.into());
+    let method = match terminal {
+        RetainedTerminalCall::Call(call) => {
+            if let Some(diagnostic) = call.never_value_diagnostic(path_fork) {
+                return Err(diagnostic.into());
+            }
+            match call {
+                DeferredCall::Receiver(method) => Some(method.as_ref()),
+                DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => {
+                    return Err(unsupported_multi_bind_rhs(call.call_span()));
+                }
+                _ => None,
+            }
+        }
+        RetainedTerminalCall::Method(method) => Some(method),
+    };
+    if let Some(method) = method
+        && method.evaluation != CallableEvaluation::Const
+    {
+        return Err(unsupported_multi_bind_rhs(method.call_span));
     }
-    if matches!(
-        call,
-        DeferredCall::Receiver(_)
-            | DeferredCall::Struct(_)
-            | DeferredCall::Choice(_)
-            | DeferredCall::GenericNominal(_)
-    ) {
-        return Err(calls_data::invalid_multi_bind(
-            InvalidMultiBindReason::UnsupportedRhs,
-            None,
-            call.call_span(),
-        )
-        .into());
-    }
-    retained_call_slots(RetainedTerminalCall::Call(call))
+    retained_call_slots(terminal)
 }
 
 /// The ordered success slots of a retained call, as multi-bind resolution consumes them.
@@ -958,11 +995,6 @@ fn retained_call_slots(call: RetainedTerminalCall<'_>) -> MultiBindResult<Vec<Mu
         .collect())
 }
 
-/// The authored span of a retained call, used by statement-level diagnostics.
-fn retained_call_span(call: &DeferredCall) -> Option<SourceSpan> {
-    call.call_span()
-}
-
 fn resolve_known_slot_types(
     parsed_targets: &[ParsedMultiBindTarget],
     context: &mut ScopeContext,
@@ -986,12 +1018,26 @@ fn resolve_known_slot_types(
             continue;
         }
 
-        if let Some(existing) = context
-            .get_value_reference(&target_syntax.name, target_syntax.span)?
-            .and_then(|reference| reference.ready_declaration().cloned())
-        {
-            known.push(Some(existing.type_id));
-            continue;
+        if let Some(reference) = context.get_reference(&target_syntax.name) {
+            if let Some(existing) = reference.ready_declaration() {
+                known.push(Some(existing.type_id));
+                continue;
+            }
+            if let Some(binding) = reference.pending_binding() {
+                let shape = {
+                    let state = context.numeric_state();
+                    binding_reference_shape(&state, binding)
+                };
+                if let Some(shape) = shape {
+                    let mut state = context.numeric_state_mut();
+                    known.push(exact_shape_type(
+                        &mut state,
+                        type_interner.environment_mut_for_derived_types(),
+                        shape,
+                    )?);
+                    continue;
+                }
+            }
         }
 
         known.push(None);
@@ -1031,8 +1077,7 @@ fn register_generic_slot_receivers(
                     .and_then(|reference| match reference {
                         ScopeDeclarationRef::Local { declaration, .. } => Some(declaration.type_id),
                         ScopeDeclarationRef::Shared(declaration) => Some(declaration.type_id),
-                        ScopeDeclarationRef::PendingNumeric { .. }
-                        | ScopeDeclarationRef::RouteParameter(_) => None,
+                        ScopeDeclarationRef::PendingNumeric { .. } => None,
                     }),
             };
         let Some(receiver) = receiver else {
@@ -1080,6 +1125,7 @@ fn resolve_generic_slot_type(
 fn classify_multi_bind_rhs(expression: ExpressionView<'_>) -> MultiBindResult<()> {
     match expression.operation() {
         ExpressionOperationView::Call(_) => Ok(()),
+        operation if operation.source_const_call().is_some() => Ok(()),
 
         ExpressionOperationView::ValueBlock(_) if expression.success_types().len() >= 2 => Ok(()),
         ExpressionOperationView::ValueBlock(_) => Err(calls_data::invalid_multi_bind(
@@ -1167,9 +1213,7 @@ fn resolve_multi_bind_targets(
         };
         let slot_type = rhs_type.or(explicit_type_id);
 
-        let Some(existing_reference) =
-            context.get_value_reference(&target_syntax.name, target_syntax.span)?
-        else {
+        let Some(existing_reference) = context.get_reference(&target_syntax.name) else {
             if let (Some(explicit_type_id), Some(rhs_type)) = (explicit_type_id, rhs_type)
                 && explicit_type_id != rhs_type
             {
@@ -1230,6 +1274,28 @@ fn resolve_multi_bind_targets(
                     let mut state = context.numeric_state_mut();
                     merged_multi_bind_shape(&mut state, type_interner.environment(), &producers)
                 };
+                let preceding_explicit = resolved_bindings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(earlier_index, target)| {
+                        let DeferredMultiBindTarget::Ready(target) = target else {
+                            return None;
+                        };
+                        let facts = slot_facts.producer_facts.get(earlier_index)?;
+                        Some(facts.iter().filter_map(move |fact| match fact {
+                            MultiBindProducerFact::Pending(producer)
+                                if matches!(
+                                    producer.kind,
+                                    PendingMultiBindProducerKind::Forward
+                                ) =>
+                            {
+                                Some((*producer, target.type_id))
+                            }
+                            _ => None,
+                        }))
+                    })
+                    .flatten()
+                    .collect();
                 let binding = context.declare_pending_numeric_binding(
                     AuthoredBindingFacts {
                         name: target_syntax.name,
@@ -1239,7 +1305,11 @@ fn resolve_multi_bind_targets(
                         value_mode: target_ownership,
                         mutable: false,
                     },
-                    NumericRecipe::MultiBindSlot { producers, shape },
+                    NumericRecipe::MultiBindSlot {
+                        producers,
+                        preceding_explicit,
+                        shape,
+                    },
                 )?;
                 resolved_bindings.push(DeferredMultiBindTarget::Pending {
                     binding,
@@ -1320,11 +1390,6 @@ fn resolve_multi_bind_targets(
             )
             .into());
         }
-        let (path, value_mode) = {
-            let state = context.numeric_state();
-            let row = state.binding(binding);
-            (row.path, row.value_mode.to_owned())
-        };
         {
             let mut state = context.numeric_state_mut();
             if let Some(type_id) = slot_type {
@@ -1349,22 +1414,12 @@ fn resolve_multi_bind_targets(
             union_direct_producer_classes(&mut state, binding, producers);
         }
 
-        if let Some(slot_type) = slot_type {
-            resolved_bindings.push(DeferredMultiBindTarget::Ready(MultiBindTarget {
-                id: path,
-                type_id: slot_type,
-                value_mode,
-                kind: MultiBindTargetKind::Assignment,
-                span: target_syntax.span,
-            }));
-        } else {
-            resolved_bindings.push(DeferredMultiBindTarget::Pending {
-                binding,
-                kind: MultiBindTargetKind::Assignment,
-                span: target_syntax.span,
-                producer_resolves_type: false,
-            });
-        }
+        resolved_bindings.push(DeferredMultiBindTarget::Pending {
+            binding,
+            kind: MultiBindTargetKind::Assignment,
+            span: target_syntax.span,
+            producer_resolves_type: false,
+        });
     }
 
     Ok(ResolvedMultiBindTargets {
@@ -1592,7 +1647,6 @@ fn resolve_target_explicit_type(
                     .map(|fv| &fv.visible_type_alias_names),
                 resolved_type_aliases: context.resolved_type_aliases.as_deref(),
                 generic_declarations_by_path: context.generic_declarations_by_path.as_deref(),
-                resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
                 type_environment: type_interner.environment_mut_for_derived_types(),
                 const_values,
                 visible_namespace_records: context

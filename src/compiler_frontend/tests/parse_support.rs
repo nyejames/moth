@@ -4,9 +4,8 @@
 //! WHY: parser and AST diagnostics tests need a stable frontend setup without depending on HIR
 //!      lowering or borrow-checker helpers.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::CompilerFrontend;
-use crate::compiler_frontend::FrontendBuildProfile;
 use crate::compiler_frontend::ast::{
     Ast, AstBuildContext, AstBuildInput, AstBuildResult, FileValueResolutionServices,
     Stage0ResolutionFacts,
@@ -47,11 +46,18 @@ use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
-use crate::compiler_frontend::semantic_identity::ModuleRootRole;
+use crate::compiler_frontend::public_interface::{
+    DirectExportSeed, ProviderDependencyKind, PublicSemanticInterface, SourceProviderDependency,
+    SourceProviderDependencySet, build_direct_export_seed,
+};
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
+};
 use crate::compiler_frontend::source::test_support::TestSourceContext;
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceId, SourceSpan,
 };
+use crate::compiler_frontend::source_module_origin::SourceModuleOriginTable;
 use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -159,6 +165,7 @@ fn test_file_value_resolution_services(
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
         module_origin: None,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     })
@@ -236,15 +243,66 @@ pub(crate) fn parse_single_file_ast_build_result_with_recovery_policy(
     parse_single_file_ast_build_result_inner(source, "@entry.moth", registry, recovery_policy)
 }
 
+/// Extra interface work requested by the authored HIR fixture.
+pub(super) enum SingleFileInterface<'a> {
+    Donor(&'a StableModuleOriginIdentity),
+    Relay(&'a PublicSemanticInterface),
+}
+
+pub(super) fn parse_single_file_with_interface(
+    source: &str,
+    interface: SingleFileInterface<'_>,
+) -> Result<SingleFileAst, PreparedFailure> {
+    let path = match &interface {
+        SingleFileInterface::Donor(_) => "@mod.moth",
+        SingleFileInterface::Relay(_) => "@entry.moth",
+    };
+    build_single_file_ast(
+        source,
+        path,
+        ExternalPackageRegistry::new(),
+        AstRecoveryPolicy::configured_defaults(),
+        Some(interface),
+    )
+}
+
+pub(super) struct SingleFileAst {
+    pub(super) build: AstBuildResult,
+    pub(super) paths: PathInternerFork,
+    pub(super) strings: StringTable,
+    pub(super) export_seed: Option<DirectExportSeed>,
+}
+
 fn parse_single_file_ast_build_result_inner(
     source: &str,
     path: &str,
     registry: ExternalPackageRegistry,
     recovery_policy: AstRecoveryPolicy,
 ) -> Result<(AstBuildResult, PathInternerFork, StringTable), PreparedFailure> {
-    let mut source_context = TestSourceContext::new(path);
+    let parsed = build_single_file_ast(source, path, registry, recovery_policy, None)?;
+    Ok((parsed.build, parsed.paths, parsed.strings))
+}
 
-    let mut path_fork = PathInternerFork::empty();
+fn build_single_file_ast(
+    source: &str,
+    path: &str,
+    registry: ExternalPackageRegistry,
+    recovery_policy: AstRecoveryPolicy,
+    interface: Option<SingleFileInterface<'_>>,
+) -> Result<SingleFileAst, PreparedFailure> {
+    let (mut source_context, source_files) = if interface.is_some() {
+        // A one-file database places its physical source just after the compilation root.
+        let source_id = SourceId::from_index(1);
+        let mut context = TestSourceContext::with_source_id(source_id, path);
+        let file = Path::new(path);
+        let files = SourceDatabase::build([file], file, None, context.preparation_parts().0)
+            .expect("authored HIR fixture source should register");
+        assert_eq!(files.get_by_canonical_path(file).unwrap().id, source_id);
+        (context, files)
+    } else {
+        (TestSourceContext::new(path), SourceDatabase::empty())
+    };
+    let mut path_fork = source_files.fork_path_interner();
     let style_directives = StyleDirectiveRegistry::built_ins();
     let external_package_registry = Arc::new(registry);
     let project_path_resolver = test_project_path_resolver();
@@ -320,6 +378,29 @@ fn parse_single_file_ast_build_result_inner(
         &output.structural_file_references,
         output.path_syntax.table(),
     );
+    let providers = match interface {
+        Some(SingleFileInterface::Relay(provider)) => {
+            assert!(
+                !output.file_dependency_clauses.is_empty(),
+                "relay must name the donor in an authored dependency clause"
+            );
+            SourceProviderDependencySet::new(
+                output
+                    .file_dependency_clauses
+                    .iter()
+                    .map(|clause| SourceProviderDependency {
+                        kind: ProviderDependencyKind::Authored {
+                            shell: clause.dependency.dependency_shell_id,
+                            route: PublicExportRoute::ROOT,
+                        },
+                        interface: provider,
+                    })
+                    .collect(),
+            )
+            .expect("relay dependency should resolve to the completed donor interface")
+        }
+        _ => SourceProviderDependencySet::default(),
+    };
 
     let prepared_syntax = prepare_header_syntax(
         &mut [output],
@@ -345,10 +426,10 @@ fn parse_single_file_ast_build_result_inner(
     let headers = bind_module_headers(
         prepared_syntax,
         external_package_registry.as_ref(),
-        &ExternalImportResolutionTable::default(),
-        &crate::compiler_frontend::public_interface::SourceProviderDependencySet::default(),
+        ExternalImportSourceResolutions::default(),
+        &providers,
         Some(&project_path_resolver),
-        &crate::compiler_frontend::source::SourceDatabase::empty(),
+        &source_files,
         string_table,
         &mut path_fork,
     )
@@ -380,6 +461,23 @@ fn parse_single_file_ast_build_result_inner(
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", string_table)
         .expect("test entry path fits");
+    let export_seed = match interface {
+        Some(SingleFileInterface::Donor(origin)) => Some(
+            build_direct_export_seed(
+                &SourceModuleOriginTable::from_synthetic_origin(&source_files, origin),
+                file_id,
+                &sorted.headers,
+                &sorted.module_symbols,
+                &providers,
+                &external_package_registry,
+                string_table,
+                &path_fork,
+            )
+            .expect("donor export seed should project from authored headers"),
+        ),
+        _ => None,
+    };
+
     let build_result = Ast::new(
         AstBuildInput {
             headers: sorted.headers,
@@ -397,7 +495,6 @@ fn parse_single_file_ast_build_result_inner(
             path_fork: &mut path_fork,
             string_table,
             entry_dir: entry_path,
-            build_profile: FrontendBuildProfile::Dev,
             file_value_resolution: Some(file_value_resolution),
             config_resolution: None,
             build_config_values: Arc::new(Default::default()),
@@ -413,7 +510,12 @@ fn parse_single_file_ast_build_result_inner(
         },
     )?;
 
-    Ok((build_result, path_fork, std::mem::take(string_table)))
+    Ok(SingleFileAst {
+        build: build_result,
+        paths: path_fork,
+        strings: std::mem::take(string_table),
+        export_seed,
+    })
 }
 
 pub(crate) fn parse_single_file_ast_result(
@@ -617,38 +719,11 @@ fn authored_needle_offset(source: &str, needle: &str, occurrence: usize) -> usiz
     found.expect("the occurrence loop runs at least once")
 }
 
-/// Assert the first AST error is the expected scope-layout reason at the authored sites.
-///
-/// WHAT: pins the stable code, the reason key, the primary site and the single related opener or
-///       closer label against literal source text.
-/// WHY: every MOTH-SYNTAX-0041 row must prove *where* it points, not merely that parsing failed;
-///       one helper keeps those tables to one line per row.
-pub(crate) fn assert_ast_scope_layout(
-    result: &CompilationResult<()>,
-    source: &str,
-    expected_reason_key: &str,
-    primary: LayoutSite<'_>,
-    label: LayoutSite<'_>,
-) {
-    let diagnostic = assert_ast_diagnostic(result, "MOTH-SYNTAX-0041", Some(expected_reason_key));
-    assert_eq!(
-        ast_error_primary_span(diagnostic),
-        Some(primary.span_in(source)),
-        "{expected_reason_key}: primary site"
-    );
-    let labels = ast_error_label_spans(diagnostic);
-    assert_eq!(
-        labels,
-        vec![Some(label.span_in(source))],
-        "{expected_reason_key}: related label"
-    );
-}
-
 /// Assert the first AST error is an unclosed source scope with `expected_construct`.
 ///
 /// WHAT: pins the stable code, the typed construct, the truncation primary site and the one
 ///       opener label against literal source text.
-/// WHY: every construct that a `;` closes must report its own identity at the truncation rather
+/// WHY: every construct that a `}` closes must report its own identity at the truncation rather
 ///       than fall back to the delimiter family.
 pub(crate) fn assert_ast_unclosed_source_scope(
     result: &CompilationResult<()>,

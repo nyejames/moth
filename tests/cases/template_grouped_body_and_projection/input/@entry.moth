@@ -1,0 +1,22 @@
+@provider as imported
+@provider holder as imported_holder
+
+fill #= [in who:X]
+receiver #String = [:[from who]]
+card #= [:<p>[from = "Draft"]</p>]
+box #String = [:[from]]
+holder #= (open = card, done = "local")
+
+inserts #= [:[receiver:[fill]]/[receiver:[((fill))]]/[receiver:[((
+fill
+))]]/[receiver:[imported.fill]]/[receiver:[((imported.fill))]]]
+wrappers #= [:[box:[card:]]/[box:[(([card:]))]]]
+
+local_bare { -> String: return holder.done }
+local_grouped { -> String: return ((holder)).done }
+imported_bare { -> String: return imported_holder.done }
+imported_grouped { -> String: return ((imported_holder)).done }
+namespace_grouped { -> String: return ((imported.holder)).done }
+
+$runtime
+[:[inserts]|[wrappers]|[local_bare()]/[local_grouped()]/[imported_bare()]/[imported_grouped()]/[namespace_grouped()]]

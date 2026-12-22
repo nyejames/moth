@@ -1,5 +1,6 @@
-if true:
+if true {
     io.line("selected")
-else if false:
+else if false {
     io.line("unsupported")
-;
+}
+}

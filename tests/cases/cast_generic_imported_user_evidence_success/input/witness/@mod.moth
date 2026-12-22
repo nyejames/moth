@@ -1,32 +1,32 @@
 $export
-CUSTOM_DISPLAY must:
-    display |This| -> String
-;
+CUSTOM_DISPLAY = {
+    display {This -> String}
+}
 
 $export
-WitnessLabel = |
+WitnessLabel = (
     text String,
-|
+)
 
 $export
-WitnessBox type T is CUSTOM_DISPLAY = |
+WitnessBox type T is CUSTOM_DISPLAY = (
     value T,
-|
+)
 
 $export
-make_label |text String| -> WitnessLabel:
+make_label {text String  -> WitnessLabel:
     return WitnessLabel(text)
-;
+}
 
-display |this WitnessLabel| -> String:
+display {this WitnessLabel  -> String:
     return this.text
-;
+}
 
 WitnessLabel must CUSTOM_DISPLAY
 
-to_string type T is CUSTOM_DISPLAY |this WitnessBox of T| -> String:
+to_string type T is CUSTOM_DISPLAY {this WitnessBox of T  -> String:
     item T = this.value
     return item.display()
-;
+}
 
 WitnessBox must CASTABLE_TO_STRING

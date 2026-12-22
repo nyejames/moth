@@ -1,28 +1,31 @@
 -- Required const calls in template expression sites execute only when TIR folding selects that
 -- site, with the loop or branch bindings active there.
 
-format #|value String| -> String:
+format #{value String  -> String:
     return [: n=[value] ]
-;
+}
 
-list #|values {String}| -> String:
+list #{values [String]  -> String:
     return [: [loop values |value|:[format(value)];] ]
-;
+}
 
-fail #|| -> String:
+fail #{  -> String:
     assert(false, "inactive branch must not execute")
     return [: bad ]
-;
+}
 
-choose #|flag Bool| -> String:
-    if flag:
+choose #{flag Bool  -> String:
+    if flag {
         return [: ok ]
-    else
+    else:
         return [: [fail()] ]
-    ;
-;
+    }
+}
 
-items #String = list({"a", "b"})
+items #String = list(["a", "b"])
 choice #String = choose(true)
 
-[: [items] [choice] ]
+selected #String = [:[if false:[fail()]][loop 0 to 0:[fail()]][format("header")]]
+frame #String = [:X[if from show:[from a]][from b]]
+[in title:[if false:[fail()]]selected-title[frame:[in a:[if from quiet:Q]][in b:[format("named")]]]]
+[: [items] [choice] [selected] [if false:[fail()]][loop 0 to 0:[fail()]][format("entry")] ]

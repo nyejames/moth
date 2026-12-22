@@ -16,8 +16,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity, PreparedFailure,
-    SourceSpanCapacityResource,
+    DiagnosticBag, PreparedFailure, SourceSpanCapacityResource,
 };
 use crate::compiler_frontend::headers::parse_file_headers::{
     FileFrontendPrepareError, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole,
@@ -419,7 +418,6 @@ pub(super) struct ModuleSyntaxDiscovery<'a, 'texts> {
     path_fork: PathInternerFork,
     prepared_outputs: PreparedSourceSlots,
     resolved_file_references: ResolvedFileReferenceTable,
-    warnings: Vec<DiagnosticDraft>,
     source_byte_count: usize,
     contains_moth_template: bool,
     #[cfg(feature = "timers")]
@@ -441,7 +439,7 @@ pub(super) struct RegisteredModuleSources {
 /// One facade root's completed preparation retained for its module's later discovery walk.
 ///
 /// WHAT: keeps the prepared output beside the string/path delta that issued its identities and the
-///       byte and warning facts the walk would otherwise accumulate while preparing the facade.
+///       byte facts the walk would otherwise accumulate while preparing the facade.
 /// WHY: consumer namespaces need public route facts before any module walk runs, yet the walk must
 ///      consume exactly this output instead of tokenizing or parsing the facade a second time.
 ///      The local domains travel with the output so adoption can merge them into the walk's own
@@ -452,7 +450,6 @@ pub(super) struct FacadePreparedSource {
     pub(super) string_base_len: usize,
     pub(super) path_fork: PathInternerFork,
     pub(super) source_byte_len: usize,
-    pub(super) warnings: Vec<DiagnosticDraft>,
 }
 
 impl ModulePreparationContext<'_> {
@@ -507,7 +504,6 @@ impl ModulePreparationContext<'_> {
             prepared_outputs,
             path_fork,
             resolved_file_references: ResolvedFileReferenceTable::new(),
-            warnings: Vec::new(),
             source_byte_count: 0,
             contains_moth_template: false,
             #[cfg(feature = "timers")]
@@ -549,12 +545,11 @@ impl ModulePreparationContext<'_> {
         mut path_fork: PathInternerFork,
         source_byte_count: usize,
         #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
-    ) -> Result<(PreparedModule, Vec<DiagnosticDraft>), PreparedFailure> {
+    ) -> Result<PreparedModule, PreparedFailure> {
         // The supplied fork must carry the authoritative source-table prefix: retained inputs
         // and outputs address source paths through this database's numeric `PathId` domain.
         Self::validate_path_fork_base(&path_fork, self.source_files)?;
 
-        let mut warnings = Vec::new();
         // Discovery owns the final source identity domain and supplies this database in
         // deterministic logical-path order. Prepared inputs carry only these final IDs, so the
         // preparation phase does not construct or rebind a traversal-local identity table.
@@ -591,7 +586,7 @@ impl ModulePreparationContext<'_> {
         //    during discovery, and deferred inputs resolve their kind from the authoritative
         //    source database before their one preparation. Merge/remap once before aggregating
         //    header syntax.
-        let (prepared_header_syntax, file_warnings) = timed_stage_attributed!(
+        let prepared_header_syntax = timed_stage_attributed!(
             crate::timing::TimingMetric::FrontendPrepare,
             timing_context,
             {
@@ -609,15 +604,20 @@ impl ModulePreparationContext<'_> {
                 )
             }
         )?;
-        warnings.extend(file_warnings);
 
         // The final source IDs are mapped to the stable module origin used by this compilation.
         // Directory discovery supplies the same boundary table through `begin_syntax_discovery`;
         // single-file discovery has already finalized it before calling this phase.
-        let source_module_origins = Arc::new(SourceModuleOriginTable::from_synthetic_origin(
-            self.source_files,
-            &stable_origin,
-        ));
+        let root = entry_file_path.parent().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                "selected source has no containing directory",
+            )
+        })?;
+        let source_module_origins = Arc::new(
+            SourceModuleOriginTable::from_synthetic_origin(self.source_files, &stable_origin)
+                .with_synthetic_sources(self.source_files, root)?,
+        );
 
         // Resolve the selected source's `SourceId` through the boundary source database once and
         // validate that the synthetic origin table maps it to the expected origin.
@@ -630,24 +630,21 @@ impl ModulePreparationContext<'_> {
 
         // Retain the deterministic preparation context so semantic compilation can continue
         // against the same string table, path fork and boundary source identities.
-        Ok((
-            PreparedModule {
-                semantic: PreparedModuleInput {
-                    root_file_ids: ModuleRootFiles::default(),
-                    selected_file: Some((selected_source_id, selected_role)),
-                    candidate_source_ids,
-                    source_module_origins,
-                    prepared_header_syntax,
-                    resolved_file_references: ResolvedFileReferenceTable::new(),
-                    string_table,
-                    path_fork,
-                    source_file_count: module_file_count,
-                    source_byte_count,
-                },
-                contains_moth_template,
+        Ok(PreparedModule {
+            semantic: PreparedModuleInput {
+                root_file_ids: ModuleRootFiles::default(),
+                selected_file: Some((selected_source_id, selected_role)),
+                candidate_source_ids,
+                source_module_origins,
+                prepared_header_syntax,
+                resolved_file_references: ResolvedFileReferenceTable::new(),
+                string_table,
+                path_fork,
+                source_file_count: module_file_count,
+                source_byte_count,
             },
-            warnings,
-        ))
+            contains_moth_template,
+        })
     }
 
     /// Validate that a caller-provided path fork carries the authoritative source prefix.
@@ -747,7 +744,7 @@ impl ModulePreparationContext<'_> {
         selected_file: Option<(&Path, FileRole)>,
         reached_root_roles: &[(SourceId, FileRole)],
         source_byte_count: usize,
-    ) -> Result<(PreparedHeaderSyntax, Vec<DiagnosticDraft>), PreparedFailure> {
+    ) -> Result<PreparedHeaderSyntax, PreparedFailure> {
         // Retained direct-preparation inputs use the source database's path domain. The mutable
         // module fork must carry that authoritative prefix before worker snapshots are created.
         Self::validate_path_fork_base(path_fork, self.source_files)?;
@@ -837,7 +834,7 @@ impl ModulePreparationContext<'_> {
     /// Merge chunk-local string tables and place prepared file outputs into source-order slots.
     ///
     /// WHAT: all scheduling strategies converge here after producing chunk records. String-table
-    ///       deltas, warnings and diagnostics follow deterministic chunk order; prepared outputs
+    ///       deltas and diagnostics follow deterministic chunk order; prepared outputs
     ///       are placed by `file_index` so header order follows the original module input. The
     ///       module allowance is applied only after every chunk delta has merged.
     /// WHY: chunk-local workers may finish in any order, but an unfilled slot means a selected
@@ -849,7 +846,7 @@ impl ModulePreparationContext<'_> {
         module_file_count: usize,
         base_len: usize,
         module_error_allowance: Option<NonZeroU32>,
-    ) -> Result<(PreparedHeaderSyntax, Vec<DiagnosticDraft>), PreparedFailure> {
+    ) -> Result<PreparedHeaderSyntax, PreparedFailure> {
         // Completion order is a scheduler detail. Merge order is the module input order encoded
         // by deterministic chunk indexes; prepared outputs are then placed by `file_index`, so
         // header order never depends on which worker finished first.
@@ -870,7 +867,6 @@ impl ModulePreparationContext<'_> {
             }
         }
         let mut prepared_outputs = PreparedSourceSlots::new(module_file_count);
-        let mut warnings = Vec::new();
         let mut diagnostics = Vec::new();
         let mut const_fragment_source_count = 0usize;
         let mut runtime_fragment_source_count = 0usize;
@@ -935,7 +931,6 @@ impl ModulePreparationContext<'_> {
                                 output.require_frozen_path_syntax()?;
                             }
                         }
-                        warnings.extend(output.warnings.take_diagnostics());
                         prepared_outputs
                             .insert(prepared_file.file_index, prepared_file.source_id, output)
                             .map_err(PreparedFailure::from)?;
@@ -958,13 +953,7 @@ impl ModulePreparationContext<'_> {
                                 error.remap_path_ids(&path_remap);
                             }
                         }
-                        let FileFrontendPrepareError {
-                            warnings: file_warnings,
-                            diagnostic,
-                            ..
-                        } = error;
-                        warnings.extend(file_warnings.into_diagnostics());
-                        diagnostics.push(diagnostic);
+                        diagnostics.push(error.diagnostic);
                     }
                     Err(FileFrontendPrepareFailure::Infrastructure(error)) => {
                         return Err(PreparedFailure::Infrastructure(error.into()));
@@ -986,11 +975,10 @@ impl ModulePreparationContext<'_> {
             // Move the module table into the prepared batch; the caller discards its table on
             // this diagnosed path, so no clone is needed to carry the diagnostics.
             let table = string_table.take_for_handoff();
-            warnings.extend(diagnostics);
-            let discovery_stops =
-                retain_within_module_error_allowance(&mut warnings, module_error_allowance);
+            let mut diagnostics = DiagnosticBag::from_diagnostics(diagnostics);
+            let discovery_stops = diagnostics.retain_within_error_allowance(module_error_allowance);
             let mut batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                DiagnosticBag::from_diagnostics(warnings),
+                diagnostics,
                 table,
                 None,
                 || Some(Arc::new(path_fork.shared_table())),
@@ -1020,16 +1008,12 @@ impl ModulePreparationContext<'_> {
             Err(bag) => {
                 return Err(match bag {
                     HeaderPreparationFailure::Diagnosed(bag) => {
-                        // Move the module table and owned warnings into the prepared batch;
-                        // header aggregation failed, so the caller discards both without cloning.
-                        let mut diagnostics = warnings;
-                        diagnostics.extend(bag.into_diagnostics());
-                        let discovery_stops = retain_within_module_error_allowance(
-                            &mut diagnostics,
-                            module_error_allowance,
-                        );
+                        // Header aggregation failed; move its diagnostics and table into the batch.
+                        let mut diagnostics = bag;
+                        let discovery_stops =
+                            diagnostics.retain_within_error_allowance(module_error_allowance);
                         let mut batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                            DiagnosticBag::from_diagnostics(diagnostics),
+                            diagnostics,
                             string_table.take_for_handoff(),
                             None,
                             || Some(Arc::new(path_fork.shared_table())),
@@ -1044,7 +1028,7 @@ impl ModulePreparationContext<'_> {
             }
         };
 
-        Ok((prepared, warnings))
+        Ok(prepared)
     }
 
     #[allow(
@@ -1257,8 +1241,8 @@ impl ModuleSyntaxDiscovery<'_, '_> {
     /// output to the module walk that will retain it.
     ///
     /// WHY: the prepass prepares one facade root without finishing the module. Handing back the
-    ///      output alone would strand its local `StringId`/`PathId` domain and drop its warnings,
-    ///      so the adopting walk could neither remap nor account for it.
+    ///      output alone would strand its local `StringId`/`PathId` domain, so the adopting walk
+    ///      could not remap it.
     pub(super) fn into_facade_prepared_source(
         self,
         output: FileFrontendPrepareOutput,
@@ -1270,7 +1254,6 @@ impl ModuleSyntaxDiscovery<'_, '_> {
             string_base_len,
             path_fork: self.path_fork,
             source_byte_len: self.source_byte_count,
-            warnings: self.warnings,
         }
     }
 
@@ -1292,7 +1275,6 @@ impl ModuleSyntaxDiscovery<'_, '_> {
             string_base_len,
             path_fork,
             source_byte_len,
-            mut warnings,
         } = prepared;
 
         let string_remap = self
@@ -1307,15 +1289,7 @@ impl ModuleSyntaxDiscovery<'_, '_> {
 
         output.remap_string_ids(&string_remap)?;
         output.remap_path_ids(&path_remap)?;
-        // Warnings were detached from the output by `prepare_source`; they still hold the
-        // facade-local string/path IDs and must follow the same remap or they name another
-        // facade's identifier text.
-        for warning in &mut warnings {
-            warning.remap_string_ids(&string_remap);
-            warning.remap_path_ids(&path_remap);
-        }
         self.source_byte_count += source_byte_len;
-        self.warnings.extend(warnings);
         Ok(output)
     }
 
@@ -1448,18 +1422,14 @@ impl ModuleSyntaxDiscovery<'_, '_> {
             ),
         );
         source_spans.retain_span_builder(file_id, span_builder);
-        let mut output = match result {
+        let output = match result {
             Ok(delta) => delta,
             Err(FileFrontendPrepareFailure::Diagnosed(error)) => {
                 // Move the discovery table into the prepared batch; this source failed, so the
                 // discovery owner hands its table to the diagnosed lane instead of cloning.
-                let FileFrontendPrepareError {
-                    mut warnings,
-                    diagnostic,
-                } = error;
-                warnings.push(diagnostic);
+                let FileFrontendPrepareError { diagnostic } = error;
                 let batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                    warnings,
+                    DiagnosticBag::from(diagnostic),
                     self.string_table.take_for_handoff(),
                     None,
                     || Some(Arc::new(self.path_fork.shared_table())),
@@ -1472,7 +1442,6 @@ impl ModuleSyntaxDiscovery<'_, '_> {
         };
 
         self.source_byte_count += source_byte_len;
-        self.warnings.extend(output.warnings.take_diagnostics());
         Ok(output)
     }
 
@@ -1498,9 +1467,7 @@ impl ModuleSyntaxDiscovery<'_, '_> {
         self.prepared_outputs.insert(source_order, expected, output)
     }
 
-    pub(super) fn finish(
-        mut self,
-    ) -> Result<(PreparedModule, Vec<DiagnosticDraft>), PreparedFailure> {
+    pub(super) fn finish(mut self) -> Result<PreparedModule, PreparedFailure> {
         let module_error_allowance = self.context.module_error_allowance;
         let ordered_slots = self.prepared_outputs.into_ordered_outputs();
         let mut prepared_outputs: Vec<FileFrontendPrepareOutput> = ordered_slots
@@ -1528,16 +1495,12 @@ impl ModuleSyntaxDiscovery<'_, '_> {
             Err(bag) => {
                 return Err(match bag {
                     HeaderPreparationFailure::Diagnosed(bag) => {
-                        // `finish` owns `self`, so move its table and warnings into the prepared
-                        // batch instead of cloning the local table to carry the diagnostics.
-                        let mut diagnostics = self.warnings;
-                        diagnostics.extend(bag.into_diagnostics());
-                        let discovery_stops = retain_within_module_error_allowance(
-                            &mut diagnostics,
-                            module_error_allowance,
-                        );
+                        // Move the diagnostics and local table into the prepared batch.
+                        let mut diagnostics = bag;
+                        let discovery_stops =
+                            diagnostics.retain_within_error_allowance(module_error_allowance);
                         let mut batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                            DiagnosticBag::from_diagnostics(diagnostics),
+                            diagnostics,
                             self.string_table,
                             None,
                             || Some(Arc::new(self.path_fork.shared_table())),
@@ -1587,25 +1550,21 @@ impl ModuleSyntaxDiscovery<'_, '_> {
             "the resolved preparation anchor must be the root or selected-source anchor"
         );
 
-        let warnings = self.warnings;
-        Ok((
-            PreparedModule {
-                semantic: PreparedModuleInput {
-                    root_file_ids,
-                    selected_file,
-                    candidate_source_ids: self.candidate_source_ids,
-                    source_module_origins: self.source_module_origins,
-                    prepared_header_syntax,
-                    resolved_file_references: self.resolved_file_references,
-                    string_table: self.string_table,
-                    path_fork: self.path_fork,
-                    source_file_count,
-                    source_byte_count: self.source_byte_count,
-                },
-                contains_moth_template: self.contains_moth_template,
+        Ok(PreparedModule {
+            semantic: PreparedModuleInput {
+                root_file_ids,
+                selected_file,
+                candidate_source_ids: self.candidate_source_ids,
+                source_module_origins: self.source_module_origins,
+                prepared_header_syntax,
+                resolved_file_references: self.resolved_file_references,
+                string_table: self.string_table,
+                path_fork: self.path_fork,
+                source_file_count,
+                source_byte_count: self.source_byte_count,
             },
-            warnings,
-        ))
+            contains_moth_template: self.contains_moth_template,
+        })
     }
 }
 
@@ -1698,43 +1657,6 @@ fn frontend_source<'a>(
             )
         }
     })
-}
-
-/// Apply one module's error allowance to the diagnostics ready for one prepared batch.
-///
-/// WHAT: keeps every warning or note and the first `allowance` error drafts in their existing
-///       canonical order, dropping later error drafts. Returns the stop metadata the batch must
-///       carry.
-/// WHY: parallel preparation may finish speculative file work that found more independent errors
-///      than the module may retain. The cut runs after canonical chunk ordering and after every
-///      chunk's string/path delta and span builder has been restored, so a discarded diagnostic
-///      still leaves its file's identity and span ownership complete.
-fn retain_within_module_error_allowance(
-    diagnostics: &mut Vec<DiagnosticDraft>,
-    allowance: Option<NonZeroU32>,
-) -> DiagnosticDiscoveryStops {
-    let Some(allowance) = allowance else {
-        return DiagnosticDiscoveryStops::NONE;
-    };
-    let mut retained_errors = 0u32;
-    let mut dropped_error = false;
-    diagnostics.retain(|diagnostic| {
-        if diagnostic.severity() != DiagnosticSeverity::Error {
-            return true;
-        }
-        if retained_errors < allowance.get() {
-            retained_errors += 1;
-            true
-        } else {
-            dropped_error = true;
-            false
-        }
-    });
-    if dropped_error {
-        DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE
-    } else {
-        DiagnosticDiscoveryStops::NONE
-    }
 }
 
 fn plan_file_preparation_chunks(

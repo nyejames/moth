@@ -19,7 +19,9 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
-use crate::compiler_frontend::declaration_syntax::signature_members::FunctionReturnContractSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    FunctionReturnContractSyntax, SignatureMemberKind,
+};
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderKind, HeaderParseOptions, parse_file_headers_with_table,
@@ -583,14 +585,14 @@ fn register_error_nominal_type(
         path_fork,
         string_table,
     );
-    let struct_def = crate::compiler_frontend::datatypes::definitions::StructTypeDefinition {
+    let struct_def = crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition {
         id: crate::compiler_frontend::datatypes::ids::NominalTypeId(0),
         path: error_path,
         fields: Vec::new().into(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     };
-    let (_, error_type_id) = type_environment.register_nominal_struct(struct_def);
+    let (_, error_type_id) = type_environment.register_nominal_custom(struct_def);
     error_type_id
 }
 
@@ -689,7 +691,7 @@ fn assert_registered_core_cast_trait(
 
 #[test]
 fn trait_this_substitution_preserves_authored_signature_spans() {
-    let source = "CLONE_VALUE must:\n    clone_value |This, other This| -> This\n;\n";
+    let source = "CLONE_VALUE = {\n    clone_value {This, other This -> This}\n}\n";
     let mut strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let path = std::path::PathBuf::from("requirement.moth");
@@ -746,8 +748,8 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
     let original_parameter_type_spans: Vec<_> = signature
         .parameters
         .iter()
-        .map(|parameter| match &parameter.type_annotation {
-            ParsedTypeRef::This { span, .. } => *span,
+        .map(|parameter| match &parameter.kind {
+            SignatureMemberKind::DeclaredType(ParsedTypeRef::This { span, .. }) => *span,
             other => panic!("expected authored This parameter, got {other:?}"),
         })
         .collect();
@@ -811,8 +813,10 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
         .iter()
         .zip(&original_parameter_type_spans)
     {
-        let (span, range) = match &parameter.type_annotation {
-            ParsedTypeRef::Named { name, span, .. } if *name == concrete_name => {
+        let (span, range) = match &parameter.kind {
+            SignatureMemberKind::DeclaredType(ParsedTypeRef::Named { name, span, .. })
+                if *name == concrete_name =>
+            {
                 let span = *span;
                 let range = span
                     .expect("substituted parameter type should retain its span")
@@ -848,7 +852,7 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
 #[test]
 fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
     let source =
-        "-- é🦋\nRENDERABLE must:\n    render |This| -> String\n    render |This| -> String\n;\n";
+        "-- é🦋\nRENDERABLE = {\n    render {This -> String},\n    render {This -> String}\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0070", None);
     let primary_span = ast_error_primary_span(diagnostic)
@@ -879,7 +883,7 @@ fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
 #[test]
 fn builtin_numeric_conformance_targets_report_exact_target_spans() {
     for target in FixedScalar::ALL.into_iter().map(|scalar| scalar.name()) {
-        let source = format!("DISPLAYABLE must:\n;\n{target} must DISPLAYABLE\n");
+        let source = format!("DISPLAYABLE = {{}}\n{target} must DISPLAYABLE\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -901,7 +905,7 @@ fn builtin_numeric_conformance_targets_report_exact_target_spans() {
 
 #[test]
 fn incompatible_fixed_cast_conformances_report_both_source_spans() {
-    let source = "Thing = | value I8 |\nThing must CASTABLE_TO_I8\nThing must TRY_CASTABLE_TO_I8\n";
+    let source = "Thing = ( value I8 )\nThing must CASTABLE_TO_I8\nThing must TRY_CASTABLE_TO_I8\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -939,7 +943,7 @@ fn incompatible_fixed_cast_conformances_report_both_source_spans() {
 #[test]
 fn dec_conformance_targets_report_builtin_target_with_exact_spans() {
     for target in ["Dec", "Dec2", "_Dec", "__dEc01"] {
-        let source = format!("DISPLAYABLE must:\n;\n{target} must DISPLAYABLE\n");
+        let source = format!("DISPLAYABLE = {{}}\n{target} must DISPLAYABLE\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
@@ -961,7 +965,7 @@ fn dec_conformance_targets_report_builtin_target_with_exact_spans() {
 
 #[test]
 fn unknown_trait_reference_diagnostic_retains_exact_reference_span() {
-    let source = "Thing = | value I32 |\nThing must UNKNOWN\n";
+    let source = "Thing = ( value I32 )\nThing must UNKNOWN\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0069", None);
     let trait_span = ast_error_primary_span(diagnostic)

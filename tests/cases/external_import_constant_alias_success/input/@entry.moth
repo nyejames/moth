@@ -1,4 +1,4 @@
-@core/math PI as pi
+@core/math pi as circle
 
-pi_value = pi
+pi_value = circle
 io.line([: [pi_value]])

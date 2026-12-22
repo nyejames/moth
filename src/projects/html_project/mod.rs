@@ -31,3 +31,9 @@ pub(crate) mod wasm;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// Artifacts produced for one HTML entry, regardless of backend.
+pub(crate) struct CompiledHtmlModuleArtifacts {
+    pub output_files: Vec<crate::build_system::build::OutputFile>,
+    pub html_output_path: std::path::PathBuf,
+}

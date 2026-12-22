@@ -1,6 +1,7 @@
-@utils identity as same, wrap as render
+@utils identity as same, wrap as render, label
 
 first = same("a")
 second = render(42)
 third = render("b")
-~[:[first] [second] [third]]
+$runtime
+[:[first] [second] [third] [label(7)]]

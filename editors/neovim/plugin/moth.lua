@@ -1,0 +1,1 @@
+require('moth.injections').register()

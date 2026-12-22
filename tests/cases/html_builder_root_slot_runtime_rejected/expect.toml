@@ -8,7 +8,7 @@ diagnostic_codes = ["MOTH-SYNTAX-0022"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 path = "input/@entry.moth"
-line = 1
+line = 2
 
 [backends.html_wasm]
 mode = "failure"
@@ -18,4 +18,4 @@ diagnostic_codes = ["MOTH-SYNTAX-0022"]
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 path = "input/@entry.moth"
-line = 1
+line = 2

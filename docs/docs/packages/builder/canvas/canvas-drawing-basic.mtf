@@ -1,9 +1,6 @@
 `@builder/web/canvas` gives you 2D canvas drawing. Bind it when you need to draw
 shapes, text, images or pixels onto a `<canvas>` element.
 
-The package ships as a skeleton. It will grow as the language and standard
-library mature.
-
 ### Binding
 
 Bind the functions you need with a direct-selection clause.
@@ -47,5 +44,4 @@ use shared access. The `~` goes before the value you're mutating.
     width = canvas_width(canvas)
 ]
 
-For the full function surface, opaque type rules, pixel access and deferred
-surfaces, see @#canvas-drawing (@builder/web/canvas advanced).
+For the full function surface, opaque type rules and pixel access, see @#canvas-drawing (@builder/web/canvas advanced).

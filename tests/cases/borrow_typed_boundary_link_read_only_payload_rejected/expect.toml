@@ -1,0 +1,13 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-BORROW-0007"]
+message_contains = ["immutable local `found`"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-BORROW-0007"
+reason = "invalid_mutable_access.immutable_place"
+path = "input/@entry.moth"
+line = 7
+column = 17
+count = 1

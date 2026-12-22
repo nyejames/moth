@@ -10,7 +10,6 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::build_system::BuildProfile;
 use crate::build_system::build::{
     BuildBootstrap, BuilderSelection, bootstrap_project_build, finish_successful_project_warnings,
 };
@@ -19,7 +18,7 @@ use crate::build_system::create_project_modules::compiled_boundary::FrozenRender
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
-use crate::build_system::path_validation::check_if_valid_path;
+use crate::build_system::path_validation::{check_if_valid_path, normalize_entry_path};
 use crate::compiler_frontend::build_config::{
     BuildCommandLocation, BuildConfigInputEntry, BuildConfigInputSet, BuildConfigInputValue,
     BuildConfigValueLocation, BuildInputName, PrimitiveBuildValue,
@@ -33,15 +32,6 @@ use crate::compiler_frontend::compiler_messages::render::terse;
 use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 
-/// Build profile selector for frontend benchmarks.
-///
-/// WHAT: a narrow public selector that converts into the build-system `BuildProfile` at the
-/// benchmark boundary without exposing internal compiler types in the benchmark API.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrontendBenchmarkBuildProfile {
-    Dev,
-    Release,
-}
 /// One typed build-config input supplied to a frontend benchmark.
 ///
 /// The benchmark adapter converts this value directly into the compiler-owned primitive carrier;
@@ -75,7 +65,6 @@ impl FrontendBenchmarkInput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrontendBenchmarkOptions {
     pub entry_path: PathBuf,
-    pub build_profile: FrontendBenchmarkBuildProfile,
     pub build_config_inputs: Vec<FrontendBenchmarkInput>,
 }
 
@@ -218,6 +207,7 @@ pub struct FrontendBenchmarkRetention {
     pub source_tokens_shape_capacity_bytes: usize,
     pub source_tokens_span_bytes: usize,
     pub source_tokens_span_capacity_bytes: usize,
+    pub source_tokens_bracket_pair_bytes: usize,
     pub source_tokens_numeric_store_bytes: usize,
     pub source_tokens_numeric_store_capacity_bytes: usize,
     pub source_tokens_path_store_bytes: usize,
@@ -329,6 +319,7 @@ impl From<FrozenRenderRetentionMetrics> for FrontendBenchmarkRetention {
             source_tokens_shape_capacity_bytes: metrics.source_tokens_shape_capacity_bytes,
             source_tokens_span_bytes: metrics.source_tokens_span_bytes,
             source_tokens_span_capacity_bytes: metrics.source_tokens_span_capacity_bytes,
+            source_tokens_bracket_pair_bytes: metrics.source_tokens_bracket_pair_bytes,
             source_tokens_numeric_store_bytes: metrics.source_tokens_numeric_store_bytes,
             source_tokens_numeric_store_capacity_bytes: metrics
                 .source_tokens_numeric_store_capacity_bytes,
@@ -639,9 +630,7 @@ fn run_frontend_benchmark_with_configured_warning_owner(
             ),
         )
     })?;
-    let normalized = if path.trim().is_empty() { "." } else { path };
-
-    let valid_path = match check_if_valid_path(normalized) {
+    let valid_path = match check_if_valid_path(normalize_entry_path(path)) {
         Ok(path) => path,
         Err(error) => {
             let messages: CompilationResult<()> = Err(error.into());
@@ -662,11 +651,13 @@ fn run_frontend_benchmark_with_configured_warning_owner(
         mut frontend_surface,
         validated_directory_output_settings,
         mut project_source_builder,
+        selected_packages,
         build_config_inputs,
     } = match bootstrap_project_build(
         builder_selection.backend.as_ref(),
         valid_path,
         &requested_inputs,
+        None,
     ) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {
@@ -684,20 +675,16 @@ fn run_frontend_benchmark_with_configured_warning_owner(
     let mut project_source_files = None;
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(string_table);
     configure_warning_owner(&mut warning_owner);
-    let build_profile = match options.build_profile {
-        FrontendBenchmarkBuildProfile::Release => BuildProfile::Release,
-        FrontendBenchmarkBuildProfile::Dev => BuildProfile::Dev,
-    };
 
     let (messages, retention, compilation_failed) = match compile_project_frontend_with_inputs(
         &mut config,
-        build_profile,
         validated_directory_output_settings.as_ref(),
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        selected_packages,
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     ) {

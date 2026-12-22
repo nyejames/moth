@@ -1,0 +1,4 @@
+fixed [4 Char] = ['A']
+text = fixed is "A"
+$runtime
+[:unreachable]

@@ -1,15 +1,15 @@
-can_error || -> I32, Error?!:
+can_error {  -> I32, Error?!:
     return! Error("optional_error_boom")
-;
+}
 
-recover || -> I32:
-    value = can_error() catch |err|:
-        if err is not none:
+recover {  -> I32:
+    value = can_error() catch |err| {
+        if err is not none {
             io.line("optional_error_present")
-        ;
+        }
         then 0
-    ;
+    }
     return value
-;
+}
 
 io.line([: [recover()]])

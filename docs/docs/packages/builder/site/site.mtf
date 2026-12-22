@@ -22,3 +22,23 @@ paths. It doesn't inspect the current page or browser. Use
 @../page (@builder/web/page) for live browser state. In particular, `site.url` builds
 links at compile time while `page.url()` reads the current browser address at
 runtime.
+
+### Publishing a route
+
+Import `@builder/web/site Route` to construct values for the HTML
+builder's `routes` slot. The package declares one Custom Type.
+
+[codeblock, $code "moth":
+    $export
+    Route = (
+        path String,
+    :
+        Page = (body String, title String? = none),
+        File = (content String),
+    )
+]
+
+Use `Route::Page` for an HTML document and `Route::File` for exact UTF-8
+text. A link such as `@::feed.xml` checks that a generated output exists.
+`site.url` simply appends its suffix. See @../../../project-structure/#html-routing-and-artifacts
+(HTML routes) for paths, output names and a complete blog example.

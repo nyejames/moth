@@ -1,0 +1,5 @@
+Ordinary traits may overlap. A cast needs a single conversion for its
+source and target. Choose `to_string` if conversion always succeeds.
+Choose `try_to_string` if the caller must handle failure. If both match,
+remove or rename one of them. You can still provide a conversion to a
+different target.

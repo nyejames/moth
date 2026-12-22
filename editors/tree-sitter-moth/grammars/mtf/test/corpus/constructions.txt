@@ -1,0 +1,229 @@
+==================
+Construction overrides stay local to their body in an implicit template
+==================
+**Outer** [$html:<div>[: **Default** [name]][$raw:<i>[value]</i>]</div>] then [: **Default again** [later]].
+---
+
+(template_file
+  (template_text)
+  (construction head: (construction_head formatter: (formatter_directive))
+    body: (template_body
+      (template_text)
+      (construction body: (template_body (template_text)
+        (construction head: (construction_head (identifier)))))
+      (construction head: (construction_head formatter: (formatter_directive))
+        body: (template_body (template_text)
+          (construction head: (construction_head (identifier)))
+          (template_text)))
+      (template_text)))
+  (template_text)
+  (construction body: (template_body (template_text)
+    (construction head: (construction_head (identifier)))))
+  (template_text))
+
+==================
+Construction CSS remains live while adjacent listing and note bodies are opaque
+==================
+Styles [$css "inline":color: [colour];] [$note: [draft]] [$code "text":[literal]] then [live].
+---
+
+(template_file
+  (template_text)
+  (construction head: (construction_head formatter: (formatter_directive operand: (string)))
+    body: (template_body (template_text)
+      (construction head: (construction_head (identifier)))
+      (template_text)))
+  (template_text)
+  (construction head: (construction_head (note_directive))
+    body: (note_body (note_text) (note_brackets (note_body (note_text)))))
+  (template_text)
+  (construction head: (construction_head formatter: (code_directive operand: (string)))
+    body: (listing_body (listing_brackets (listing_body (listing_text)))))
+  (template_text)
+  (construction head: (construction_head (identifier)))
+  (template_text))
+
+==================
+Construction incomplete listing keeps preceding live data and its literal child
+==================
+Keep [value] then [$code "text":[literal]
+---
+
+(template_file
+  (template_text)
+  (construction head: (construction_head (identifier)))
+  (template_text)
+  (construction head: (construction_head formatter: (code_directive operand: (string)))
+    body: (listing_body (listing_brackets (listing_body (listing_text))))
+    close: (MISSING "]")))
+
+==================
+Construction incomplete note keeps preceding live data and its opaque body
+==================
+[:[live][$note:keep [x]
+---
+
+(ERROR
+  (construction head: (construction_head (identifier)))
+  (construction_head (note_directive))
+  (note_body (note_text) (note_brackets (note_body (note_text)))))
+
+==================
+Qualified variants reject exact source words but keep Unicode continuations
+==================
+[Event::case] [Event::caseé]
+---
+
+(template_file
+  (construction head: (construction_head (identifier))
+    (ERROR (identifier)))
+  (template_text)
+  (construction head: (construction_head
+    (choice_expression type: (identifier) variant: (identifier)))))
+
+==================
+Slot reads, guards, inserts and slot loops share the source key and type roles
+==================
+[if from title,:## [from title = "Draft",]]
+[loop from rows [String] |row, index|:[index]. [row]]
+[loop from 1 [[Stringé]] |row|:[from]]
+[card:[in title, $md:Guide]]
+---
+
+(template_file
+  (construction head: (construction_head (slot_guard target: (identifier)))
+    body: (template_body (template_text)
+      (construction head: (construction_head (slot_read target: (identifier) default: (string))))))
+  (template_text)
+  (construction
+    head: (construction_head (loop_header
+      source: (slot_source target: (identifier) type: (slot_type element: (type_name (builtin_type))))
+      bindings: (loop_bindings item: (identifier) index: (identifier))))
+    body: (template_body
+      (construction head: (construction_head (identifier)))
+      (template_text)
+      (construction head: (construction_head (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head (loop_header
+      source: (slot_source target: (number) type: (slot_type element: (collection_type element: (type_name (identifier)))))
+      bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (slot_read)))))
+  (template_text)
+  (construction head: (construction_head (identifier))
+    body: (template_body
+      (construction head: (construction_head (slot_insert target: (identifier)) formatter: (formatter_directive))
+        body: (template_body (template_text))))))
+
+==================
+Slot loops accept a preceding formatter and ordinary element types
+==================
+[$html, loop from [String] |cell|:<td>[cell]</td>]
+[$code "moth", loop from [[4 I32]] |row|:42]
+[loop from [I32?] |value|:[value]]
+[loop from [[capacity I32]] |row|:[row]]
+[loop from [Box of I32] |box|:[box]]
+[loop from [[String = I32]] |map|:[map]]
+[loop from nodes [html.Node] |node|:[from]]
+---
+
+(template_file
+  (construction
+    head: (construction_head
+      formatter: (formatter_directive)
+      (loop_header
+        source: (slot_source type: (slot_type element: (type_name (builtin_type))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (template_body
+      (template_text)
+      (construction head: (construction_head (identifier)))
+      (template_text)))
+  (template_text)
+  (construction
+    head: (construction_head
+      formatter: (code_directive operand: (string))
+      (loop_header
+        source: (slot_source type: (slot_type
+          element: (fixed_collection_type capacity: (number) element: (type_name (builtin_type)))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (listing_body (listing_text)))
+  (template_text)
+  (construction
+    head: (construction_head
+      (loop_header
+        source: (slot_source type: (slot_type
+          element: (optional_type type: (type_name (builtin_type)))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (loop_header
+        source: (slot_source type: (slot_type
+          element: (fixed_collection_type capacity: (identifier) element: (type_name (builtin_type)))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (loop_header
+        source: (slot_source type: (slot_type
+          element: (generic_type
+            constructor: (type_name (identifier))
+            argument: (type_name (builtin_type)))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (loop_header
+        source: (slot_source type: (slot_type
+          element: (map_type
+            key: (type_name (builtin_type))
+            operator: (map_separator)
+            value: (type_name (builtin_type)))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (loop_header
+        source: (slot_source target: (identifier) type: (slot_type
+          element: (qualified_type (identifier) (identifier))))
+        bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (slot_read))))))
+
+==================
+Slot loop requires an item binding
+:error
+==================
+[loop from nodes [html.Node]:[from]]
+---
+
+==================
+Slot loop rejects an expression prefix
+:error
+==================
+[card, loop from [String] |cell|:[cell]]
+---
+
+==================
+Slot loop rejects another head item after a formatter
+:error
+==================
+[$html, card, loop from [String] |cell|:[cell]]
+---
+
+==================
+Slot loop source rejects a fixed-capacity collection type
+:error
+==================
+[loop from [4 I32] |row|:[row]]
+---
+
+==================
+Slot loop source rejects a map type
+:error
+==================
+[loop from [String = I32] |row|:[row]]
+---

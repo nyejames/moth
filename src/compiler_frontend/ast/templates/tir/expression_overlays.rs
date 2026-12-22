@@ -7,15 +7,18 @@
 //!      layers, precedence rules and cycle-guarded structural collection while
 //!      `TirView` remains the production read authority.
 
+use crate::compiler_frontend::ast::statements::loop_headers::validate_nonzero_step;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashSet, hash_map::Entry};
 use std::rc::Rc;
 
+use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
-use crate::compiler_frontend::ast::templates::tir::ids::{ExpressionSiteId, TemplateWrapperSetId};
+use crate::compiler_frontend::ast::templates::tir::ids::ExpressionSiteId;
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
 };
@@ -32,6 +35,7 @@ use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId, TemplateViewContext,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Collects committed structural expression IDs reachable from a template.
@@ -68,26 +72,150 @@ pub(crate) fn collect_effective_tir_expression_overlay_payloads<'store>(
     Ok(collector.into_payloads())
 }
 
-/// Root of an expression-site key-space walk.
-///
-/// WHAT: distinguishes a published template entry from a bare node root, such as
-///       a scratch subtree copy whose template entry does not exist yet.
-/// WHY: reachability serves both retained template references and value-carried
-///      subtree roots. A template root additionally carries conditional wrapper
-///      and runtime slot-plan dimensions that a bare node root does not. A
-///      derived node root is a bare node that will be published as the root of a
-///      structurally derived template retaining the source template's
-///      `conditional_child_wrapper_set`, so those wrappers stay reachable.
-///      Callers pass node roots only for structure minted by the active copy
-///      pass; those nodes own fresh identities rather than retained ones.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ReachableExpressionRoot {
-    Template(TemplateIrId),
-    Node(TemplateIrNodeId),
-    DerivedNode {
-        node: TemplateIrNodeId,
-        conditional_child_wrapper_set: TemplateWrapperSetId,
+/// Work for one ordinary typed template. The same site collection that
+/// resolves overlay precedence records where a selector's body ends. No
+/// store borrow survives execution of a site (which can itself build TIR).
+enum SiteStep {
+    Operand {
+        site: ExpressionSiteId,
+        expression: ExprId,
+        inherited: bool,
     },
+    Select {
+        node: TemplateIrNodeId,
+        end: usize,
+    },
+}
+
+#[derive(Default)]
+pub(crate) struct OrdinaryTemplateCalls {
+    steps: Vec<SiteStep>,
+    next: usize,
+    completed: FxHashMap<ExprId, ExprId>,
+    overrides: FxHashMap<ExpressionSiteId, ExprId>,
+}
+
+impl OrdinaryTemplateCalls {
+    pub(crate) fn collect(
+        view: &TirView<'_>,
+        expressions: &AstExpressionBuilder,
+    ) -> Result<Self, InfrastructureFailure> {
+        let mut collector =
+            ExpressionOverlayPayloadCollector::new(Some(view.clone()), Some(expressions));
+        collector.calls = Some(Self::default());
+        collector.collect_template(view.store(), view.root_ref())?;
+        Ok(collector.calls.unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "ordinary overlay collection lost its call schedule"
+            )
+        }))
+    }
+
+    pub(crate) fn next_operand(
+        &mut self,
+        store: &TemplateIrStore,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+        strings: &StringTable,
+    ) -> Result<Option<ExprId>, TemplateError> {
+        while let Some(step) = self.steps.get(self.next) {
+            self.next += 1;
+            match *step {
+                SiteStep::Operand { expression, .. } => {
+                    let Some(&replacement) = self.completed.get(&expression) else {
+                        return Ok(Some(expression));
+                    };
+                    self.record_override(replacement);
+                }
+                SiteStep::Select { node, end } => {
+                    let control = store.get_node(node).unwrap_or_else(|| {
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "ordinary site collection lost a control node"
+                        )
+                    });
+                    let skip = match &control.kind {
+                        TemplateIrNodeKind::Conditional {
+                            selector,
+                            selector_site_id,
+                            ..
+                        } => selector.skips_with_expression(
+                            self.overrides
+                                .get(selector_site_id)
+                                .copied()
+                                .unwrap_or_else(|| selector.condition_expression()),
+                            expressions,
+                            constants,
+                        )?,
+                        TemplateIrNodeKind::Loop {
+                            header,
+                            header_sites,
+                            ..
+                        } => {
+                            let selected = super::expression_constness::effective_loop_header(
+                                header,
+                                *header_sites,
+                                |site| Ok(self.overrides.get(&site).copied()),
+                            )?;
+                            let header = selected.as_ref().unwrap_or(header);
+                            let step = match header {
+                                TemplateLoopHeader::Range { range, .. } => range.step,
+                                TemplateLoopHeader::Collection { step, .. } => *step,
+                                TemplateLoopHeader::Conditional { .. }
+                                | TemplateLoopHeader::SlotCollection { .. } => None,
+                            };
+                            if let Some(step) = step {
+                                validate_nonzero_step(expressions.view(step)?, constants)?;
+                            }
+                            header.skips_body(expressions, constants, strings)?
+                        }
+                        _ => crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "template selector lost its control node"
+                        ),
+                    };
+                    if skip {
+                        self.next = end;
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn complete_operand(&mut self, id: ExprId, replacement: ExprId) {
+        self.completed.insert(id, replacement);
+        self.record_override(replacement);
+    }
+
+    fn record_override(&mut self, replacement: ExprId) {
+        let SiteStep::Operand {
+            site,
+            expression,
+            inherited,
+        } = self.steps[self.next - 1]
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "template continuation resumed without an operand"
+            )
+        };
+        // Structural sites already fall back to their original expression.
+        // A descendant overlay may be visible only during this traversal.
+        if inherited || replacement != expression {
+            self.overrides.insert(site, replacement);
+        }
+    }
+
+    pub(crate) fn install(
+        self,
+        store: &mut TemplateIrStore,
+        context: TemplateViewContext,
+    ) -> Result<TemplateViewContext, InfrastructureFailure> {
+        let replacements: Vec<_> = self.overrides.into_iter().collect();
+        replace_expression_overlay_entries(store, context, replacements)
+    }
 }
 
 /// Immutable union of retained expression sites reachable through one view.
@@ -349,22 +477,17 @@ impl ReachableExpressionSiteCache {
 
     fn record(
         &self,
-        root: ReachableExpressionRoot,
+        template_id: TemplateIrId,
         context: TemplateViewContext,
         summary: &Rc<ReachableExpressionSiteSummary>,
     ) {
-        let ReachableExpressionRoot::Template(template_id) = root else {
-            return;
-        };
         self.summaries.borrow_mut().insert(
             (template_id, reachability_context(context)),
             Rc::clone(summary),
         );
 
         // Only recorded summaries can be inherited by another walk, so only
-        // their directly observed sites need an owner entry. A node root's own
-        // sites stay in its summary and are tested directly by
-        // `retained_candidates`.
+        // their directly observed sites need an owner entry.
         let mut site_owners = self.site_owners.borrow_mut();
         for site_id in &summary.sites {
             match site_owners.entry(*site_id) {
@@ -440,21 +563,19 @@ fn reachability_context(context: TemplateViewContext) -> TemplateViewContext {
 /// Collects every retained expression site the root and context still reach.
 ///
 /// WHAT: walks `root` with the same structural transitions `TirView` applies,
-///       following the wrapper context of child occurrences, slot-owned wrapper
-///       sets, resolved slot sources, template-level conditional wrappers and
-///       retained runtime slot-plan roots, recording each reached site that
-///       predates the copy pass in the same walk. Sites owned by templates this
-///       pass published are suppressed: they are fresh identities no source
-///       overlay can name. Retained numeric-intake positions are skipped,
-///       matching every other overlay reader's completed-tree contract. When
-///       `root` names a template, the collected summary is recorded in `cache`
-///       so an enclosing rebase can inherit it instead of walking the template
-///       again.
+///       following resolved slot sources and retained runtime slot-plan roots,
+///       recording each reached site that predates the copy pass in the same
+///       walk. Sites owned by templates this pass published are suppressed: they
+///       are fresh identities no source overlay can name. Retained
+///       numeric-intake positions are skipped, matching every other overlay
+///       reader's completed-tree contract. The collected summary is recorded in
+///       `cache` so an enclosing rebase can inherit it instead of walking the
+///       template again.
 /// WHY: an expression overlay is the authority of one exact view context, and
 ///      expression authority is granted by `ExpressionSiteId` alone. A rebased
 ///      context may therefore keep an original site identity only while that
 ///      identity stays reachable through unchanged store-owned structure
-///      (wrapper templates, resolved slot sources and shared plans).
+///      (resolved slot sources and shared plans).
 ///      Collecting site IDs during the reachability walk avoids a second
 ///      structural traversal and the payload map that traversal would build for
 ///      values this caller never reads. The cache reuses those per-root results
@@ -470,11 +591,11 @@ fn reachability_context(context: TemplateViewContext) -> TemplateViewContext {
 ///      independent of descendant depth.
 pub(crate) fn collect_reachable_expression_sites<'cache>(
     store: &TemplateIrStore,
-    root: ReachableExpressionRoot,
+    root: TemplateIrId,
     context: TemplateViewContext,
     cache: &'cache ReachableExpressionSiteCache,
 ) -> Result<ReachableExpressionSites<'cache>, InfrastructureFailure> {
-    // The expression dimension cannot affect reachability: structural and wrapper
+    // The expression dimension cannot affect reachability: structural
     // transitions always inherit the parent overlay. Validate the carried
     // dimensions once so a missing overlay fails here instead of on first use.
     validate_context(store, context, "TIR expression reachability")?;
@@ -485,9 +606,8 @@ pub(crate) fn collect_reachable_expression_sites<'cache>(
         inherited_sites: Vec::new(),
         visited_views: FxHashSet::default(),
         visited_nodes: FxHashSet::default(),
-        visited_wrapper_sets: FxHashSet::default(),
     };
-    walk.walk_root(store, root, context)?;
+    walk.walk_template(store, root, context)?;
 
     let summary_id = cache.allocate_summary_id();
     let coverage = summary_coverage(&walk.inherited_sites, summary_id);
@@ -552,38 +672,9 @@ struct ReachableExpressionSiteWalk<'cache> {
     inherited_sites: Vec<Rc<ReachableExpressionSiteSummary>>,
     visited_views: FxHashSet<(TemplateIrId, TemplateViewContext)>,
     visited_nodes: FxHashSet<(TemplateIrNodeId, TemplateViewContext, bool)>,
-    visited_wrapper_sets: FxHashSet<(TemplateWrapperSetId, TemplateViewContext)>,
 }
 
 impl ReachableExpressionSiteWalk<'_> {
-    fn walk_root(
-        &mut self,
-        store: &TemplateIrStore,
-        root: ReachableExpressionRoot,
-        context: TemplateViewContext,
-    ) -> Result<(), InfrastructureFailure> {
-        match root {
-            ReachableExpressionRoot::Template(template_id) => {
-                self.walk_template(store, template_id, context)
-            }
-            // Both node roots are freshly copied structure owned by this pass,
-            // so their own sites are not retained identities.
-            ReachableExpressionRoot::Node(node_id) => {
-                self.walk_node(store, node_id, context, false)
-            }
-            ReachableExpressionRoot::DerivedNode {
-                node,
-                conditional_child_wrapper_set,
-            } => {
-                // The derived template preserves the source template-level
-                // wrapper set, so its wrapper templates remain reachable even
-                // though the copied bare root does not carry the set itself.
-                self.walk_wrapper_set(store, conditional_child_wrapper_set, context)?;
-                self.walk_node(store, node, context, false)
-            }
-        }
-    }
-
     fn walk_template(
         &mut self,
         store: &TemplateIrStore,
@@ -601,10 +692,6 @@ impl ReachableExpressionSiteWalk<'_> {
             )
         })?;
 
-        if let Some(wrapper_set_id) = template.conditional_child_wrapper_set {
-            self.walk_wrapper_set(store, wrapper_set_id, context)?;
-        }
-
         // A retained plan keeps its own original render roots across a copy, so
         // those roots are reachable through the copied template and their
         // expression sites keep their original identities.
@@ -616,37 +703,6 @@ impl ReachableExpressionSiteWalk<'_> {
 
         let record_sites = !self.cache.is_copied_template(template_id);
         self.walk_node(store, template.root, context, record_sites)
-    }
-
-    fn walk_wrapper_set(
-        &mut self,
-        store: &TemplateIrStore,
-        wrapper_set_id: TemplateWrapperSetId,
-        parent_context: TemplateViewContext,
-    ) -> Result<(), InfrastructureFailure> {
-        if !self
-            .visited_wrapper_sets
-            .insert((wrapper_set_id, parent_context))
-        {
-            return Ok(());
-        }
-
-        let wrapper_set = store.get_wrapper_set(wrapper_set_id).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "TIR expression reachability referenced missing wrapper set {wrapper_set_id}."
-                ),
-            )
-        })?;
-
-        for wrapper in &wrapper_set.wrappers {
-            let wrapper_context =
-                structural_transition_context(parent_context, wrapper.phase, wrapper.context);
-            self.walk_template(store, wrapper.root, wrapper_context)?;
-        }
-
-        Ok(())
     }
 
     fn walk_node(
@@ -698,13 +754,17 @@ impl ReachableExpressionSiteWalk<'_> {
                 header_sites,
                 body,
                 aggregate_wrapper,
+                slot_source,
             } => {
                 visit_loop_header_expression_sites(header, header_sites, |site_id, _| {
                     if record_sites {
                         self.sites.insert(site_id);
                     }
-                    Ok(())
+                    Ok::<_, InfrastructureFailure>(())
                 })?;
+                if let Some(slot_source) = slot_source {
+                    self.walk_node(store, slot_source.source, context, record_sites)?;
+                }
                 self.walk_node(store, *body, context, record_sites)?;
                 if let Some(wrapper) = aggregate_wrapper {
                     self.walk_node(store, *wrapper, context, record_sites)?;
@@ -712,27 +772,7 @@ impl ReachableExpressionSiteWalk<'_> {
                 Ok(())
             }
 
-            TemplateIrNodeKind::ChildTemplate {
-                reference,
-                occurrence_id,
-            } => {
-                if let Some(overlay_id) = context.wrapper_context {
-                    let overlay = store.wrapper_context_overlay(overlay_id).ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            format!(
-                                "TIR expression reachability referenced missing wrapper-context overlay {overlay_id}."
-                            ),
-                        )
-                    })?;
-                    if let Some(wrapper_context) = overlay.context_for_occurrence(*occurrence_id)
-                        && !wrapper_context.skip_parent_child_wrappers
-                        && let Some(wrapper_set_id) = wrapper_context.inherited_wrapper_set
-                    {
-                        self.walk_wrapper_set(store, wrapper_set_id, context)?;
-                    }
-                }
-
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 let child_context =
                     structural_transition_context(context, reference.phase, reference.context);
                 // A copied child root was already walked when its reference
@@ -757,17 +797,6 @@ impl ReachableExpressionSiteWalk<'_> {
             }
 
             TemplateIrNodeKind::Slot { placeholder } => {
-                // Slot-owned wrappers are applied around the injected content by
-                // the same view that resolves this occurrence.
-                if let Some(wrapper_set_id) = placeholder.child_wrapper_set {
-                    self.walk_wrapper_set(store, wrapper_set_id, context)?;
-                }
-                if !placeholder.skip_parent_child_wrappers
-                    && let Some(wrapper_set_id) = placeholder.applied_child_wrapper_set
-                {
-                    self.walk_wrapper_set(store, wrapper_set_id, context)?;
-                }
-
                 let Some(overlay_id) = context.slot_resolution else {
                     return Ok(());
                 };
@@ -798,28 +827,33 @@ impl ReachableExpressionSiteWalk<'_> {
 
             // A retained position is completed before overlay readers run, matching
             // every other overlay reader's completed-tree contract.
-            TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(()),
+            TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
+                Ok(())
+            }
         }
     }
 }
 
 /// Visits every expression site a loop header owns, in source order.
 ///
-/// WHAT: validates that the header variant and its stored site payload agree,
-///       then yields each site together with its structural expression.
-/// WHY: reachability only needs the site IDs, while payload collection needs the
-///      structural expressions as override fallbacks. Sharing this traversal
-///      keeps loop-header shape validation identical on both paths.
-fn visit_loop_header_expression_sites(
+/// Pairs the stored sites with expressions from the supplied header, checking
+/// that their shapes agree. Overlay collection passes structural fallbacks;
+/// skipped-operand validation passes effective expressions.
+pub(super) fn visit_loop_header_expression_sites<E: From<InfrastructureFailure>>(
     header: &TemplateLoopHeader,
     header_sites: &TemplateLoopHeaderExpressionSites,
-    mut visit: impl FnMut(ExpressionSiteId, ExprId) -> Result<(), InfrastructureFailure>,
-) -> Result<(), InfrastructureFailure> {
+    mut visit: impl FnMut(ExpressionSiteId, ExprId) -> Result<(), E>,
+) -> Result<(), E> {
     match (header, header_sites) {
         (
             TemplateLoopHeader::Conditional { condition },
             TemplateLoopHeaderExpressionSites::Conditional { condition: site_id },
         ) => visit(*site_id, *condition),
+
+        (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(()),
 
         (
             TemplateLoopHeader::Range { range, .. },
@@ -836,7 +870,8 @@ fn visit_loop_header_expression_sites(
                 _ => Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "TIR expression overlay collection found mismatched range loop step site.",
-                )),
+                )
+                .into()),
             }
         }
 
@@ -855,14 +890,16 @@ fn visit_loop_header_expression_sites(
                 _ => Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "TIR expression overlay collection found mismatched collection loop step site.",
-                )),
+                )
+                .into()),
             }
         }
 
         _ => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "TIR expression overlay collection found mismatched loop-header expression sites.",
-        )),
+        )
+        .into()),
     }
 }
 
@@ -871,48 +908,51 @@ fn visit_loop_header_expression_sites(
 pub(crate) fn replace_expression_overlay_entries(
     store: &mut TemplateIrStore,
     base: TemplateViewContext,
-    replacements: impl IntoIterator<Item = (ExpressionSiteId, ExprId)>,
+    mut replacements: Vec<(ExpressionSiteId, ExprId)>,
 ) -> Result<TemplateViewContext, InfrastructureFailure> {
-    let mut replacement_entries = Vec::new();
-    let mut replacement_site_ids = FxHashSet::default();
-    for (site_id, expression) in replacements {
-        if !replacement_site_ids.insert(site_id) {
+    // The collector emits site order, but ordinary call completion owns a map.
+    replacements.sort_unstable_by_key(|(site, _)| site.index());
+    for [(site, _), (next, _)] in replacements.array_windows() {
+        if site == next {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "TIR expression overlay replacement received duplicate expression site {site_id}"
+                    "TIR expression overlay replacement received duplicate expression site {site}"
                 ),
             ));
         }
-        replacement_entries.push((site_id, expression));
     }
 
-    let existing_overrides = if let Some(overlay_id) = base.expression_overlay {
-        store
-            .expression_overlay(overlay_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "TIR expression overlay replacement referenced missing expression overlay {overlay_id}"
-                ))
-            })?
-            .overrides
-            .iter()
-            .filter(|(site_id, _)| !replacement_site_ids.contains(site_id))
-            .map(|(site_id, expression)| (*site_id, *expression))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    if replacement_entries.is_empty() {
+    let existing = base.expression_overlay.map(|overlay_id| {
+        store.expression_overlay(overlay_id).ok_or_else(|| {
+            InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                "TIR expression overlay replacement referenced missing expression overlay {overlay_id}"
+            ))
+        })
+    }).transpose()?;
+    if replacements.is_empty() {
         return Ok(base);
     }
+    if let Some(existing) = existing {
+        // Subtree copies can leave base entries in source order. Only the original
+        // replacement prefix remains sorted as we append untouched entries.
+        let count = replacements.len();
+        for &(site, expression) in &existing.overrides {
+            if replacements[..count]
+                .binary_search_by_key(&site.index(), |(id, _)| id.index())
+                .is_err()
+            {
+                replacements.push((site, expression));
+            }
+        }
+        if replacements.len() != count {
+            replacements.sort_unstable_by_key(|(site, _)| site.index());
+        }
+    }
 
-    let mut overrides = existing_overrides;
-    overrides.extend(replacement_entries);
-    overrides.sort_unstable_by_key(|(site_id, _)| site_id.index());
-
-    let overlay_id = store.allocate_expression_overlay(TirExpressionOverlay { overrides })?;
+    let overlay_id = store.allocate_expression_overlay(TirExpressionOverlay {
+        overrides: replacements,
+    })?;
     Ok(TemplateViewContext {
         expression_overlay: Some(overlay_id),
         ..base
@@ -982,6 +1022,7 @@ struct ExpressionOverlayTemplateTraversalKey {
 }
 
 struct ExpressionOverlayPayloadCollector<'store> {
+    calls: Option<OrdinaryTemplateCalls>,
     // Temporary exact view used to collect a normalized root overlay. It is
     // restored after each named transition and is never retained by a caller.
     effective_view: Option<TirView<'store>>,
@@ -1003,6 +1044,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
     ) -> Self {
         Self {
             expressions,
+            calls: None,
             effective_view,
             authority: ExpressionOverlayAuthority::default(),
             payloads: FxHashMap::default(),
@@ -1053,6 +1095,14 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         expression: ExprId,
         precedence: Option<usize>,
     ) {
+        if let Some(calls) = &mut self.calls {
+            calls.steps.push(SiteStep::Operand {
+                site: site_id,
+                expression,
+                inherited: precedence.is_some(),
+            });
+            return;
+        }
         match self.payloads.entry(site_id) {
             Entry::Vacant(entry) => {
                 entry.insert((expression, precedence));
@@ -1101,6 +1151,11 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                     "TIR expression overlay collection referenced a missing child template.",
                 )
             })?;
+        if self.calls.is_some() {
+            for &source in store.retained_slot_sources(template_id) {
+                self.collect_node(store, source)?;
+            }
+        }
         let result = if let Some(slot_plan_id) = runtime_slot_plan {
             self.collect_runtime_slot_application(store, root, slot_plan_id)
         } else {
@@ -1108,7 +1163,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         };
 
         self.active_templates.remove(&traversal_key);
-        if result.is_ok() {
+        if result.is_ok() && self.effective_view.is_none() {
             self.completed_templates.insert(traversal_key);
         }
 
@@ -1135,16 +1190,22 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
 
         let roots = runtime_slot_plan_roots(store, slot_plan_id)?;
 
-        let result = self.collect_node(store, wrapper_root).and_then(|()| {
+        // Only execution needs capture order. Preserve structural traversal
+        // order for ordinary overlay collection.
+        let result = if self.calls.is_some() {
             for root in roots {
                 self.collect_node(store, root)?;
             }
-
-            Ok(())
-        });
+            self.collect_node(store, wrapper_root)
+        } else {
+            self.collect_node(store, wrapper_root)?;
+            roots
+                .into_iter()
+                .try_for_each(|root| self.collect_node(store, root))
+        };
 
         self.active_slot_plans.remove(&traversal_key);
-        if result.is_ok() {
+        if result.is_ok() && self.effective_view.is_none() {
             self.completed_slot_plans.insert(traversal_key);
         }
 
@@ -1171,11 +1232,45 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
         let result = self.collect_node_contents(store, node_id);
 
         self.active_nodes.remove(&traversal_key);
-        if result.is_ok() {
+        if result.is_ok() && self.effective_view.is_none() {
             self.completed_nodes.insert(traversal_key);
         }
 
         result
+    }
+
+    fn collect_control_body(
+        &mut self,
+        store: &'store TemplateIrStore,
+        node: TemplateIrNodeId,
+        body: TemplateIrNodeId,
+        wrapper: Option<TemplateIrNodeId>,
+    ) -> Result<(), InfrastructureFailure> {
+        let branch = self.calls.as_mut().map(|calls| {
+            let index = calls.steps.len();
+            calls.steps.push(SiteStep::Select {
+                node,
+                end: index + 1,
+            });
+            index
+        });
+        // A loop's authored head captures on first entry, not first
+        // emission. A known zero trip skips both captures and body.
+        let capture = branch.is_some() && wrapper.is_some_and(|id| store.loop_head(id).is_some());
+        if capture && let Some(wrapper) = wrapper {
+            self.collect_node(store, wrapper)?;
+        }
+        self.collect_node(store, body)?;
+        if !capture && let Some(wrapper) = wrapper {
+            self.collect_node(store, wrapper)?;
+        }
+        if let (Some(calls), Some(index)) = (&mut self.calls, branch) {
+            calls.steps[index] = SiteStep::Select {
+                node,
+                end: calls.steps.len(),
+            };
+        }
+        Ok(())
     }
 
     fn collect_node_contents(
@@ -1220,8 +1315,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                     selector.condition_expression(),
                 )?;
                 self.record_payload(*selector_site_id, expression, precedence);
-                self.collect_node(store, *body)?;
-                Ok(())
+                self.collect_control_body(store, node_id, *body, None)
             }
 
             TemplateIrNodeKind::Loop {
@@ -1232,16 +1326,10 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                 ..
             } => {
                 self.collect_loop_header_payloads(store, header, header_sites)?;
-                self.collect_node(store, *body)?;
-
-                if let Some(wrapper) = aggregate_wrapper {
-                    self.collect_node(store, *wrapper)?;
-                }
-
-                Ok(())
+                self.collect_control_body(store, node_id, *body, *aggregate_wrapper)
             }
 
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 self.collect_structural_child(store, *reference)
             }
 
@@ -1251,6 +1339,7 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
                 Some(|view: &TirView<'store>| view.structural_helper(*template)),
             ),
 
+            TemplateIrNodeKind::SuppliedGuard { .. } if self.calls.is_some() => Ok(()),
             TemplateIrNodeKind::SuppliedGuard { body, .. } => self.collect_node(store, *body),
 
             TemplateIrNodeKind::Text { .. }
@@ -1258,9 +1347,9 @@ impl<'store> ExpressionOverlayPayloadCollector<'store> {
             | TemplateIrNodeKind::AggregateOutput
             | TemplateIrNodeKind::RuntimeSlotSite { .. }
             | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => Ok(()),
-            // A retained position contributes no expression payload: its value is installed by
-            // body-root completion, and every overlay reader runs on the completed tree.
-            TemplateIrNodeKind::RetainedNumericIntake(_) => Ok(()),
+            TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {
+                Ok(())
+            }
         }
     }
 

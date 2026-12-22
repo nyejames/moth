@@ -1,0 +1,5 @@
+@donor stale
+
+result #I32 = stale()
+$runtime
+[:result=[result]]

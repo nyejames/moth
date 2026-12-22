@@ -41,8 +41,8 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::tests::ast_fixture_support::{function_body_by_name, node};
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_first_error_type_display, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_primary_span, ast_first_error_type_display,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -148,9 +148,9 @@ fn literal_arm(fx: &mut TestExpressions, body: Vec<AstNode>) -> MatchArm {
 }
 
 #[test]
-fn inferred_block_value_if_stores_non_empty_result_type_ids() {
+fn inferred_block_value_if_keeps_then_inside_plain_scope() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "choose |ready Bool| -> String:\n    label = if ready:\n        then \"ready\"\n    else\n        then \"waiting\"\n    ;\n    return label\n;\n",
+        "choose {ready Bool  -> String:\n    label = if ready {\n        { then \"ready\" }\n    else:\n        then \"waiting\"\n    }\n    return label\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let NodeKind::VariableDeclaration(declaration) = &body[0].kind else {
@@ -183,7 +183,7 @@ fn inferred_block_value_if_stores_non_empty_result_type_ids() {
 #[test]
 fn mixed_multi_bind_value_block_preserves_ordered_success_shape() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "choose |ready Bool| -> String, I32:\n    first, second I32 = if ready:\n        then \"ready\", 1\n    else\n        then \"waiting\", 2\n    ;\n    return first, second\n;\n",
+        "choose {ready Bool  -> String, I32:\n    first, second I32 = if ready {\n        then \"ready\", 1\n    else:\n        then \"waiting\", 2\n    }\n    return first, second\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "choose");
     let NodeKind::MultiBind { value, .. } = &body[0].kind else {
@@ -204,13 +204,13 @@ fn mixed_multi_bind_value_block_preserves_ordered_success_shape() {
 #[test]
 fn mixed_multi_bind_value_block_uses_existing_slot_receiver() {
     let (ast, paths, strings) = parse_single_file_ast(
-        "choose |ready Bool, first ~I32| -> I32, I32:\n\
-             ~first, second = if ready:\n\
+        "choose {ready Bool, first ~I32  -> I32, I32:\n\
+             ~first, second = if ready {\n\
                  then 1, 2\n\
-             else\n\
+             else:\n\
                  then 3, 4\n\
-             ;\n\
-             return first, second\n;\n",
+             }\n\
+             return first, second\n}\n",
     );
     let body = function_body_by_name(&ast, &paths, &strings, "choose");
     let NodeKind::MultiBind { targets, .. } = &body[0].kind else {
@@ -229,11 +229,11 @@ fn mixed_multi_bind_value_block_uses_existing_slot_receiver() {
 #[test]
 fn single_prefixed_receiver_does_not_parse_rhs_comma_as_a_target() {
     let failure = parse_single_file_ast_diagnostic(
-        "choose |ready Bool, target ~I32|:\n\
-             ~target = if ready: then 1, 2\n\
-             else then 3, 4\n\
-             ;\n\
-         ;\n",
+        "choose {ready Bool, target ~I32 :\n\
+             ~target = if ready { then 1, 2\n\
+             else: then 3, 4\n\
+             }\n\
+         }\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -250,7 +250,7 @@ fn single_prefixed_receiver_does_not_parse_rhs_comma_as_a_target() {
 fn inferred_then_rejects_zero_and_multiple_success_producers() {
     for (producer, produced_count) in [("empty()", 0), ("pair()", 2)] {
         let source = format!(
-            "empty ||:\n;\npair || -> String, I32:\n    return \"name\", 1\n;\nchoose |ready Bool| -> String:\n    label = if ready:\n        then {producer}\n    else\n        then \"fallback\"\n    ;\n    return label\n;\n"
+            "empty {{ :\n}}\npair {{  -> String, I32:\n    return \"name\", 1\n}}\nchoose {{ready Bool  -> String:\n    label = if ready {{\n        then {producer}\n    else:\n        then \"fallback\"\n    }}\n    return label\n}}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0087", None);
@@ -266,7 +266,7 @@ fn inferred_then_rejects_zero_and_multiple_success_producers() {
 #[test]
 fn inferred_nested_then_rejects_multiple_success_producer() {
     let failure = parse_single_file_ast_diagnostic(
-        "pair || -> String, I32:\n    return \"name\", 1\n;\nchoose |ready Bool, nested Bool| -> String:\n    label = if ready:\n        if nested:\n            then \"first\"\n        else\n            then pair()\n        ;\n    else\n        then \"fallback\"\n    ;\n    return label\n;\n",
+        "pair {  -> String, I32:\n    return \"name\", 1\n}\nchoose {ready Bool, nested Bool  -> String:\n    label = if ready {\n        if nested {\n            then \"first\"\n        else:\n            then pair()\n        }\n    else:\n        then \"fallback\"\n    }\n    return label\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0087", None);
     let facts = diagnostic
@@ -482,7 +482,7 @@ fn shared_validator_still_requires_one_producing_path_when_others_diverge() {
 #[test]
 fn inferred_block_value_if_rejects_later_nested_produced_type_conflict() {
     let failure = parse_single_file_ast_diagnostic(
-        "choose |ready Bool, use_fallback Bool| -> String:\n    label = if ready:\n        if use_fallback:\n            then \"fallback\"\n        else\n            then 1\n        ;\n    else\n        then \"waiting\"\n    ;\n    return label\n;\n",
+        "choose {ready Bool, use_fallback Bool  -> String:\n    label = if ready {\n        if use_fallback {\n            then \"fallback\"\n        else:\n            then 1\n        }\n    else:\n        then \"waiting\"\n    }\n    return label\n}\n",
     );
 
     assert_type_mismatch_failure(&failure);
@@ -491,7 +491,7 @@ fn inferred_block_value_if_rejects_later_nested_produced_type_conflict() {
 #[test]
 fn inferred_multi_bind_rejects_later_nested_produced_type_conflict() {
     let failure = parse_single_file_ast_diagnostic(
-        "choose |ready Bool, use_fallback Bool| -> String, I32:\n    first, second I32 = if ready:\n        if use_fallback:\n            then \"fallback\", 1\n        else\n            then 2, 1\n        ;\n    else\n        then \"waiting\", 2\n    ;\n    return first, second\n;\n",
+        "choose {ready Bool, use_fallback Bool  -> String, I32:\n    first, second I32 = if ready {\n        if use_fallback {\n            then \"fallback\", 1\n        else:\n            then 2, 1\n        }\n    else:\n        then \"waiting\", 2\n    }\n    return first, second\n}\n",
     );
 
     assert_type_mismatch_failure(&failure);
@@ -508,4 +508,77 @@ fn assert_type_mismatch_failure(failure: &CompilationResult<()>) {
         "String"
     );
     assert_eq!(ast_first_error_type_display(failure, facts.found), "I32");
+}
+
+#[test]
+fn mixed_multi_bind_completes_earlier_explicit_producer_before_inferred_slot() {
+    let source = concat!(
+        "divide #{d I32 -> I32: return 1 // d}\n",
+        "other #{d I32 -> I32: return 2 // d}\n",
+        "run #{-> I32:\n",
+        "    value = 1\n",
+        "    first I32, second = if true then ([[:[value][from = [divide(0)]]]:]).length() + value, ([[:[value][from = [other(0)]]]:]).length() + value else 0, 5\n",
+        "    return first + second\n",
+        "}\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("divide_by_zero span")
+        .local()
+        .inline_range()
+        .expect("inline span");
+    let first_div = source.find("// d").expect("first divide marker");
+    assert_eq!(
+        range.start() as usize,
+        first_div,
+        "must fail in `divide` before `other`"
+    );
+
+    let fixed_first = source.replace("divide(0)", "divide(1)");
+    let failure = parse_single_file_ast_diagnostic(&fixed_first);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("second divide_by_zero span")
+        .local()
+        .inline_range()
+        .expect("inline span");
+    let second_div = fixed_first.rfind("// d").expect("second divide marker");
+    assert_eq!(
+        range.start() as usize,
+        second_div,
+        "must expose `other` once `divide` is fixed"
+    );
+
+    let reversed = source
+        .replace("first I32, second", "first, second I32")
+        .replace("divide(0)", "divide(1)");
+    let failure = parse_single_file_ast_diagnostic(&reversed);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.divide_by_zero"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("reversed divide_by_zero span")
+        .local()
+        .inline_range()
+        .expect("inline span");
+    assert_eq!(
+        range.start() as usize,
+        reversed.rfind("// d").expect("second divide marker")
+    );
+
+    let fixed_both = source
+        .replace("divide(0)", "divide(1)")
+        .replace("other(0)", "other(1)");
+    let _ = parse_single_file_ast(&fixed_both);
 }

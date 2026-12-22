@@ -3,4 +3,5 @@
 Text as String
 
 message Text = "hello world"
-~[: [message]]
+$runtime
+[: [message]]

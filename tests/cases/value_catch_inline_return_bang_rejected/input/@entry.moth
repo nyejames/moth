@@ -1,10 +1,10 @@
-can_error || -> I32, Error!:
+can_error {  -> I32, Error!:
     return! Error("bad")
-;
+}
 
-recover || -> I32, Error!:
+recover {  -> I32, Error!:
     value = can_error() catch |err| then return! err
     return value
-;
+}
 
 io.line([: [recover()!]])

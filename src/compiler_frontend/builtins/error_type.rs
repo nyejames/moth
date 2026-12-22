@@ -9,9 +9,11 @@ use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, DeclarationShell, DeclarationValue, NodeKind,
 };
 use crate::compiler_frontend::ast::{ScopeContext, ScopeDeclarationRef};
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::ParameterContractKind;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
@@ -26,6 +28,53 @@ pub(crate) const ERROR_TYPE_NAME: &str = "Error";
 
 pub(crate) const ERROR_FIELD_MESSAGE: &str = "message";
 pub(crate) const ERROR_FIELD_CODE: &str = "code";
+
+struct ErrorField {
+    name: &'static str,
+    ty: ErrorFieldType,
+}
+
+enum ErrorFieldType {
+    String,
+    Unsigned { scalar: FixedScalar, default: u32 },
+}
+
+impl ErrorFieldType {
+    fn type_id(&self) -> TypeId {
+        match *self {
+            Self::String => builtin_type_ids::STRING,
+            Self::Unsigned { scalar, .. } => builtin_type_ids::fixed_scalar(scalar),
+        }
+    }
+
+    fn canonical_type(&self) -> CanonicalTypeIdentity {
+        match *self {
+            Self::String => CanonicalTypeIdentity::string(),
+            Self::Unsigned { scalar, .. } => {
+                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(scalar))
+            }
+        }
+    }
+}
+
+/// Declaration order also defines the ordinals of shared call-summary field selectors.
+static ERROR_FIELDS: [ErrorField; 2] = [
+    ErrorField {
+        name: ERROR_FIELD_MESSAGE,
+        ty: ErrorFieldType::String,
+    },
+    ErrorField {
+        name: ERROR_FIELD_CODE,
+        ty: ErrorFieldType::Unsigned {
+            scalar: FixedScalar::U32,
+            default: 0,
+        },
+    },
+];
+
+pub(crate) fn builtin_error_field_type(ordinal: u32) -> Option<CanonicalTypeIdentity> {
+    Some(ERROR_FIELDS.get(ordinal as usize)?.ty.canonical_type())
+}
 
 /// Builtin type lookup result carrying its canonical semantic identity.
 ///
@@ -48,16 +97,12 @@ pub(crate) struct BuiltinErrorManifest {
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) resolved_struct_fields_by_path: FxHashMap<PathId, Vec<Declaration>>,
     pub(crate) folded_defaults_by_field_path: FxHashMap<PathId, PublicFoldedValue>,
-    pub(crate) struct_source_by_path: FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
     pub(crate) ast_struct_nodes: Vec<AstNode>,
 }
 
 pub(crate) fn is_reserved_builtin_symbol(name: &str) -> bool {
     matches!(name, ERROR_TYPE_NAME)
-}
-
-pub(crate) fn is_reserved_parameter_contract_symbol(name: &str) -> bool {
-    ParameterContractKind::from_spelling(name).is_some()
 }
 
 pub(crate) fn builtin_error_type_path(
@@ -78,28 +123,31 @@ pub(crate) fn register_builtin_error_types(
     let mut visible_symbol_paths = FxHashSet::default();
     visible_symbol_paths.insert(error_path);
 
-    let message_path = path_fork
-        .try_intern_child(error_path, string_table.intern(ERROR_FIELD_MESSAGE))
-        .expect("builtin Error.message path must fit the path table");
-    let code_path = path_fork
-        .try_intern_child(error_path, string_table.intern(ERROR_FIELD_CODE))
-        .expect("builtin Error.code path must fit the path table");
-
     let mut folded_defaults_by_field_path = FxHashMap::default();
-    folded_defaults_by_field_path.insert(code_path, u32_field_default(0));
-
-    let error_fields = vec![
-        required_field(message_path, builtin_type_ids::STRING, None),
-        defaulted_u32_field(code_path, None),
-    ];
+    let mut error_fields = Vec::with_capacity(ERROR_FIELDS.len());
+    for field in &ERROR_FIELDS {
+        let path = path_fork
+            .try_intern_child(error_path, string_table.intern(field.name))
+            .expect("builtin Error field path must fit the path table");
+        error_fields.push(required_field(path, field.ty.type_id(), None));
+        if let ErrorFieldType::Unsigned { scalar, default } = field.ty {
+            folded_defaults_by_field_path.insert(
+                path,
+                PublicFoldedValue::FixedScalar(
+                    FixedScalarValue::unsigned(scalar, u64::from(default))
+                        .expect("builtin Error field default must fit its fixed-scalar domain"),
+                ),
+            );
+        }
+    }
 
     let declarations = vec![type_declaration(error_path, builtin_type_ids::NONE, None)];
 
     let mut resolved_struct_fields_by_path = FxHashMap::default();
     resolved_struct_fields_by_path.insert(error_path, error_fields);
 
-    let mut struct_source_by_path = FxHashMap::default();
-    struct_source_by_path.insert(error_path, PathId::ROOT);
+    let mut nominal_source_by_path = FxHashMap::default();
+    nominal_source_by_path.insert(error_path, PathId::ROOT);
 
     let ast_struct_nodes = vec![AstNode {
         kind: NodeKind::StructDefinition(
@@ -118,7 +166,7 @@ pub(crate) fn register_builtin_error_types(
         declarations,
         resolved_struct_fields_by_path,
         folded_defaults_by_field_path,
-        struct_source_by_path,
+        nominal_source_by_path,
         ast_struct_nodes,
     }
 }
@@ -155,12 +203,6 @@ fn resolve_builtin_named_type(
                 ),
             ));
         }
-        ScopeDeclarationRef::RouteParameter(_) => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!("Builtin type '{type_name}' resolved to a Route parameter at {span:?}."),
-            ));
-        }
     };
 
     // The manifest registers the builtin error declaration before its nominal type identity
@@ -184,7 +226,7 @@ fn type_declaration(id: PathId, type_id: TypeId, span: Option<SourceSpan>) -> De
         type_id,
         type_syntax: None,
         value_mode: ValueMode::ImmutableReference,
-        value: DeclarationValue::Shell(DeclarationShell::Struct),
+        value: DeclarationValue::Shell(DeclarationShell::Custom),
         binding_span: span,
         config_contract: None,
     }
@@ -199,28 +241,6 @@ fn required_field(id: PathId, type_id: TypeId, span: Option<SourceSpan>) -> Decl
         binding_span: span,
         config_contract: None,
     }
-}
-
-/// The canonical `Error.code` identity: an unsigned 32-bit fixed-scalar field. Its default
-/// is carried in `folded_defaults_by_field_path`, which the AST build materialises.
-fn defaulted_u32_field(id: PathId, span: Option<SourceSpan>) -> Declaration {
-    Declaration {
-        id,
-        type_id: builtin_type_ids::fixed_scalar(FixedScalar::U32),
-        type_syntax: None,
-        value_mode: ValueMode::ImmutableOwned,
-        value: DeclarationValue::Absent,
-        binding_span: span,
-        config_contract: None,
-    }
-}
-
-/// The owned folded default for a `U32` builtin field.
-fn u32_field_default(value: u32) -> PublicFoldedValue {
-    PublicFoldedValue::FixedScalar(
-        FixedScalarValue::unsigned(FixedScalar::U32, u64::from(value))
-            .expect("the builtin Error.code default must fit the U32 fixed-scalar domain"),
-    )
 }
 
 #[cfg(test)]

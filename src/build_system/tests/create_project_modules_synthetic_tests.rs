@@ -230,7 +230,7 @@ fn synthetic_preparation_reuses_complete_outputs_for_one_final_header_pass() {
     fs::write(root.join("main.moth"), "@helper greet\n").expect("should write entry");
     fs::write(
         root.join("helper.moth"),
-        "greet||:\n    io.line([: [\"hello\"]])\n;\n",
+        "greet{ :\n    io.line([: [\"hello\"]])\n}\n",
     )
     .expect("should write helper");
 
@@ -308,7 +308,7 @@ fn synthetic_preparation_reuses_complete_outputs_for_one_final_header_pass() {
     .expect("synthetic origin should construct");
 
     #[cfg(feature = "timers")]
-    let (prepared, _) = preparation_context
+    let prepared = preparation_context
         .prepare_module(
             stable_origin,
             input_files,
@@ -322,7 +322,7 @@ fn synthetic_preparation_reuses_complete_outputs_for_one_final_header_pass() {
         )
         .expect("retained synthetic outputs should prepare once");
     #[cfg(not(feature = "timers"))]
-    let (prepared, _) = preparation_context
+    let prepared = preparation_context
         .prepare_module(
             stable_origin,
             input_files,

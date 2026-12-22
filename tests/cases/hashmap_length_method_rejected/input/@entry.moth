@@ -1,3 +1,4 @@
-scores ~{String = I32} = {"Priya" = 10}
+scores ~[String = I32] = ["Priya" = 10]
 length = scores.length()
-~[:test]
+$runtime
+[:test]

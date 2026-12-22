@@ -29,8 +29,11 @@ fn final_moth_placement_and_decimal_names_have_distinct_roles() {
         assert!(!highlight_code_html(name, CodeLanguage::Moth).contains("moth-code-type"));
     }
     assert_eq!(
-        highlight_code_html("block group region into_value", CodeLanguage::Moth),
-        "block group region into_value"
+        highlight_code_html(
+            "block group region into_value case_count",
+            CodeLanguage::Moth
+        ),
+        "block group region into_value case_count"
     );
 }
 
@@ -58,12 +61,12 @@ fn moth_error_bangs_are_separate_from_keywords_types_and_delimiters() {
 }
 
 #[test]
-fn moth_future_word_roles_do_not_override_dependency_names() {
+fn moth_dependency_names_keep_their_presentation_roles() {
     let highlighted = highlight_code_html(
-        "@core/tool into as placement, Dec2 as Money",
+        "@core/tool input as placement, Dec2 as Money",
         CodeLanguage::Moth,
     );
-    for name in ["into", "placement", "Dec2", "Money"] {
+    for name in ["input", "placement", "Dec2", "Money"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-nominal'>{name}</span>")));
     }
 }
@@ -85,21 +88,119 @@ fn strings_comments_and_paths_shield_moth_error_markers() {
 }
 
 #[test]
-fn final_moth_directives_wiring_and_numeric_families_keep_their_roles() {
+fn final_moth_directives_channels_and_numeric_families_keep_their_roles() {
     let highlighted = highlight_code_html(
-        "$fast_math $safe_math $infallible of U64 F16 Byte Wire Route Channel",
+        "$fast_math $safe_math $infallible $no_suspend of U64 F16 Byte Wire Route Channel ChannelReader ChannelWriter",
         CodeLanguage::Moth,
     );
-    for name in ["$fast_math", "$safe_math", "$infallible"] {
+    for name in ["$fast_math", "$safe_math", "$infallible", "$no_suspend"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-directive'>{name}</span>")));
     }
     assert!(highlighted.contains("<span class='moth-code-keyword'>of</span>"));
-    for name in ["U64", "F16", "Byte"] {
+    for name in [
+        "U64",
+        "F16",
+        "Byte",
+        "Channel",
+        "ChannelReader",
+        "ChannelWriter",
+    ] {
         assert!(highlighted.contains(&format!("<span class='moth-code-type'>{name}</span>")));
     }
-    for name in ["Wire", "Route", "Channel"] {
+    for name in ["Wire", "Route"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-nominal'>{name}</span>")));
     }
+}
+
+#[test]
+fn moth_callback_signatures_keep_nested_parameters_and_defaults_plain() {
+    for source in [
+        "render {label [Char] = [:Text], handler {text [Char] = fallback -> [Char]}, done {}: }",
+        "render {owner ~Editor, handler {text [Char]} into owner: }",
+        "Editor = (on_edit {model ~Draft, text [Char] = fallback}, on_save {})\nrender {: }",
+        "render {handler { -- callback inputs\n text [Char] = fallback}, done {}: }",
+        "render {\n    handler -- signature\n    {text [Char] = fallback}, done { -- no inputs\n    }\n: }",
+    ] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(highlighted.contains("<span class='moth-code-function'>render</span>"));
+        assert_eq!(
+            highlighted.matches("moth-code-function").count(),
+            1,
+            "only the function declaration takes a function role: {highlighted}"
+        );
+        assert!(highlighted.contains("<span class='moth-code-type'>Char</span>"));
+    }
+}
+
+#[test]
+fn moth_closure_literals_and_captures_leave_following_declarations_intact() {
+    for source in [
+        "label(\"Save\", {caption: return [..prefix, ..caption]})",
+        "twice({: increment(~count) })",
+        "if maybe is |value| then value else fallback",
+        "if maybe {\ncase |value| if ready: show(value)\ncase none: skip()\n}",
+        "read() catch |error| { then error.message }",
+        "[loop names |name|: [:Hello, [name]]]",
+    ] {
+        let highlighted = highlight_code_html(
+            &format!("{source}\nrender {{text [Char]: }}"),
+            CodeLanguage::Moth,
+        );
+        assert!(highlighted.contains("<span class='moth-code-function'>render</span>"));
+        for name in ["caption", "value", "error", "name", "names", "text"] {
+            assert!(
+                !highlighted.contains(&format!("<span class='moth-code-function'>{name}</span>")),
+                "a closure parameter or capture must stay plain: {highlighted}"
+            );
+        }
+    }
+}
+
+#[test]
+fn moth_bracket_construction_highlights_heads_and_keeps_raw_bodies_plain() {
+    let highlighted = highlight_code_html(
+        "labels [[Char]] = [:[[:case; [name]]][ [:else: [other]]]]\n\
+         fixed [3 I32] = [1, 2]\n\
+         nested = [[8], [9]]\n\
+         scores [[Char] = I32] = [\"Priya\" = 10]\n\
+         empty [[Char] = I32] = [=]\n\
+         text [Char] = [..first, ..second: ..plain]\n\
+         status Status = ::Ready\n\
+         preview = [render({value: value}, key = Status::Ready), $raw: if raw: text]",
+        CodeLanguage::Moth,
+    );
+    assert!(highlighted.contains("<span class='moth-code-delimiter'>:</span>case; "));
+    assert!(highlighted.contains("<span class='moth-code-delimiter'>:</span>else: "));
+    assert!(!highlighted.contains("moth-code-keyword"));
+    for name in ["Char", "I32"] {
+        assert!(highlighted.contains(&format!("<span class='moth-code-type'>{name}</span>")));
+    }
+    assert!(highlighted.contains(
+        "<span class='moth-code-delimiter'>[</span><span class='moth-code-operator'>=</span><span class='moth-code-delimiter'>]</span>"
+    ));
+    assert!(highlighted.contains("<span class='moth-code-operator'>::</span>"));
+    assert_eq!(
+        highlighted.matches("moth-code-operator'>..</span>").count(),
+        2
+    );
+    assert!(highlighted.contains(" ..plain"));
+    assert!(highlighted.contains("</span> if raw: text"));
+    assert!(highlighted.contains("<span class='moth-code-string'>&quot;Priya&quot;</span>"));
+}
+
+#[test]
+fn moth_highlighter_keeps_braced_catch_handlers_in_the_bracket_head() {
+    let highlighted = highlight_code_html(
+        "preview = [read() catch |err| {\n\
+             if true { then 1\nelse: then 0 }\n\
+         }: catch then if 123]",
+        CodeLanguage::Moth,
+    );
+    for word in ["catch", "if", "else", "then"] {
+        assert!(highlighted.contains(&format!("<span class='moth-code-keyword'>{word}</span>")));
+    }
+    assert!(highlighted.contains("<span class='moth-code-number'>0</span>"));
+    assert!(highlighted.contains("</span> catch then if 123"));
 }
 
 #[test]
@@ -235,16 +336,16 @@ fn moth_template_bodies_are_plain_text_around_highlighted_interpolations() {
     // Heads keep code roles, including nested templates inside head arguments,
     // while body markup and quotes stay plain.
     let highlighted = highlight_code_html(
-        "[$before [:<li>[$slot style]]: <ul class=\"x\">[$slot]</ul>]",
+        "[$md [:<li>[from style]]: <ul class=\"x\">[from]</ul>]",
         CodeLanguage::Moth,
     );
     assert_eq!(
         highlighted
-            .matches("<span class='moth-code-directive'>$slot</span>")
+            .matches("<span class='moth-code-keyword'>from</span>")
             .count(),
         2
     );
-    assert!(highlighted.contains("<span class='moth-code-directive'>$before</span>"));
+    assert!(highlighted.contains("<span class='moth-code-directive'>$md</span>"));
     assert!(highlighted.contains(
         "<span class='moth-code-delimiter'>:</span> &lt;ul class=&quot;x&quot;&gt;<span class='moth-code-delimiter'>[</span>"
     ));
@@ -267,6 +368,77 @@ fn moth_template_heads_keep_control_flow_strings_and_code_resumes_after_close() 
         "<span class='moth-code-keyword'>return</span><span class='moth-code-error'>!</span> value"
     ));
     assert_eq!(highlighted.matches("moth-code-error").count(), 1);
+}
+
+#[test]
+fn moth_balanced_directive_payloads_keep_inner_brackets_and_quotes_plain() {
+    for source in [
+        "snippet #= [$code \"text\": [(}: ']]\nok #= true",
+        "snippet #= [$css: [(}: ']]\nok #= true",
+        "snippet #= [:[$note: [(}: ']]]\nok #= true",
+    ] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(
+            highlighted.contains(">:</span> [(}: &#39;]<span"),
+            "{highlighted}"
+        );
+        assert!(
+            highlighted.ends_with("<span class='moth-code-literal'>true</span>"),
+            "{highlighted}"
+        );
+    }
+}
+
+#[test]
+fn moth_backticks_shield_head_delimiters_without_escaping_the_closer() {
+    for raw_text in ["(}", "(}\\"] {
+        let source = format!("[`{raw_text}`:don't]\nok = true");
+        let highlighted = highlight_code_html(&source, CodeLanguage::Moth);
+        assert!(
+            highlighted.contains(">:</span>don&#39;t<span"),
+            "{highlighted}"
+        );
+        assert!(
+            highlighted.ends_with("<span class='moth-code-literal'>true</span>"),
+            "{highlighted}"
+        );
+    }
+}
+
+#[test]
+fn moth_char_literals_leave_the_call_closer_and_template_body_visible() {
+    let highlighted = highlight_code_html(
+        concat!(
+            r"[take('π', '\'), loop {'''} |mark|: true -- body]",
+            "\nok = true"
+        ),
+        CodeLanguage::Moth,
+    );
+    for literal in ["&#39;π&#39;", "&#39;\\&#39;", "&#39;&#39;&#39;"] {
+        assert!(
+            highlighted.contains(&format!("<span class='moth-code-string'>{literal}</span>")),
+            "{highlighted}"
+        );
+    }
+    assert!(
+        highlighted.contains(">:</span> true -- body<span"),
+        "{highlighted}"
+    );
+    assert!(
+        highlighted.ends_with("<span class='moth-code-literal'>true</span>"),
+        "{highlighted}"
+    );
+}
+
+#[test]
+fn moth_mismatched_closers_outside_brackets_do_not_hide_later_declarations() {
+    for source in ["f(}\nlater {: }", "f(]\nlater {: }"] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(
+            highlighted.contains("\n<span class='moth-code-function'>later</span>"),
+            "{highlighted}"
+        );
+    }
 }
 
 #[test]

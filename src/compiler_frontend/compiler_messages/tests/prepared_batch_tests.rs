@@ -13,7 +13,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{DiagnosticSeverity, TypeMismatchContext};
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, builtin_type_ids};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -68,12 +68,12 @@ fn captured_bag_snapshots_type_facts_from_its_live_environment() {
         .expect("nominal path fits");
     let path_table = Arc::new(path_fork.snapshot_table());
     let mut type_environment = TypeEnvironment::new();
-    let (_, nominal_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, nominal_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: nominal_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let diagnostic = types_borrows_targets::type_mismatch(
         nominal_type,
@@ -243,12 +243,12 @@ fn primary_error_count_counts_only_errors_in_a_mixed_batch() {
         .expect("nominal path fits");
     let path_table = Arc::new(path_fork.snapshot_table());
     let mut type_environment = TypeEnvironment::new();
-    let (_, nominal_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, nominal_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: nominal_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let error = types_borrows_targets::type_mismatch(
         nominal_type,

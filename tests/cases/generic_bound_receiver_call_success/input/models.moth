@@ -1,11 +1,11 @@
 @traits DISPLAY_TEXT
 
-Label = |
+Label = (
     text String,
-|
+)
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must DISPLAY_TEXT

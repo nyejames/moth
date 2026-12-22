@@ -107,24 +107,6 @@ pub(crate) fn invalid_call_shape_message(
         InvalidCallShapeReason::NamedArgumentsNotSupported => {
             "Named arguments are not supported for this call. Use positional arguments only.".to_string()
         }
-        InvalidCallShapeReason::WireArgumentOrigin => {
-            format!("{prefix} requires an unprojected named local binding or an unchanged compatible `Wire` parameter.")
-        }
-        InvalidCallShapeReason::WireArgumentMutableMarker => {
-            format!("{prefix} does not accept the `~` mutable-access marker for a `Wire` parameter.")
-        }
-        InvalidCallShapeReason::RouteArgumentNotDirect => {
-            "A `Route` argument must be a direct choice variant constructor or an unchanged compatible `Route` parameter.".to_owned()
-        }
-        InvalidCallShapeReason::RouteForwardingContractMismatch => {
-            "A route parameter can only be forwarded to a `Route` parameter with exactly matching input and output types.".to_owned()
-        }
-        InvalidCallShapeReason::RouteParameterRead => {
-            "A `Route` parameter is not an ordinary value and can only be forwarded unchanged to a matching `Route` parameter.".to_owned()
-        }
-        InvalidCallShapeReason::RouteInputFieldMismatch => {
-            "The trailing choice payload field must exactly match the route's future input type, and a payload field must remain for that input.".to_owned()
-        }
         InvalidCallShapeReason::MutableAccessRequired {
             parameter_name,
             parameter_index,
@@ -503,8 +485,6 @@ pub(crate) fn invalid_builtin_call_message(
     }
 }
 
-/// WHAT: renders an invalid builtin call from its typed facts.
-/// WHY: the reason and optional builtin name are the complete inputs to `invalid_builtin_call_message`.
 pub(crate) fn render_invalid_builtin_call(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidBuiltinCallView,
@@ -616,11 +596,6 @@ pub(crate) fn invalid_receiver_call_message(
         InvalidReceiverCallReason::MustUseParentheses => {
             format!("{method_text} is a receiver method and must be called with parentheses.")
         }
-        InvalidReceiverCallReason::ConstRecordNoRuntimeCalls => {
-            format!(
-                "Const records are data-only and do not support runtime method calls like {method_text}."
-            )
-        }
         InvalidReceiverCallReason::MutableReceiverMissingMarker => {
             let method = backtick_name(method_name, string_table, "this method");
             match receiver_kind {
@@ -695,8 +670,6 @@ pub(crate) fn invalid_receiver_call_message(
     }
 }
 
-/// WHAT: renders an invalid receiver call from its compact facts and optional binding name.
-/// WHY: `invalid_receiver_call_message` consumes these receiver-specific facts.
 pub(crate) fn render_invalid_receiver_call(
     diagnostic: &DiagnosticView<'_>,
     view: &InvalidReceiverCallView,
@@ -859,11 +832,15 @@ pub(crate) fn invalid_copy_target_message(reason: InvalidCopyTargetReason) -> St
         InvalidCopyTargetReason::MutableMarkerNotAllowed => {
             "`copy` does not take `~`. Copy the existing binding or field projection without the access marker.".to_string()
         }
+        InvalidCopyTargetReason::GenericCopyNotGuaranteed => {
+            "`copy` requires a copyable type. The type parameter does not guarantee that every permitted value can be copied. Copy an eligible concrete value before passing it to the function.".to_string()
+        }
+        InvalidCopyTargetReason::NonCopyableType => {
+            "This value's type is not copyable. Every common field and every possible variant payload must be copyable, including inactive variants. Copy an eligible field instead.".to_string()
+        }
     }
 }
 
-/// WHAT: renders an invalid copy target from its unit reason.
-/// WHY: the reason alone selects the message from `invalid_copy_target_message`.
 pub(crate) fn render_invalid_copy_target(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidCopyTargetView,
@@ -897,10 +874,10 @@ pub(crate) fn invalid_field_access_message(
             )
         }
         InvalidFieldAccessReason::ChoicePayloadMutation => {
-            "Choice payload fields are immutable. Mutation is not supported.".to_string()
+            "Payload fields cannot be written through a dot. Match the variant and use a mutable capture on an eligible mutable place.".to_string()
         }
-        InvalidFieldAccessReason::ChoicePayloadDeferred => {
-            "Choice payload field access is deferred. Use pattern matching to extract payload fields."
+        InvalidFieldAccessReason::ChoicePayloadProjection => {
+            "Payload fields cannot be read through a dot. Match the variant and capture the field instead."
                 .to_string()
         }
         InvalidFieldAccessReason::UnknownExternalMember => match receiver_text {

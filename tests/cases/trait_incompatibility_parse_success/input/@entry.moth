@@ -1,18 +1,18 @@
-A must:
-    req |This| -> String
-;
+A = {
+    req {This -> String}
+}
 
-B must:
-    req |This| -> String
-;
+B = {
+    req {This -> String}
+}
 
-Wrapper = |
+Wrapper = (
     value String,
-|
+)
 
-req |this Wrapper| -> String:
+req {this Wrapper  -> String:
     return this.value
-;
+}
 
 Wrapper must A
 

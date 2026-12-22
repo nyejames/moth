@@ -1,0 +1,6 @@
+read {  -> I64, Error!:
+    return! Error("unavailable")
+}
+
+$runtime
+[:[read() catch then 0]]

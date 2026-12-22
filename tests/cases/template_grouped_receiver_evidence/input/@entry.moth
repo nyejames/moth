@@ -1,0 +1,24 @@
+card #= [:P[from]Q]
+holder #= (wrap = card)
+file_alias #= @article.mtf
+fill #= [in who:X]
+
+bare { -> String:
+    out #= [:[1][holder.wrap, if true:raw]]
+    return out
+}
+
+grouped { -> String:
+    out #= [:[1][((holder)).wrap, if true:raw]]
+    return out
+}
+
+file { -> String:
+    out #= [:[1][@article.mtf, if true:raw]]
+    return out
+}
+
+aliased_file { -> String:
+    out #= [:[1][file_alias, if true:raw]]
+    return out
+}

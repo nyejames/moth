@@ -4,15 +4,16 @@
 //! WHY: this is the simplest value-producing block form; it delegates all
 //! then/else structural validation to `inline_then_else.rs`.
 
-use super::ValueIfParseInput;
 use super::block_body::ValueBlockBranchBody;
 use super::inline_then_else::{InlineThenElseInput, InlineThenElseOutcome, parse_inline_then_else};
 use super::retained::{DeferredValueBlock, DeferredValueBlockForm, RetainedValueBlock};
+use super::{ValueIfParseInput, retain_inline_predicate};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, InlineValueIfBranchRanges,
 };
 use crate::compiler_frontend::ast::numeric_construction::StatementExpression;
+use crate::compiler_frontend::ast::statements::if_headers::ParsedPredicateHeader;
 use crate::compiler_frontend::ast::statements::value_production::expression_build::{
     build_value_if_expression, then_value_node,
 };
@@ -32,6 +33,7 @@ type InlineIfResult<T> = Result<T, ExpressionParseError>;
 /// single-predicate matching.
 pub(super) fn parse_inline_value_if(
     input: ValueIfParseInput<'_, '_, '_>,
+    position: usize,
 ) -> InlineIfResult<ParsedReceiverValue> {
     let ValueIfParseInput {
         token_stream,
@@ -59,7 +61,7 @@ pub(super) fn parse_inline_value_if(
             }
         };
 
-    let output = match parse_inline_then_else(InlineThenElseInput {
+    let parsed = parse_inline_then_else(InlineThenElseInput {
         token_stream,
         then_context: context,
         else_context: context,
@@ -71,7 +73,18 @@ pub(super) fn parse_inline_value_if(
         target: target.clone(),
         string_table,
         path_fork,
-    })? {
+    });
+    let output = match parsed {
+        Ok(output) => output,
+        Err(error) => {
+            return retain_inline_predicate(
+                error,
+                position,
+                ParsedPredicateHeader::Bool(condition),
+            );
+        }
+    };
+    let output = match output {
         InlineThenElseOutcome::Complete(output) => {
             record_branch_ranges(expression_builder, output.then_range, output.else_range);
             output

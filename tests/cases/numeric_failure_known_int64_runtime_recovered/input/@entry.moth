@@ -1,8 +1,8 @@
 @limits max_value
 
-increment |value I64| -> I64, Error!:
+increment {value I64  -> I64, Error!:
     return value + 1
-;
+}
 
 valid_top #I64 = max_value + 0
 copied = copy valid_top
@@ -10,13 +10,14 @@ copied_sum = copy valid_top + 0
 
 wide_top ~I64 = max_value
 overflow_code ~U32 = 0
-ignored = increment(wide_top) catch |overflow_error|:
-    ~overflow_code = overflow_error.code
+ignored = increment(wide_top) catch |overflow_error| {
+    ~overflow_code = copy overflow_error.code
     then 0
-;
+}
 
-success = increment(9223372036854775806) catch:
+success = increment(9223372036854775806) catch {
     then -1
-;
+}
 
-~[: k1 known-int int64 runtime control=[valid_top] copy=[copied] copy-sum=[copied_sum] overflow-code=[overflow_code] success=[success]]
+$runtime
+[: k1 known-int int64 runtime control=[valid_top] copy=[copied] copy-sum=[copied_sum] overflow-code=[overflow_code] success=[success]]

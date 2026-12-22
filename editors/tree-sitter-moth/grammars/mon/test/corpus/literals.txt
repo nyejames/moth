@@ -1,0 +1,335 @@
+==================
+Empty document
+==================
+---
+
+(document)
+
+==================
+Comments-only document
+==================
+-- no fields
+-- still one root record
+---
+
+(document (comment) (comment))
+
+==================
+Explicit empty record
+==================
+()
+---
+
+(document (record))
+
+==================
+Implicit root of nominal and choice data
+==================
+size = Size(width = 1280),
+event = ::Resized(1280),
+previous = WindowEvent::Opened,
+widget = Widget::Progress(value = 0.4),
+widgets = [::Ready, ::Text("Gold")],
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (nominal_record (identifier) (arguments
+        (record_field (identifier) (field_separator) (number)))))
+    (record_field (identifier) (field_separator)
+      (choice_literal (identifier) (arguments (number))))
+    (record_field (identifier) (field_separator)
+      (choice_literal (identifier) (identifier)))
+    (record_field (identifier) (field_separator)
+      (choice_literal (identifier) (identifier) (arguments
+        (record_field (identifier) (field_separator) (float)))))
+    (record_field (identifier) (field_separator)
+      (sequence (choice_literal (identifier)) (choice_literal (identifier) (arguments (string)))))))
+
+==================
+Explicit root with Unicode names, nested data, and all argument-list shapes
+==================
+(
+  配置² = サイズ٣ (1280, height = 720, flags = (pinned = true),),
+  event = 選択::開² (["nested" = [(), []]], state = ::Ready(),),
+  pending = ::Ready -- unit with trivia before the comma
+  , spare = [::Ready ],
+  empty = [=],
+  call = build(),
+  pair = Pair(trueName(), true, none,),
+  options = ::Named(noneName = 1, y = 2,),
+)
+---
+
+(document
+  (record (record_fields
+    (record_field (identifier) (field_separator)
+      (nominal_record (identifier) (arguments
+        (number)
+        (record_field (identifier) (field_separator) (number))
+        (record_field (identifier) (field_separator)
+          (record (record_fields (record_field (identifier) (field_separator) (boolean))))))))
+    (record_field (identifier) (field_separator)
+      (choice_literal (identifier) (identifier) (arguments
+        (map (map_entries (map_entry (string) (map_separator) (sequence (record) (sequence)))))
+        (record_field (identifier) (field_separator) (choice_literal (identifier) (arguments))))))
+    (record_field (identifier) (field_separator) (choice_literal (identifier)))
+    (comment)
+    (record_field (identifier) (field_separator) (sequence (choice_literal (identifier))))
+    (record_field (identifier) (field_separator) (map))
+    (record_field (identifier) (field_separator) (nominal_record (identifier) (arguments)))
+    (record_field (identifier) (field_separator) (nominal_record (identifier) (arguments
+      (nominal_record (identifier) (arguments)) (boolean) (none))))
+    (record_field (identifier) (field_separator) (choice_literal (identifier) (arguments
+      (record_field (identifier) (field_separator) (number))
+      (record_field (identifier) (field_separator) (number))))))))
+
+==================
+Editor parses literal spelling rather than checking names or schema slots
+==================
+state = into::case,
+state = Status::Opened(size = 1280, size = 720),
+wide = 18446744073709551616,
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (choice_literal (identifier) (identifier)))
+    (record_field (identifier) (field_separator) (choice_literal (identifier) (identifier) (arguments
+      (record_field (identifier) (field_separator) (number))
+      (record_field (identifier) (field_separator) (number)))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Scalar cannot be the document root
+==================
+42
+---
+
+(document (ERROR (number)))
+
+==================
+An invalid root prefix does not consume an anonymous opener
+==================
+@()
+---
+
+(document (ERROR (UNEXPECTED '@')) (record))
+
+==================
+Explicit roots cannot be concatenated
+==================
+(first = 1) (second = 2)
+---
+
+(document
+  (ERROR (record (record_fields (record_field (identifier) (field_separator) (number)))))
+  (record (record_fields (record_field (identifier) (field_separator) (number)))))
+
+==================
+Newline cannot replace a root-entry comma
+==================
+x = 1
+y = 2, good = 9
+---
+
+(document
+  (ERROR (record_field (identifier) (field_separator) (number)))
+  (record_fields
+    (record_field (identifier) (field_separator) (number))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Anonymous records do not contain positional values
+==================
+x = (1), good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (record (ERROR (number))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Collection items and map entries cannot mix in either order
+==================
+x = ["a" = 1, 2], y = [2, "a" = 1], good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (map (map_entries (map_entry (string) (map_separator) (number))) (ERROR (number))))
+    (record_field (identifier) (field_separator) (sequence (number) (string) (ERROR (number))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Bare name is not a root field value
+==================
+x = value, good = 9
+---
+
+(document
+  (ERROR (identifier) (field_separator) (identifier))
+  (record_fields (record_field (identifier) (field_separator) (number))))
+
+==================
+Bare names are neither values nor map keys
+==================
+x = [value], y = [value = 1], good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier))))
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (field_separator)) (number)))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Arithmetic is not literal data
+==================
+x = 1 + 2, good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (number))
+    (ERROR (UNEXPECTED '+') (number))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Template syntax is not literal data
+==================
+x = [: hi], good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (ERROR (UNEXPECTED ' ') (identifier))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Cast is not literal data
+==================
+x = cast value, good = 9
+---
+
+(document
+  (ERROR (identifier) (field_separator) (identifier) (identifier))
+  (record_fields (record_field (identifier) (field_separator) (number))))
+
+==================
+Member access is not literal data
+==================
+x = value.member, good = 9
+---
+
+(document
+  (ERROR (identifier) (field_separator) (identifier) (UNEXPECTED '.') (identifier))
+  (record_fields (record_field (identifier) (field_separator) (number))))
+
+==================
+Whitespace cannot precede a qualified separator
+==================
+x = WindowEvent ::Opened, y = 選択 ::開, good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (ERROR (identifier)) (choice_literal (identifier)))
+    (record_field (identifier) (field_separator) (ERROR (identifier)) (choice_literal (identifier)))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Whitespace cannot follow a qualified separator
+==================
+x = WindowEvent:: Opened, y = [選択:: 開], good = 9
+---
+
+(document
+  (ERROR (identifier) (field_separator) (identifier) (identifier))
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (identifier))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Comments and line endings cannot split a choice header
+==================
+x = WindowEvent-- comment
+::Opened,
+y = [WindowEvent::-- comment
+Opened],
+z = [WindowEvent::Opened], good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (ERROR (identifier)) (comment) (choice_literal (identifier)))
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (comment) (identifier))))
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (identifier))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Choice payload opener cannot cross LF or a comment
+==================
+x = ::Text
+ (1),
+y = WindowEvent::Opened
+(2),
+z = ::Text -- comment
+(3), good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (choice_literal (identifier)))
+    (ERROR (number))
+    (record_field (identifier) (field_separator) (choice_literal (identifier) (identifier)))
+    (ERROR (number))
+    (record_field (identifier) (field_separator) (choice_literal (identifier)))
+    (comment)
+    (ERROR (number))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Nominal payload opener is required and cannot cross lone CR or a comment
+==================
+x = [Size],
+y = [Size(1)],
+z = [Size-- comment(2)], good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier))))
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (number))))
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (comment) (number))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Positional arguments cannot follow named ones in either payload
+==================
+x = Size(width = 1, 2), y = ::Text(label = "Gold", 3), good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (nominal_record (identifier) (arguments
+      (record_field (identifier) (field_separator) (number)) (ERROR (number)))))
+    (record_field (identifier) (field_separator) (choice_literal (identifier) (arguments
+      (record_field (identifier) (field_separator) (string)) (ERROR (number)))))
+    (record_field (identifier) (field_separator) (number))))
+
+==================
+Anonymous record fields are neither typed nor mutable
+==================
+x = (size I32 = 1), y = (size ~= 1), good = 9
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (record (record_fields
+      (record_field (identifier) (ERROR (identifier)) (field_separator) (number)))))
+    (record_field (identifier) (field_separator) (record (ERROR (identifier) (UNEXPECTED '~') (number))))
+    (record_field (identifier) (field_separator) (number))))

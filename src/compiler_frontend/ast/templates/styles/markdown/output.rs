@@ -10,14 +10,31 @@ use super::*;
 pub(super) struct MarkdownOutputBuilder {
     pieces: Vec<FormatterOutputPiece>,
     text_buffer: String,
+    discard: bool,
 }
 
 impl MarkdownOutputBuilder {
+    pub(super) fn new(discard: bool) -> Self {
+        Self {
+            discard,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_discarding(&self) -> bool {
+        self.discard
+    }
+
     pub(super) fn push_raw(&mut self, text: &str) {
-        self.text_buffer.push_str(text);
+        if !self.discard {
+            self.text_buffer.push_str(text);
+        }
     }
 
     pub(super) fn push_escaped_char(&mut self, ch: char) {
+        if self.discard {
+            return;
+        }
         match ch {
             '<' => self.text_buffer.push_str("&lt;"),
             '>' => self.text_buffer.push_str("&gt;"),
@@ -29,6 +46,9 @@ impl MarkdownOutputBuilder {
     }
 
     pub(super) fn push_escaped_text(&mut self, text: &str) {
+        if self.discard {
+            return;
+        }
         for ch in text.chars() {
             self.push_escaped_char(ch);
         }
@@ -49,11 +69,17 @@ impl MarkdownOutputBuilder {
     }
 
     pub(super) fn push_opaque(&mut self, anchor: FormatterOpaquePiece) {
+        if self.discard {
+            return;
+        }
         self.flush_text();
         self.pieces.push(FormatterOutputPiece::Opaque(anchor));
     }
     /// Preserves a formatter-generated site-root anchor through whitespace and TIR adaptation.
     pub(super) fn push_site_root(&mut self) {
+        if self.discard {
+            return;
+        }
         self.flush_text();
         self.pieces
             .push(FormatterOutputPiece::Opaque(FormatterOpaquePiece {
@@ -63,6 +89,9 @@ impl MarkdownOutputBuilder {
     }
 
     pub(super) fn append_pieces(&mut self, pieces: Vec<FormatterOutputPiece>) {
+        if self.discard {
+            return;
+        }
         for piece in pieces {
             match piece {
                 FormatterOutputPiece::Text(text) => self.text_buffer.push_str(&text),

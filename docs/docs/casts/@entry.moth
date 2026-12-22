@@ -12,30 +12,31 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Casts"]]
-[$in description:["Explicit cast syntax, target contexts, fallible conversion and cast evidence in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Casts"]]
+[in description:["Explicit cast syntax, target contexts, fallible conversion and cast evidence in Moth."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Casts
 
-    `cast` converts a value for an immediate concrete typed destination. Its
-    target does not infer the source type, and constructor-like forms such as
-    `I32(value)` do not convert. Fallible casts follow ordinary error delivery;
-    `catch` handles a selected expression locally. See @../progress (Progress)
-    for current compiler and backend support.
+    With `cast`, the value supplies the source type and the place that
+    receives it supplies the target. For example, returning a cast from a
+    function with a `U16` result asks for a `U16`. When the conversion can
+    fail, use `catch` to handle it locally or let the enclosing function's
+    error contract deliver it.
 ]
 
 [section:
     [doc_level:
-        [$in key:cast-syntax]
-        [$in title:Cast syntax]
-        [$in advanced:[cast_syntax]]
+        [in key:cast-syntax]
+        [in title:Cast syntax]
+        [in advanced:[cast_syntax]]
 
         [cast_syntax_basic]
     ]
@@ -43,9 +44,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:cast-targets]
-        [$in title:Cast targets]
-        [$in advanced:[cast_targets]]
+        [in key:cast-targets]
+        [in title:Cast targets]
+        [in advanced:[cast_targets]]
 
         [cast_targets_basic]
     ]
@@ -53,9 +54,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:fallible-casts]
-        [$in title:Fallible casts]
-        [$in advanced:[fallible_casts]]
+        [in key:fallible-casts]
+        [in title:Fallible casts]
+        [in advanced:[fallible_casts]]
 
         [fallible_casts_basic]
     ]
@@ -63,9 +64,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:cast-evidence]
-        [$in title:Cast evidence]
-        [$in advanced:[cast_evidence]]
+        [in key:cast-evidence]
+        [in title:Cast evidence]
+        [in advanced:[cast_evidence]]
 
         [cast_evidence_basic]
     ]
@@ -73,9 +74,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../numbers/]
-        [$in previous_title:Numbers]
-        [$in next_path:../functions/]
-        [$in next_title:Functions]
+        [in previous_path:../numbers/]
+        [in previous_title:Numbers]
+        [in next_path:../functions/]
+        [in next_title:Functions]
     ]
 ]

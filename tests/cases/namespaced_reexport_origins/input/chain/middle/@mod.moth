@@ -1,2 +1,2 @@
 $export @inner
-@provider/nested/inner twice, Counter, BASE as FALLBACK_BASE
+@provider/nested/inner twice, Counter, base as fallback_base

@@ -1,0 +1,4 @@
+if {
+    when result = << reader: io.line(result)
+    when << other: result I32 = result
+}

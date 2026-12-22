@@ -1,10 +1,11 @@
 wrapper #= [:
-title=[$slot title]
-positional=[$slot 1]
-default=[$slot]
+title=[from title]
+positional=[from 1]
+default=[from]
 ]
 
-~[wrapper, "P1":
-    [$in title: Mixed Example]
+$runtime
+[wrapper, "P1":
+    [in title: Mixed Example]
     Body Text
 ]

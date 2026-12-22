@@ -1,3 +1,4 @@
 err #Error = cast "missing"
 
-~[: [err.message]]
+$runtime
+[: [err.message]]

@@ -1,5 +1,5 @@
 @shared/constants version
 
-render_about || -> String:
+render_about {  -> String:
     return [: About page v[version]]
-;
+}

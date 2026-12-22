@@ -1,0 +1,159 @@
+A slot loop repeats its body once for each element of the collection
+supplied to one slot. Repetition comes from the collection a wrapper receives,
+not from the shape of the caller's children.
+
+[codeblock, $code "moth":
+    cells #String = [$html:
+        [loop from [String] |cell|:<td style="[from style]">[cell]</td>]
+    ]
+
+    [cells:[:Priya][:24]]
+    [cells:[:Priya, 24]]
+]
+
+The first application supplies two strings and produces two cells. The second
+supplies one string and produces one cell. Each cell receives the same
+`style` contribution.
+
+### Sources and bindings
+
+The header names the slot, then its collection type, then the bindings.
+
+[codeblock, $code "moth":
+    [loop from [String] |item|:<li>[item]</li>]
+    [loop from rows [String] |row, index|:[index]. [row]]
+    [loop from 1 [String] |label|:[label]]
+]
+
+`loop from` alone reads the default slot. A bare name reads a named slot and a
+positive whole number reads a position. Every slot loop states the collection
+type, even when another occurrence of the same key has already done so. The
+bindings are immutable. The first names the item. The optional second is the
+item's `I32` index in the supplied collection.
+
+The source must be a growable ordered collection such as `["[String]"]`,
+`["[I32]"]` or a collection of a Custom Type. Maps and fixed-capacity
+collections are rejected. A fixed collection can still contribute to a growable
+source through ordinary composition. A source takes no fallback. When the caller
+supplies nothing, the loop receives an empty collection and runs no iterations.
+
+### Supplying elements
+
+A slot receiving `["[T]"]` takes each contribution of type `T` as one element
+and splices the members of each contribution of type `["[T]"]`.
+
+[codeblock, $code "moth":
+    list #String = [$html:<ul>[loop from [String] |item|:<li>[item]</li>]</ul>]
+    names [String] = ["Priya", "Rob"]
+
+    separate = [list:[:Build][:Test]]      -- two items
+    grouped = [list:[:[:Build][:Test]]]    -- one item, BuildTest
+    spliced = [list:[names]]               -- two items
+    blank = [list:[""]]                    -- one empty item
+    nothing = [list:]                      -- no items
+]
+
+An explicitly supplied empty string is still one element. An empty list
+contributes none. Element count follows the supplied values, so grouping in
+the caller survives compile-time folding, storage and imports.
+
+A named insert fills a named source in the same way. Other slots in the loop
+body take their contributions from the same application and repeat with each
+iteration.
+
+[codeblock, $code "moth":
+    rows #String = [$html:
+        [loop from rows [String] |row, index|:<tr class="[from row_class = "normal"]"><td>[index]</td><td>[row]</td></tr>]
+    ]
+
+    summary = [rows:[in row_class:summary][in rows:[:Total]]]
+]
+
+The result is `<tr class="summary"><td>0</td><td>Total</td></tr>`.
+
+### Composing exceptional markup
+
+Write markup that differs from the repeated pattern explicitly, beside the
+wrapper application rather than inside its collection.
+
+[codeblock, $code "moth":
+    items #String = [$html:[loop from [String] |item|:<li>[item]</li>]]
+    steps = [$html:<ul>[items:[:Build]]<li class="current">Test</li></ul>]
+]
+
+Only `Build` takes the repeated list-item markup. The second item keeps its
+own class.
+
+### What a slot loop body can contain
+
+A slot loop body can:
+
+- place the item or index directly, including more than once
+- contain literal text, completed constants and nested markup
+- read other slots and test them with `if from`
+- apply other wrappers to those pieces
+- contain another slot loop over a different slot
+
+A slot loop body cannot perform new work on an item or index. Field reads, indexing,
+arithmetic, calls using an item, conditions that depend on an item and a `by`
+step are rejected. The same limits apply to private, stored, imported and
+re-exported wrappers. A wrapper is checked even when every known application
+supplies an empty collection.
+
+Prepare such values with an ordinary loop, then supply the strings.
+
+[codeblock, $code "moth":
+    Product = (name String, price I32)
+    cells #String = [$html:[loop from [String] |cell|:<td>[cell]</td>]]
+
+    -- Invalid: a slot loop cannot read a field of its item.
+    priced #String = [$html:[loop from [Product] |product|:<td>[product.price]</td>]]
+
+    price_cells {
+        products [Product] -> String
+    :
+        prices [String] = [loop products |product|:[:[product.price] GBP]]
+        return [cells:[prices]]
+    }
+]
+
+The diagnostic marks the unsupported operation, labels the slot loop and
+suggests this preparation. In a constant context the prepared values and their
+formatting must also be compile-time values.
+
+A slot loop cannot iterate the characters of text. Take a `["[String]"]` source
+or loop over the `String` value with an ordinary loop. A slot loop also needs
+its own bracket. It can share its head with a formatter such as `$html`, but
+not with values or a receiver. Put it inside the wrapper body, as in
+`["[:P[loop from [String] |item|:[item]]]"]`.
+
+### Nested slot loops
+
+A slot loop can contain another slot loop over a different slot. Each reads
+its source from the application of the wrapper that declares them. The inner
+loop does not see a separate collection for each outer item. Choose distinct
+binding names, because an inner binding cannot shadow an outer one.
+
+To build a table with a different set of cells in each row, apply separate row
+and cell wrappers instead.
+
+[codeblock, $code "moth":
+    row #String = [$html:<tr>[loop from [String] |item|:[item]]</tr>]
+    cell #String = [$html:<td>[from]</td>]
+
+    table_body = [:[row:[cell:Priya][cell:24]][row:[cell:Rob][cell:31]]]
+]
+
+### Evaluation
+
+When an application is selected, Moth captures its value contributions once,
+in the order the caller wrote them, including repeated and interleaved keys.
+Every iteration replays those captured values. A contribution written before
+the collection runs first, even when the collection turns out to be empty. A
+loop with no iterations runs no body. A contribution used only by an
+`if from` guard is validated but never evaluated.
+
+Compile-time slot loops count towards the project's template loop iteration
+limit. A fixed-capacity receiver needs a proven bound for every element the
+loop can produce. These rules apply to compiled constants, runtime
+applications, imports and re-exports alike.

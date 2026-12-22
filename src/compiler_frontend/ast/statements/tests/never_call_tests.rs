@@ -7,6 +7,7 @@
 
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
+use crate::compiler_frontend::ast::expressions::call_argument::CallAccessMode;
 use crate::compiler_frontend::compiler_errors::CompilationResult;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::external_packages::{
@@ -30,8 +31,30 @@ const VALUE_USE_CODE: &str = "MOTH-RULE-0054";
 const VALUE_USE_REASON: &str = "invalid_call_shape.never_call_used_as_value";
 const HANDLED_REASON: &str = "invalid_call_shape.never_call_handled";
 
+#[test]
+fn named_never_arguments_complete_in_authored_order_inside_a_catch() {
+    for (args, reason) in [
+        ("b = overflow(1), a = divide(0)", "integer_overflow"),
+        ("a = divide(0), b = overflow(1)", "divide_by_zero"),
+    ] {
+        let source = format!(
+            "divide #{{n I32 -> I32: return 6 // n}}\n\
+             overflow #{{n I32 -> I32: return 2147483647 + n}}\n\
+             fatal {{a I32, b I32 -> !: assert(false)}}\n\
+             risky {{-> I32, Error!: return! Error(\"no\")}}\n\
+             read {{-> I32:\n value = risky() catch |err| {{\n fatal({args})\n }}\n return value }}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some(&format!("compile_time_evaluation_error.{reason}")),
+        );
+    }
+}
+
 /// A valid `-> !` declaration every placement case can call.
-const FATAL: &str = "fatal || -> !:\n    assert(false, \"fatal\")\n;\n\n";
+const FATAL: &str = "fatal {  -> !:\n    assert(false, \"fatal\")\n}\n\n";
 
 fn with_fatal(body: &str) -> String {
     format!("{FATAL}{body}")
@@ -55,7 +78,7 @@ const UNHANDLED_ERROR_CODE: &str = "MOTH-RULE-0051";
 const UNHANDLED_ERROR_REASON: &str = "invalid_fallible_handling.unhandled_error_return";
 
 /// A fallible producer every Never-operand case can pass as an argument or receiver.
-const CAN_ERROR: &str = "can_error || -> I32, Error!:\n    return 1\n;\n\n";
+const CAN_ERROR: &str = "can_error {  -> I32, Error!:\n    return 1\n}\n\n";
 
 fn assert_unhandled_error(source: &str, context: &str) {
     let failure = parse_single_file_ast_diagnostic(source);
@@ -116,33 +139,33 @@ fn assert_unhandled_error_points_at_argument(
 #[test]
 fn never_call_rejects_unhandled_fallible_argument() {
     let source = format!(
-        "{CAN_ERROR}fatal |code I32| -> !:\n    assert(false, \"fatal\")\n;\n\nrun ||:\n    fatal(can_error())\n;\n"
+        "{CAN_ERROR}fatal {{code I32  -> !:\n    assert(false, \"fatal\")\n}}\n\nrun {{ :\n    fatal(can_error())\n}}\n"
     );
     assert_unhandled_error(&source, "a free Never call argument");
 }
 
 #[test]
 fn receiver_method_never_call_rejects_unhandled_fallible_argument() {
-    let source = "Box = | value I32 |\n\
-         can_error || -> I32, Error!:\n    return 1\n;\n\n\
-         stop |this Box, code I32| -> !:\n    assert(false, \"stop\")\n;\n\n\
-         run ||:\n    box = Box(value = 1)\n    box.stop(can_error())\n;\n";
+    let source = "Box = ( value I32 )\n\
+         can_error {  -> I32, Error!:\n    return 1\n}\n\n\
+         stop {this Box, code I32  -> !:\n    assert(false, \"stop\")\n}\n\n\
+         run { :\n    box = Box(value = 1)\n    box.stop(can_error())\n}\n";
     assert_unhandled_error(source, "a receiver-method Never call argument");
 }
 
 #[test]
 fn never_call_rejects_unhandled_fallible_receiver() {
-    let source = "Box = | value I32 |\n\
-         can_error || -> Box, Error!:\n    return Box(value = 1)\n;\n\n\
-         stop |this Box| -> !:\n    assert(false, \"stop\")\n;\n\n\
-         run ||:\n    can_error().stop()\n;\n";
+    let source = "Box = ( value I32 )\n\
+         can_error {  -> Box, Error!:\n    return Box(value = 1)\n}\n\n\
+         stop {this Box  -> !:\n    assert(false, \"stop\")\n}\n\n\
+         run { :\n    can_error().stop()\n}\n";
     assert_unhandled_error(source, "a Never call receiver");
 }
 
 #[test]
 fn never_call_rejects_unhandled_fallible_argument_in_error_returning_caller() {
     let source = format!(
-        "{CAN_ERROR}fatal |code I32| -> !:\n    assert(false, \"fatal\")\n;\n\nrun || -> I32, Error!:\n    fatal(can_error())\n;\n"
+        "{CAN_ERROR}fatal {{code I32  -> !:\n    assert(false, \"fatal\")\n}}\n\nrun {{  -> I32, Error!:\n    fatal(can_error())\n}}\n"
     );
     assert_unhandled_error(
         &source,
@@ -153,7 +176,7 @@ fn never_call_rejects_unhandled_fallible_argument_in_error_returning_caller() {
 #[test]
 fn retained_never_call_rejects_unhandled_fallible_argument() {
     let source = format!(
-        "{CAN_ERROR}fatal |code I32, other I32| -> !:\n    assert(false, \"fatal\")\n;\n\nrun ||:\n    count = 1\n    fatal(count, can_error())\n;\n"
+        "{CAN_ERROR}fatal {{code I32, other I32  -> !:\n    assert(false, \"fatal\")\n}}\n\nrun {{ :\n    count = 1\n    fatal(count, can_error())\n}}\n"
     );
     assert_unhandled_error(&source, "a retained Never call argument");
 }
@@ -161,7 +184,7 @@ fn retained_never_call_rejects_unhandled_fallible_argument() {
 #[test]
 fn deferred_generic_never_call_rejects_unhandled_fallible_argument() {
     let source = format!(
-        "{CAN_ERROR}abort type A |value A, other I32| -> !:\n    assert(false, \"abort\")\n;\n\nrun || -> I32, Error!:\n    count = 1\n    abort(count, can_error())\n;\n"
+        "{CAN_ERROR}abort type A {{value A, other I32  -> !:\n    assert(false, \"abort\")\n}}\n\nrun {{  -> I32, Error!:\n    count = 1\n    abort(count, can_error())\n}}\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     assert_unhandled_error_points_at_argument(
@@ -173,8 +196,8 @@ fn deferred_generic_never_call_rejects_unhandled_fallible_argument() {
 
 #[test]
 fn retained_never_call_cannot_be_a_multi_bind_value() {
-    let source = "fatal |code I32| -> !:\n    assert(false, \"fatal\")\n;\n\n\
-                  stop ||:\n    count = 1\n    a, b = fatal(count)\n;\n";
+    let source = "fatal {code I32  -> !:\n    assert(false, \"fatal\")\n}\n\n\
+                  stop { :\n    count = 1\n    a, b = fatal(count)\n}\n";
     assert_value_use(
         source,
         "a retained Never call as a multi-bind right-hand side",
@@ -183,9 +206,9 @@ fn retained_never_call_cannot_be_a_multi_bind_value() {
 
 #[test]
 fn retained_receiver_never_call_cannot_be_a_multi_bind_value() {
-    let source = "Box = | value I32 |\n\
-         stop |this Box, code I32| -> !:\n    assert(false, \"stop\")\n;\n\n\
-         run ||:\n    box = Box(value = 1)\n    count = 1\n    a, b = box.stop(count)\n;\n";
+    let source = "Box = ( value I32 )\n\
+         stop {this Box, code I32  -> !:\n    assert(false, \"stop\")\n}\n\n\
+         run { :\n    box = Box(value = 1)\n    count = 1\n    a, b = box.stop(count)\n}\n";
     assert_value_use(
         source,
         "a retained receiver Never call as a multi-bind right-hand side",
@@ -266,7 +289,7 @@ fn parse_external_never_ast_diagnostic(source: &str) -> CompilationResult<()> {
 #[test]
 fn free_never_call_is_accepted_as_a_standalone_statement() {
     assert_single_never_statement(
-        &with_fatal("stop || -> !:\n    fatal()\n;\n"),
+        &with_fatal("stop {  -> !:\n    fatal()\n}\n"),
         "stop",
         "a free Never call",
     );
@@ -274,22 +297,50 @@ fn free_never_call_is_accepted_as_a_standalone_statement() {
 
 #[test]
 fn receiver_method_never_call_is_accepted_as_a_standalone_statement() {
-    let source = "Box = | value I32 |\n\
-                  abort |this Box| -> !:\n    assert(false, \"abort\")\n;\n\n\
-                  stop |box Box| -> !:\n    box.abort()\n;\n";
-    assert_single_never_statement(source, "stop", "a receiver method Never call");
+    let source = "Box = ( value I32 )\n\
+                  abort {this Box  -> !:\n    assert(false, \"abort\")\n}\n\n\
+                  stop {box ~Box  -> !:\n    box.abort()\n}\n";
+    let (ast, paths, strings) = parse_single_file_ast(source);
+    let body = function_body_by_name(&ast, &paths, &strings, "stop");
+    let [
+        AstNode {
+            kind: NodeKind::NeverCall(call),
+            ..
+        },
+    ] = body
+    else {
+        panic!("expected a standalone receiver method Never call");
+    };
+    assert!(matches!(call.receiver, Some((_, CallAccessMode::Shared))));
+}
+
+#[test]
+fn retained_never_method_call_keeps_mutable_receiver_access() {
+    let source = "Box = ( value I32 )\n\
+                  abort {this ~Box, code I32  -> !:\n    assert(false, \"abort\")\n}\n\n\
+                  stop {box ~Box  -> !:\n    count = 1\n    ~box.abort(count)\n}\n";
+    let (ast, paths, strings) = parse_single_file_ast(source);
+    let body = function_body_by_name(&ast, &paths, &strings, "stop");
+    let Some(AstNode {
+        kind: NodeKind::NeverCall(call),
+        ..
+    }) = body.last()
+    else {
+        panic!("expected a retained receiver method Never call");
+    };
+    assert!(matches!(call.receiver, Some((_, CallAccessMode::Mutable))));
 }
 
 #[test]
 fn generic_never_call_is_accepted_as_a_standalone_statement() {
-    let source = "abort type A |value A| -> !:\n    assert(false, \"abort\")\n;\n\n\
-                  stop |value I32| -> !:\n    abort(value)\n;\n";
+    let source = "abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
+                  stop {value I32  -> !:\n    abort(value)\n}\n";
     assert_single_never_statement(source, "stop", "a generic Never call");
 }
 
 #[test]
 fn external_never_call_is_accepted_as_a_standalone_statement() {
-    let source = "@builder/test/default die\nstop || -> !:\n    die()\n;\n";
+    let source = "@builder/test/default die\nstop {  -> !:\n    die()\n}\n";
     let (ast, paths, strings) = parse_external_never_ast(source);
     let body = function_body_by_name(&ast, &paths, &strings, "stop");
     assert!(
@@ -306,7 +357,7 @@ fn external_never_call_is_accepted_as_a_standalone_statement() {
 
 #[test]
 fn external_never_call_cannot_be_a_value() {
-    let source = "@builder/test/default die\nvalue || -> I32:\n    return die()\n;\n";
+    let source = "@builder/test/default die\nvalue {  -> I32:\n    return die()\n}\n";
     let failure = parse_external_never_ast_diagnostic(source);
     let diagnostic = first_ast_error_view(&failure);
     assert_eq!(
@@ -320,7 +371,7 @@ fn external_never_call_cannot_be_a_value() {
 #[test]
 fn deferred_external_never_call_rejects_unhandled_fallible_argument() {
     let source = format!(
-        "@builder/test/default halt\n{CAN_ERROR}run || -> I32, Error!:\n    count = 1\n    halt(count, can_error())\n;\n"
+        "@builder/test/default halt\n{CAN_ERROR}run {{-> I32, Error!:\n    count = 1\n    halt(count, can_error())\n}}\n"
     );
     let failure = parse_external_never_ast_diagnostic(&source);
     assert_unhandled_error_points_at_argument(
@@ -332,8 +383,8 @@ fn deferred_external_never_call_rejects_unhandled_fallible_argument() {
 
 #[test]
 fn generic_never_statement_records_a_concrete_instantiation_request() {
-    let source = "abort type A |value A| -> !:\n    assert(false, \"abort\")\n;\n\n\
-                  stop |value I32| -> !:\n    abort(value)\n;\n";
+    let source = "abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
+                  stop {value I32  -> !:\n    abort(value)\n}\n";
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic Never statement should build");
 
@@ -356,8 +407,8 @@ fn generic_never_statement_records_a_concrete_instantiation_request() {
 #[test]
 fn generic_never_statement_in_inactive_static_branch_is_discarded() {
     let source = "disabled #= false\n\
-                  abort type A |value A| -> !:\n    assert(false, \"abort\")\n;\n\n\
-                  stop |value I32| -> !:\n    if disabled:\n        abort(value)\n    ;\n    assert(false, \"stop\")\n;\n";
+                  abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
+                  stop {value I32  -> !:\n    if disabled {\n        abort(value)\n    }\n    assert(false, \"stop\")\n}\n";
     let (build_result, _, _) = parse_single_file_ast_build_result(source)
         .expect("an inactive generic Never call must not fail the active body");
 
@@ -369,8 +420,8 @@ fn generic_never_statement_in_inactive_static_branch_is_discarded() {
 
 #[test]
 fn retained_never_call_with_numeric_argument_completes_to_a_statement() {
-    let source = "fatal |code I32| -> !:\n    assert(false, \"fatal\")\n;\n\n\
-                  stop || -> !:\n    count = 1\n    fatal(count)\n;\n";
+    let source = "fatal {code I32  -> !:\n    assert(false, \"fatal\")\n}\n\n\
+                  stop {  -> !:\n    count = 1\n    fatal(count)\n}\n";
     let (ast, paths, strings) = parse_single_file_ast(source);
     let body = function_body_by_name(&ast, &paths, &strings, "stop");
     assert!(matches!(
@@ -379,14 +430,14 @@ fn retained_never_call_with_numeric_argument_completes_to_a_statement() {
     ));
 }
 
-const RETAINED_METHOD: &str = "Box = | value I32 |\n\
-    make |value I32| -> Box:\n    return Box(value = value)\n;\n\
-    stop |this Box| -> !:\n    assert(false, \"stop\")\n;\n";
+const RETAINED_METHOD: &str = "Box = ( value I32 )\n\
+    make {value I32  -> Box:\n    return Box(value = value)\n}\n\
+    stop {this Box  -> !:\n    assert(false, \"stop\")\n}\n";
 
 #[test]
 fn retained_postfix_never_method_is_a_statement() {
     let source =
-        format!("{RETAINED_METHOD}run || -> !:\n    count = 1\n    make(count).stop()\n;\n");
+        format!("{RETAINED_METHOD}run {{-> !:\n    count = 1\n    make(count).stop()\n}}\n");
     let (ast, paths, strings) = parse_single_file_ast(&source);
     let body = function_body_by_name(&ast, &paths, &strings, "run");
     assert!(matches!(
@@ -398,7 +449,7 @@ fn retained_postfix_never_method_is_a_statement() {
 #[test]
 fn retained_postfix_never_method_cannot_be_a_value() {
     let source = format!(
-        "{RETAINED_METHOD}run || -> I32:\n    count = 1\n    return make(count).stop()\n;\n"
+        "{RETAINED_METHOD}run {{-> I32:\n    count = 1\n    return make(count).stop()\n}}\n"
     );
     assert_value_use(&source, "a retained postfix Never method");
 }
@@ -406,7 +457,7 @@ fn retained_postfix_never_method_cannot_be_a_value() {
 #[test]
 fn binary_operator_operand_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("compute || -> I32:\n    return fatal() + 1\n;\n"),
+        &with_fatal("compute {  -> I32:\n    return fatal() + 1\n}\n"),
         "a binary operand",
     );
 }
@@ -415,8 +466,8 @@ fn binary_operator_operand_rejects_a_never_call() {
 fn call_argument_rejects_a_never_call() {
     assert_value_use(
         &with_fatal(
-            "consume |value I32| -> I32:\n    return value\n;\n\
-             compute || -> I32:\n    return consume(fatal())\n;\n",
+            "consume {value I32  -> I32:\n    return value\n}\n\
+             compute {  -> I32:\n    return consume(fatal())\n}\n",
         ),
         "a call argument",
     );
@@ -425,9 +476,9 @@ fn call_argument_rejects_a_never_call() {
 #[test]
 fn receiver_method_argument_rejects_a_never_call() {
     let source = format!(
-        "Box = | value I32 |\n\
-         consume |this Box, value I32| -> I32:\n    return value\n;\n\
-         \n{FATAL}compute || -> I32:\n    box = Box(value = 1)\n    return box.consume(fatal())\n;\n"
+        "Box = ( value I32 )\n\
+         consume {{this Box, value I32  -> I32:\n    return value\n}}\n\
+         \n{FATAL}compute {{  -> I32:\n    box = Box(value = 1)\n    return box.consume(fatal())\n}}\n"
     );
     assert_value_use(&source, "a receiver method argument");
 }
@@ -436,7 +487,7 @@ fn receiver_method_argument_rejects_a_never_call() {
 fn constructor_field_rejects_a_never_call() {
     assert_value_use(
         &format!(
-            "Box = | value I32 |\n\n{FATAL}make || -> Box:\n    return Box(value = fatal())\n;\n"
+            "Box = ( value I32 )\n\n{FATAL}make {{-> Box:\n    return Box(value = fatal())\n}}\n"
         ),
         "a constructor field",
     );
@@ -445,7 +496,7 @@ fn constructor_field_rejects_a_never_call() {
 #[test]
 fn cast_operand_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("narrow || -> U8:\n    return cast fatal()\n;\n"),
+        &with_fatal("narrow {  -> U8:\n    return cast fatal()\n}\n"),
         "a cast operand",
     );
 }
@@ -453,7 +504,7 @@ fn cast_operand_rejects_a_never_call() {
 #[test]
 fn template_interpolation_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("announce ||:\n    io.line([: value=[fatal()]])\n;\n"),
+        &with_fatal("announce { :\n    io.line([: value=[fatal()]])\n}\n"),
         "a template interpolation",
     );
 }
@@ -461,7 +512,7 @@ fn template_interpolation_rejects_a_never_call() {
 #[test]
 fn collection_element_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("collect || -> {I32}:\n    return {fatal()}\n;\n"),
+        &with_fatal("collect {  -> [I32]:\n    return [fatal()]\n}\n"),
         "a collection element",
     );
 }
@@ -469,7 +520,7 @@ fn collection_element_rejects_a_never_call() {
 #[test]
 fn map_element_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("collect || -> {I32 = I32}:\n    return {1 = fatal()}\n;\n"),
+        &with_fatal("collect {  -> [I32 = I32]:\n    return [1 = fatal()]\n}\n"),
         "a map element",
     );
 }
@@ -477,7 +528,7 @@ fn map_element_rejects_a_never_call() {
 #[test]
 fn condition_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("check ||:\n    if fatal():\n        io.line(\"unreachable\")\n    ;\n;\n"),
+        &with_fatal("check { :\n    if fatal() {\n        io.line(\"unreachable\")\n    }\n}\n"),
         "a condition",
     );
 }
@@ -485,7 +536,7 @@ fn condition_rejects_a_never_call() {
 #[test]
 fn declaration_rhs_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("value ||:\n    count I32 = fatal()\n;\n"),
+        &with_fatal("value { :\n    count I32 = fatal()\n}\n"),
         "a declaration right-hand side",
     );
 }
@@ -493,7 +544,7 @@ fn declaration_rhs_rejects_a_never_call() {
 #[test]
 fn assignment_rhs_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("value ||:\n    count ~= 0\n    ~count = fatal()\n;\n"),
+        &with_fatal("value { :\n    count ~= 0\n    ~count = fatal()\n}\n"),
         "an assignment right-hand side",
     );
 }
@@ -501,7 +552,7 @@ fn assignment_rhs_rejects_a_never_call() {
 #[test]
 fn assert_argument_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("check ||:\n    assert(true, fatal())\n;\n"),
+        &with_fatal("check { :\n    assert(true, fatal())\n}\n"),
         "an assertion argument",
     );
 }
@@ -509,7 +560,7 @@ fn assert_argument_rejects_a_never_call() {
 #[test]
 fn assert_condition_rejects_a_never_call() {
     assert_value_use(
-        &with_fatal("check ||:\n    assert(fatal(), \"message\")\n;\n"),
+        &with_fatal("check { :\n    assert(fatal(), \"message\")\n}\n"),
         "an assertion condition",
     );
 }
@@ -518,7 +569,7 @@ fn assert_condition_rejects_a_never_call() {
 fn inline_value_branch_rejects_a_never_call() {
     assert_value_use(
         &with_fatal(
-            "choose |ready Bool| -> String:\n    value = if ready then \"yes\" else fatal()\n    return value\n;\n",
+            "choose {ready Bool  -> String:\n    value = if ready then \"yes\" else fatal()\n    return value\n}\n",
         ),
         "an inline value-producing branch",
     );
@@ -527,7 +578,7 @@ fn inline_value_branch_rejects_a_never_call() {
 #[test]
 fn block_value_branch_accepts_a_never_call() {
     let source = format!(
-        "{FATAL}choose |ready Bool| -> String:\n    value = if ready:\n        then \"yes\"\n    else\n        fatal()\n    ;\n    return value\n;\n"
+        "{FATAL}choose {{ready Bool -> String:\n    value = if ready {{\n        then \"yes\"\n    else:\n        fatal()\n    }}\n    return value\n}}\n"
     );
     let result = parse_single_file_ast_result(&source);
     assert!(
@@ -538,18 +589,18 @@ fn block_value_branch_accepts_a_never_call() {
 
 #[test]
 fn postfix_error_propagation_is_rejected() {
-    assert_handled(&with_fatal("check ||:\n    fatal()!\n;\n"), "postfix `!`");
+    assert_handled(&with_fatal("check { :\n    fatal()!\n}\n"), "postfix `!`");
 }
 
 #[test]
 fn postfix_option_propagation_is_rejected() {
-    assert_handled(&with_fatal("check ||:\n    fatal()?\n;\n"), "postfix `?`");
+    assert_handled(&with_fatal("check { :\n    fatal()?\n}\n"), "postfix `?`");
 }
 
 #[test]
 fn catch_is_rejected() {
     assert_handled(
-        &with_fatal("check ||:\n    fatal() catch:\n        io.line(\"fallback\")\n    ;\n;\n"),
+        &with_fatal("check { :\n    fatal() catch {\n        io.line(\"fallback\")\n    }\n}\n"),
         "`catch`",
     );
 }
@@ -557,7 +608,7 @@ fn catch_is_rejected() {
 #[test]
 fn member_access_is_rejected() {
     assert_handled(
-        &with_fatal("check ||:\n    fatal().value\n;\n"),
+        &with_fatal("check { :\n    fatal().value\n}\n"),
         "member access",
     );
 }

@@ -213,7 +213,6 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
                         js: Some(ExternalJsLowering::InlineExpression(
                             function.js_lowering.to_owned(),
                         )),
-                        wasm: None,
                     },
                 },
             )
@@ -221,12 +220,12 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
     }
 
     let math_constants = [
-        ("PI", std::f64::consts::PI),
-        ("TAU", std::f64::consts::TAU),
-        ("E", std::f64::consts::E),
-        ("SQRT_2", std::f64::consts::SQRT_2),
-        ("LN_2", std::f64::consts::LN_2),
-        ("LN_10", std::f64::consts::LN_10),
+        ("pi", std::f64::consts::PI),
+        ("tau", std::f64::consts::TAU),
+        ("e", std::f64::consts::E),
+        ("sqrt_2", std::f64::consts::SQRT_2),
+        ("ln_2", std::f64::consts::LN_2),
+        ("ln_10", std::f64::consts::LN_10),
     ];
 
     for (name, value) in math_constants {

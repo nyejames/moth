@@ -13,12 +13,14 @@ use crate::compiler_frontend::ast::numeric_construction::{
     NumericConstructionDomainId, StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
+use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TemplateIrNodeId};
 use crate::compiler_frontend::source::SourceSpan;
 /// Supported template branch selectors.
 #[derive(Clone, Debug)]
 pub(crate) enum TemplateBranchSelector {
     Bool(ExprId),
-    OptionPresentCapture {
+    Pattern {
         scrutinee: ExprId,
         pattern: Box<MatchPattern>,
     },
@@ -29,7 +31,7 @@ impl TemplateBranchSelector {
     pub(crate) fn condition_expression(&self) -> ExprId {
         match self {
             Self::Bool(expression) => *expression,
-            Self::OptionPresentCapture { scrutinee, .. } => *scrutinee,
+            Self::Pattern { scrutinee, .. } => *scrutinee,
         }
     }
 }
@@ -49,6 +51,13 @@ pub(crate) enum TemplateLoopHeader {
         iterable: ExprId,
         /// The optional independent signed step, evaluated once after the source and its length.
         step: Option<ExprId>,
+    },
+    /// A slot-driven loop whose ordered source is a TIR child construction.
+    ///
+    /// The shared header keeps only the ordinary bindings. TIR owns the source child and
+    /// resolved collection type, and runtime handoff converts this into an owned loop source.
+    SlotCollection {
+        bindings: Box<LoopBindings>,
     },
 }
 
@@ -88,6 +97,14 @@ pub(crate) enum TemplateLoopHeaderDraft {
         header: Box<DeferredRangeHeader>,
     },
 
+    /// Slot loop whose key, type and bindings parsed and whose source child is in the TIR store.
+    SlotCollection {
+        bindings: Box<LoopBindings>,
+        key: SlotKey,
+        source: TemplateIrNodeId,
+        output: ConstructionOutput,
+    },
+
     /// Collection header whose iterable or step still reaches a pending numeric origin.
     ///
     /// WHY: the callee's returned collection type is known, so the loop bindings are final at parse
@@ -120,7 +137,7 @@ pub(crate) enum TemplateLoopHeaderDraft {
 /// WHAT: a concrete selector, or a selector whose retaining expression is a retained numeric
 ///       fragment.
 /// WHY: a branch's selector type is selected at the body root, so a template `if` suffix whose
-///      condition or option subject still references a pending numeric origin cannot build the
+///      condition or pattern subject still references a pending numeric origin cannot build the
 ///      conditional node at parse time even though the body must still parse under its binding
 ///      scope.
 // `Concrete` is the common conditional path, moved once into `TemplateIfBodyParseInput`, which is
@@ -140,15 +157,14 @@ pub(crate) enum TemplateBranchSelectorDraft {
         deferred: Box<DeferredNumericExpression>,
     },
 
-    /// Option-present subject retained until body-root numeric completion; the deferred capture
+    /// Pattern subject retained until body-root numeric completion; the deferred
     /// pattern travels with the position and finishes against the completed subject there.
-    RetainedOptionPresent {
+    RetainedPattern {
         /// Numeric body domain the fragment was raised in; its body root owns completion.
         domain: NumericConstructionDomainId,
         /// Retained fragment and its receiving metadata.
         deferred: Box<DeferredNumericExpression>,
-        /// Deferred option-present capture pattern; the body root finishes it against the
-        /// completed subject.
+        /// The body root resolves the pattern against the completed subject.
         pattern: Box<DeferredArmPattern>,
     },
 }
@@ -158,10 +174,33 @@ pub(crate) enum TemplateBranchSelectorDraft {
 /// Template heads build this handoff, then body parsing consumes the selected
 /// body and constructs the matching TIR control-flow node.
 #[derive(Clone)]
-pub(crate) enum TemplateBodyParseMode {
+pub(crate) enum TemplateBodyParseMode<S = ScopeContext> {
     Normal,
-    If(Box<TemplateIfBodyParseInput>),
-    Loop(Box<TemplateLoopBodyParseInput>),
+    If(Box<TemplateIfBodyParseInput<S>>),
+    Loop(Box<TemplateLoopBodyParseInput<S>>),
+}
+
+impl<S> TemplateBodyParseMode<S> {
+    pub(in crate::compiler_frontend::ast::templates) fn map_scope<T>(
+        self,
+        map: impl FnOnce(S) -> T,
+    ) -> TemplateBodyParseMode<T> {
+        match self {
+            Self::Normal => TemplateBodyParseMode::Normal,
+            Self::If(input) => TemplateBodyParseMode::If(Box::new(TemplateIfBodyParseInput {
+                selector: input.selector,
+                then_context: map(input.then_context),
+                span: input.span,
+            })),
+            Self::Loop(input) => {
+                TemplateBodyParseMode::Loop(Box::new(TemplateLoopBodyParseInput {
+                    header: input.header,
+                    body_context: map(input.body_context),
+                    span: input.span,
+                }))
+            }
+        }
+    }
 }
 
 /// Selects the post-parse validation rules for structured template control flow.
@@ -179,16 +218,16 @@ pub(crate) enum TemplateControlFlowValidationMode {
 
 /// Parsed `if` suffix state needed by the body parser.
 #[derive(Clone)]
-pub(crate) struct TemplateIfBodyParseInput {
+pub(crate) struct TemplateIfBodyParseInput<S = ScopeContext> {
     pub(crate) selector: TemplateBranchSelectorDraft,
-    pub(crate) then_context: ScopeContext,
+    pub(crate) then_context: S,
     pub(crate) span: Option<SourceSpan>,
 }
 
 /// Parsed `loop` suffix state needed by the body parser.
 #[derive(Clone)]
-pub(crate) struct TemplateLoopBodyParseInput {
+pub(crate) struct TemplateLoopBodyParseInput<S = ScopeContext> {
     pub(crate) header: TemplateLoopHeaderDraft,
-    pub(crate) body_context: ScopeContext,
+    pub(crate) body_context: S,
     pub(crate) span: Option<SourceSpan>,
 }

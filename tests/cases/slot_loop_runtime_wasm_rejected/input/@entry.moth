@@ -1,0 +1,11 @@
+@core/css center
+@core/html td
+
+render {
+    name String, age String -> String
+:
+    return [td:[center][:[name]][:[age]]]
+}
+
+$runtime
+[:[render("Priya", "24")]]

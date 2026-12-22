@@ -1,6 +1,6 @@
-@core/math PI
+@core/math pi
 
-angle #= PI / 2.0
+angle #= pi / 2.0
 
 value = angle
 io.line([: [value]])

@@ -1,31 +1,31 @@
 $export
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
 $export
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
 $export
-Wrapper type T = |
+Wrapper type T = (
     item T,
     name String,
-|
+)
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must DISPLAY_TEXT
 
-caption type T |this Wrapper of T| -> String:
+caption type T {this Wrapper of T  -> String:
     boxed = Box(Label(this.name))
     return boxed.value.display()
-;
+}

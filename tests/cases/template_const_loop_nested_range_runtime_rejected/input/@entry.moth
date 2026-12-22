@@ -1,4 +1,4 @@
-render || -> String:
+render {  -> String:
     limit = 2
     value #= [loop 0 to 3 |outer|:
         [loop 0 to limit |inner|:
@@ -6,6 +6,6 @@ render || -> String:
         ]
     ]
     return value
-;
+}
 
 [:ok]

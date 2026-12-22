@@ -11,13 +11,7 @@
 //! Boundary: this module does not own `PublicSemanticInterface` or the public semantic surface
 //! projection. It owns the exported generic-parameter identity and the generic-parameter origin
 //! resolver trait, but the production resolver implementation belongs to the public semantic
-//! surface projection owner. The existing `datatypes::generic_identity_bridge::TypeIdentityKey` remains the
-//! module-local HIR/diagnostic bridge and is not repurposed here. The two are intentionally
-//! separate: `TypeIdentityKey` carries `PathId`, `StringId` and `ExternalTypeId` because
-//! HIR lowering and diagnostics operate inside one module's `TypeEnvironment` and `StringTable`.
-//! `CanonicalTypeIdentity` carries only owned, stable, cross-build values because it crosses
-//! module boundaries. Consolidating their recursive shape-matching would blur the
-//! HIR/diagnostic bridge boundary, so the duplication is superficial and the owners remain
+//! surface projection owner. Local type IDs never cross module boundaries.
 
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
@@ -30,12 +24,15 @@ use crate::compiler_frontend::datatypes::ids::{
     BuiltinTypeConstructor, BuiltinTypeKey, GenericParameterId, NominalTypeId, TypeConstructor,
     TypeId,
 };
+use crate::compiler_frontend::declaration_syntax::custom_type::VARIANT_NAMESPACE;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::ExternalSymbolPath;
 use crate::compiler_frontend::semantic_identity::{
-    FunctionOriginKind, OriginFunctionId, OriginTraitId, OriginTypeCategory, OriginTypeId,
-    StableModuleOriginIdentity, StablePackageIdentity,
+    CustomTypeMemberRouteSegment, FunctionOriginKind, OriginFunctionId, OriginTraitId,
+    OriginTypeCategory, OriginTypeId, StableModuleOriginIdentity, StablePackageIdentity,
 };
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -66,8 +63,8 @@ pub(crate) enum CanonicalTypeIdentity {
     /// Public-interface projection never constructs this variant.
     ModulePrivateNominal(ModulePrivateNominalIdentity),
     ExternalOpaque(ExternalOpaqueTypeIdentity),
-    /// Collection identity includes fixed capacity: `None` is growable `{T}`, while `Some(cap)`
-    /// is fixed `{N T}`. Capacity is semantic identity, not an allocation hint.
+    /// Collection identity includes fixed capacity: `None` is growable `[T]`, while `Some(cap)`
+    /// is fixed `[N T]`. Capacity is semantic identity, not an allocation hint.
     Collection {
         element: Box<CanonicalTypeIdentity>,
         fixed_capacity: Option<usize>,
@@ -90,13 +87,24 @@ pub(crate) enum CanonicalTypeIdentity {
         arguments: Box<[CanonicalTypeIdentity]>,
     },
     GenericParameter(ExportedGenericParameterIdentity),
-    /// Compile-time identity of one complete anonymous const record. Carries no payload:
-    /// every anonymous const record shares the compile-time-only marker type interned once
-    /// per `TypeEnvironment`, and field facts live on the folded record values.
-    AnonymousConstRecord,
 }
 
 impl CanonicalTypeIdentity {
+    pub(crate) fn string() -> Self {
+        Self::Collection {
+            element: Box::new(Self::Builtin(CanonicalBuiltinType::Char)),
+            fixed_capacity: None,
+        }
+    }
+
+    pub(crate) fn is_string(&self) -> bool {
+        matches!(
+            self,
+            Self::Collection { element, fixed_capacity: None }
+                if **element == Self::Builtin(CanonicalBuiltinType::Char)
+        )
+    }
+
     /// Visit this identity and every recursively contained canonical type exactly once per
     /// structural occurrence.
     ///
@@ -126,8 +134,7 @@ impl CanonicalTypeIdentity {
             | Self::SourceNominal(_)
             | Self::ModulePrivateNominal(_)
             | Self::ExternalOpaque(_)
-            | Self::GenericParameter(_)
-            | Self::AnonymousConstRecord => {}
+            | Self::GenericParameter(_) => {}
         }
     }
 }
@@ -135,9 +142,10 @@ impl CanonicalTypeIdentity {
 /// Stable identity for a private nominal within one declaring module artefact.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ModulePrivateNominalIdentity {
-    module_origin: StableModuleOriginIdentity,
+    module_origin: std::sync::Arc<StableModuleOriginIdentity>,
     defining_path: String,
     category: OriginTypeCategory,
+    member_route: Vec<CustomTypeMemberRouteSegment>,
 }
 
 impl ModulePrivateNominalIdentity {
@@ -147,10 +155,21 @@ impl ModulePrivateNominalIdentity {
         category: OriginTypeCategory,
     ) -> Self {
         Self {
-            module_origin,
+            module_origin: module_origin.into(),
             defining_path,
             category,
+            member_route: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_member(&self, member: CustomTypeMemberRouteSegment) -> Self {
+        let mut identity = self.clone();
+        identity.member_route.push(member);
+        identity
+    }
+
+    pub(crate) fn member_route(&self) -> &[CustomTypeMemberRouteSegment] {
+        &self.member_route
     }
 
     pub(crate) fn category(&self) -> OriginTypeCategory {
@@ -170,7 +189,6 @@ impl ModulePrivateNominalIdentity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum CanonicalBuiltinType {
     Bool,
-    String,
     Char,
     Range,
     None,
@@ -251,12 +269,20 @@ impl GenericDeclarationOrigin {
     /// alias is not a generic declaration owner and must not appear as one.
     pub(crate) fn nominal_type(origin: OriginTypeId) -> Result<Self, InfrastructureFailure> {
         match origin.category() {
-            OriginTypeCategory::Struct | OriginTypeCategory::Choice => Ok(Self {
-                inner: GenericDeclarationOriginInner::NominalType(origin),
-            }),
+            OriginTypeCategory::Custom
+                if origin.member_route().is_empty() && origin.const_site().is_none() =>
+            {
+                Ok(Self {
+                    inner: GenericDeclarationOriginInner::NominalType(origin),
+                })
+            }
+            OriginTypeCategory::Custom => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "a hidden Custom Type inherits generic parameters from its named declaration",
+            )),
             OriginTypeCategory::TransparentAlias => Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "a transparent alias is not a valid exported generic declaration owner; only structs and choices declare generic parameters",
+                "a transparent alias is not a valid exported generic declaration owner; only Custom Types declare generic parameters",
             )),
         }
     }
@@ -485,6 +511,59 @@ impl StableTraitRequirementIdentity {
 //  Projection context
 // ---------------------------------------------------------------------------
 
+/// Find the named nominal owner and semantic member route of a registered hidden nominal.
+///
+/// Hidden paths are interned at the field path; variant payloads use a reserved variant
+/// namespace and their variant name. Walk registered nominal ancestors, not rendered paths or
+/// source positions. A named root has no member route and returns `None`.
+pub(crate) fn custom_member_route(
+    nominal_id: NominalTypeId,
+    type_environment: &TypeEnvironment,
+    paths: &PathInternerFork,
+    strings: &StringTable,
+) -> Option<(NominalTypeId, Vec<CustomTypeMemberRouteSegment>)> {
+    let mut current = nominal_id;
+    let mut segments = Vec::new();
+    loop {
+        let path = *type_environment.nominal_path_by_id(current)?;
+        let field = paths.component(path)?;
+        let parent = paths.parent(path)?;
+        if let Some(owner) = type_environment.nominal_id_for_path(&parent) {
+            segments.push(CustomTypeMemberRouteSegment::CommonField(
+                strings.resolve(field).to_owned(),
+            ));
+            current = owner;
+            continue;
+        }
+        let Some(namespace) = paths.parent(parent) else {
+            break;
+        };
+        let Some(namespace_component) = paths.component(namespace) else {
+            break;
+        };
+        if strings.resolve(namespace_component) != VARIANT_NAMESPACE {
+            break;
+        }
+        let Some(owner_path) = paths.parent(namespace) else {
+            break;
+        };
+        let Some(owner) = type_environment.nominal_id_for_path(&owner_path) else {
+            break;
+        };
+        let variant = paths.component(parent)?;
+        segments.push(CustomTypeMemberRouteSegment::VariantField {
+            variant: strings.resolve(variant).to_owned(),
+            field: strings.resolve(field).to_owned(),
+        });
+        current = owner;
+    }
+    if segments.is_empty() {
+        return None;
+    }
+    segments.reverse();
+    Some((current, segments))
+}
+
 /// Resolves a module-local `NominalTypeId` to its stable source-nominal `OriginTypeId`.
 ///
 /// WHAT: the projection receives this resolver so it can map source nominal struct/choice types
@@ -527,10 +606,12 @@ pub(crate) trait GenericParameterOriginResolver {
 /// the external package registry. All three are borrowed for the duration of the projection.
 /// WHY: keeps the projection function's signature narrow and explicit about its three external
 /// dependencies. The projection itself owns no state.
+#[derive(Clone, Copy)]
 pub(crate) struct CanonicalTypeProjectionContext<'a> {
     nominal_origins: &'a dyn NominalOriginResolver,
     generic_parameter_origins: &'a dyn GenericParameterOriginResolver,
     external_registry: &'a ExternalPackageRegistry,
+    registered_types: Option<&'a TypeEnvironment>,
 }
 
 impl<'a> CanonicalTypeProjectionContext<'a> {
@@ -547,7 +628,24 @@ impl<'a> CanonicalTypeProjectionContext<'a> {
             nominal_origins,
             generic_parameter_origins,
             external_registry,
+            registered_types: None,
         }
+    }
+
+    /// Borrow the stable registrations from an earlier snapshot of the same type arena.
+    pub(crate) fn with_registered_types(mut self, types: &'a TypeEnvironment) -> Self {
+        self.registered_types = Some(types);
+        self
+    }
+
+    fn registered_identity<'types>(
+        &'types self,
+        types: &'types TypeEnvironment,
+        id: TypeId,
+    ) -> Option<&'types CanonicalTypeIdentity> {
+        types
+            .canonical_identity_for_type_id(id)
+            .or_else(|| self.registered_types?.canonical_identity_for_type_id(id))
     }
 
     /// The nominal origin resolver used to map `NominalTypeId` to stable `OriginTypeId`.
@@ -598,7 +696,7 @@ pub(crate) fn project_type_id_to_canonical_identity(
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
 ) -> Result<CanonicalTypeIdentity, InfrastructureFailure> {
-    if let Some(identity) = type_environment.canonical_identity_for_type_id(type_id) {
+    if let Some(identity) = context.registered_identity(type_environment, type_id) {
         return Ok(identity.clone());
     }
 
@@ -614,28 +712,15 @@ pub(crate) fn project_type_id_to_canonical_identity(
         TypeDefinition::Builtin(builtin) => Ok(CanonicalTypeIdentity::Builtin(
             canonical_builtin_for_key(builtin.key),
         )),
-        TypeDefinition::Struct(def) => {
+        TypeDefinition::Custom(def) => {
             let origin = context
                 .nominal_origins
                 .resolve_nominal_origin(def.id)
                 .map_err(|error| {
+                    let kind = if def.has_variants() { "choice" } else { "struct" };
                     InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
                         "canonical type projection could not resolve a source-nominal origin for \
-                         struct NominalTypeId({}): {error_msg}",
-                        def.id.0,
-                        error_msg = error.message
-                    ))
-                })?;
-            Ok(CanonicalTypeIdentity::SourceNominal(origin))
-        }
-        TypeDefinition::Choice(def) => {
-            let origin = context
-                .nominal_origins
-                .resolve_nominal_origin(def.id)
-                .map_err(|error| {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "canonical type projection could not resolve a source-nominal origin for \
-                         choice NominalTypeId({}): {error_msg}",
+                         {kind} NominalTypeId({}): {error_msg}",
                         def.id.0,
                         error_msg = error.message
                     ))
@@ -689,12 +774,6 @@ pub(crate) fn project_type_id_to_canonical_identity(
                 })?;
             Ok(CanonicalTypeIdentity::GenericParameter(identity))
         }
-
-        // The compile-time-only anonymous const-record marker projects to the payload-free
-        // public identity; it has no origin type and never resolves through a nominal.
-        TypeDefinition::AnonymousConstRecordMarker => {
-            Ok(CanonicalTypeIdentity::AnonymousConstRecord)
-        }
     }
 }
 
@@ -706,7 +785,6 @@ pub(crate) fn project_type_id_to_canonical_identity(
 pub(crate) fn canonical_builtin_for_key(key: BuiltinTypeKey) -> CanonicalBuiltinType {
     match key {
         BuiltinTypeKey::Bool => CanonicalBuiltinType::Bool,
-        BuiltinTypeKey::String => CanonicalBuiltinType::String,
         BuiltinTypeKey::Char => CanonicalBuiltinType::Char,
         BuiltinTypeKey::Range => CanonicalBuiltinType::Range,
         BuiltinTypeKey::None => CanonicalBuiltinType::None,
@@ -729,7 +807,6 @@ pub(crate) fn builtin_key_for_canonical_builtin(
 ) -> Option<BuiltinTypeKey> {
     Some(match builtin {
         CanonicalBuiltinType::Bool => BuiltinTypeKey::Bool,
-        CanonicalBuiltinType::String => BuiltinTypeKey::String,
         CanonicalBuiltinType::Char => BuiltinTypeKey::Char,
         CanonicalBuiltinType::Range => BuiltinTypeKey::Range,
         CanonicalBuiltinType::None => BuiltinTypeKey::None,
@@ -815,7 +892,7 @@ fn project_generic_instance(
                 instance.base.0,
             ))
         })?;
-    let private_base = match type_environment.canonical_identity_for_type_id(base_type_id) {
+    let private_base = match context.registered_identity(type_environment, base_type_id) {
         Some(CanonicalTypeIdentity::SourceNominal(origin)) => Some(Ok(origin.clone())),
         Some(CanonicalTypeIdentity::ModulePrivateNominal(_)) => None,
         Some(identity) => {
@@ -865,7 +942,7 @@ fn project_generic_instance(
         });
     }
     let Some(CanonicalTypeIdentity::ModulePrivateNominal(base)) =
-        type_environment.canonical_identity_for_type_id(base_type_id)
+        context.registered_identity(type_environment, base_type_id)
     else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -890,26 +967,23 @@ fn validate_generic_instance_base_arity(
     nominal_id: NominalTypeId,
     type_environment: &TypeEnvironment,
 ) -> Result<usize, InfrastructureFailure> {
-    let (generic_parameters, kind) = match (
-        type_environment.struct_definition(nominal_id),
-        type_environment.choice_definition(nominal_id),
-    ) {
-        (Some(def), _) => (def.generic_parameters, "struct"),
-        (None, Some(def)) => (def.generic_parameters, "choice"),
-        (None, None) => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "canonical type projection found a generic-instance base NominalTypeId({}) that \
+    let Some(definition) = type_environment.custom_type_definition(nominal_id) else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "canonical type projection found a generic-instance base NominalTypeId({}) that \
                  is neither a registered struct nor a choice; a generic instance must be built \
                  from a known nominal base",
-                    nominal_id.0
-                ),
-            ));
-        }
+                nominal_id.0
+            ),
+        ));
     };
-
-    let list_id = generic_parameters.ok_or_else(|| {
+    let kind = if definition.has_variants() {
+        "choice"
+    } else {
+        "struct"
+    };
+    let list_id = definition.generic_parameters.ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(

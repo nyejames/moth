@@ -1,5 +1,21 @@
 -- Compile-time constant with an explicit type.
 
-value #I32 = 42
+Record = (value I32)
 
-~[:[value]]
+pair #{-> Record, I32, Record:
+    return Record(20), 2, Record(20)
+}
+
+value #I32 = if true {
+    count ~= 0
+    point Record,
+        -- The update is not a new local and must not hide later annotations.
+        ~count,
+        other Record = pair()
+    then point.value + count + other.value
+else:
+    then 0
+}
+
+$runtime
+[:[value]]

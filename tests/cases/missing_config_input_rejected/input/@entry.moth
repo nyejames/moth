@@ -1,3 +1,4 @@
 $config
 enabled #Bool
-~[:enabled [enabled]]
+$runtime
+[:enabled [enabled]]

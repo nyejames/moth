@@ -1,4 +1,4 @@
 $export
-score || -> I32:
+score {  -> I32:
     return 42
-;
+}

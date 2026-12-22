@@ -1,6 +1,6 @@
-Names as {0 String}
+Names as [0 String]
 
-render || -> String:
-    names Names = {}
+render {  -> String:
+    names Names = []
     return ""
-;
+}

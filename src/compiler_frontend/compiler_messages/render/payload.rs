@@ -1,8 +1,7 @@
-//! Shared diagnostic payload prose.
+//! Diagnostic payload prose shared by the output views.
 //!
-//! WHAT: owns the primary message and optional guidance for every structured diagnostic payload.
-//! WHY: terminal, terse, and dev-server renderers should differ only in output format. The
-//! payload facts themselves must become user-facing text through one dispatch path.
+//! This file groups family renderers alongside the other family-specific render modules;
+//! the schema row dispatches to them through `DiagnosticSubject`.
 
 use super::subject::DiagnosticSubject;
 use super::*;
@@ -17,9 +16,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     AmbiguousImportTargetView, BareFileImportView, CrossModuleImportNotExportedView,
-    DependencyAliasCaseMismatchView, DirectSpecialFileImportView, ImportNameCollisionView,
-    MissingModuleRootPublicSurfaceView, MissingPackageSymbolView, NotExportedByPublicSurfaceView,
-    NotExportedBySourceFileView, RootLocalDeclarationNotVisibleView,
+    DirectSpecialFileImportView, ImportNameCollisionView, MissingModuleRootPublicSurfaceView,
+    MissingPackageSymbolView, NotExportedByPublicSurfaceView, NotExportedBySourceFileView,
+    RootLocalDeclarationNotVisibleView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::CircularDependencyView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::ProjectContextEscapeView;
@@ -32,7 +31,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     NonUtf8SourceView, SourceSpanCapacityView, UnexpectedEndOfFileView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    EmptyCollectionTypeAmbiguityView, TypeMismatchView,
+    EmptyCollectionTypeAmbiguityView, EmptyLiteralProblem, TypeMismatchView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -40,6 +39,7 @@ use crate::compiler_frontend::compiler_messages::{
     ProjectContextEscapeReason, PublicGenericOwnerKind, RootLocalDeclarationRole,
     TypeMismatchContext, ValueReceiverContext,
 };
+use crate::projects::settings::CONFIG_FILE_NAME;
 
 pub(crate) struct RenderedPayload {
     pub(crate) message: String,
@@ -79,8 +79,6 @@ pub(crate) fn render_invalid_value_receiver(
     }
 }
 
-/// WHAT: renders a capacity diagnostic from its compact facts.
-/// WHY: the record carries the resource, which is everything the message needs.
 pub(crate) fn render_compiler_capacity_exceeded(
     _diagnostic: &DiagnosticView<'_>,
     facts: &CompilerCapacityExceededView,
@@ -92,8 +90,6 @@ pub(crate) fn render_compiler_capacity_exceeded(
     }
 }
 
-/// WHAT: renders the fixed unexpected-trailing-comma message.
-/// WHY: the row carries no facts, so the message is constant.
 pub(crate) fn render_unexpected_trailing_comma(
     _diagnostic: &DiagnosticView<'_>,
     _view: &UnexpectedTrailingCommaView,
@@ -116,8 +112,6 @@ pub(crate) fn render_invalid_character(
     }
 }
 
-/// WHAT: renders a missing closing delimiter from its compact fact.
-/// WHY: the delimiter text is the only variable part of the message.
 pub(crate) fn render_missing_closing_delimiter(
     _diagnostic: &DiagnosticView<'_>,
     view: &MissingClosingDelimiterView,
@@ -150,6 +144,13 @@ pub(crate) fn render_type_mismatch(
         context.string_table,
         context.path_table(),
     );
+    let with_origin = |display: String, type_id| match diagnostic.types().anonymous_origin(type_id)
+    {
+        Some(origin) => format!("{display} from {origin}"),
+        None => display,
+    };
+    let expected = with_origin(expected, facts.expected);
+    let found = with_origin(found, facts.found);
     RenderedPayload {
         message: type_mismatch_message(facts.context, &expected, &found),
         guidance: type_mismatch_guidance(facts.context, &expected, &found),
@@ -182,14 +183,14 @@ fn type_mismatch_guidance(
 }
 
 /// WHAT: guarantees every terse record carries a non-empty message.
-/// WHY: rows without message facts render empty prose, so the descriptor title supplies context.
+/// WHY: rows without message facts render empty prose, so the title supplies context.
 pub(crate) fn terse_diagnostic_message(
     subject: &DiagnosticSubject<'_>,
     context: DiagnosticRenderContext<'_>,
 ) -> String {
     let rendered = subject.payload(context);
     if rendered.message.is_empty() {
-        subject.descriptor().title.to_owned()
+        subject.title().to_owned()
     } else {
         rendered.message
     }
@@ -222,8 +223,6 @@ fn duplicate_trait_requirement_message(
     )
 }
 
-/// WHAT: renders a duplicate trait requirement from its two names.
-/// WHY: its label is stored separately from its message facts.
 pub(crate) fn render_duplicate_trait_requirement(
     _diagnostic: &DiagnosticView<'_>,
     facts: &DuplicateTraitRequirementView,
@@ -276,8 +275,6 @@ fn circular_dependency_message(path: PathId, context: DiagnosticRenderContext<'_
     format!("Circular dependency at '{}'", context.render_path(path))
 }
 
-/// WHAT: renders a circular dependency from its compact path fact.
-/// WHY: the path is the only variable part of this diagnostic's message.
 pub(crate) fn render_circular_dependency(
     _diagnostic: &DiagnosticView<'_>,
     facts: &CircularDependencyView,
@@ -382,8 +379,6 @@ fn unexpected_end_of_file_message(
     }
 }
 
-/// WHAT: renders an optional expected delimiter from the compact EOF row.
-/// WHY: the reason text is the same regardless of whether the parser named a delimiter.
 pub(crate) fn render_unexpected_end_of_file(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnexpectedEndOfFileView,
@@ -399,6 +394,7 @@ fn capacity_message(resource: CapacityResource) -> String {
     match resource {
         CapacityResource::Hir(resource) => hir_capacity_message(resource),
         CapacityResource::Ast(resource) => ast_capacity_message(resource),
+        CapacityResource::CustomTypeNesting => "This inline field exceeds the compiler's nesting capacity for Custom Types. Extract a named type.".into(),
         CapacityResource::PathNodes => {
             "This source exceeds the compiler's capacity for path nodes.".into()
         }
@@ -449,6 +445,9 @@ fn ast_capacity_message(resource: AstCapacityResource) -> String {
         AstCapacityResource::ChoiceTags => {
             "This source exceeds the compiler's capacity for choice variant tags.".into()
         }
+        AstCapacityResource::OrderedDecisionDepth => {
+            "This case exceeds the compiler's nesting capacity for ordered decisions. Split the decision into smaller functions.".into()
+        }
         AstCapacityResource::GroupDistances => {
             "This source exceeds the compiler's capacity for expression group distances.".into()
         }
@@ -494,8 +493,6 @@ fn project_context_escape_message(reason: ProjectContextEscapeReason) -> String 
         }
     }
 }
-/// WHAT: renders a project-context escape from its compact reason code.
-/// WHY: the reason selects one of the fixed messages in `project_context_escape_message`.
 pub(crate) fn render_project_context_escape(
     _diagnostic: &DiagnosticView<'_>,
     facts: &ProjectContextEscapeView,
@@ -569,7 +566,7 @@ fn invalid_trait_conformance_message(
             )
         }
         Shape::MissingMethod => format!(
-            "'{target}' cannot conform{trait_text} because same-file receiver method '{}' is missing.",
+            "'{target}' cannot conform{trait_text} because same-file runtime receiver method '{}' is missing.",
             reason_name()
         ),
         Shape::ReceiverMutabilityMismatch => format!(
@@ -582,10 +579,6 @@ fn invalid_trait_conformance_message(
         ),
         Shape::ParameterModeMismatch { parameter_index } => format!(
             "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' has a different value mode.",
-            reason_name()
-        ),
-        Shape::ParameterContractMismatch { parameter_index } => format!(
-            "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' uses a different parameter contract; a Wire, Route or value parameter must match the trait requirement exactly.",
             reason_name()
         ),
         Shape::ParameterTypeMismatch {
@@ -657,8 +650,6 @@ fn invalid_trait_keyword_usage_message(reason: InvalidTraitKeywordUsageReason) -
         }
     }
 }
-/// WHAT: renders a trait-keyword misuse from its compact reason code.
-/// WHY: each keyword's message is fixed text selected by its compact reason code.
 pub(crate) fn render_invalid_trait_keyword_usage(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidTraitKeywordUsageView,
@@ -703,8 +694,6 @@ fn invalid_trait_incompatibility_message(
         }
     }
 }
-/// WHAT: renders trait incompatibility facts through `invalid_trait_incompatibility_message`.
-/// WHY: the reason and names are the complete message input.
 pub(crate) fn render_invalid_trait_incompatibility(
     _diagnostic: &DiagnosticView<'_>,
     view: &InvalidTraitIncompatibilityView,
@@ -730,8 +719,7 @@ fn generic_bound_private_surface_leak_message(
     let (owner_label, kept_private) = match owner_kind {
         PublicGenericOwnerKind::Function => ("function", "the function"),
         PublicGenericOwnerKind::ReceiverMethod => ("receiver method", "the receiver type"),
-        PublicGenericOwnerKind::Struct => ("struct", "the struct"),
-        PublicGenericOwnerKind::Choice => ("choice", "the choice"),
+        PublicGenericOwnerKind::Custom => ("Custom Type", "the Custom Type"),
     };
     format!(
         "Public generic {} '{}' exposes private trait bound '{}'. Make the trait public in the module that declares it, or keep {} private.",
@@ -742,8 +730,6 @@ fn generic_bound_private_surface_leak_message(
     )
 }
 
-/// WHAT: renders a generic-bound visibility leak from its compact owner and name facts.
-/// WHY: the owner kind selects the wording in `generic_bound_private_surface_leak_message`.
 pub(crate) fn render_generic_bound_private_surface_leak(
     _diagnostic: &DiagnosticView<'_>,
     view: &GenericBoundPrivateSurfaceLeakView,
@@ -769,8 +755,6 @@ fn trait_name_used_as_type_message(
         "Trait '{trait_text}' is a static contract and cannot be used as a value type. Use `type T is {trait_text}` for static reuse or a choice for runtime heterogeneity."
     )
 }
-/// WHAT: renders a trait-as-type diagnostic from its compact trait-name fact.
-/// WHY: `trait_name_used_as_type_message` owns the message text.
 pub(crate) fn render_trait_name_used_as_type(
     _diagnostic: &DiagnosticView<'_>,
     view: &TraitNameUsedAsTypeView,
@@ -794,8 +778,6 @@ fn unsupported_trait_feature_message(
     )
 }
 
-/// WHAT: renders an unsupported trait feature from its compact string facts.
-/// WHY: both names are the complete input to `unsupported_trait_feature_message`.
 pub(crate) fn render_unsupported_trait_feature(
     _diagnostic: &DiagnosticView<'_>,
     view: &UnsupportedTraitFeatureView,
@@ -813,8 +795,6 @@ fn duplicate_public_export_message(name: StringId, context: DiagnosticRenderCont
     )
 }
 
-/// WHAT: renders duplicate public exports from the compact exported-name fact.
-/// WHY: `duplicate_public_export_message` builds the message from the exported name.
 pub(crate) fn render_duplicate_public_export(
     _diagnostic: &DiagnosticView<'_>,
     view: &DuplicatePublicExportView,
@@ -922,7 +902,6 @@ fn cross_module_import_not_exported_message(
     )
 }
 
-/// Renders a cross-module export failure from its compact path fact.
 pub(crate) fn render_cross_module_import_not_exported(
     _diagnostic: &DiagnosticView<'_>,
     view: &CrossModuleImportNotExportedView,
@@ -944,7 +923,6 @@ fn not_exported_by_source_file_message(
     )
 }
 
-/// Renders an unexported source-file symbol from its compact path fact.
 pub(crate) fn render_not_exported_by_source_file(
     _diagnostic: &DiagnosticView<'_>,
     view: &NotExportedBySourceFileView,
@@ -1010,7 +988,6 @@ fn not_exported_by_public_surface_message(
     }
 }
 
-/// Renders a public-surface export failure from its path, name and typed surface facts.
 pub(crate) fn render_not_exported_by_public_surface(
     _diagnostic: &DiagnosticView<'_>,
     view: &NotExportedByPublicSurfaceView,
@@ -1037,7 +1014,6 @@ fn missing_module_root_public_surface_message(
     )
 }
 
-/// Renders the missing module-root surface message from its compact path fact.
 pub(crate) fn render_missing_module_root_public_surface(
     _diagnostic: &DiagnosticView<'_>,
     view: &MissingModuleRootPublicSurfaceView,
@@ -1049,30 +1025,6 @@ pub(crate) fn render_missing_module_root_public_surface(
     }
 }
 
-fn dependency_alias_case_mismatch_message(
-    alias: StringId,
-    symbol: StringId,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    format!(
-        "Dependency alias '{}' case mismatch with symbol '{}'",
-        context.string_table.resolve(alias),
-        context.string_table.resolve(symbol)
-    )
-}
-
-/// Renders the dependency alias's case mismatch from its compact name facts.
-pub(crate) fn render_dependency_alias_case_mismatch(
-    _diagnostic: &DiagnosticView<'_>,
-    view: &DependencyAliasCaseMismatchView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: dependency_alias_case_mismatch_message(view.alias, view.symbol, context),
-        guidance: Vec::new(),
-    }
-}
-
 fn import_name_collision_message(name: StringId, context: DiagnosticRenderContext<'_>) -> String {
     format!(
         "Dependency binding name collision: '{}' is already visible in this file.",
@@ -1080,7 +1032,6 @@ fn import_name_collision_message(name: StringId, context: DiagnosticRenderContex
     )
 }
 
-/// Renders a colliding import binding from its compact name fact.
 pub(crate) fn render_import_name_collision(
     _diagnostic: &DiagnosticView<'_>,
     view: &ImportNameCollisionView,
@@ -1098,7 +1049,6 @@ fn ambiguous_import_target_message(path: PathId, context: DiagnosticRenderContex
     )
 }
 
-/// Renders an ambiguous dependency target from its compact path fact.
 pub(crate) fn render_ambiguous_import_target(
     _diagnostic: &DiagnosticView<'_>,
     view: &AmbiguousImportTargetView,
@@ -1110,27 +1060,17 @@ pub(crate) fn render_ambiguous_import_target(
     }
 }
 
-fn direct_special_file_import_message(
-    path: PathId,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    let special_file = special_file_name_from_path(path, context);
-    let path_text = context.render_path(path);
-    // The direct-special-file diagnostic covers only the build-only config source, which has no
-    // authored facade or importable surface.
-    format!(
-        "Cannot depend directly on '{special_file}' via '{path_text}'. `@config.moth` is a build-only source and is not importable."
-    )
-}
-
-/// Renders a direct special-file dependency from its compact path fact.
 pub(crate) fn render_direct_special_file_import(
     _diagnostic: &DiagnosticView<'_>,
     view: &DirectSpecialFileImportView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
+    // This family covers the reserved config source, which may be reached through an alias.
+    let path = context.render_path(view.path);
     RenderedPayload {
-        message: direct_special_file_import_message(view.path, context),
+        message: format!(
+            "Cannot depend directly on '{CONFIG_FILE_NAME}' via '{path}'. `{CONFIG_FILE_NAME}` is a build-only source and is not importable."
+        ),
         guidance: Vec::new(),
     }
 }
@@ -1141,7 +1081,6 @@ fn bare_file_import_message(path: PathId, context: DiagnosticRenderContext<'_>) 
     )
 }
 
-/// Renders the bare-file import message from the compact path fact.
 pub(crate) fn render_bare_file_import(
     _diagnostic: &DiagnosticView<'_>,
     view: &BareFileImportView,
@@ -1166,20 +1105,24 @@ pub(crate) fn render_title_only<V>(
     }
 }
 
-fn empty_collection_type_ambiguity_message() -> String {
-    "Cannot infer the type of an empty `{}` literal. Add an explicit type annotation.".to_owned()
-}
-
-/// Renders the fixed empty-collection message and its explicit-type guidance.
 pub(crate) fn render_empty_collection_type_ambiguity(
     _diagnostic: &DiagnosticView<'_>,
-    _view: &EmptyCollectionTypeAmbiguityView,
+    view: &EmptyCollectionTypeAmbiguityView,
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    RenderedPayload {
-        message: empty_collection_type_ambiguity_message(),
+    let message = match view.problem {
+        EmptyLiteralProblem::ExpectedMap => "Expected a map, found an empty sequence `[]`. Use `[=]` for an empty map.",
+        EmptyLiteralProblem::ExpectedSequence => "Expected a sequence, found an empty map `[=]`. Use `[]` for an empty sequence.",
+        EmptyLiteralProblem::ExpectedFixedSequence => "Expected a fixed sequence, found an empty map `[=]`. Immutable fixed bindings need a nonempty initializer. Use `[]` for an empty mutable binding or field default.",
+        EmptyLiteralProblem::MissingType => return RenderedPayload {
+            message: "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned(),
         guidance: vec![
-            "Add an explicit type annotation, for example `scores {String = I32} = {}` for an empty map or `items {I32} = {}` for an empty collection.".to_owned(),
+            "Supply an element type for `[]` (for example `items [I32] = []`) or both key and value types for `[=]` (for example `scores [String = I32] = [=]`).".to_owned(),
         ],
+    },
+    };
+    RenderedPayload {
+        message: message.to_owned(),
+        guidance: Vec::new(),
     }
 }

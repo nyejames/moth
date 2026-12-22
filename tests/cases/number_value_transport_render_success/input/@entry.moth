@@ -1,24 +1,24 @@
 @shared huge_value, keep, text_of, private_number_text
 
-NumberBox type T = |
+NumberBox type T = (
     value T,
-|
+)
 
-NumberRow = |
+NumberRow = (
     selected Dec3?,
-|
+)
 
-alias_scale_zero |value Dec0| -> Dec:
+alias_scale_zero {value Dec0  -> Dec:
     return value
-;
+}
 
-relay_row |values {Dec2}, row NumberRow| -> {Dec2}, Dec3?:
+relay_row {values [Dec2], row NumberRow  -> [Dec2], Dec3?:
     return values, row.selected
-;
+}
 
-render_number4 |value Dec4| -> String:
-    return [value]
-;
+render_number4 {value Dec4  -> String:
+    return [:[value]]
+}
 
 control #Dec2 = 2.50
 huge_alias = alias_scale_zero(huge_value)
@@ -39,18 +39,18 @@ box NumberBox of Dec2 = NumberBox(9.75)
 box_value Dec2 = box.value
 box_text = text_of(box_value)
 
-values {Dec2} = {7.25, 8.50}
+values [Dec2] = [7.25, 8.50]
 selected Dec3? = 6.125
 row NumberRow = NumberRow(selected = selected)
 passed_values, passed_optional = relay_row(values, row)
-first Dec2 = passed_values.get(0) catch:
+first Dec2 = passed_values.get(0) catch {
     then 0
-;
+}
 first_text String = cast first
 optional_text ~String = "none"
-if passed_optional is |optional_value|:
+if passed_optional is |optional_value| {
     ~optional_text = cast optional_value
-;
+}
 
 tiny Dec256 = 1e-256
 tiny_echo = keep(tiny)
@@ -60,4 +60,5 @@ private_text = private_number_text(0)
 signed_zero Dec256 = -0e-99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999
 signed_zero_text String = cast signed_zero
 
-~[: number transport control=[control] huge=[huge_text] copy=[runtime_direct]/[copy_current_text] equal=[same_scale_equal] less=[same_scale_less] box=[box_text] collection=[first_text] option=[optional_text] scale256=[tiny_text] zero=[signed_zero_text] template-equal=[runtime_format_equal] generic-private=[private_text]]
+$runtime
+[: number transport control=[control] huge=[huge_text] copy=[runtime_direct]/[copy_current_text] equal=[same_scale_equal] less=[same_scale_less] box=[box_text] collection=[first_text] option=[optional_text] scale256=[tiny_text] zero=[signed_zero_text] template-equal=[runtime_format_equal] generic-private=[private_text]]

@@ -8,20 +8,28 @@
 //! plus existing call summaries and external access metadata; it does not parse source, mutate
 //! HIR, or decide borrow legality, last use, lifetime topology or backend ownership.
 
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirProjection;
-use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
+use crate::compiler_frontend::hir::expressions::{
+    HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_FIELD_INDEX,
+    OPTION_SOME_VARIANT_INDEX, ValueKind,
+};
 use crate::compiler_frontend::hir::functions::HirFunction;
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandDispatch, CallOperandStage, CallOperandStageKind, HirLocalOriginKind,
+};
 use crate::compiler_frontend::hir::ids::{BlockId as HirBlockId, FunctionId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::{HirLocalDestination, HirWriteTarget};
-use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
+use crate::compiler_frontend::hir::statements::{
+    CallOperandSiteId, HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::hir::utils::{
     collect_reachable_blocks, for_each_terminator_target, terminator_targets,
@@ -34,9 +42,10 @@ use super::bindings::Binding;
 use super::control_flow::{CfgBlock, CfgEdge, ProgramPoint};
 use super::events::{
     AccessKind, AggregateField, BindingDestination, Call, CallArgument, CallEffect, CallResult,
-    Event, EventKind, EventSource, JumpArgument, TerminatorEventKind, Use, UseKind,
+    Event, EventKind, EventSource, JumpArgument, KillReason, Loan, TerminatorEventKind, Use,
+    UseKind,
 };
-use super::ids::{BindingId, BlockId, CallId, EventId, PlaceId, PointId, ValueOriginId};
+use super::ids::{BindingId, BlockId, CallId, EventId, LoanId, PlaceId, PointId, ValueOriginId};
 use super::origins::{CallResultProvenance, CallResultUnknownReason, OriginKind, ValueOrigin};
 use super::places::{Place, ProjectionElem};
 use super::{BorrowProblem, BorrowProblemParts};
@@ -44,15 +53,33 @@ use super::{BorrowProblem, BorrowProblemParts};
 #[path = "call_effects.rs"]
 mod call_effects;
 
+#[derive(Debug)]
+pub(crate) enum ProblemExtractionError {
+    Infrastructure(InfrastructureFailure),
+    UnsupportedCallOperandScope { site: CallOperandSiteId },
+}
+
+impl From<InfrastructureFailure> for ProblemExtractionError {
+    fn from(failure: InfrastructureFailure) -> Self {
+        Self::Infrastructure(failure)
+    }
+}
+
 /// Build one normalized problem for one validated HIR function.
 pub(crate) fn from_hir(
     module: &HirModule,
     function: &HirFunction,
     local_summaries: Option<&FxHashMap<FunctionId, PublicCallSummary>>,
     external_registry: Option<&ExternalPackageRegistry>,
-) -> Result<BorrowProblem, InfrastructureFailure> {
-    let builder =
-        FunctionProblemBuilder::new(module, function, local_summaries, external_registry)?;
+    type_environment: Option<&TypeEnvironment>,
+) -> Result<BorrowProblem, ProblemExtractionError> {
+    let builder = FunctionProblemBuilder::new(
+        module,
+        function,
+        local_summaries,
+        external_registry,
+        type_environment,
+    )?;
     builder.build()
 }
 
@@ -67,15 +94,17 @@ struct ValueRef {
     place: Option<PlaceId>,
 }
 
-struct CallEffectSpec<'a> {
-    label: String,
-    arguments: Vec<PlaceId>,
-    argument_sources: Vec<EventSource>,
+struct PendingCall {
+    id: CallId,
+    arguments: Vec<Option<CallArgument>>,
     accesses: Vec<AccessKind>,
     provenance: CallResultProvenance,
-    results: &'a [HirLocalDestination],
-    killed_bindings: Box<[BindingId]>,
-    source: &'a EventSource,
+}
+
+struct MapCallOperands<'a> {
+    op: HirMapOp,
+    receiver: HirValueId,
+    args: &'a [HirValueId],
 }
 
 struct FunctionProblemBuilder<'a> {
@@ -83,18 +112,22 @@ struct FunctionProblemBuilder<'a> {
     function: &'a HirFunction,
     local_summaries: Option<&'a FxHashMap<FunctionId, PublicCallSummary>>,
     external_registry: Option<&'a ExternalPackageRegistry>,
+    type_environment: Option<&'a TypeEnvironment>,
     block_by_id: BTreeMap<u32, &'a HirBlock>,
     reachable_blocks: Vec<HirBlockId>,
     problem_block_by_hir: BTreeMap<u32, BlockId>,
     binding_by_local: BTreeMap<u32, BindingId>,
     synthetic_binding_by_value: BTreeMap<u32, BindingId>,
+    lowering_call_operand: bool,
     bindings: Vec<Binding>,
     place_by_key: BTreeMap<PlaceKey, PlaceId>,
     places: Vec<Place>,
     origins: Vec<ValueOrigin>,
     unknown_origin: Option<ValueOriginId>,
     calls: Vec<Call>,
+    pending_calls: BTreeMap<CallOperandSiteId, PendingCall>,
     uses: Vec<Use>,
+    loans: Vec<Loan>,
     events: Vec<Event>,
     points: Vec<ProgramPoint>,
     blocks: Vec<CfgBlock>,
@@ -113,10 +146,8 @@ enum ExpressionPlan {
     Load(HirPlace),
     Copy(HirPlace),
     Literal,
-    VariantPayloadGet {
-        source: HirValueId,
-        field_index: usize,
-    },
+    CollectionCapacityErasure(HirValueId),
+    OptionPayloadGet { source: HirValueId },
     Aggregate,
     Other,
 }
@@ -139,7 +170,7 @@ struct LowerFrame {
 
 #[derive(Clone, Copy)]
 enum FrameState {
-    /// Operation children, then one fresh write. A variant payload projects its source instead.
+    /// Operation children, then a fresh write, projection or forwarded value.
     Children,
     /// A load or copy walking its projections, holding the place reached so far.
     Place(PlaceId),
@@ -171,6 +202,7 @@ impl<'a> FunctionProblemBuilder<'a> {
         function: &'a HirFunction,
         local_summaries: Option<&'a FxHashMap<FunctionId, PublicCallSummary>>,
         external_registry: Option<&'a ExternalPackageRegistry>,
+        type_environment: Option<&'a TypeEnvironment>,
     ) -> Result<Self, InfrastructureFailure> {
         let mut block_by_id = BTreeMap::new();
         for block in &module.blocks {
@@ -204,18 +236,22 @@ impl<'a> FunctionProblemBuilder<'a> {
             function,
             local_summaries,
             external_registry,
+            type_environment,
             block_by_id,
             reachable_blocks,
             problem_block_by_hir: BTreeMap::new(),
             binding_by_local: BTreeMap::new(),
             synthetic_binding_by_value: BTreeMap::new(),
+            lowering_call_operand: false,
             bindings: Vec::new(),
             place_by_key: BTreeMap::new(),
             places: Vec::new(),
             origins: Vec::new(),
             unknown_origin: None,
             calls: Vec::new(),
+            pending_calls: BTreeMap::new(),
             uses: Vec::new(),
+            loans: Vec::new(),
             events: Vec::new(),
             points: Vec::new(),
             blocks: Vec::new(),
@@ -228,10 +264,11 @@ impl<'a> FunctionProblemBuilder<'a> {
         };
         builder.assign_problem_block_ids()?;
         builder.collect_bindings()?;
+        builder.collect_capture_subjects()?;
         Ok(builder)
     }
 
-    fn build(mut self) -> Result<BorrowProblem, InfrastructureFailure> {
+    fn build(mut self) -> Result<BorrowProblem, ProblemExtractionError> {
         for hir_block_id in self.reachable_blocks.clone() {
             self.build_block(hir_block_id)?;
         }
@@ -252,7 +289,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             exits: problem_exits,
             places: self.places,
             origins: self.origins,
-            loans: Vec::new(),
+            loans: self.loans,
             uses: self.uses,
             calls: self.calls,
             events: self.events,
@@ -308,6 +345,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                     Some(
                         HirLocalOriginKind::CompilerTemp
                             | HirLocalOriginKind::CompilerFreshMutableArg
+                            | HirLocalOriginKind::CompilerFixedConstruction { .. }
                     )
                 ),
                 EventSource {
@@ -319,7 +357,29 @@ impl<'a> FunctionProblemBuilder<'a> {
         Ok(())
     }
 
-    fn build_block(&mut self, hir_block_id: HirBlockId) -> Result<(), InfrastructureFailure> {
+    fn collect_capture_subjects(&mut self) -> Result<(), InfrastructureFailure> {
+        for binding_index in 0..self.bindings.len() {
+            let Some(local) = self.bindings[binding_index].hir_local else {
+                continue;
+            };
+            let Some(subject) = self.module.side_table.pattern_capture_subject(local) else {
+                continue;
+            };
+            let mut place = self.local_place(subject.root, &EventSource::none())?;
+            let module = self.module;
+            for projection in module.expressions.projections(subject.projections) {
+                let projection = match self.resolve_place_projection(projection) {
+                    PlaceProjectionStep::Resolved(projection) => projection,
+                    PlaceProjectionStep::NeedsIndex(_) => ProjectionElem::DynamicIndex,
+                };
+                place = self.project_place(place, projection)?;
+            }
+            self.bindings[binding_index].pattern_capture_subject = Some(place);
+        }
+        Ok(())
+    }
+
+    fn build_block(&mut self, hir_block_id: HirBlockId) -> Result<(), ProblemExtractionError> {
         let block = self.hir_block(hir_block_id)?.clone();
         let problem_block_id = self.problem_block(hir_block_id)?;
         self.current_problem_block = Some(problem_block_id);
@@ -331,8 +391,10 @@ impl<'a> FunctionProblemBuilder<'a> {
             self.emit_parameter_origins(&mut event_ids)?;
         }
 
+        let selection_loans =
+            self.begin_guard_selections(hir_block_id, &block_source, &mut event_ids)?;
         for statement in &block.statements {
-            self.lower_statement(statement, &mut event_ids)?;
+            self.lower_statement(statement, &block, &mut event_ids)?;
         }
 
         let mut successors = terminator_targets(&block.terminator);
@@ -347,12 +409,21 @@ impl<'a> FunctionProblemBuilder<'a> {
             },
             _ => self.terminator_source(hir_block_id),
         };
+        let mut selection_loans = selection_loans;
         let kind = self.lower_terminator_kind(
             &block.terminator,
             hir_block_id,
             &terminator_source,
             &mut event_ids,
         )?;
+        if let Some((&site, _)) = self.pending_calls.first_key_value() {
+            return Err(ProblemExtractionError::UnsupportedCallOperandScope { site });
+        }
+        // A jump's argument reads and destination writes are one atomic sequence. Keep
+        // its selections live through the transfer and finish them on the outgoing edge.
+        if !matches!(&block.terminator, HirTerminator::Jump { .. }) {
+            self.finish_guard_selections(selection_loans.take(), &block_source, &mut event_ids)?;
+        }
         if successors.is_empty() {
             self.emit_scope_exit_events(&block, &mut event_ids, &block_source);
         }
@@ -379,6 +450,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 let bindings = self.scope_exit_bindings(&block, successor)?;
                 let edge_block = self.new_invoke_edge_block(
                     &block.terminator,
+                    hir_block_id,
                     succeeded,
                     bindings,
                     original_to,
@@ -407,10 +479,15 @@ impl<'a> FunctionProblemBuilder<'a> {
             let from = problem_block_id;
             let original_to = self.problem_block(successor)?;
             let bindings = self.scope_exit_bindings(&block, successor)?;
-            let to = if bindings.is_empty() {
+            let to = if bindings.is_empty() && selection_loans.is_none() {
                 original_to
             } else {
-                let edge_block = self.new_edge_block(bindings, original_to, block_source)?;
+                let edge_block = self.new_edge_block(
+                    bindings,
+                    original_to,
+                    block_source,
+                    selection_loans.take(),
+                )?;
                 self.edges.push(CfgEdge::new(edge_block, original_to));
                 edge_block
             };
@@ -427,6 +504,110 @@ impl<'a> FunctionProblemBuilder<'a> {
             self.remap_terminator_targets(problem_block_id, &target_blocks)?;
         }
 
+        Ok(())
+    }
+
+    /// Each guard block has an independent validity interval, including its terminator operands.
+    fn begin_guard_selections(
+        &mut self,
+        block: HirBlockId,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<Option<(PlaceId, Vec<LoanId>)>, InfrastructureFailure> {
+        let mut places = Vec::new();
+        let module = self.module;
+        for selection in module.side_table.guard_selections_for_block(block) {
+            let HirExpressionKind::Load(subject) =
+                &module.expressions.expression(selection.scrutinee).kind
+            else {
+                continue;
+            };
+            if !selection.protects_tag && selection.captures.is_empty() {
+                continue;
+            }
+            let mut place = self.local_place(subject.root, source)?;
+            places.push(self.project_place(place, ProjectionElem::Selection)?);
+            for projection in module.expressions.projections(subject.projections) {
+                let projection = match self.resolve_place_projection(projection) {
+                    PlaceProjectionStep::Resolved(projection) => projection,
+                    PlaceProjectionStep::NeedsIndex(_) => ProjectionElem::DynamicIndex,
+                };
+                place = self.project_place(place, projection)?;
+                places.push(self.project_place(place, ProjectionElem::Selection)?);
+            }
+            if selection.protects_tag {
+                places.push(self.project_place(place, ProjectionElem::Discriminant)?);
+            }
+            for capture in &selection.captures {
+                let projection = match self.resolve_place_projection(&capture.projection) {
+                    PlaceProjectionStep::Resolved(projection) => projection,
+                    PlaceProjectionStep::NeedsIndex(_) => ProjectionElem::DynamicIndex,
+                };
+                places.push(self.project_place(place, projection)?);
+            }
+        }
+        if places.is_empty() {
+            return Ok(None);
+        }
+
+        // A separate holder observes the validity obligation, not the protected source.
+        let binding = BindingId::new(dense_u32(self.bindings.len(), "selection holder")?);
+        self.bindings
+            .push(Binding::new(binding, None, None, false, false, *source));
+        let holder = self.intern_place(binding, Vec::new())?;
+        let origin = self.new_fresh_origin();
+        self.emit_event(
+            event_ids,
+            *source,
+            EventKind::Fresh {
+                destination: BindingDestination::Define(holder),
+                origin,
+            },
+        );
+
+        let mut ids = Vec::with_capacity(places.len());
+        for place in places {
+            let id = LoanId::new(dense_u32(self.loans.len(), "selection loan")?);
+            let event = self.emit_event(event_ids, *source, EventKind::LoanIssue { loan: id });
+            self.loans.push(Loan {
+                id,
+                kind: AccessKind::Shared,
+                issued_at: self.events[event.index()].point,
+                place,
+                origins: Box::new([]),
+                holders: vec![holder].into_boxed_slice(),
+                uses: Box::new([]),
+                kills: Box::new([]),
+            });
+            ids.push(id);
+        }
+        Ok(Some((holder, ids)))
+    }
+
+    fn finish_guard_selections(
+        &mut self,
+        selections: Option<(PlaceId, Vec<LoanId>)>,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<(), InfrastructureFailure> {
+        let Some((holder, loans)) = selections else {
+            return Ok(());
+        };
+        let use_id = self.next_use_id()?;
+        self.emit_access(holder, UseKind::SelectionObservation, source, event_ids)?;
+        for loan in loans {
+            self.loans[loan.index()].uses = vec![use_id].into_boxed_slice();
+            let event = self.emit_event(
+                event_ids,
+                *source,
+                EventKind::LoanKill {
+                    loan,
+                    reason: KillReason::FinalUse,
+                },
+            );
+            self.loans[loan.index()].kills =
+                vec![self.events[event.index()].point].into_boxed_slice();
+        }
         Ok(())
     }
 
@@ -462,12 +643,43 @@ impl<'a> FunctionProblemBuilder<'a> {
     fn lower_statement(
         &mut self,
         statement: &HirStatement,
+        block: &HirBlock,
         event_ids: &mut Vec<EventId>,
-    ) -> Result<(), InfrastructureFailure> {
+    ) -> Result<(), ProblemExtractionError> {
         let source = EventSource {
             hir_node: Some(statement.id),
             span: statement.span,
         };
+        let dispatch = CallOperandDispatch::Statement(statement.id);
+        let schedule = self.module.side_table.call_operands();
+        if let Some(&site) = schedule
+            .implicit_failure_exits(statement.id)
+            .iter()
+            .find(|&site| self.pending_calls.contains_key(site))
+        {
+            return Err(ProblemExtractionError::UnsupportedCallOperandScope { site });
+        }
+        let stage = schedule.at_stage(statement.id).copied();
+        if let Some(stage) = stage
+            && let HirStatementKind::Write { value, .. } = &statement.kind
+        {
+            // A flat argument row can hold one target, not independently borrowed children.
+            let packed = match stage.kind {
+                CallOperandStageKind::SharedPin => !matches!(
+                    self.expression_plan(stage.presentation),
+                    ExpressionPlan::Load(_)
+                ),
+                CallOperandStageKind::Value | CallOperandStageKind::FreshMutableValue => {
+                    self.aggregate_operand_borrows_children(*value)
+                }
+                CallOperandStageKind::Whole | CallOperandStageKind::ProjectedPin => false,
+            };
+            if packed {
+                return Err(ProblemExtractionError::UnsupportedCallOperandScope {
+                    site: stage.key.site,
+                });
+            }
+        }
         match &statement.kind {
             HirStatementKind::Write { target, value } => {
                 let destination = match target {
@@ -478,15 +690,25 @@ impl<'a> FunctionProblemBuilder<'a> {
                         BindingDestination::Update(self.lower_place(place, &source, event_ids)?)
                     }
                 };
-                self.lower_assignment(destination, *value, &source, event_ids)?;
+                if stage.is_some_and(|stage| stage.kind == CallOperandStageKind::ProjectedPin) {
+                    let ExpressionPlan::Load(place) = self.expression_plan(*value) else {
+                        return Err(
+                            internal_failure("projected operand pin must load a place").into()
+                        );
+                    };
+                    let place = self.lower_place(&place, &source, event_ids)?;
+                    self.emit_alias_write(destination, place, &source, event_ids)?;
+                } else {
+                    self.lower_assignment(destination, *value, &source, event_ids)?;
+                }
             }
             HirStatementKind::Call {
                 target,
                 args,
                 results,
             } => {
-                let args = self.module.expressions.values(*args).to_vec();
-                self.lower_call(target, &args, results, &source, event_ids)?;
+                let args = self.module.expressions.values(*args);
+                self.lower_call(dispatch, target, args, results, &source, event_ids)?;
             }
             HirStatementKind::Expr(expression)
             | HirStatementKind::PushRuntimeFragment {
@@ -500,8 +722,17 @@ impl<'a> FunctionProblemBuilder<'a> {
                 args,
                 result,
             } => {
-                let args = self.module.expressions.values(*args).to_vec();
-                self.lower_map_call(*op, *receiver, &args, *result, &source, event_ids)?;
+                self.lower_map_call(
+                    dispatch,
+                    MapCallOperands {
+                        op: *op,
+                        receiver: *receiver,
+                        args: self.module.expressions.values(*args),
+                    },
+                    *result,
+                    &source,
+                    event_ids,
+                )?;
             }
             HirStatementKind::FormatFloat {
                 source: value,
@@ -560,8 +791,30 @@ impl<'a> FunctionProblemBuilder<'a> {
                 );
                 self.emit_fresh_write(in_range_target, &source, event_ids)?;
             }
+            HirStatementKind::ReserveCallOperand { .. } => {}
+        }
+        if let Some(stage) = stage {
+            self.lower_staged_call_argument(stage, block, &source, event_ids)?;
         }
         Ok(())
+    }
+
+    fn aggregate_operand_borrows_children(&self, root: HirValueId) -> bool {
+        if !matches!(self.expression_plan(root), ExpressionPlan::Aggregate) {
+            return false;
+        }
+        let mut values = vec![root];
+        while let Some(value) = values.pop() {
+            match self.expression_plan(value) {
+                ExpressionPlan::Aggregate => {
+                    values.extend((0..).map_while(|index| self.expression_child(value, index)));
+                }
+                ExpressionPlan::CollectionCapacityErasure(source) => values.push(source),
+                ExpressionPlan::Load(_) | ExpressionPlan::OptionPayloadGet { .. } => return true,
+                ExpressionPlan::Copy(_) | ExpressionPlan::Literal | ExpressionPlan::Other => {}
+            }
+        }
+        false
     }
 
     fn lower_load_assignment(
@@ -632,15 +885,29 @@ impl<'a> FunctionProblemBuilder<'a> {
                     },
                 );
             }
-            ExpressionPlan::VariantPayloadGet {
-                source: value,
-                field_index,
-            } => {
+            ExpressionPlan::CollectionCapacityErasure(value) => {
+                let source_place = self
+                    .lower_expression(value, source, event_ids)?
+                    .place
+                    .ok_or_else(|| {
+                        internal_failure("Folded collection view has no source place")
+                    })?;
+                self.emit_rebind_write(
+                    target,
+                    super::events::RebindValue::AliasFromPlace(source_place),
+                    source,
+                    event_ids,
+                )?;
+            }
+            ExpressionPlan::OptionPayloadGet { source: value } => {
                 let value_ref = self.lower_expression(value, source, event_ids)?;
                 self.emit_projection_write(
                     target,
                     value_ref,
-                    ProjectionElem::FixedIndex(field_index as u32),
+                    ProjectionElem::Payload {
+                        variant: OPTION_SOME_VARIANT_INDEX as u32,
+                        field: OPTION_SOME_FIELD_INDEX as u32,
+                    },
                     source,
                     event_ids,
                 )?;
@@ -729,19 +996,17 @@ impl<'a> FunctionProblemBuilder<'a> {
         match &self.module.expressions.expression(expression_id).kind {
             HirExpressionKind::Load(place) => ExpressionPlan::Load(*place),
             HirExpressionKind::Copy(place) => ExpressionPlan::Copy(*place),
-            HirExpressionKind::VariantPayloadGet {
+            HirExpressionKind::Cast {
                 source,
-                field_index,
-                ..
-            } => ExpressionPlan::VariantPayloadGet {
-                source: *source,
-                field_index: *field_index,
-            },
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => ExpressionPlan::CollectionCapacityErasure(*source),
+            HirExpressionKind::OptionPayloadGet { source } => {
+                ExpressionPlan::OptionPayloadGet { source: *source }
+            }
             HirExpressionKind::StructConstruct { .. }
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
             | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::RouteConstruct { .. }
             | HirExpressionKind::MapLiteral(_) => ExpressionPlan::Aggregate,
             HirExpressionKind::Number(_)
             | HirExpressionKind::FixedScalar(_)
@@ -772,9 +1037,8 @@ impl<'a> FunctionProblemBuilder<'a> {
                 expressions.values(*elements).get(index).copied()
             }
             HirExpressionKind::Range { start, end } => [*start, *end].get(index).copied(),
-            HirExpressionKind::VariantPayloadGet { source, .. } => (index == 0).then_some(*source),
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => expressions
+            HirExpressionKind::OptionPayloadGet { source, .. } => (index == 0).then_some(*source),
+            HirExpressionKind::VariantConstruct { fields, .. } => expressions
                 .variant_fields(*fields)
                 .get(index)
                 .map(|field| field.value),
@@ -819,10 +1083,29 @@ impl<'a> FunctionProblemBuilder<'a> {
                     .get(index)
                     .copied()
             }
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => (index
-                < expressions.variant_fields(*fields).len())
-            .then_some(ProjectionElem::FixedIndex(index as u32)),
+            HirExpressionKind::VariantConstruct {
+                carrier,
+                fields,
+                variant_index,
+            } => {
+                if index >= expressions.variant_fields(*fields).len() {
+                    return None;
+                }
+                let common = match carrier {
+                    HirVariantCarrier::Choice { choice_id } => {
+                        &self.module.choices[choice_id.0 as usize].common_fields[..]
+                    }
+                    HirVariantCarrier::Option => &[],
+                };
+                Some(if let Some(field) = common.get(index) {
+                    ProjectionElem::Field(field.id.0)
+                } else {
+                    ProjectionElem::Payload {
+                        variant: *variant_index as u32,
+                        field: (index - common.len()) as u32,
+                    }
+                })
+            }
             HirExpressionKind::MapLiteral(entries) => (index
                 < 2 * expressions.map_entries(*entries).len())
             .then_some(ProjectionElem::MapEntry),
@@ -876,7 +1159,9 @@ impl<'a> FunctionProblemBuilder<'a> {
                 )?;
                 Ok(None)
             }
-            ExpressionPlan::VariantPayloadGet { .. } | ExpressionPlan::Other => {
+            ExpressionPlan::OptionPayloadGet { .. }
+            | ExpressionPlan::CollectionCapacityErasure(_)
+            | ExpressionPlan::Other => {
                 self.push_expression_frame(expression_id, source, FrameState::Children);
                 Ok(None)
             }
@@ -970,8 +1255,8 @@ impl<'a> FunctionProblemBuilder<'a> {
 
     /// Requests the next child of an operation, or completes it once every child is lowered.
     ///
-    /// A variant payload completes by projecting its single source. Other operations complete
-    /// by writing one fresh value.
+    /// A variant payload projects its source and a collection view forwards its source value.
+    /// Other operations complete by writing one fresh value.
     ///
     /// A child's value arrives as `awaited` on the next step, so this step needs no `awaiting`
     /// marker. Places and aggregates need one, to remember which projection or field the child
@@ -992,18 +1277,24 @@ impl<'a> FunctionProblemBuilder<'a> {
             });
         }
         let value = match self.expression_plan(expression_id) {
-            ExpressionPlan::VariantPayloadGet { field_index, .. } => {
+            ExpressionPlan::OptionPayloadGet { .. } => {
                 let source_ref = awaited.ok_or_else(|| {
                     internal_failure("Boracle problem extraction lost a variant payload source")
                 })?;
                 self.expression_projection(
                     expression_id,
                     source_ref,
-                    ProjectionElem::FixedIndex(field_index as u32),
+                    ProjectionElem::Payload {
+                        variant: OPTION_SOME_VARIANT_INDEX as u32,
+                        field: OPTION_SOME_FIELD_INDEX as u32,
+                    },
                     &source,
                     event_ids,
                 )?
             }
+            ExpressionPlan::CollectionCapacityErasure(_) => awaited.ok_or_else(|| {
+                internal_failure("Borrow extraction lost a folded collection view's source")
+            })?,
             _ => self.finish_fresh_destination(expression_id, &source, event_ids)?,
         };
         Ok(Advance::Finished(value))
@@ -1299,178 +1590,341 @@ impl<'a> FunctionProblemBuilder<'a> {
 
     fn lower_call(
         &mut self,
+        dispatch: CallOperandDispatch,
         target: &CallTarget,
         args: &[HirValueId],
         results: &[HirLocalDestination],
         source: &EventSource,
         event_ids: &mut Vec<EventId>,
     ) -> Result<(), InfrastructureFailure> {
-        let arguments = self.lower_call_arguments(args, source, event_ids)?;
-        let argument_sources = args
-            .iter()
-            .map(|argument| self.value_source(*argument, source))
-            .collect();
-        let (accesses, provenance) = self.call_effect(target, args.len())?;
-        self.emit_call_effect_with_label(
-            CallEffectSpec {
-                label: format!("{target:?}"),
-                arguments,
-                argument_sources,
-                accesses,
-                provenance,
-                results,
-                killed_bindings: Box::new([]),
-                source,
-            },
-            event_ids,
-        )
+        let call = match self.take_staged_call(dispatch) {
+            Some(call) => call,
+            None => self.prepare_callable(target, args, results, true)?,
+        };
+        let call =
+            self.lower_ordered_call_arguments(call, dispatch, args, &[], source, event_ids)?;
+        self.emit_call_effect(call, results, Box::new([]), source, event_ids)
     }
 
     fn lower_map_call(
         &mut self,
-        op: HirMapOp,
-        receiver: HirValueId,
-        args: &[HirValueId],
+        dispatch: CallOperandDispatch,
+        operands: MapCallOperands<'_>,
         result: Option<HirLocalDestination>,
         source: &EventSource,
         event_ids: &mut Vec<EventId>,
     ) -> Result<(), InfrastructureFailure> {
+        let MapCallOperands { op, receiver, args } = operands;
         let mut expression_ids = Vec::with_capacity(args.len() + 1);
         expression_ids.push(receiver);
         expression_ids.extend_from_slice(args);
-        let arguments = self.lower_call_arguments(&expression_ids, source, event_ids)?;
-        let argument_sources = expression_ids
-            .iter()
-            .map(|argument| self.value_source(*argument, source))
-            .collect();
-        let (accesses, provenance) = map_call_effect(op, args.len());
-        let label = format!("map::{op:?}");
-        self.emit_call_effect_with_label(
-            CallEffectSpec {
-                label,
-                arguments,
-                argument_sources,
-                accesses,
-                provenance,
-                results: result.as_slice(),
-                killed_bindings: Box::new([]),
-                source,
-            },
+        let call = match self.take_staged_call(dispatch) {
+            Some(call) => call,
+            None => self.prepare_map_call(op, args.len(), true)?,
+        };
+        let call = self.lower_ordered_call_arguments(
+            call,
+            dispatch,
+            &expression_ids,
+            &[],
+            source,
             event_ids,
+        )?;
+        self.emit_call_effect(call, result.as_slice(), Box::new([]), source, event_ids)
+    }
+
+    fn prepare_callable(
+        &mut self,
+        target: &CallTarget,
+        args: &[HirValueId],
+        results: &[HirLocalDestination],
+        succeeded: bool,
+    ) -> Result<PendingCall, InfrastructureFailure> {
+        let (accesses, provenance, opaque_stores) =
+            self.call_effect(target, args, results, succeeded)?;
+        self.reserve_call(format!("{target:?}"), accesses, provenance, opaque_stores)
+    }
+
+    fn prepare_map_call(
+        &mut self,
+        op: HirMapOp,
+        argument_count: usize,
+        succeeded: bool,
+    ) -> Result<PendingCall, InfrastructureFailure> {
+        let (accesses, provenance) = map_call_effect(op, argument_count);
+        self.reserve_call(
+            format!("map::{op:?}"),
+            accesses,
+            if succeeded {
+                provenance
+            } else {
+                CallResultProvenance::Fresh
+            },
+            succeeded && op.requires_mutable_receiver(),
         )
     }
 
-    fn lower_call_arguments(
+    fn reserve_call(
         &mut self,
-        args: &[HirValueId],
-        source: &EventSource,
-        event_ids: &mut Vec<EventId>,
-    ) -> Result<Vec<PlaceId>, InfrastructureFailure> {
-        args.iter()
-            .map(|argument_id| {
-                let argument_source = self.value_source(*argument_id, source);
-                let value = match self.expression_plan(*argument_id) {
-                    ExpressionPlan::Load(place)
-                        if self.module.expressions.expression(*argument_id).value_kind
-                            == ValueKind::Place =>
-                    {
-                        ValueRef {
-                            place: Some(self.lower_place(&place, &argument_source, event_ids)?),
-                        }
-                    }
-                    _ => self.lower_expression(*argument_id, source, event_ids)?,
-                };
-                self.materialize_value_place(value, *argument_id, &argument_source, event_ids)
-            })
-            .collect()
-    }
-
-    fn emit_call_effect_with_label(
-        &mut self,
-        spec: CallEffectSpec<'_>,
-        event_ids: &mut Vec<EventId>,
-    ) -> Result<(), InfrastructureFailure> {
-        if spec.arguments.len() != spec.accesses.len()
-            || spec.arguments.len() != spec.argument_sources.len()
-        {
-            return Err(internal_failure(
-                "Boracle problem extraction produced mismatched call argument metadata",
-            ));
-        }
-        let CallEffectSpec {
+        label: String,
+        accesses: Vec<AccessKind>,
+        provenance: CallResultProvenance,
+        opaque_stores: bool,
+    ) -> Result<PendingCall, InfrastructureFailure> {
+        let id = self.next_call_id()?;
+        self.calls.push(Call {
+            id,
             label,
-            mut arguments,
-            argument_sources,
+            opaque_stores,
+        });
+        Ok(PendingCall {
+            id,
+            arguments: vec![None; accesses.len()],
             accesses,
             provenance,
-            results: result_locals,
-            killed_bindings,
-            source,
-        } = spec;
-        for argument in &mut arguments {
-            let root = self.places[argument.index()].root;
-            if !killed_bindings.contains(&root) {
+        })
+    }
+
+    fn take_staged_call(&mut self, dispatch: CallOperandDispatch) -> Option<PendingCall> {
+        let site = self
+            .module
+            .side_table
+            .call_operands()
+            .at_dispatch(dispatch)?;
+        self.pending_calls.remove(&site)
+    }
+
+    fn lower_staged_call_argument(
+        &mut self,
+        stage: CallOperandStage,
+        block: &HirBlock,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<(), ProblemExtractionError> {
+        let schedule = self.module.side_table.call_operands();
+        let site = stage.key.site;
+        let mut call = if let Some(call) = self.pending_calls.remove(&site) {
+            call
+        } else {
+            let row = schedule
+                .site(site)
+                .ok_or_else(|| internal_failure("call operand stage is missing its site"))?;
+            let unsupported = ProblemExtractionError::UnsupportedCallOperandScope { site };
+            match row.dispatch {
+                Some(CallOperandDispatch::Statement(id)) => {
+                    let operation = block
+                        .statements
+                        .iter()
+                        .find(|statement| statement.id == id)
+                        .ok_or(unsupported)?;
+                    match &operation.kind {
+                        HirStatementKind::Call {
+                            target,
+                            args,
+                            results,
+                        } => {
+                            let args = self.module.expressions.values(*args);
+                            self.prepare_callable(target, args, results, true)?
+                        }
+                        HirStatementKind::MapOp { op, args, .. } => {
+                            let argument_count = self.module.expressions.values(*args).len();
+                            self.prepare_map_call(*op, argument_count, true)?
+                        }
+                        _ => return Err(internal_failure("expected a staged call dispatch").into()),
+                    }
+                }
+                Some(CallOperandDispatch::Terminator(id)) if id == block.id => {
+                    // Normalised invokes execute in separate outcome blocks.
+                    let HirTerminator::NeverCall { target, args } = &block.terminator else {
+                        return Err(unsupported);
+                    };
+                    let args = self.module.expressions.values(*args);
+                    self.prepare_callable(target, args, &[], true)?
+                }
+                _ => return Err(unsupported),
+            }
+        };
+        let place = match self.expression_plan(stage.presentation) {
+            ExpressionPlan::Load(place) if place.projections.is_empty() => {
+                self.local_place(place.root, source)?
+            }
+            _ => self.lower_call_operand(stage.presentation, source, event_ids)?,
+        };
+        self.issue_call_argument(
+            &mut call,
+            stage.key.abi_slot as usize,
+            place,
+            stage.kind == CallOperandStageKind::Whole,
+            *source,
+            event_ids,
+        )?;
+        self.pending_calls.insert(site, call);
+        Ok(())
+    }
+
+    fn lower_ordered_call_arguments(
+        &mut self,
+        mut call: PendingCall,
+        dispatch: CallOperandDispatch,
+        args: &[HirValueId],
+        killed_bindings: &[BindingId],
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<PendingCall, InfrastructureFailure> {
+        let schedule = self.module.side_table.call_operands();
+        let permutation = schedule
+            .at_dispatch(dispatch)
+            .and_then(|site| schedule.site(site))
+            .and_then(|site| site.authored_slots());
+        if call.arguments.len() != args.len() {
+            return Err(internal_failure(
+                "Boracle problem extraction produced mismatched call arity",
+            ));
+        }
+        for ordinal in 0..args.len() {
+            let slot = permutation.map_or(ordinal, |slots| slots[ordinal] as usize);
+            if call.arguments[slot].is_some() {
                 continue;
             }
-            // Preserve operands rooted in reused edge destinations before retiring either outcome.
-            let binding = BindingId::new(dense_u32(self.bindings.len(), "captured call operand")?);
-            self.bindings
-                .push(Binding::new(binding, None, None, false, true, *source));
-            let captured = self.intern_place(binding, Vec::new())?;
-            self.emit_read(*argument, source, event_ids)?;
-            self.emit_rebind_write(
-                BindingDestination::Define(captured),
-                super::events::RebindValue::AliasFromPlace(*argument),
-                source,
+            let operand = args[slot];
+            let argument_source = self.value_source(operand, source);
+            let reserve_then_activate = call.accesses[slot] == AccessKind::Exclusive
+                && matches!(self.expression_plan(operand), ExpressionPlan::Load(place)
+                    if place.projections.is_empty())
+                && self.module.expressions.expression(operand).value_kind == ValueKind::Place;
+            let mut place = self.lower_call_operand(operand, &argument_source, event_ids)?;
+            if killed_bindings.contains(&self.places[place.index()].root) {
+                // Preserve operands rooted in reused edge destinations before retiring either outcome.
+                let binding =
+                    BindingId::new(dense_u32(self.bindings.len(), "captured call operand")?);
+                self.bindings.push(Binding::new(
+                    binding,
+                    None,
+                    None,
+                    false,
+                    true,
+                    argument_source,
+                ));
+                let captured = self.intern_place(binding, Vec::new())?;
+                self.emit_rebind_write(
+                    BindingDestination::Define(captured),
+                    super::events::RebindValue::AliasFromPlace(place),
+                    &argument_source,
+                    event_ids,
+                )?;
+                place = captured;
+            }
+            self.issue_call_argument(
+                &mut call,
+                slot,
+                place,
+                reserve_then_activate,
+                argument_source,
                 event_ids,
             )?;
-            *argument = captured;
         }
-        let call_id = self.next_call_id()?;
-        self.calls.push(Call { id: call_id, label });
-        let mut call_arguments = Vec::with_capacity(arguments.len());
-        for (index, ((place, access), argument_source)) in arguments
+        Ok(call)
+    }
+
+    fn lower_call_operand(
+        &mut self,
+        operand: HirValueId,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<PlaceId, InfrastructureFailure> {
+        let previous = std::mem::replace(&mut self.lowering_call_operand, true);
+        let lowered = self.lower_call_operand_value(operand, source, event_ids);
+        self.lowering_call_operand = previous;
+        lowered
+    }
+
+    fn lower_call_operand_value(
+        &mut self,
+        operand: HirValueId,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<PlaceId, InfrastructureFailure> {
+        let value = match self.expression_plan(operand) {
+            ExpressionPlan::Load(place) => {
+                match self.module.expressions.expression(operand).value_kind {
+                    ValueKind::Place => return self.lower_place(&place, source, event_ids),
+                    ValueKind::RValue => {
+                        let place = self.lower_place(&place, source, event_ids)?;
+                        self.emit_read(place, source, event_ids)?;
+                        return Ok(place);
+                    }
+                    ValueKind::Const => self.lower_expression(operand, source, event_ids)?,
+                }
+            }
+            _ => self.lower_expression(operand, source, event_ids)?,
+        };
+        self.materialize_value_place(value, operand, source, event_ids)
+    }
+
+    fn issue_call_argument(
+        &mut self,
+        call: &mut PendingCall,
+        slot: usize,
+        place: PlaceId,
+        reserve_then_activate: bool,
+        source: EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<(), InfrastructureFailure> {
+        let index = dense_u32(slot, "Boracle call argument")?;
+        let point = self.new_point(self.current_problem_block()?, source);
+        let use_id = self.next_use_id()?;
+        let access = call.accesses[slot];
+        self.uses.push(Use {
+            id: use_id,
+            point,
+            place,
+            kind: if access == AccessKind::Exclusive {
+                UseKind::Write
+            } else {
+                UseKind::Read
+            },
+            definition: false,
+        });
+        let argument = CallArgument {
+            place,
+            access,
+            reserve_then_activate: reserve_then_activate && access == AccessKind::Exclusive,
+            use_id,
+        };
+        let event = self.next_event_id()?;
+        self.events.push(Event::new(
+            event,
+            point,
+            EventKind::CallArgument {
+                call: call.id,
+                index,
+                argument: argument.clone(),
+            },
+            source,
+        ));
+        event_ids.push(event);
+        call.arguments[slot] = Some(argument);
+        Ok(())
+    }
+
+    fn emit_call_effect(
+        &mut self,
+        call: PendingCall,
+        result_locals: &[HirLocalDestination],
+        killed_bindings: Box<[BindingId]>,
+        source: &EventSource,
+        event_ids: &mut Vec<EventId>,
+    ) -> Result<(), InfrastructureFailure> {
+        let PendingCall {
+            id: call_id,
+            arguments,
+            provenance,
+            ..
+        } = call;
+        let call_arguments = arguments
             .into_iter()
-            .zip(accesses)
-            .zip(argument_sources)
-            .enumerate()
-        {
-            let point = self.new_point(self.current_problem_block()?, argument_source);
-            let use_id = self.next_use_id()?;
-            self.uses.push(Use {
-                id: use_id,
-                point,
-                place,
-                kind: if access == AccessKind::Exclusive {
-                    UseKind::Write
-                } else {
-                    UseKind::Read
-                },
-                definition: false,
-            });
-            call_arguments.push(CallArgument {
-                place,
-                access,
-                use_id,
-            });
-            let event_id = self.next_event_id()?;
-            self.events.push(Event::new(
-                event_id,
-                point,
-                EventKind::CallArgument {
-                    call: call_id,
-                    index: u32::try_from(index).map_err(|_| {
-                        internal_failure("Boracle call argument index exceeds u32::MAX")
-                    })?,
-                    argument: call_arguments
-                        .last()
-                        .cloned()
-                        .expect("call argument was just appended"),
-                },
-                argument_source,
-            ));
-            event_ids.push(event_id);
-        }
+            .collect::<Option<Box<[_]>>>()
+            .ok_or_else(|| internal_failure("Boracle call has an unfilled ABI argument slot"))?;
         if !killed_bindings.is_empty() {
             self.emit_event(
                 event_ids,
@@ -1506,7 +1960,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             point,
             EventKind::CallEffect(CallEffect {
                 call: call_id,
-                arguments: call_arguments.into_boxed_slice(),
+                arguments: call_arguments,
                 results: results.into_boxed_slice(),
             }),
             *source,
@@ -1595,7 +2049,49 @@ impl<'a> FunctionProblemBuilder<'a> {
                 targets: self.sorted_problem_targets([*success, *failure].into_iter())?,
             },
             HirTerminator::Match { scrutinee, arms } => {
-                self.lower_expression(*scrutinee, source, event_ids)?;
+                let discriminant = arms.iter().any(|arm| {
+                    matches!(
+                        arm.pattern,
+                        HirPattern::ChoiceVariant { .. }
+                            | HirPattern::OptionNone
+                            | HirPattern::OptionPresent
+                            | HirPattern::OptionValue { .. }
+                            | HirPattern::OptionRelational { .. }
+                    )
+                });
+                let only_wildcards = arms
+                    .iter()
+                    .all(|arm| matches!(arm.pattern, HirPattern::Wildcard));
+                let module = self.module;
+                match &module.expressions.expression(*scrutinee).kind {
+                    HirExpressionKind::Load(place) if discriminant => {
+                        let place = self.lower_place(place, source, event_ids)?;
+                        let tag = self.project_place(place, ProjectionElem::Discriminant)?;
+                        self.emit_read(tag, source, event_ids)?;
+                        if arms.iter().any(|arm| {
+                            matches!(
+                                arm.pattern,
+                                HirPattern::OptionValue { .. }
+                                    | HirPattern::OptionRelational { .. }
+                            )
+                        }) {
+                            let payload = self.project_place(
+                                place,
+                                ProjectionElem::Payload {
+                                    variant: OPTION_SOME_VARIANT_INDEX as u32,
+                                    field: OPTION_SOME_FIELD_INDEX as u32,
+                                },
+                            )?;
+                            self.emit_read(payload, source, event_ids)?;
+                        }
+                    }
+                    HirExpressionKind::Load(place) if only_wildcards => {
+                        self.lower_place(place, source, event_ids)?;
+                    }
+                    _ => {
+                        self.lower_expression(*scrutinee, source, event_ids)?;
+                    }
+                }
                 for arm in arms {
                     self.lower_match_arm(arm, source, event_ids)?;
                 }
@@ -1629,8 +2125,15 @@ impl<'a> FunctionProblemBuilder<'a> {
                 // Argument evaluation and call effects precede the terminal divergence event,
                 // exactly like an ordinary call. The call has no result row or continuation; the
                 // terminator event records only that this block cannot return.
-                let argument_ids = self.module.expressions.values(*args).to_vec();
-                self.lower_call(target, &argument_ids, &[], source, event_ids)?;
+                let argument_ids = self.module.expressions.values(*args);
+                self.lower_call(
+                    CallOperandDispatch::Terminator(block_id),
+                    target,
+                    argument_ids,
+                    &[],
+                    source,
+                    event_ids,
+                )?;
                 TerminatorEventKind::NeverCall
             }
             HirTerminator::Uninitialized => {
@@ -1660,9 +2163,6 @@ impl<'a> FunctionProblemBuilder<'a> {
             | HirPattern::OptionPresent
             | HirPattern::Wildcard
             | HirPattern::ChoiceVariant { .. } => {}
-        }
-        if let Some(guard) = arm.guard {
-            self.lower_expression(guard, source, event_ids)?;
         }
         Ok(())
     }
@@ -1726,6 +2226,7 @@ impl<'a> FunctionProblemBuilder<'a> {
     fn new_invoke_edge_block(
         &mut self,
         terminator: &HirTerminator,
+        hir_block_id: HirBlockId,
         succeeded: bool,
         exited_bindings: Box<[BindingId]>,
         target: BlockId,
@@ -1750,6 +2251,8 @@ impl<'a> FunctionProblemBuilder<'a> {
         self.current_problem_block = Some(id);
         let entry = self.new_point(id, source);
         let mut events = Vec::new();
+        // Invoke operands and effects execute in both normalized outcome blocks.
+        let selections = self.begin_guard_selections(hir_block_id, &source, &mut events)?;
         let killed_bindings = success_results
             .iter()
             .copied()
@@ -1766,64 +2269,36 @@ impl<'a> FunctionProblemBuilder<'a> {
         } else {
             vec![HirLocalDestination::Define(*error_result)]
         };
+        let dispatch = CallOperandDispatch::Terminator(hir_block_id);
         match operation {
             HirFallibleOperation::Call { target, args } => {
-                let args = self.module.expressions.values(*args).to_vec();
-                let arguments = self.lower_call_arguments(&args, &source, &mut events)?;
-                let argument_sources = args
-                    .iter()
-                    .map(|value| self.value_source(*value, &source))
-                    .collect();
-                let (accesses, provenance) = self.call_effect(target, args.len())?;
-                // Error provenance is not described by the success summary.
-                let provenance = if succeeded {
-                    provenance
-                } else {
-                    CallResultProvenance::Unknown(CallResultUnknownReason::SummaryUnknown)
-                };
-                self.emit_call_effect_with_label(
-                    CallEffectSpec {
-                        label: format!("{target:?}"),
-                        arguments,
-                        argument_sources,
-                        accesses,
-                        provenance,
-                        results: &destinations,
-                        killed_bindings,
-                        source: &source,
-                    },
+                let args = self.module.expressions.values(*args);
+                let call = self.prepare_callable(target, args, &destinations, succeeded)?;
+                let call = self.lower_ordered_call_arguments(
+                    call,
+                    dispatch,
+                    args,
+                    &killed_bindings,
+                    &source,
                     &mut events,
                 )?;
+                self.emit_call_effect(call, &destinations, killed_bindings, &source, &mut events)?;
             }
             HirFallibleOperation::MapOp { op, receiver, args } => {
                 let args = self.module.expressions.values(*args);
                 let mut expression_ids = Vec::with_capacity(args.len() + 1);
                 expression_ids.push(*receiver);
                 expression_ids.extend_from_slice(args);
-                let arguments = self.lower_call_arguments(&expression_ids, &source, &mut events)?;
-                let argument_sources = expression_ids
-                    .iter()
-                    .map(|value| self.value_source(*value, &source))
-                    .collect();
-                let (accesses, provenance) = map_call_effect(*op, expression_ids.len() - 1);
-                let provenance = if succeeded {
-                    provenance
-                } else {
-                    CallResultProvenance::Fresh
-                };
-                self.emit_call_effect_with_label(
-                    CallEffectSpec {
-                        label: format!("map::{op:?}"),
-                        arguments,
-                        argument_sources,
-                        accesses,
-                        provenance,
-                        results: &destinations,
-                        killed_bindings,
-                        source: &source,
-                    },
+                let call = self.prepare_map_call(*op, args.len(), succeeded)?;
+                let call = self.lower_ordered_call_arguments(
+                    call,
+                    dispatch,
+                    &expression_ids,
+                    &killed_bindings,
+                    &source,
                     &mut events,
                 )?;
+                self.emit_call_effect(call, &destinations, killed_bindings, &source, &mut events)?;
             }
             _ => {
                 match operation {
@@ -1860,6 +2335,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 }
             }
         }
+        self.finish_guard_selections(selections, &source, &mut events)?;
         if !exited_bindings.is_empty() {
             self.emit_event(
                 &mut events,
@@ -1889,40 +2365,32 @@ impl<'a> FunctionProblemBuilder<'a> {
         bindings: Box<[BindingId]>,
         target: BlockId,
         source: EventSource,
+        selections: Option<(PlaceId, Vec<LoanId>)>,
     ) -> Result<BlockId, InfrastructureFailure> {
         let id = BlockId::new(self.next_problem_block_id);
         self.next_problem_block_id =
             self.next_problem_block_id.checked_add(1).ok_or_else(|| {
                 internal_failure("normalized CFG block table is larger than u32::MAX")
             })?;
+        self.current_problem_block = Some(id);
         let entry = self.new_point(id, source);
-        let event_id = self.next_event_id()?;
-        self.events.push(Event::new(
-            event_id,
-            entry,
-            EventKind::ScopeExit { bindings },
+        let mut events = Vec::new();
+        self.finish_guard_selections(selections, &source, &mut events)?;
+        if !bindings.is_empty() {
+            self.emit_event(&mut events, source, EventKind::ScopeExit { bindings });
+        }
+        self.emit_event(
+            &mut events,
             source,
-        ));
-        let jump_point = self.new_point(id, source);
-        let jump_event_id = self.next_event_id()?;
-        self.events.push(Event::new(
-            jump_event_id,
-            jump_point,
             EventKind::Terminator {
                 kind: TerminatorEventKind::Jump {
                     target,
                     arguments: Box::new([]),
                 },
             },
-            source,
-        ));
+        );
         let exit = self.new_point(id, source);
-        self.blocks.push(CfgBlock::new(
-            id,
-            entry,
-            exit,
-            vec![event_id, jump_event_id],
-        ));
+        self.blocks.push(CfgBlock::new(id, entry, exit, events));
         Ok(id)
     }
 
@@ -1960,6 +2428,8 @@ impl<'a> FunctionProblemBuilder<'a> {
                 for target in targets.iter_mut() {
                     remap(target);
                 }
+                // Edge blocks have fresh IDs; replacing an early target can reorder the set.
+                targets.sort_unstable();
             }
             TerminatorEventKind::Return
             | TerminatorEventKind::ReturnError
@@ -2000,6 +2470,16 @@ impl<'a> FunctionProblemBuilder<'a> {
             HirProjection::Field(field) => {
                 PlaceProjectionStep::Resolved(ProjectionElem::Field(field.0))
             }
+            HirProjection::Payload { variant, field, .. } => {
+                PlaceProjectionStep::Resolved(ProjectionElem::Payload {
+                    variant: *variant as u32,
+                    field: *field as u32,
+                })
+            }
+            HirProjection::OptionInner => PlaceProjectionStep::Resolved(ProjectionElem::Payload {
+                variant: OPTION_SOME_VARIANT_INDEX as u32,
+                field: OPTION_SOME_FIELD_INDEX as u32,
+            }),
             HirProjection::Index(index_id) => {
                 let fixed_index = match &self.module.expressions.expression(*index_id).kind {
                     HirExpressionKind::FixedScalar(value) => value.as_i64(),
@@ -2044,8 +2524,10 @@ impl<'a> FunctionProblemBuilder<'a> {
     }
 
     fn synthetic_place(&mut self, value_id: u32) -> Result<PlaceId, InfrastructureFailure> {
-        let binding = if let Some(binding) = self.synthetic_binding_by_value.get(&value_id) {
-            *binding
+        let binding = if !self.lowering_call_operand
+            && let Some(&binding) = self.synthetic_binding_by_value.get(&value_id)
+        {
+            binding
         } else {
             let binding = BindingId::new(dense_u32(
                 self.bindings.len(),
@@ -2059,7 +2541,10 @@ impl<'a> FunctionProblemBuilder<'a> {
                 false,
                 EventSource::none(),
             ));
-            self.synthetic_binding_by_value.insert(value_id, binding);
+            // A call can reuse one HIR value ID at distinct evaluation occurrences.
+            if !self.lowering_call_operand {
+                self.synthetic_binding_by_value.insert(value_id, binding);
+            }
             binding
         };
         self.intern_place(binding, Vec::new())
@@ -2148,7 +2633,11 @@ impl<'a> FunctionProblemBuilder<'a> {
             .and_then(|local| self.module.side_table.local_origin_kind(local))
         {
             Some(HirLocalOriginKind::CompilerFreshMutableArg) => AccessKind::Exclusive,
-            Some(HirLocalOriginKind::CompilerTemp) => AccessKind::Shared,
+            Some(
+                HirLocalOriginKind::CompilerTemp
+                | HirLocalOriginKind::CompilerAggregateOperandPin
+                | HirLocalOriginKind::CompilerFixedConstruction { .. },
+            ) => AccessKind::Shared,
             Some(HirLocalOriginKind::User) | None => {
                 if binding.mutable {
                     AccessKind::Exclusive
@@ -2281,21 +2770,13 @@ impl<'a> FunctionProblemBuilder<'a> {
 
     fn local_parameter_accesses(
         &self,
-        function_id: FunctionId,
+        function: &HirFunction,
         argument_count: usize,
-    ) -> Result<Option<Vec<AccessKind>>, InfrastructureFailure> {
-        let Some(function) = self
-            .module
-            .functions
-            .iter()
-            .find(|function| function.id == function_id)
-        else {
-            return Ok(None);
-        };
+    ) -> Result<Vec<AccessKind>, InfrastructureFailure> {
         if function.params.len() != argument_count {
             return Err(internal_failure(format!(
                 "Boracle local call {:?} has {} arguments but its HIR function has {} parameters",
-                function_id,
+                function.id,
                 argument_count,
                 function.params.len()
             )));
@@ -2312,7 +2793,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 .ok_or_else(|| {
                     internal_failure(format!(
                         "Boracle local call {:?} cannot resolve parameter local {:?}",
-                        function_id, parameter
+                        function.id, parameter
                     ))
                 })?;
             accesses.push(if local.mutable {
@@ -2321,7 +2802,7 @@ impl<'a> FunctionProblemBuilder<'a> {
                 AccessKind::Shared
             });
         }
-        Ok(Some(accesses))
+        Ok(accesses)
     }
 
     fn new_fresh_origin(&mut self) -> ValueOriginId {

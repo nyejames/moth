@@ -1,7 +1,8 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 box = Box("visible")
 
-~[: html wasm rejects reachable generic runtime value [box.value]]
+$runtime
+[: html wasm rejects reachable generic runtime value [box.value]]

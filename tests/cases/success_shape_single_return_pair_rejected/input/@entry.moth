@@ -1,10 +1,10 @@
-pair || -> I32, I32:
+pair {  -> I32, I32:
     return 10, 20
-;
+}
 
-single || -> I32:
+single {  -> I32:
     return pair()
-;
+}
 
 
 

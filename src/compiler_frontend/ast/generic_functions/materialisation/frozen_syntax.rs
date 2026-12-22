@@ -6,9 +6,10 @@
 
 use super::super::{GenericFunctionBody, MaterialisedDonorContext};
 use super::frozen_file_references::StableResolvedFileReference;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionFacts;
 use crate::compiler_frontend::ast::module_ast::scope_context::Stage0ResolutionFacts;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::headers::binding_environment::ResolvedQualifiedReference;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId};
@@ -65,6 +66,7 @@ pub(super) struct StableBodySyntax {
     /// Shared declaring-domain donor strings for source bodies; the exact retained donor
     /// strings for a donor body. `(Some, None)` is rejected at the materialisation boundary.
     pub(super) source_string_table: Option<Arc<FrozenStringTable>>,
+    pub(super) construction_facts: Option<Arc<GenericConstructionFacts>>,
     pub(super) resolved_file_references: Box<[StableResolvedFileReference]>,
     /// Qualified-reference targets authored in this body, keyed by authored path row in source
     /// order.
@@ -86,6 +88,7 @@ impl Clone for StableBodySyntax {
             token_sequence: self.token_sequence,
             source_path_table: self.source_path_table.clone(),
             source_string_table: self.source_string_table.clone(),
+            construction_facts: self.construction_facts.clone(),
             resolved_file_references: self.resolved_file_references.clone(),
             qualified_references: self.qualified_references.clone(),
         }
@@ -125,6 +128,7 @@ pub(super) struct MaterialisedBody {
     pub(super) frozen_identity_handle: FrozenIdentityHandle,
     pub(super) source_path_table: Option<Arc<PathTable>>,
     pub(super) source_string_table: Option<Arc<FrozenStringTable>>,
+    pub(super) construction_facts: Option<Arc<GenericConstructionFacts>>,
     /// Qualified-reference targets keyed by retained donor source and authored path row.
     ///
     /// WHAT: one shared map for this body, cloned into generated value services and reinstalled
@@ -151,6 +155,7 @@ impl MaterialisedBody {
                 frozen_identity_handle: self.frozen_identity_handle,
                 source_path_table: self.source_path_table,
                 source_string_table: self.source_string_table,
+                construction_facts: self.construction_facts,
             },
         )
     }
@@ -197,9 +202,9 @@ impl StableBodySyntax {
             &PathId,
         ) -> Result<
             crate::compiler_frontend::folded_value::PublicFoldedValue,
-            InfrastructureFailure,
+            PreparedFailure,
         >,
-    ) -> Result<Self, InfrastructureFailure> {
+    ) -> Result<Self, PreparedFailure> {
         let StableBodyCaptureFacts {
             qualified_references,
             stage0_resolution_facts,
@@ -209,7 +214,8 @@ impl StableBodySyntax {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
                 "frozen generic body declaration path is outside its owning source file",
-            ));
+            )
+            .into());
         }
         let donor_file_id = body.donor_source_id();
         let (canonical_owner, token_range, token_sequence) = body.canonical_view();
@@ -312,6 +318,7 @@ impl StableBodySyntax {
             token_sequence: body.token_sequence(),
             source_path_table,
             source_string_table,
+            construction_facts: body.construction_facts().cloned(),
             resolved_file_references: resolved_file_references.into_boxed_slice(),
             qualified_references: qualified_references.to_vec().into_boxed_slice(),
         })
@@ -371,6 +378,7 @@ impl StableBodySyntax {
             frozen_identity_handle: self.frozen_identity_handle.clone(),
             source_path_table,
             source_string_table,
+            construction_facts: self.construction_facts.clone(),
             qualified_reference_targets,
         })
     }

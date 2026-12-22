@@ -14,8 +14,10 @@
 //!   consistent.
 //!
 //! Directive ownership policy:
-//! - The frontend owns every template directive, including core template semantics and the
+//! - The frontend owns every `$name` template directive, including `$note`, `$raw` and the
 //!   `$md`, `$html`, `$css`, `$escape_html` and `$code` formatter directives.
+//! - Structural slot forms use template-head keywords (`from`, `in` and `if from`) rather than
+//!   the `$name` registry, so builders cannot extend them.
 //! - Every builder sees the same directive set.
 
 mod builtins;
@@ -28,22 +30,20 @@ pub(crate) use crate::compiler_frontend::compiler_messages::TemplateHeadConflict
 pub use compatibility::{TemplateHeadCompatibility, TemplateHeadTag};
 pub use registry::StyleDirectiveRegistry;
 pub(crate) use source::{
-    PublicExportRouteOperand, SourceDirectiveAnnotation, SourceDirectiveOperand,
-    SourceOperandCaptureError, SourceOperandFoldResources, capture_source_directive_operand,
-    constraint_directive_spans, fold_source_directive_operand, is_optional_public_route_operand,
-    parse_statement_source_directive_run, source_constraints_from_annotations,
-    source_modifier_contract,
+    PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveAnnotation, SourceDirectiveOperand,
+    SourceDirectiveRunFrame, SourceOperandCaptureError, SourceOperandFoldResources,
+    capture_source_directive_operand, constraint_directive_spans, fold_source_directive_operand,
+    is_optional_public_route_operand, parse_statement_source_directive_run,
+    source_constraints_from_annotations, source_modifier_contract,
 };
 pub(crate) use specs::DirectiveOccurrence;
 pub(crate) use specs::{
-    AFTER_DIRECTIVE_NAME, BEFORE_DIRECTIVE_NAME, ConstraintDirectiveSpans, INSERT_DIRECTIVE_NAME,
-    SLOT_DIRECTIVE_NAME, SUPPLIED_DIRECTIVE_NAME, SourceConstraintSet, SourceDirectiveKind,
-    StatementSourceConstraintAttachment,
+    ConstraintDirectiveSpans, SourceConstraintSet, StatementRole, StatementSourceAttachment,
 };
 pub use specs::{
-    CoreStyleDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,
-    StyleDirectiveArgumentValue, StyleDirectiveEffects, StyleDirectiveHandlerSpec,
-    StyleDirectiveKind, StyleDirectiveSpec,
+    CoreStyleDirectiveKind, SourceDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,
+    StyleDirectiveArgumentValue, StyleDirectiveHandlerSpec, StyleDirectiveKind, StyleDirectiveSpec,
+    TemplateOutputRequirement,
 };
 
 #[cfg(test)]

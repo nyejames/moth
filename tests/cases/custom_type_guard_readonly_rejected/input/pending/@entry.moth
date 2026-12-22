@@ -1,0 +1,5 @@
+Event type T = (: Open = (amount T))
+edit {value ~U64 -> Bool: ~value += 1
+    return true }
+event ~= Event::Open(4294967308)
+if event is Open |~amount| if edit(~amount) { ~amount = 2 }

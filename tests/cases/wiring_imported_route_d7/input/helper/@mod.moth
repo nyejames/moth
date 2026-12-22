@@ -1,9 +1,0 @@
-$export
-Message ::
-    Done,
-;
-
-$export
-accept_route |route Route of String -> Message| -> String:
-    return "route received"
-;

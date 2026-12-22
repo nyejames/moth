@@ -121,7 +121,17 @@ pub(crate) enum CapabilitySource {
     /// A value relationship derived from a source place rather than a direct alias declaration.
     Provenance,
     CallArgument(CallId),
+    CallReservation(CallId),
     Loan(LoanId),
+}
+
+impl CapabilitySource {
+    pub(crate) fn invocation(self) -> Option<CallId> {
+        match self {
+            Self::CallArgument(call) | Self::CallReservation(call) => Some(call),
+            Self::Alias | Self::Provenance | Self::Loan(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +146,8 @@ pub(crate) struct RuntimeCapability {
     pub(crate) target: DynamicOriginId,
     pub(crate) path: Box<[ProjectionElem]>,
     pub(crate) holders: BTreeSet<PlaceId>,
+    pub(crate) capture_subjects: BTreeSet<PlaceId>,
+    pub(crate) capture_targets: Vec<RuntimeAccessTarget>,
     pub(crate) issue_index: usize,
     pub(crate) issue_event: EventId,
     pub(crate) last_exercised: usize,
@@ -166,6 +178,20 @@ impl RuntimeCapability {
             end = end.min(explicit_end);
         }
         end
+    }
+
+    pub(crate) fn conflict_end(&self) -> usize {
+        if self.call_effect_index.is_none() && self.source.invocation().is_some()
+            || matches!(self.source, CapabilitySource::CallReservation(_))
+        {
+            // A partially replayed trace can stop at an opaque inner call while an outer
+            // argument is still held. A replacement must not hide its own conflict.
+            return self
+                .call_effect_index
+                .unwrap_or(usize::MAX)
+                .min(self.explicit_end.unwrap_or(usize::MAX));
+        }
+        self.interval_end()
     }
 
     pub(crate) fn target(&self) -> RuntimeAccessTarget {
@@ -558,6 +584,23 @@ impl OracleState {
         Ok(None)
     }
 
+    /// Snapshot reverse aggregate reachability at the access event. Later writes can
+    /// replace edges, so the completed trace cannot reconstruct this from final state.
+    pub(crate) fn ancestor_nodes(&self, node: DynamicOriginId) -> BTreeSet<DynamicOriginId> {
+        let mut ancestors = BTreeSet::new();
+        let mut pending = vec![node];
+        while let Some(child) = pending.pop() {
+            for (&parent, aggregate) in &self.aggregates {
+                if aggregate.children.values().any(|value| *value == child)
+                    && ancestors.insert(parent)
+                {
+                    pending.push(parent);
+                }
+            }
+        }
+        ancestors
+    }
+
     pub(crate) fn resolve_target(
         &mut self,
         mut target: RuntimeAccessTarget,
@@ -587,7 +630,9 @@ impl OracleState {
             }
             if !matches!(
                 element,
-                ProjectionElem::Field(_) | ProjectionElem::FixedIndex(_)
+                ProjectionElem::Field(_)
+                    | ProjectionElem::Payload { .. }
+                    | ProjectionElem::FixedIndex(_)
             ) {
                 break;
             }
@@ -627,6 +672,8 @@ impl OracleState {
             target: target.node,
             path: target.path,
             holders,
+            capture_subjects: BTreeSet::new(),
+            capture_targets: Vec::new(),
             issue_index: event_index,
             issue_event: event_id,
             last_exercised: event_index,
@@ -687,10 +734,8 @@ impl OracleState {
 
     pub(crate) fn extend_call_capabilities(&mut self, call: CallId, event_index: usize) {
         for capability in self.capabilities.values_mut() {
-            if !matches!(
-                capability.source,
-                CapabilitySource::CallArgument(source_call) if source_call == call
-            ) || capability.call_effect_index.is_some()
+            if capability.source.invocation() != Some(call)
+                || capability.call_effect_index.is_some()
             {
                 continue;
             }
@@ -831,9 +876,9 @@ impl OracleState {
                     retired_holders,
                 )?;
                 ended.push(capability_id);
-            } else if capability.end_reason == Some(CapabilityEndReason::HolderRetired) {
-                // A multi-holder capability can cross several holder retirements; retain every
-                // static holder that retires while preserving the original interval endpoint.
+            } else {
+                // Retire holders even after an explicit kill. Re-entry can define the same
+                // static holder for a new loan instance with a different dynamic target.
                 let capability = self.capabilities.get_mut(&capability_id).ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::BorrowChecking,

@@ -1,6 +1,10 @@
-~[$code "moth":
+$runtime
+[$code "moth":
 concatenated = [string_slice, a_mutable_string]
-~[else]
-~[break]
-~[continue]
+$runtime
+[else]
+$runtime
+[break]
+$runtime
+[continue]
 ]

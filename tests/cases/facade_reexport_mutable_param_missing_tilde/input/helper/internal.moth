@@ -1,9 +1,9 @@
 -- Ordinary implementation file private to the helper module; re-exported by the facade.
 
-Counter = |
+Counter = (
     step I32,
-|
+)
 
-bump |value ~Counter|:
+bump {value ~Counter :
     ~value.step = value.step + 1 catch then 0
-;
+}

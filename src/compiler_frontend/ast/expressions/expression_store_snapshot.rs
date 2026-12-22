@@ -18,6 +18,7 @@ impl<'a> ExpressionView<'a> {
                 value: builder.own(value.value),
                 target_param: value.target_param,
                 parameter_slot: value.parameter_slot,
+                authored_ordinal: value.authored_ordinal,
                 access_mode: value.access_mode,
                 passing_mode: value.passing_mode,
                 span: value.span,
@@ -32,6 +33,7 @@ impl<'a> ExpressionView<'a> {
             CandidateCall {
                 target: c.target,
                 evaluation: c.evaluation,
+                receiver_access: c.receiver_access,
                 arguments: arguments(c.arguments),
                 handling: c.handling.map(|id| owner.handling[id.index()].clone()),
                 requires_external_float_validation: c.requires_external_float_validation,
@@ -47,6 +49,7 @@ impl<'a> ExpressionView<'a> {
             .map(|value| ConstructorField {
                 name: value.name,
                 slot: value.slot,
+                authored_ordinal: value.authored_ordinal,
                 value: builder.own(value.value),
             })
             .collect()
@@ -55,6 +58,12 @@ impl<'a> ExpressionView<'a> {
         let operation = match self.row().operation.map_edges(|id| builder.own(id)) {
             ExpressionOp::Constant(v) => O::Constant(v),
             ExpressionOp::Reference(v) => O::Reference(v),
+            ExpressionOp::PendingDefault(_) => {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "pending field default cannot be snapshotted as a completed expression",
+                ));
+            }
             ExpressionOp::Copy(id) => {
                 let p = &owner.places[id.index()];
                 O::Copy {
@@ -66,9 +75,15 @@ impl<'a> ExpressionView<'a> {
                         .expect("validated place range")]
                     .iter()
                     .map(|projection| match *projection {
-                        PlaceProjection::Field { field, result_type } => {
-                            PlaceProjection::Field { field, result_type }
-                        }
+                        PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        } => PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        },
                         PlaceProjection::Index { index, result_type } => PlaceProjection::Index {
                             index: builder.own(index),
                             result_type,
@@ -80,7 +95,15 @@ impl<'a> ExpressionView<'a> {
                     span: p.span,
                 }
             }
-            ExpressionOp::FieldAccess { base, field } => O::FieldAccess { base, field },
+            ExpressionOp::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => O::FieldAccess {
+                base,
+                field,
+                common_index,
+            },
             ExpressionOp::NumericUnary { operand, facts } => O::NumericUnary {
                 operand,
                 facts: owner.numeric[facts.index()],
@@ -169,15 +192,6 @@ impl<'a> ExpressionView<'a> {
             ExpressionOp::Choice { tag, fields: range } => O::Choice {
                 tag,
                 fields: fields(range),
-            },
-            ExpressionOp::RouteConstruct {
-                tag,
-                fields: range,
-                future_input,
-            } => O::RouteConstruct {
-                tag,
-                fields: fields(range),
-                future_input,
             },
             ExpressionOp::ValueBlock(id) => O::ValueBlock(owner.value_blocks[id.index()].clone()),
             ExpressionOp::RuntimeTemplate(id) => {

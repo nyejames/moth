@@ -1,5 +1,5 @@
-Key ::
+Key = (:
     Primary,
-;
+)
 
-bad {Key = I32} = {}
+bad [Key = I32] = [=]

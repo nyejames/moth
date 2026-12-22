@@ -2,10 +2,11 @@
 @models Label
 @renderers render
 
-display |this Label| -> String:
+display {this Label  -> String:
     return this.text
-;
+}
 
 Label must DISPLAY_TEXT
 
-~[:generic_bound_nonlocal_receiver_method_rejected [render(Label("local"))]]
+$runtime
+[:generic_bound_nonlocal_receiver_method_rejected [render(Label("local"))]]

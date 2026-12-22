@@ -55,7 +55,6 @@ fn html_directive_sets_formatter_via_handler_behavior() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -100,7 +99,6 @@ fn css_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -141,7 +139,6 @@ fn markdown_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -183,7 +180,6 @@ fn code_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -228,7 +224,6 @@ fn escape_html_directive_sets_style_and_formatter_identity() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -407,7 +402,7 @@ fn html_warning_spans_survive_composed_templates() {
 fn runtime_html_templates_emit_warnings_for_static_body_segments() {
     let style_directives = frontend_test_style_directives();
     let warnings = template_warnings_with_style_directives(
-        "[value, $html:\n<script>alert(1)</script>\n]",
+        "[..value, $html:\n<script>alert(1)</script>\n]",
         true,
         &style_directives,
     );
@@ -428,7 +423,7 @@ fn runtime_templates_format_static_body_strings_only() {
     let mut span_builder = ExtendedSpanBuilder::new();
     let mut path_fork = PathInternerFork::empty();
     let file_tokens = template_tokens_from_source(
-        "[value, $md:\n# Hello\n]",
+        "[..value, $md:\n# Hello\n]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -457,7 +452,6 @@ fn runtime_templates_format_static_body_strings_only() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )

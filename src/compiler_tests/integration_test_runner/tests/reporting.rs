@@ -790,8 +790,6 @@ fn the_run_identity_names_the_features_the_binary_was_built_with() {
         feature = "timers",
         feature = "detailed_timers",
         feature = "benchmark_counters",
-        feature = "checked_blocks",
-        feature = "async_blocks",
         feature = "show_tokens",
         feature = "show_headers",
         feature = "show_ast",

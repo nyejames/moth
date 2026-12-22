@@ -26,7 +26,10 @@ pub(crate) use parse_values::{
     parse_retained_produced_values,
 };
 pub(crate) use receiver::try_parse_value_block_at_receiver;
-pub(crate) use receiver::{DeferredValueBlock, complete_deferred_value_block};
+pub(crate) use receiver::{
+    DeferredValueBlock, NumericValueBlockFrame, complete_deferred_value_block,
+    resume_deferred_value_block,
+};
 pub(crate) use types::{
     ActiveValueProductionTarget, ProducedValues, ThenValueContinuation, ThenValueSlot,
     ValueReceiverKind,

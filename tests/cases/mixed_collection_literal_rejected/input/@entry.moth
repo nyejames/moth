@@ -1,3 +1,4 @@
-values ~= {1, "bad"}
+values ~= [1, "bad"]
 
-~[:should not compile]
+$runtime
+[:should not compile]

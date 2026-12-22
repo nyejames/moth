@@ -1,12 +1,10 @@
-//! Transient indexed views over one completed public interface.
+//! Transient binding index over one completed public interface.
 //!
-//! WHAT: builds direct lookup indexes over the compact vector-backed fields of one
-//! [`PublicSemanticInterface`] for one closure or binding operation, then drops with that
-//! operation.
-//! WHY: repeated linear searches over declarations, callable summaries, evidence and export
-//! bindings make closure and re-export binding quadratic in the number of provider facts. The
-//! completed interface stays vector-backed, deterministic and free of durable lookup maps; the
-//! view is never stored inside it.
+//! WHAT: builds transient borrowed lookup indexes over one compact, vector-backed
+//! [`PublicSemanticInterface`]. The dependency set builds one view per registered provider
+//! and shares it across binding sites.
+//! WHY: direct lookup avoids repeated linear searches of provider declarations, callable
+//! summaries and exports. The completed interface carries no durable lookup maps.
 
 use super::model::{PublicBindingExport, PublicDeclarationRecord, PublicSemanticInterface};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -34,7 +32,7 @@ fn view_error(detail: impl Into<String>) -> InfrastructureFailure {
 ///       several routes. Keys borrow the interface's own stable strings instead of allocating
 ///       owned copies.
 /// WHY: header binding resolves many shells against one provider; a narrow borrowed view keeps
-///      those lookups direct without duplicating the broader closure view or owned string keys.
+///      those lookups direct without allocating owned string keys.
 #[derive(Debug)]
 pub(crate) struct ProviderBindingView<'a> {
     interface: &'a PublicSemanticInterface,

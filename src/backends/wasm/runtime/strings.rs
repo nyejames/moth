@@ -1,4 +1,7 @@
-//! Runtime helper identifiers shared by the Wasm emitter and runtime.
+//! Runtime helper identifiers shared by Wasm lowering and emission.
+//!
+//! The emitter synthesizes helper bodies; this directory contains no separately linked runtime
+//! library. String helpers share these two layouts:
 //!
 //! Buffer layout (12 bytes, allocated by `StringNewBuffer`):
 //!   offset 0: content_ptr  (i32): pointer to accumulated byte region
@@ -27,6 +30,10 @@ pub(crate) enum WasmRuntimeHelper {
     StringLen,
     /// Compare two finalized string handles by their UTF-8 byte contents.
     StringEqual,
+    /// Encode one Unicode scalar as a UTF-8 string handle.
+    StringFromChar,
+    /// Count scalars (`index = -1`) or decode one guarded scalar index.
+    StringScan,
     /// Convert one finite F32 value to its rounded binary16 bit pattern.
     F32ToF16Bits,
     /// Convert a finite binary16 bit pattern to its exact F32 carrier.
@@ -52,8 +59,8 @@ pub(crate) enum WasmRuntimeHelper {
     VecLen,
     /// Read one element handle from a Vec handle.
     VecGet,
-    /// Reserved release helper for ownership tuning.
+    /// No-op release hook exported to HTML glue as `moth_release`.
     Release,
-    /// Conditional drop hook used at `possible_drop` sites.
+    /// No-op helper currently emitted for selected borrow-checker advisory drop sites.
     DropIfOwned,
 }

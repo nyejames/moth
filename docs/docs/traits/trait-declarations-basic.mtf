@@ -1,20 +1,11 @@
-A trait names a behaviour that a type can promise to provide.
-
-### A trait with one requirement
+A trait names the fields and methods a function needs.
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT must:
-        display |This| -> String
-    ;
+    DISPLAY_TEXT = {
+        display {This -> String},
+    }
 ]
 
-This says: any type that claims to be `DISPLAY_TEXT` must provide a `display` method that returns a `String`.
-
-### A marker trait
-
-[codeblock, $code "moth":
-    SERIALIZABLE must:
-    ;
-]
-
-A marker trait has no methods. It is still a real contract that a type can explicitly adopt.
+Any eligible type with a matching `display` method can meet this requirement.
+Use commas between requirements. A trait needs at least one member.
+`Item = {}` declares a generic that requires no members.

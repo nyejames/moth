@@ -1,5 +1,5 @@
-identity type A #|value A| -> A:
+identity type A #{value A  -> A:
     return value
-;
-start ||:
-;
+}
+start { :
+}

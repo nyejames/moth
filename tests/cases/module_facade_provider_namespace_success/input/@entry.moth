@@ -1,3 +1,4 @@
 @cards
 
-~[:module_facade_provider_namespace_success [cards.friendly()]]
+$runtime
+[:module_facade_provider_namespace_success [cards.friendly()]]

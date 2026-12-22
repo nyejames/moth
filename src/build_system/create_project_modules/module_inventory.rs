@@ -17,7 +17,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
-    DependencyClauseKind, DiagnosticBag, DiagnosticDraft, PreparedFailure,
+    DependencyClauseKind, DiagnosticBag, PreparedFailure,
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::dependency_clause_syntax::RetainedDependencyPath;
@@ -89,7 +89,6 @@ struct ModuleCompilationJobDraft {
     string_table_base_len: usize,
     path_base_len: usize,
     prepared: PreparedModule,
-    preparation_warnings: Vec<DiagnosticDraft>,
     #[cfg(feature = "timers")]
     timing_module_key: crate::timing::TimingModuleKey,
 }
@@ -110,8 +109,6 @@ pub(crate) struct ModuleCompilationJob {
     pub(crate) path_base_len: usize,
     /// Prepared semantic and source state consumed by the module compiler.
     pub(crate) prepared: PreparedModule,
-    /// Preparation diagnostics carried transiently until the command sink takes ownership.
-    pub(crate) preparation_warnings: Vec<DiagnosticDraft>,
     #[cfg(feature = "timers")]
     pub(crate) timing_module_key: crate::timing::TimingModuleKey,
 }
@@ -153,8 +150,6 @@ pub(crate) struct CheckOnlyModuleCompilationJob {
     pub(crate) external_dependency_resolution_table: ExternalImportResolutionTable,
     /// Provider-independent prepared semantic payload for the transient source.
     pub(crate) prepared: PreparedModule,
-    /// Preparation diagnostics carried transiently until semantic compilation stages them.
-    pub(crate) preparation_warnings: Vec<DiagnosticDraft>,
 }
 
 /// One transient authored provider clause bound to a canonical module interface.
@@ -757,10 +752,15 @@ fn discover_all_modules_in_boundary(
             // Construct one immutable source-origin table for this project or package boundary.
             // Prepared module payloads retain only cloned `Arc` handles, never per-module origin
             // rows.
-            let origins = Arc::new(SourceModuleOriginTable::from_graph_ownership(
-                source_files,
-                &source_origin_lookup,
-            ));
+            let origins = Arc::new(
+                SourceModuleOriginTable::from_graph_ownership(source_files, &source_origin_lookup)
+                    .with_owned_sources(
+                        source_files,
+                        &project_module_graph.build_owned_source_identity_lookup(
+                            directory_dependency_resolution.source_tree_index(),
+                        ),
+                    ),
+            );
             drop(source_origin_lookup);
             origins
         }
@@ -1212,7 +1212,7 @@ fn prepare_check_only_module(
 
     // `finish` already returns the premerge lane; propagate directly. The final boundary
     // owns the single vessel conversion.
-    let (prepared, preparation_warnings) = syntax.finish()?;
+    let prepared = syntax.finish()?;
     Ok(CheckOnlyModuleCompilationJob {
         owner_module_id,
         string_table_base_len,
@@ -1222,7 +1222,6 @@ fn prepare_check_only_module(
         external_packages: Arc::new(isolated_external_packages),
         external_dependency_resolution_table: isolated_resolution_table,
         prepared,
-        preparation_warnings,
     })
 }
 
@@ -1375,7 +1374,6 @@ fn order_discovered_modules_by_compile_waves(
                 string_table_base_len: draft.string_table_base_len,
                 path_base_len: draft.path_base_len,
                 prepared: draft.prepared,
-                preparation_warnings: draft.preparation_warnings,
                 #[cfg(feature = "timers")]
                 timing_module_key: draft.timing_module_key,
             });
@@ -1695,7 +1693,7 @@ fn discover_modules_serial_provider_capable(
         };
         // `finish` already returns the premerge lane; propagate directly. The final boundary
         // owns the single vessel conversion.
-        let (prepared, preparation_warnings) = syntax.finish()?;
+        let prepared = syntax.finish()?;
         add_frontend_counter(FrontendCounter::ModuleCount, 1);
         add_frontend_counter(
             FrontendCounter::SourceFileCount,
@@ -1741,7 +1739,6 @@ fn discover_modules_serial_provider_capable(
             string_table_base_len,
             path_base_len,
             prepared,
-            preparation_warnings,
             #[cfg(feature = "timers")]
             timing_module_key,
         });

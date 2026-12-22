@@ -9,66 +9,66 @@ asc_hi U32 = 5
 asc_total ~U32 = 0
 asc_count ~= 0
 asc_last_index ~= 0
-loop asc_lo to & asc_hi |value, index|:
+loop asc_lo through asc_hi |value, index| {
     ~asc_total = asc_total + value
     ~asc_count = asc_count + 1
     ~asc_last_index = copy index
-;
+}
 
 step_two I32 = 2
 desc_one I32 = -1
 neg_step_two I32 = -2
 stepped_total ~U32 = 0
 stepped_count ~= 0
-loop asc_lo to & asc_hi by step_two |value|:
+loop asc_lo through asc_hi by step_two |value| {
     ~stepped_total = stepped_total + value
     ~stepped_count = stepped_count + 1
-;
+}
 
 desc_total ~U32 = 0
 desc_count ~= 0
 desc_last ~U32 = 99
 desc_first_val ~U32 = 99
-loop asc_hi to & asc_lo by desc_one |item, idx|:
+loop asc_hi through asc_lo by desc_one |item, idx| {
     ~desc_total = desc_total + item
     ~desc_count = desc_count + 1
     ~desc_last = copy item
-    if desc_count is 0 + 1:
+    if desc_count is 0 + 1 {
         ~desc_first_val = copy item
-    ;
-;
+    }
+}
 desc_step_total ~U32 = 0
 desc_step_count ~= 0
-loop asc_hi to & asc_lo by neg_step_two |value|:
+loop asc_hi through asc_lo by neg_step_two |value| {
     ~desc_step_total = desc_step_total + value
     ~desc_step_count = desc_step_count + 1
-;
+}
 
 empty_count ~= 0
-loop asc_hi to asc_hi |value|:
+loop asc_hi to asc_hi |value| {
     ~empty_count = empty_count + 1
-;
+}
 equal_inclusive_count ~= 0
-loop asc_hi to & asc_hi |value|:
+loop asc_hi through asc_hi |value| {
     ~equal_inclusive_count = equal_inclusive_count + 1
-;
+}
 
 zero_terminal ~U32 = 99
 zero_count ~= 0
 two_u32 U32 = 2
-loop two_u32 to & asc_lo by neg_step_two |value|:
+loop two_u32 through asc_lo by neg_step_two |value| {
     ~zero_terminal = copy value
     ~zero_count = zero_count + 1
-;
+}
 
 max_lo U32 = 4294967293
 max_hi U32 = 4294967295
 max_last ~U32 = 0
 max_count ~= 0
-loop max_lo to & max_hi |value|:
+loop max_lo through max_hi |value| {
     ~max_last = copy value
     ~max_count = max_count + 1
-;
+}
 
 mixed_lo U32 = 0
 mixed_hi F64 = 3.0
@@ -76,37 +76,37 @@ mixed_step F64 = 1.0
 mixed_total ~F64 = 0.0
 mixed_count ~= 0
 mixed_lower F64 = cast mixed_lo
-loop mixed_lower to & mixed_hi by mixed_step |value|:
+loop mixed_lower through mixed_hi by mixed_step |value| {
     ~mixed_total = mixed_total + value
     ~mixed_count = mixed_count + 1
-;
+}
 
 float_end F64 = 3.0
 bound_step F64 = 1.0
 bound_total ~F64 = 0.0
 bound_count ~= 0
-loop mixed_lower to & float_end by bound_step |value|:
+loop mixed_lower through float_end by bound_step |value| {
     ~bound_total = bound_total + value
     ~bound_count = bound_count + 1
-;
+}
 
 broken_count ~= 0
-loop asc_lo to & asc_hi |value|:
+loop asc_lo through asc_hi |value| {
     ~broken_count = broken_count + 1
-    if value is 2:
+    if value is 2 {
         break
-    ;
+    }
     ~broken_count = broken_count + 10
-;
+}
 continued_total ~U32 = 0
-loop asc_lo to & asc_hi |value|:
-    if value is 2:
+loop asc_lo through asc_hi |value| {
+    if value is 2 {
         continue
-    ;
+    }
     ~continued_total = continued_total + value
-;
+}
 
-render |asc_total U32, asc_count I32, asc_last_index I32, stepped_total U32, stepped_count I32, desc_total U32, desc_count I32, desc_last U32, desc_first_val U32, desc_step_total U32, desc_step_count I32, empty_count I32, equal_inclusive_count I32, zero_terminal U32, zero_count I32, max_last U32, max_count I32, mixed_total F64, mixed_count I32, bound_total F64, bound_count I32, broken_count I32, continued_total U32| -> String:
+render {asc_total U32, asc_count I32, asc_last_index I32, stepped_total U32, stepped_count I32, desc_total U32, desc_count I32, desc_last U32, desc_first_val U32, desc_step_total U32, desc_step_count I32, empty_count I32, equal_inclusive_count I32, zero_terminal U32, zero_count I32, max_last U32, max_count I32, mixed_total F64, mixed_count I32, bound_total F64, bound_count I32, broken_count I32, continued_total U32  -> String:
     assert(asc_count is 6)
     assert(asc_last_index is 5)
     assert(stepped_total is 6)
@@ -130,6 +130,7 @@ render |asc_total U32, asc_count I32, asc_last_index I32, stepped_total U32, ste
     assert(broken_count is 23)
     assert(continued_total is 13)
     return [:uint_range_runtime asc=[asc_total]/[asc_count]/[asc_last_index] step=[stepped_total]/[stepped_count] desc=[desc_total]/[desc_count]/[desc_first_val]/[desc_last] dstep=[desc_step_total]/[desc_step_count] empty=[empty_count]/[equal_inclusive_count] zero=[zero_terminal]/[zero_count] max=[max_last]/[max_count] mixed=[mixed_total]/[mixed_count]/[bound_total]/[bound_count] flow=[broken_count]/[continued_total]]
-;
+}
 
-~[:[render(asc_total, asc_count, asc_last_index, stepped_total, stepped_count, desc_total, desc_count, desc_last, desc_first_val, desc_step_total, desc_step_count, empty_count, equal_inclusive_count, zero_terminal, zero_count, max_last, max_count, mixed_total, mixed_count, bound_total, bound_count, broken_count, continued_total)]]
+$runtime
+[:[render(asc_total, asc_count, asc_last_index, stepped_total, stepped_count, desc_total, desc_count, desc_last, desc_first_val, desc_step_total, desc_step_count, empty_count, equal_inclusive_count, zero_terminal, zero_count, max_last, max_count, mixed_total, mixed_count, bound_total, bound_count, broken_count, continued_total)]]

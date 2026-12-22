@@ -1,5 +1,5 @@
-take |value I64|:
-;
+take {value I64 :
+}
 
 -- Independent later uses select I64 rather than either U32 cast receiver.
 immutable_source = 42
@@ -22,4 +22,5 @@ assert(mutable_value is 43)
 assert(immutable_fallback is 201)
 assert(mutable_fallback is 202)
 
-~[:retained scalar cast success=[immutable_value]/[mutable_value] failure=[immutable_fallback]/[mutable_fallback]]
+$runtime
+[:retained scalar cast success=[immutable_value]/[mutable_value] failure=[immutable_fallback]/[mutable_fallback]]

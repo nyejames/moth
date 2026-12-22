@@ -1,20 +1,20 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0021"]
-message_contains = ["compile-time `String`"]
+diagnostic_codes = ["MOTH-RULE-0053"]
+message_contains = ["resolves to a non-constant value"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0021"
+code = "MOTH-RULE-0053"
 path = "input/@entry.moth"
 line = 9
 
 [backends.html_wasm]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0021"]
+diagnostic_codes = ["MOTH-RULE-0053"]
 
 [[backends.html_wasm.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0021"
+code = "MOTH-RULE-0053"
 path = "input/@entry.moth"
 line = 9

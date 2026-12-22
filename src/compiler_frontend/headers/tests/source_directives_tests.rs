@@ -17,7 +17,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::style_directives::SourceDirectiveKind;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_primary_span, ast_first_error_rendered_message,
+    parse_single_file_ast_diagnostic,
 };
 
 fn assert_directive_reason<'a>(
@@ -301,7 +302,7 @@ fn config_modifier_rejects_an_inferred_compile_time_binding() {
 
 #[test]
 fn config_modifier_rejects_a_non_binding_declaration() {
-    let source = "$config\nload |input Bool| -> Bool:\n    return input\n;\n";
+    let source = "$config\nload {input Bool  -> Bool:\n    return input\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "`$config` cannot modify a function declaration",
@@ -312,7 +313,7 @@ fn config_modifier_rejects_a_non_binding_declaration() {
 
 #[test]
 fn config_modifier_inside_a_function_body_is_wrong_target() {
-    let source = "load |input Bool| -> Bool:\n    $config\n    return input\n;\n";
+    let source = "load {input Bool  -> Bool:\n    $config\n    return input\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -326,8 +327,8 @@ fn config_modifier_inside_a_function_body_is_wrong_target() {
 }
 
 #[test]
-fn config_modifier_inside_a_block_value_is_wrong_target() {
-    let source = "f #= {\n    $config\n    y #= 1\n}\n";
+fn config_modifier_inside_an_ordinary_map_value_is_wrong_target() {
+    let source = "f #= [\"key\" =\n    $config\n]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -336,19 +337,19 @@ fn config_modifier_inside_a_block_value_is_wrong_target() {
     );
     let facts = diagnostic
         .family_view::<InvalidTemplateDirectiveView>()
-        .expect("the block-value directive keeps its typed facts");
+        .expect("the map-value directive keeps its typed facts");
     assert_eq!(facts.reason, InvalidTemplateDirectiveCode::WrongTarget);
     assert_eq!(
         diagnostic_primary_span(diagnostic),
         Some(source_span_for(source, "$config", 0)),
-        "the block-value directive is reported at its own span"
+        "the map-value directive is reported at its own span"
     );
 }
 
 #[test]
 fn export_modifier_marks_only_its_next_declaration_public() {
     let source =
-        "$export\nButton = | label String |\nprivate_helper || -> String:\n    return \"x\"\n;\n";
+        "$export\nButton = ( label String )\nprivate_helper {  -> String:\n    return \"x\"\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "a facade should accept per-declaration `$export`",
@@ -364,7 +365,9 @@ fn export_modifier_marks_only_its_next_declaration_public() {
         public_headers[0].export_mode.route().is_none(),
         "an operand-free `$export` keeps the root destination"
     );
-    assert!(matches!(public_headers[0].kind, HeaderKind::Struct { .. }));
+    assert!(
+        matches!(public_headers[0].kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())
+    );
 
     let private_helper = headers
         .headers
@@ -534,17 +537,20 @@ fn export_modifier_before_executable_syntax_is_wrong_target() {
 }
 
 #[test]
-fn export_modifier_before_a_runtime_template_is_wrong_target() {
-    let source = "$export\n~[: hello ]\n";
+fn facade_export_does_not_permit_runtime_fragment() {
+    let source = "$export\n$runtime\n[: hello ]\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "`$export` must not leak past a runtime template",
     );
 
-    let diagnostic = assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
+    let diagnostic = assert_directive_reason(
+        &errors,
+        InvalidTemplateDirectiveCode::DirectiveNotAllowedHere,
+    );
     assert_eq!(
         diagnostic_primary_span(diagnostic),
-        Some(source_span_for(source, "$export", 0))
+        Some(source_span_for(source, "$runtime", 0))
     );
 }
 
@@ -555,7 +561,7 @@ fn statement_non_export_operands_keep_their_file_references() {
     // its content path remains graph-active.
     for directive in ["$doc", "$todo"] {
         let source =
-            format!("load || -> Bool:\n    {directive} [@docs/intro.mtf]\n    return true\n;\n");
+            format!("load {{  -> Bool:\n    {directive} [@docs/intro.mtf]\n    return true\n}}\n");
         let mut string_table = StringTable::new();
         let (output, _span_builder) = prepare_api_root_with_fork(
             &source,
@@ -585,7 +591,7 @@ fn statement_non_export_operands_keep_their_file_references() {
 fn valid_top_level_export_route_stays_a_namespace_operand() {
     // The accepted route surface is namespace-only, so preparation must not queue a provider or
     // content source for the route path itself.
-    let source = "$export @forms\nButton = | label String |\n";
+    let source = "$export @forms\nButton = ( label String )\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_api_root_with_fork(
         source,
@@ -616,21 +622,21 @@ fn export_operands_inside_retained_ranges_are_consumed() {
     // An export that can never attach to an eligible target is rejected by AST, but its authored
     // operand row must never become a Stage 0 provider, content or ordering fact first.
     let sources = [
-        "render || -> String:\n    $export @docs.mtf\n    return \"x\"\n;\n",
-        "render || -> String:\n    $export @missing symbol\n    return \"x\"\n;\n",
-        "render || -> String:\n    if true:\n        $export @missing symbol\n        return \"x\"\n    ;\n    return \"y\"\n;\n",
-        "load #|| -> Bool:\n    $export @helper value\n    return true\n;\n",
-        "count #I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n;\n",
-        "load |value I32 = cast \"0\" catch:\n    $export @missing extra\n    then 0\n| -> I32:\n    return value\n;\n",
-        "helper #= 1\n\nrender || -> String:\n    return $export @helper value\n;\n",
-        "render || -> String:\n    return ($export @missing symbol)\n;\n",
-        "classify |value I32| -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        2 => return 2\n    ;\n;\n",
-        "classify |value I32| -> I32:\n    if value is:\n        1 => return 1\n        $export @forms\n        next:\n    ;\n;\n",
-        "render |flag Bool| -> String:\n    if flag: return \"yes\" else $export @forms;\n    return \"no\"\n;\n",
-        "render || -> String:\n    $export @forms\n    $export @forms\n    return \"x\"\n;\n",
-        "render || -> String:\n    $export\n    return \"x\"\n;\n",
-        "load || -> Bool:\n    $doc \"first\"$export @forms\n    return true\n;\n",
-        "render || -> String:\n    return [: [$export @missing symbol: body] ]\n;\n",
+        "render {  -> String:\n    $export @docs.mtf\n    return \"x\"\n}\n",
+        "render {  -> String:\n    $export @missing symbol\n    return \"x\"\n}\n",
+        "render {  -> String:\n    if true {\n        $export @missing symbol\n        return \"x\"\n    }\n    return \"y\"\n}\n",
+        "load #{  -> Bool:\n    $export @helper value\n    return true\n}\n",
+        "count #I32 = cast \"0\" catch {\n    $export @missing extra\n    then 0\n}\n",
+        "load {value I32 = cast \"0\" catch {\n    $export @missing extra\n    then 0\n  }\n  -> I32:\n    return value\n}\n",
+        "helper #= 1\n\nrender {  -> String:\n    return $export @helper value\n}\n",
+        "render {  -> String:\n    return ($export @missing symbol)\n}\n",
+        "classify {value I32  -> I32:\n    if value {\n        case 1: return 1\n        $export @forms\n        case 2: return 2\n    }\n}\n",
+        "classify {value I32  -> I32:\n    if value {\n        case 1: return 1\n        $export @forms\n        case 2\n    }\n}\n",
+        "render {flag Bool  -> String:\n    if flag { return \"yes\"\n    else: $export @forms\n    }\n    return \"no\"\n}\n",
+        "render {  -> String:\n    $export @forms\n    $export @forms\n    return \"x\"\n}\n",
+        "render {  -> String:\n    $export\n    return \"x\"\n}\n",
+        "load {  -> Bool:\n    $doc \"first\"$export @forms\n    return true\n}\n",
+        "render {  -> String:\n    return [: [$export @missing symbol: body] ]\n}\n",
     ];
     for source in sources {
         let mut string_table = StringTable::new();
@@ -650,7 +656,7 @@ fn export_operands_inside_retained_ranges_are_consumed() {
 
 #[test]
 fn export_operand_inside_the_entry_start_body_is_consumed() {
-    let source = "value = 1\n\nif value is 1:\n    $export @docs.mtf\n    value = 2\n;\n";
+    let source = "value = 1\n\nif value is 1 {\n    $export @docs.mtf\n    value = 2\n}\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file_with_fork(
         source,
@@ -667,7 +673,7 @@ fn export_operand_only_leaves_trailing_paths_to_ordinary_discovery() {
     // Only the immediate route operand is directive-owned. Later path tokens on the malformed
     // line keep ordinary conservative discovery, so their provider occurrence survives.
     let source =
-        "render || -> String:\n    $export @route leaf as @missing symbol\n    return \"x\"\n;\n";
+        "render {  -> String:\n    $export @route leaf as @missing symbol\n    return \"x\"\n}\n";
     let mut string_table = StringTable::new();
     let mut span_builder = ExtendedSpanBuilder::new();
     let output = prepare_active_root_with_role(
@@ -808,11 +814,11 @@ fn export_modifier_at_eof_is_dangling() {
 
 #[test]
 fn export_modifier_marks_every_eligible_declaration_kind_public() {
-    let source = "$export\nrender || -> String:\n    return \"x\"\n;\n\n\
-$export\nButton = | label String |\n\n\
-$export\nStatus :: Ready, Failed;\n\n\
+    let source = "$export\nrender {  -> String:\n    return \"x\"\n}\n\n\
+$export\nButton = ( label String )\n\n\
+$export\nStatus = (: Ready, Failed)\n\n\
 $export\nUserId as I32\n\n\
-$export\nDISPLAY must:\n    show |This| -> String\n;\n\n\
+$export\nDISPLAY = {\n    show {This -> String}\n}\n\n\
 $export\ninferred #= 1\n\n\
 $export\ntyped #I32 = 2\n";
     let headers = expect_header_success(
@@ -839,13 +845,13 @@ $export\ntyped #I32 = 2\n";
     assert!(
         public_headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Struct { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty())),
         "the exported struct must be public"
     );
     assert!(
         public_headers
             .iter()
-            .any(|header| matches!(header.kind, HeaderKind::Choice { .. })),
+            .any(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if !members.variants.is_empty())),
         "the exported choice must be public"
     );
     assert!(
@@ -873,8 +879,8 @@ $export\ntyped #I32 = 2\n";
 #[test]
 fn export_modifier_rejects_conformance_and_incompatibility() {
     let cases = [
-        "DISPLAY must:\n    show |This| -> String\n;\n\nBox = | x I32 |\n\n$export\nBox must DISPLAY\n",
-        "DISPLAY must:\n    show |This| -> String\n;\n\nOTHER must:\n    other |This| -> String\n;\n\nBox = | x I32 |\n\n$export\nDISPLAY must not OTHER\n",
+        "DISPLAY = {\n    show {This -> String}\n}\n\nBox = ( x I32 )\n\n$export\nBox must DISPLAY\n",
+        "DISPLAY = {\n    show {This -> String}\n}\n\nOTHER = {\n    other {This -> String}\n}\n\nBox = ( x I32 )\n\n$export\nDISPLAY must not OTHER\n",
     ];
 
     for source in cases {
@@ -899,7 +905,7 @@ fn export_modifier_rejects_a_const_template() {
 
 #[test]
 fn export_modifier_rejects_a_receiver_method() {
-    let source = "Box = | x I32 |\n\n$export\nvalue |this Box| -> I32:\n    return this.x\n;\n";
+    let source = "Box = ( x I32 )\n\n$export\nvalue {this Box  -> I32:\n    return this.x\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "receiver methods are not exported independently",
@@ -1078,7 +1084,7 @@ fn rendered_public_route(
 
 #[test]
 fn export_route_is_retained_on_a_declaration() {
-    let source = "$export @tables\nButton = | label String |\n";
+    let source = "$export @tables\nButton = ( label String )\n";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let (output, _span_builder) = prepare_api_root_with_fork(
@@ -1091,7 +1097,7 @@ fn export_route_is_retained_on_a_declaration() {
     let header = output
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the exported struct should parse");
     let route = header
         .export_mode
@@ -1118,7 +1124,7 @@ fn export_route_is_retained_on_a_declaration() {
 
 #[test]
 fn export_route_retains_a_multi_component_suffix() {
-    let source = "$export @tables/layout\nTableLayout = | columns I32 |\n";
+    let source = "$export @tables/layout\nTableLayout = ( columns I32 )\n";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let (output, _span_builder) = prepare_api_root_with_fork(
@@ -1137,7 +1143,7 @@ fn export_route_retains_a_multi_component_suffix() {
 
 #[test]
 fn export_route_is_retained_on_a_support_package_facade() {
-    let source = "$export @forms\nButton = | label String |\n";
+    let source = "$export @forms\nButton = ( label String )\n";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -1159,7 +1165,7 @@ fn export_route_is_retained_on_a_support_package_facade() {
 
 #[test]
 fn export_route_survives_crlf_and_a_comment_only_line() {
-    let source = "$export @forms\r\n-- public form\r\nButton = | label String |\r\n";
+    let source = "$export @forms\r\n-- public form\r\nButton = ( label String )\r\n";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -1181,7 +1187,7 @@ fn export_route_survives_crlf_and_a_comment_only_line() {
 
 #[test]
 fn doc_and_route_stack_on_one_target() {
-    let source = "$doc [: Public docs.] $export @forms\nButton = | label String |\n";
+    let source = "$doc [: Public docs.] $export @forms\nButton = ( label String )\n";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let (output, _span_builder) = prepare_api_root_with_fork(
@@ -1194,7 +1200,7 @@ fn doc_and_route_stack_on_one_target() {
     let header = output
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Struct { .. }))
+        .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the documented exported struct should parse");
     assert_eq!(
         header
@@ -1294,12 +1300,12 @@ fn two_symbols_may_share_one_route() {
 fn case_only_route_conflict_cites_both_route_operands() {
     for (source, earlier, later) in [
         (
-            "$export @forms\nButton = | label String |\n$export @Forms\nLabel = | text String |\n",
+            "$export @forms\nButton = ( label String )\n$export @Forms\nLabel = ( text String )\n",
             "@forms",
             "@Forms",
         ),
         (
-            "$export @forms/Validation\nButton = | label String |\n$export @Forms/validation\nLabel = | text String |\n",
+            "$export @forms/Validation\nButton = ( label String )\n$export @Forms/validation\nLabel = ( text String )\n",
             "@forms/Validation",
             "@Forms/validation",
         ),
@@ -1331,7 +1337,7 @@ fn case_only_route_conflict_cites_both_route_operands() {
 fn route_conflict_labels_the_authored_order_across_collection_passes() {
     // The re-export clause comes first in source but is collected after declaration routes, so the
     // diagnostic must order claims by authored source, not by collection pass.
-    let source = "$export @Forms\n@button Button\n$export @forms\nLabel = | text String |\n";
+    let source = "$export @Forms\n@button Button\n$export @forms\nLabel = ( text String )\n";
     let diagnostics = export_route_diagnostics(source);
     let diagnostic = diagnostics
         .diagnostics
@@ -1369,8 +1375,8 @@ fn parent_and_child_export_routes_remain_legal() {
 #[test]
 fn duplicate_export_routes_cite_both_authored_spans() {
     for source in [
-        "$export @a\n$export @b\nButton = | label String |\n",
-        "$export @a $export @b\nButton = | label String |\n",
+        "$export @a\n$export @b\nButton = ( label String )\n",
+        "$export @a $export @b\nButton = ( label String )\n",
     ] {
         let diagnostics = export_route_diagnostics(source);
         let diagnostic = assert_directive_reason(
@@ -1393,11 +1399,11 @@ fn duplicate_export_routes_cite_both_authored_spans() {
 fn export_route_rejects_trailing_tokens_and_second_operands() {
     for (source, needle) in [
         (
-            "$export @tables forms\nButton = | label String |\n",
+            "$export @tables forms\nButton = ( label String )\n",
             "forms",
         ),
-        ("$export @a @b\nButton = | label String |\n", "@b"),
-        ("$export @tables(\"x\")\nButton = | label String |\n", "("),
+        ("$export @a @b\nButton = ( label String )\n", "@b"),
+        ("$export @tables(\"x\")\nButton = ( label String )\n", "("),
     ] {
         let diagnostics = export_route_diagnostics(source);
         let diagnostic = assert_directive_reason(
@@ -1416,37 +1422,37 @@ fn export_route_rejects_trailing_tokens_and_second_operands() {
 fn export_route_rejects_invalid_path_spellings() {
     for (source, needle, expected) in [
         (
-            "$export @/\nButton = | label String |\n",
+            "$export @/\nButton = ( label String )\n",
             "@/",
             InvalidTemplateDirectiveCode::InvalidExportRoutePublicRoot,
         ),
         (
-            "$export @./forms\nButton = | label String |\n",
+            "$export @./forms\nButton = ( label String )\n",
             "@./forms",
             InvalidTemplateDirectiveCode::InvalidExportRouteCurrentDirectorySegment,
         ),
         (
-            "$export @tables.js\nButton = | label String |\n",
+            "$export @tables.js\nButton = ( label String )\n",
             "@tables.js",
             InvalidTemplateDirectiveCode::InvalidExportRouteExtensionSegment,
         ),
         (
-            "$export @..\nButton = | label String |\n",
+            "$export @..\nButton = ( label String )\n",
             "@..",
             InvalidTemplateDirectiveCode::InvalidExportRouteParentDirectorySegment,
         ),
         (
-            "$export @../forms\nButton = | label String |\n",
+            "$export @../forms\nButton = ( label String )\n",
             "@../forms",
             InvalidTemplateDirectiveCode::InvalidExportRouteParentDirectorySegment,
         ),
         (
-            "$export @tables.moth\nButton = | label String |\n",
+            "$export @tables.moth\nButton = ( label String )\n",
             "@tables.moth",
             InvalidTemplateDirectiveCode::InvalidExportRouteExtensionSegment,
         ),
         (
-            "$export @tables.moth/layout\nButton = | label String |\n",
+            "$export @tables.moth/layout\nButton = ( label String )\n",
             "@tables.moth/layout",
             InvalidTemplateDirectiveCode::InvalidExportRouteExtensionSegment,
         ),
@@ -1465,17 +1471,17 @@ fn export_route_rejects_invalid_path_spellings() {
 fn export_route_rejects_lexically_invalid_path_components() {
     for (source, expected_prefix, expected_kind) in [
         (
-            "$export @forms/../x\nButton = | label String |\n",
+            "$export @forms/../x\nButton = ( label String )\n",
             "@forms/..",
             PathKind::InvalidComponent,
         ),
         (
-            "$export @forms/./x\nButton = | label String |\n",
+            "$export @forms/./x\nButton = ( label String )\n",
             "@forms/.",
             PathKind::InvalidComponent,
         ),
         (
-            "$export @forms/\nButton = | label String |\n",
+            "$export @forms/\nButton = ( label String )\n",
             "@forms/",
             PathKind::TrailingSeparator,
         ),
@@ -1500,7 +1506,7 @@ fn export_route_rejects_lexically_invalid_path_components() {
 
 #[test]
 fn blank_line_dangles_a_routed_export() {
-    let source = "$export @x\n\nButton = | label String |\n";
+    let source = "$export @x\n\nButton = ( label String )\n";
     let diagnostics = export_route_diagnostics(source);
     let diagnostic =
         assert_directive_reason(&diagnostics, InvalidTemplateDirectiveCode::DanglingModifier);
@@ -1522,7 +1528,7 @@ fn routed_export_keeps_existing_target_eligibility() {
     );
 
     let receiver_method =
-        "Box = | x I32 |\n\n$export @forms\nvalue |this Box| -> I32:\n    return this.x\n;\n";
+        "Box = ( x I32 )\n\n$export @forms\nvalue {this Box  -> I32:\n    return this.x\n}\n";
     let diagnostics = export_route_diagnostics(receiver_method);
     let diagnostic = diagnostics
         .diagnostics
@@ -1543,7 +1549,7 @@ fn routed_export_keeps_existing_target_eligibility() {
         "the receiver declaration owns the rejection span"
     );
 
-    let conformance = "DISPLAY must:\n    show |This| -> String\n;\n\nBox = | x I32 |\n\n$export @forms\nBox must DISPLAY\n";
+    let conformance = "DISPLAY = {\n    show {This -> String}\n}\n\nBox = ( x I32 )\n\n$export @forms\nBox must DISPLAY\n";
     let diagnostics = export_route_diagnostics(conformance);
     let diagnostic =
         assert_directive_reason(&diagnostics, InvalidTemplateDirectiveCode::WrongTarget);
@@ -1604,6 +1610,64 @@ enum InvalidDependencyCode {
 }
 
 #[test]
+fn region_rejects_declaration_headers() {
+    for declaration in ["run {:}", "Shape = (value I32)", "DISPLAY = {}"] {
+        let source = format!("$region scratch\n{declaration}\n");
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth"),
+            "a region cannot attach to a declaration header",
+        );
+        let diagnostic =
+            assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(&source, "$region", 0)),
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn runtime_and_region_placement_guidance_identifies_their_targets() {
+    for (name, operand, target, guidance) in [
+        ("runtime", "", "[:body]", "direct unnamed entry fragment"),
+        (
+            "region",
+            " scratch",
+            "{ value = 1 }",
+            "standalone runtime scope, loop or statement `if`",
+        ),
+    ] {
+        let directive = format!("${name}");
+        for (source, reason) in [
+            (format!("value = [${name}: body]\n"), "wrong_context"),
+            (
+                format!("${name}{operand}\n\n{target}\n"),
+                "dangling_modifier",
+            ),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0021",
+                Some(&format!("invalid_template_directive.{reason}")),
+            );
+            assert_eq!(
+                ast_error_primary_span(diagnostic),
+                Some(source_span_for(&source, &directive, 0)),
+                "{source}"
+            );
+            let message = ast_first_error_rendered_message(&failure);
+            assert!(message.contains(guidance), "{source}: {message}");
+            assert!(
+                message.contains("no intervening blank line"),
+                "{source}: {message}"
+            );
+        }
+    }
+}
+
+#[test]
 fn template_head_rejects_export_source_modifier() {
     for source in ["[: [$export: body] ]", "[: [$export @forms: body] ]"] {
         let failure = parse_single_file_ast_diagnostic(source);
@@ -1621,7 +1685,7 @@ fn template_head_rejects_export_source_modifier() {
 
 #[test]
 fn doc_and_todo_stack_on_one_line_before_a_declaration() {
-    let source = "$doc [: Public docs.] $todo [: Follow up.]\ncalculate |value I32| -> I32:\n    return value\n;\n";
+    let source = "$doc [: Public docs.] $todo [: Follow up.]\ncalculate {value I32  -> I32:\n    return value\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "stacked source directives should attach to one declaration",
@@ -1643,7 +1707,7 @@ fn doc_and_todo_stack_on_one_line_before_a_declaration() {
 
 #[test]
 fn parenthesized_doc_call_is_rejected() {
-    let source = "$doc(\"Description\")\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$doc(\"Description\")\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "the documented call spelling must not be accepted as a directive operand",
@@ -1654,7 +1718,7 @@ fn parenthesized_doc_call_is_rejected() {
 
 #[test]
 fn parenthesized_todo_call_is_rejected() {
-    let source = "$todo(\"Follow up\")\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$todo(\"Follow up\")\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "the documented call spelling must not be accepted as a directive operand",
@@ -1665,7 +1729,7 @@ fn parenthesized_todo_call_is_rejected() {
 
 #[test]
 fn whitespace_separated_grouped_doc_operand_is_accepted() {
-    let source = "$doc (\"Description\")\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$doc (\"Description\")\ncalculate {  -> I32:\n    return 1\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "whitespace keeps a grouped expression distinct from a directive call",
@@ -1680,7 +1744,7 @@ fn whitespace_separated_grouped_doc_operand_is_accepted() {
 
 #[test]
 fn adjacent_same_line_directives_require_whitespace() {
-    let source = "$doc \"first\"$todo \"second\"\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$doc \"first\"$todo \"second\"\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "two directives on one line must be separated by whitespace",
@@ -1703,7 +1767,7 @@ fn adjacent_directives_after_an_earlier_line_break_require_whitespace() {
 #[test]
 fn adjacent_statement_directives_require_whitespace() {
     let failure = parse_single_file_ast_diagnostic(
-        "greeting || -> String:\n    $doc \"first\"$todo \"second\"\n    name #String = \"hello\"\n    return name\n;\n",
+        "greeting {  -> String:\n    $doc \"first\"$todo \"second\"\n    name #String = \"hello\"\n    return name\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1719,7 +1783,7 @@ fn adjacent_statement_directives_require_whitespace() {
 #[test]
 fn duplicate_doc_on_one_line_cites_the_first_directive() {
     let source =
-        "$doc \"first\" $doc \"second\"\ncalculate |value I32| -> I32:\n    return value\n;\n";
+        "$doc \"first\" $doc \"second\"\ncalculate {value I32  -> I32:\n    return value\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "a repeated directive name must fail even on one line",
@@ -1756,21 +1820,21 @@ fn todo_before_a_direct_const_template_is_wrong_target() {
 fn constraint_modifiers_attach_to_free_function_method_and_generic_function() {
     let source = "\
 $fast_math $infallible
-calculate |value I32| -> I32:
+calculate {value I32  -> I32:
     return value
-;
+}
 
-Box = | value I32 |
+Box = ( value I32 )
 
 $safe_math $fast_math
-read |this Box| -> I32:
+read {this Box  -> I32:
     return this.value
-;
+}
 
 $fast_math
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 ";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
@@ -1815,7 +1879,7 @@ fn constraint_modifiers_stack_in_either_order() {
             [SourceDirectiveKind::FastMath, SourceDirectiveKind::SafeMath],
         ),
     ] {
-        let source = format!("{directives}\ncalculate || -> I32:\n    return 1\n;\n");
+        let source = format!("{directives}\ncalculate {{  -> I32:\n    return 1\n}}\n");
         let headers = expect_header_success(
             parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth"),
             "different constraint names combine regardless of order",
@@ -1839,10 +1903,10 @@ fn constraint_modifiers_stack_in_either_order() {
 #[test]
 fn constraint_modifiers_reject_non_function_headers() {
     let cases = [
-        "$fast_math\nButton = | label String |\n",
-        "$safe_math\nStatus :: Ready, Failed;\n",
+        "$fast_math\nButton = ( label String )\n",
+        "$safe_math\nStatus = (: Ready, Failed)\n",
         "$infallible\nUserId as I32\n",
-        "$fast_math\nDISPLAY must:\n    show |This| -> String\n;\n",
+        "$fast_math\nDISPLAY = {\n    show {This -> String}\n}\n",
         "$safe_math\ninferred #= 1\n",
         "$infallible\ntyped #I32 = 2\n",
         "$fast_math\n[if true: hello]\n",
@@ -1860,9 +1924,9 @@ fn constraint_modifiers_reject_non_function_headers() {
 #[test]
 fn constraint_modifiers_reject_const_function_headers() {
     let cases = [
-        "$fast_math\nsquare #|value I32| -> I32:\n    return value * value\n;\n",
-        "$safe_math\nsquare #|value I32| -> I32:\n    return value * value\n;\n",
-        "$infallible\nsquare #|value I32| -> I32:\n    return value * value\n;\n",
+        "$fast_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
+        "$safe_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
+        "$infallible\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
     ];
 
     for source in cases {
@@ -1889,7 +1953,7 @@ fn constraint_modifiers_reject_dependency_targets() {
 
 #[test]
 fn constraint_modifier_parentheses_are_rejected() {
-    let source = "$fast_math()\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$fast_math()\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "a parameterless constraint must not use call spelling",
@@ -1899,7 +1963,7 @@ fn constraint_modifier_parentheses_are_rejected() {
 
 #[test]
 fn duplicate_constraint_modifiers_cite_both_authored_spans() {
-    let source = "$fast_math $fast_math\ncalculate || -> I32:\n    return 1\n;\n";
+    let source = "$fast_math $fast_math\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "repeating one constraint name on one target is a duplicate",
@@ -1915,7 +1979,7 @@ fn duplicate_constraint_modifiers_cite_both_authored_spans() {
 
 #[test]
 fn blank_line_and_eof_break_constraint_attachment() {
-    let blank = "$fast_math\n\ncalculate || -> I32:\n    return 1\n;\n";
+    let blank = "$fast_math\n\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(blank, "src/@entry.moth", "src/@entry.moth"),
         "a blank line must break constraint attachment",

@@ -1,6 +1,5 @@
 //! Rendering retained source and diagnostic identities after their producing owners end.
 
-use crate::build_system::BuildProfile;
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
@@ -15,6 +14,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
     duplicate_declaration, unknown_value_name,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     DurableLabelMessage, GenericSubstitutionDiagnostic, LabelDraftMessage,
@@ -26,12 +26,15 @@ use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnos
 use crate::compiler_frontend::compiler_messages::render::dev_server::render_compilation_result_html;
 use crate::compiler_frontend::compiler_messages::render::subject::DiagnosticSubject;
 use crate::compiler_frontend::compiler_messages::render::terminal::{
-    format_label_messages_view, format_terminal_source_frame_for_test,
+    format_guidance_view, format_label_messages_view, format_terminal_source_frame_for_test,
 };
 use crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_view;
 use crate::compiler_frontend::compiler_messages::render::{
     DiagnosticRenderContext, compact_label_message_text, primary_caret_padding,
     primary_underline_length,
+};
+use crate::compiler_frontend::compiler_messages::{
+    InvalidTemplateStructureReason, SlotLoopOperation,
 };
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityContext, FrozenIdentityHandle, LocalSpan, SourceDatabase,
@@ -177,7 +180,7 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
     let requester_path = source_root.join("@entry.moth");
     let donor_path = donor_directory.path().join("@package.moth");
     const REQUESTER: &str = "@builder/test/pkg outer\nvalue I32 = outer(1)\n";
-    const DONOR: &str = "inner type U |text String, result U| -> U:\n    return result\n;\n$export\nouter type T |value T| -> I32:\n    return inner(value, 1)\n;\n";
+    const DONOR: &str = "inner type U {text String, result U  -> U:\n    return result\n}\n$export\nouter type T {value T  -> I32:\n    return inner(value, 1)\n}\n";
     fs::write(&requester_path, REQUESTER).expect("the requester should be written");
     fs::write(&donor_path, DONOR).expect("the donor should be written");
     fs::write(
@@ -207,13 +210,13 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
         let mut project_source_builder = None;
         let frontend = compile_project_frontend_with_inputs(
             &mut config,
-            BuildProfile::Dev,
             None,
             &StyleDirectiveRegistry::built_ins(),
             &mut surface,
             &mut warning_owner,
             &mut source_files,
             &mut project_source_builder,
+            Default::default(),
             &BuildConfigInputSet::new(),
             FrontendCompilationMode::Canonical,
         )
@@ -272,7 +275,7 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
 
     for (label, expected_line) in labels.iter().zip([
         "    return inner(value, 1)",
-        "outer type T |value T| -> I32:",
+        "outer type T {value T  -> I32:",
     ]) {
         let donor = context
             .site_position(label.site)
@@ -330,6 +333,69 @@ fn inline_span(source: SourceId, start: u32, length: u32) -> SourceSpan {
         source,
         LocalSpan::exact(start, length, &mut builder).expect("test span should fit inline"),
     )
+}
+
+#[test]
+fn slot_loop_remedies_keep_pipe_examples_out_of_terse_fields() {
+    let directory = tempfile::tempdir().expect("test directory");
+    let mut strings = StringTable::new();
+    let text = concat!(
+        "a #String = [loop from [I32]:x]\n",
+        "b #String = [1, loop from [I32] |n|:[n]]\n",
+        "c #String = [loop from [I32] |n|:[n + 1]]\n",
+    );
+    let (database, source) =
+        retained_source_database(directory.path(), "slots.moth", text, &mut strings);
+    let identity = FrozenIdentityContext::from_parts(strings, database);
+    let context = DiagnosticRenderContext::new(identity.strings()).with_frozen_identity(&identity);
+    for (reason, token, location, remedy, example) in [
+        (
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding,
+            ":x",
+            "1:29",
+            "item name between pipes",
+            "|item|",
+        ),
+        (
+            InvalidTemplateStructureReason::SlotLoopSharedHead,
+            "loop from [I32] |n|",
+            "2:17",
+            "own template",
+            "|item|",
+        ),
+        (
+            InvalidTemplateStructureReason::SlotLoopUnsupportedOperation {
+                operation: SlotLoopOperation::Arithmetic,
+            },
+            "+",
+            "3:37",
+            "ordinary loop",
+            "|product|",
+        ),
+    ] {
+        let start = text
+            .find(token)
+            .expect("fixture contains the offending token");
+        let compact = compact_draft_for_test(invalid_template_structure(
+            reason,
+            Some(inline_span(source, start as u32, 1)),
+        ));
+        let view = compact.first().expect("slot loop diagnosis");
+        let terse = format_terse_diagnostic_view(view, context);
+        let fields: Vec<_> = terse.split('|').collect();
+        assert_eq!(fields.len(), 5, "{terse}");
+        assert_eq!(
+            &fields[..4],
+            ["E", "MOTH-SYNTAX-0022", "src/slots.moth", location]
+        );
+        assert!(fields[4].contains(remedy), "{terse}");
+        assert!(!fields[4].contains('/'), "{terse}");
+        let guidance = format_guidance_view(view, context);
+        assert!(
+            guidance.iter().any(|line| line.contains(example)),
+            "{guidance:?}"
+        );
+    }
 }
 
 #[test]
@@ -416,6 +482,40 @@ fn spanless_message_label_renders_without_a_source_position() {
         vec!["info: - previous declaration here"],
         "spanless labels render their message while unresolved spans remain omitted"
     );
+}
+
+#[test]
+fn duplicate_declaration_label_wording_follows_same_source_order() {
+    let temporary_directory = tempfile::tempdir().expect("should create temporary directory");
+    let mut string_table = StringTable::new();
+    let name = string_table.intern("value");
+    let (source_database, source_id) = retained_source_database(
+        temporary_directory.path(),
+        "main.moth",
+        "value value\n",
+        &mut string_table,
+    );
+    let identity = FrozenIdentityContext::from_parts(string_table, source_database);
+    let context = DiagnosticRenderContext::new(identity.strings()).with_frozen_identity(&identity);
+    let earlier = inline_span(source_id, 0, 5);
+    let later = inline_span(source_id, 6, 5);
+
+    for (primary, related, expected_label) in [
+        (earlier, later, "info: 1:7 - conflicting declaration here"),
+        (later, earlier, "info: 1:1 - previous declaration here"),
+    ] {
+        let diagnostic = duplicate_declaration(name, Some(primary))
+            .with_label(Some(related), Some(LabelDraftMessage::PreviousDeclaration));
+        let compact = compact_draft_for_test(diagnostic);
+        let view = compact
+            .first()
+            .expect("the duplicate declaration should remain");
+
+        assert_eq!(
+            format_label_messages_view(view, context),
+            vec![expected_label]
+        );
+    }
 }
 
 #[test]
@@ -1230,4 +1330,56 @@ fn compilation_root_primary_spans_render_without_a_physical_source_frame() {
         !rendered.contains("source-caret"),
         "the compilation root must not emit a caret row: {rendered}"
     );
+}
+
+#[test]
+fn retired_field_delimiters_and_terse_pipe_messages_use_current_syntax() {
+    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast_diagnostic;
+
+    for (source, expected_code, forbidden_in_all, forbidden_in_terse, expected_in_guidance) in [
+        (
+            "Point = (x I32, (y I32))\n",
+            "MOTH-SYNTAX-0002",
+            "delimited with `|`",
+            "Replace `(` with `|`",
+            "",
+        ),
+        (
+            "f {: |x| }\n",
+            "MOTH-SYNTAX-0030",
+            "struct fields and choice payload fields",
+            "Unexpected '/'",
+            "case |name|:",
+        ),
+        (
+            "f {o I32? -> I32:\n if o {\n  case none: return 0\n }\n}\n",
+            "MOTH-RULE-0050",
+            "delimited with `|`",
+            "case /name/:",
+            "case |name|:",
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let Ok(CompilationOutcome::Diagnosed(reports)) = failure else {
+            panic!("expected diagnosed outcome for {source}");
+        };
+        let (report, view) = reports
+            .iter_severity(crate::compiler_frontend::compiler_messages::DiagnosticSeverity::Error)
+            .next()
+            .expect("expected one error diagnostic");
+        assert_eq!(view.descriptor().code, expected_code, "{source}");
+        let context = DiagnosticRenderContext::for_report(report);
+
+        let terse = format_terse_diagnostic_view(view, context);
+        assert_eq!(terse.split('|').count(), 5, "{terse}");
+        assert!(!terse.contains(forbidden_in_all), "{terse}");
+        assert!(!terse.contains(forbidden_in_terse), "{terse}");
+
+        let guidance = format_guidance_view(view, context).join("\n");
+        assert!(!guidance.contains(forbidden_in_all), "{guidance}");
+        if !expected_in_guidance.is_empty() {
+            assert!(guidance.contains(expected_in_guidance), "{guidance}");
+        }
+    }
 }

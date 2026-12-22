@@ -17,15 +17,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Errors, options and assertions"]]
-[$in description:["Recoverable errors, optional values, local recovery and assertions in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Errors, options and assertions"]]
+[in description:["Recoverable errors, optional values, local recovery and assertions in Moth."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Errors, options and assertions
 
@@ -39,15 +40,14 @@ init_docs_sidebar()!
     Eligibility does not create a failure effect. Assertions, resource exhaustion
     and fatal foreign-value integrity guards stay outside `catch`. A foreign
     integrity failure returned through a declared builtin `Error!` slot remains
-    a typed `Error` and can be caught under ordinary compatibility rules. The
-    Progress matrix owns current support: @../progress (Progress).
+    a typed `Error` and can be caught under ordinary compatibility rules.
 ]
 
 [section:
     [doc_level:
-        [$in key:error-values]
-        [$in title:Error values]
-        [$in advanced:[error_values]]
+        [in key:error-values]
+        [in title:Error values]
+        [in advanced:[error_values]]
 
         [error_values_basic]
     ]
@@ -55,9 +55,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:error-returns]
-        [$in title:Error returns]
-        [$in advanced:[error_returns]]
+        [in key:error-returns]
+        [in title:Error returns]
+        [in advanced:[error_returns]]
 
         [error_returns_basic]
     ]
@@ -65,9 +65,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:propagation]
-        [$in title:Error propagation]
-        [$in advanced:[propagation]]
+        [in key:propagation]
+        [in title:Error propagation]
+        [in advanced:[propagation]]
 
         [propagation_basic]
     ]
@@ -75,9 +75,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:catch-and-recovery]
-        [$in title:Catch and recovery]
-        [$in advanced:[catch_and_recovery]]
+        [in key:catch-and-recovery]
+        [in title:Catch and recovery]
+        [in advanced:[catch_and_recovery]]
 
         [catch_and_recovery_basic]
     ]
@@ -85,9 +85,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:options]
-        [$in title:Options]
-        [$in advanced:[options]]
+        [in key:options]
+        [in title:Options]
+        [in advanced:[options]]
 
         [options_basic]
     ]
@@ -95,9 +95,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:assertions]
-        [$in title:Assertions]
-        [$in advanced:[assertions]]
+        [in key:assertions]
+        [in title:Assertions]
+        [in advanced:[assertions]]
 
         [assertions_basic]
     ]
@@ -105,9 +105,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:runtime-failures-and-termination]
-        [$in title:Runtime failures and termination]
-        [$in advanced:[runtime_failures_and_termination]]
+        [in key:runtime-failures-and-termination]
+        [in title:Runtime failures and termination]
+        [in advanced:[runtime_failures_and_termination]]
 
         Checked operations and typed errors support recovery. Resource exhaustion
         and host termination remain outside that contract. Choose Advanced for
@@ -117,9 +117,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../choices/]
-        [$in previous_title:Choices]
-        [$in next_path:../collections/]
-        [$in next_title:Collections and maps]
+        [in previous_path:../custom-types/]
+        [in previous_title:Custom Types]
+        [in next_path:../collections/]
+        [in next_title:Collections and maps]
     ]
 ]

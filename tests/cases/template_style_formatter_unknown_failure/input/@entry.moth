@@ -1,3 +1,4 @@
-~[$formatter(markdown, 10):
+$runtime
+[$formatter(markdown, 10):
 body
 ]

@@ -7,7 +7,7 @@
 use super::environment::TopLevelDeclarationTable;
 use super::scope_context::{
     ContextKind, EarlyConstFunctionSignatures, EnclosingCallableContract, EnclosingCallableOwner,
-    ScopeContext, ValueDeclarationRef,
+    PendingReceiverMethod, ScopeContext, ScopeDeclarationRef,
 };
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::statements::value_production::{
@@ -112,8 +112,7 @@ fn add_var_keeps_the_installed_visibility_gate_unchanged() {
         "the context gate must remain the file-level set"
     );
     let reference = context
-        .get_value_reference(&variable_name, None)
-        .expect("ordinary local lookup must be valid")
+        .get_reference(&variable_name)
         .expect("a body-local declaration must resolve through its frame");
     assert_eq!(
         reference
@@ -175,8 +174,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
         "add_compile_time_var must not write a body-local declaration into the visibility gate"
     );
     let reference = context
-        .get_value_reference(&constant_name, None)
-        .expect("compile-time local lookup must be valid")
+        .get_reference(&constant_name)
         .expect("compile-time local must resolve after insertion");
     assert!(
         context.is_explicit_compile_time_constant(
@@ -193,7 +191,7 @@ fn add_compile_time_var_keeps_the_installed_visibility_gate_unchanged() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn new_template_parsing_context_preserves_constant_kind() {
+fn new_template_parsing_context_preserves_constant_semantics() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let scope = empty_scope(&mut path_fork, &mut string_table);
@@ -210,9 +208,10 @@ fn new_template_parsing_context_preserves_constant_kind() {
     let template_context = context.new_template_parsing_context();
     assert_eq!(
         template_context.kind,
-        ContextKind::Constant,
-        "constant contexts must stay constant when creating a template child"
+        ContextKind::ConstTemplate,
+        "a constant template child has its own template parsing policy"
     );
+    assert!(template_context.kind.is_constant_context());
 }
 
 #[test]
@@ -260,7 +259,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             success_types: vec![string_type_id],
             authored_success_slot_count: 1,
             error_type: Some(string_type_id),
-            parameter_contracts: Vec::new(),
         });
         context.enclosing_callable = Some(Rc::clone(&contract));
         context.expected_result_type_ids = vec![builtin_type_ids::BOOL];
@@ -282,7 +280,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             ValueReceiverKind::Declaration,
         ));
         let template = value_block.new_template_parsing_context();
-        let constant = ScopeContext::new_constant(scope, &template);
         for child in [
             context.clone(),
             branch,
@@ -291,7 +288,6 @@ fn child_contexts_preserve_callable_identity_independently_of_scope_kind() {
             expression,
             value_block,
             template,
-            constant,
         ] {
             let inherited = child
                 .enclosing_callable
@@ -375,48 +371,6 @@ fn new_child_control_flow_increments_loop_depth_for_loop_kind() {
     assert_eq!(
         branch_context.loop_depth, 1,
         "entering a Branch scope must not change loop_depth"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// new_constant — inherits parent visibility gate
-// ---------------------------------------------------------------------------
-
-#[test]
-fn new_constant_inherits_parent_visibility_gate() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let scope = empty_scope(&mut path_fork, &mut string_table);
-    let mut context = ScopeContext::new_for_tests(
-        ContextKind::Function,
-        scope.to_owned(),
-        Rc::new(TopLevelDeclarationTable::new(
-            vec![],
-            &PathInternerFork::empty(),
-        )),
-        Arc::new(ExternalPackageRegistry::new()),
-        0,
-    );
-
-    let mut visibility_gate = FxHashSet::default();
-    let gated_path = path_fork
-        .try_intern_components(&[string_table.intern("gated")])
-        .expect("test path fits");
-    visibility_gate.insert(gated_path.to_owned());
-    context = context.with_visible_declarations(Arc::new(visibility_gate));
-
-    let constant_scope = path_fork
-        .try_intern_components(&[string_table.intern("const_scope")])
-        .expect("test path fits");
-    let constant_context = ScopeContext::new_constant(constant_scope, &context);
-
-    assert!(
-        constant_context
-            .visible_declaration_ids
-            .as_ref()
-            .unwrap()
-            .contains(&gated_path),
-        "new_constant must inherit the parent's visibility gate"
     );
 }
 
@@ -589,8 +543,7 @@ fn same_frame_duplicate_lookup_returns_latest_declaration() {
     );
 
     let resolved = context
-        .get_value_reference(&name, None)
-        .expect("ordinary value lookup must be valid")
+        .get_reference(&name)
         .expect("same-frame name must resolve");
     assert_eq!(
         resolved
@@ -1025,13 +978,12 @@ fn pending_numeric_binding_is_visible_without_a_ready_declaration() {
     let binding = insert_pending_binding(&context, name, &mut path_fork);
 
     let reference = context
-        .get_value_reference(&name, None)
-        .expect("ordinary pending lookup must be valid")
+        .get_reference(&name)
         .expect("a pending numeric binding must stay visible to lookup, never read as unknown");
     assert!(
         matches!(
             &reference,
-            ValueDeclarationRef::PendingNumeric {
+            ScopeDeclarationRef::PendingNumeric {
                 binding: found,
                 ..
             } if *found == binding
@@ -1089,8 +1041,7 @@ fn pending_numeric_binding_upgrades_in_place_and_keeps_its_name() {
     assert!(upgraded, "the pending slot must upgrade in place");
 
     let reference = context
-        .get_value_reference(&name, None)
-        .expect("ordinary value lookup must be valid")
+        .get_reference(&name)
         .expect("the upgraded name must keep resolving");
     assert_eq!(
         reference
@@ -1137,7 +1088,7 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
 
     for (path, is_constant) in [(constant_path, true), (runtime_path, false)] {
         constants
-            .bind_body_local(path, content)
+            .bind_body_local(path, content, content.index())
             .expect("fixture binding fits");
         let declaration = Declaration {
             id: path,
@@ -1165,6 +1116,250 @@ fn explicit_constant_lookup_uses_content_owner_and_authored_binding_role() {
     );
 }
 
+#[test]
+fn pending_receiver_reports_exact_contract_fact() {
+    use crate::compiler_frontend::datatypes::ReceiverKey;
+
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let scope = empty_scope(&mut paths, &mut strings);
+    let method = paths
+        .try_intern_portable_path("method", &mut strings)
+        .expect("method path fits");
+    let method_name = strings.intern("method");
+    let receiver = ReceiverKey::Custom(scope);
+    let signatures = EarlyConstFunctionSignatures::default();
+    let pending = PendingReceiverMethod {
+        path: method,
+        source_file: scope,
+        declaration_span: None,
+    };
+    signatures
+        .borrow_mut()
+        .pending_receivers
+        .insert((receiver.clone(), method_name), pending);
+    let context = ScopeContext::new_for_tests(
+        ContextKind::Function,
+        scope,
+        Rc::new(TopLevelDeclarationTable::new(vec![], &paths)),
+        Arc::new(ExternalPackageRegistry::new()),
+        0,
+    )
+    .with_source_file_scope(scope)
+    .with_early_const_function_signatures(signatures);
+
+    assert_eq!(
+        context.pending_receiver_method(&receiver, method_name),
+        Some(pending)
+    );
+
+    use crate::compiler_frontend::tests::parse_support::{
+        assert_ast_diagnostic, ast_error_count, ast_error_label_spans, ast_error_primary_span,
+        parse_single_file_ast_diagnostic,
+    };
+    let mut source = String::from("make_default #{-> I32: return helper_0()}\n");
+    for index in 0..15 {
+        source.push_str(&format!(
+            "helper_{index} #{{-> I32: return helper_{}()}}\n",
+            index + 1
+        ));
+    }
+    source.push_str(
+        "helper_15 #{-> I32: return select_value()}\n\
+         select_value #{value I32 = make_default() -> I32: return value}\n\
+         observed #I32 = select_value()\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let cycle = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let labels = ast_error_label_spans(cycle);
+    assert_eq!(
+        labels.len(),
+        crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::MAX_CYCLE_PARTICIPANTS
+    );
+    let label_start = |index: usize| {
+        labels[index]
+            .expect("authored cycle site")
+            .local()
+            .inline_range()
+            .expect("short cycle site")
+            .start() as usize
+    };
+    assert_eq!(label_start(0), source.find("value I32").unwrap());
+    assert_eq!(label_start(1), source.find("select_value()").unwrap());
+    assert_eq!(label_start(2), source.find("helper_0()").unwrap());
+    assert_eq!(label_start(15), source.find("helper_13()").unwrap());
+
+    let fields = "Box = (left I32 = make_left(), right I32 = make_right())\n\
+        make_left #{-> I32: return Box(left = 1).right}\n\
+        make_right #{-> I32: return Box(right = 2).left}\n";
+    let mut deep_fields = String::from(
+        "Box = (left I32 = make_left(), right I32 = make_right())\n\
+         make_left #{-> I32: return field_helper_0()}\n",
+    );
+    for index in 0..15 {
+        deep_fields.push_str(&format!(
+            "field_helper_{index} #{{-> I32: return field_helper_{}()}}\n",
+            index + 1
+        ));
+    }
+    deep_fields.push_str(
+        "field_helper_15 #{-> I32: return Box(left = 1).right}\n\
+         make_right #{-> I32: return Box(right = 2).left}\n",
+    );
+    let receiver = "Point = (value I32)\n\
+        Box = (score I32 = make_default())\n\
+        extract #{box Box -> I32: return box.score}\n\
+        capacity #I32 = extract(Box())\n\
+        make_default #{-> I32: return Point(1).size([1])}\n\
+        size #{this Point, items [capacity I32] -> I32: return items.length()}\n";
+    let mut deep_receiver = String::from(
+        "Point = (value I32)\n\
+         Box = (score I32 = make_default())\n\
+         extract #{box Box -> I32: return box.score}\n\
+         capacity #I32 = extract(Box())\n\
+         make_default #{-> I32: return receiver_helper_0()}\n",
+    );
+    for index in 0..15 {
+        deep_receiver.push_str(&format!(
+            "receiver_helper_{index} #{{-> I32: return receiver_helper_{}()}}\n",
+            index + 1
+        ));
+    }
+    deep_receiver.push_str(
+        "receiver_helper_15 #{-> I32: return Point(1).size([1])}\n\
+         size #{this Point, items [capacity I32] -> I32: return items.length()}\n",
+    );
+    // Eight omitted parameter defaults alone would fill the participant budget.
+    let mut omitting_receiver = String::from(
+        "Point = (value I32)\n\
+         Box = (score I32 = make_default())\n\
+         extract #{box Box -> I32: return box.score}\n\
+         capacity #I32 = extract(Box())\n\
+         make_default #{-> I32: return omit_0()}\n",
+    );
+    for index in 0..7 {
+        omitting_receiver.push_str(&format!(
+            "omit_{index} #{{x I32 = omit_{}() -> I32: return x}}\n",
+            index + 1
+        ));
+    }
+    omitting_receiver.push_str(
+        "omit_7 #{x I32 = Point(1).size([1]) -> I32: return x}\n\
+         size #{this Point, items [capacity I32] -> I32: return items.length()}\n",
+    );
+    for (source, expected) in [
+        (fields, &["left I32", "right I32", "Box(left = 1)"][..]),
+        (
+            deep_fields.as_str(),
+            &["left I32", "right I32", "Box(left = 1)"][..],
+        ),
+        (receiver, &["score I32", "Box()", "size #{"][..]),
+        (
+            deep_receiver.as_str(),
+            &["score I32", "Box()", "size #{"][..],
+        ),
+        (
+            omitting_receiver.as_str(),
+            &["score I32", "Box()", "size #{"][..],
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let cycle = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+        assert_eq!(ast_error_count(&failure), 1);
+        let labels = ast_error_label_spans(cycle);
+        // The budget bounds cycle participants. A signature member being typed may add one
+        // unmessaged location anchor of its own.
+        let participants = cycle
+            .durable_labels()
+            .filter(|label| {
+                matches!(
+                    label.message,
+                    crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage::DependencyCycleParticipant
+                )
+            })
+            .count();
+        assert!(
+            participants
+                <= crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::MAX_CYCLE_PARTICIPANTS
+        );
+        assert!(labels.len() <= participants + 1);
+        let unique: FxHashSet<_> = labels.iter().copied().collect();
+        assert_eq!(unique.len(), labels.len(), "cycle labels must not repeat");
+        assert!(!labels.contains(&ast_error_primary_span(cycle)));
+        let starts: FxHashSet<_> = labels
+            .iter()
+            .flatten()
+            .map(|span| span.local().inline_range().unwrap().start() as usize)
+            .collect();
+        for marker in expected {
+            assert!(
+                starts.contains(&source.find(marker).unwrap()),
+                "missing {marker} in cycle evidence"
+            );
+        }
+    }
+}
+
+#[test]
+fn cycle_budget_reserves_closing_selected_receiver_call() {
+    use crate::compiler_frontend::tests::parse_support::{
+        assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+        parse_single_file_ast_diagnostic,
+    };
+    let source = "Point = (value I32)\n\
+        start #I32 = Point(1).method_0([])\n\
+        cap_0 #I32 = Point(1).method_1([])\n\
+        cap_1 #I32 = Point(1).method_2([])\n\
+        cap_2 #I32 = Point(1).method_3([])\n\
+        cap_3 #I32 = Point(1).method_4([])\n\
+        cap_4 #I32 = Point(1).method_5([])\n\
+        cap_5 #I32 = Point(1).method_6([])\n\
+        cap_6 #I32 = Point(1).method_7([])\n\
+        cap_7 #I32 = Point(1).method_8([])\n\
+        cap_8 #I32 = Point(1).method_0([])\n\
+        method_0 #{this Point, items [cap_0 I32] -> I32: return items.length()}\n\
+        method_1 #{this Point, items [cap_1 I32] -> I32: return items.length()}\n\
+        method_2 #{this Point, items [cap_2 I32] -> I32: return items.length()}\n\
+        method_3 #{this Point, items [cap_3 I32] -> I32: return items.length()}\n\
+        method_4 #{this Point, items [cap_4 I32] -> I32: return items.length()}\n\
+        method_5 #{this Point, items [cap_5 I32] -> I32: return items.length()}\n\
+        method_6 #{this Point, items [cap_6 I32] -> I32: return items.length()}\n\
+        method_7 #{this Point, items [cap_7 I32] -> I32: return items.length()}\n\
+        method_8 #{this Point, items [cap_8 I32] -> I32: return items.length()}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let cycle = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    assert_eq!(ast_error_count(&failure), 1);
+    let labels = ast_error_label_spans(cycle);
+    let participants = cycle
+        .durable_labels()
+        .filter(|label| {
+            matches!(
+                label.message,
+                crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage::DependencyCycleParticipant
+            )
+        })
+        .count();
+    assert!(
+        participants
+            <= crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::MAX_CYCLE_PARTICIPANTS
+    );
+    assert!(labels.len() <= participants + 1);
+    let unique: FxHashSet<_> = labels.iter().copied().collect();
+    assert_eq!(unique.len(), labels.len(), "cycle labels must not repeat");
+    let starts: FxHashSet<_> = labels
+        .iter()
+        .flatten()
+        .map(|span| span.local().inline_range().unwrap().start() as usize)
+        .collect();
+    let closing = source.find("cap_8 #I32").unwrap();
+    let closing_call = closing + source[closing..].find("method_0([])").unwrap();
+    assert!(
+        starts.contains(&closing_call),
+        "closure through cap_8 must stay in cycle evidence"
+    );
+}
+
 /// A scope's early const signature table is one live shared map, not a per-scope snapshot.
 ///
 /// WHAT: builds many child scopes from one context before inserting a callable row, then reads
@@ -1181,8 +1376,6 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         CallableEvaluation, CallableReturnShape, FunctionReturnContract,
     };
     use crate::compiler_frontend::value_mode::ValueMode;
-    use rustc_hash::FxHashMap;
-    use std::cell::RefCell;
 
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1191,7 +1384,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
         .try_intern_portable_path("callable", &mut string_table)
         .expect("test callable path should intern");
 
-    let signatures: EarlyConstFunctionSignatures = Rc::new(RefCell::new(FxHashMap::default()));
+    let signatures = EarlyConstFunctionSignatures::default();
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1217,7 +1410,7 @@ fn early_const_signature_lookup_reads_the_live_shared_map() {
     assert!(context.source_callable_contract(&declaration).is_none());
     let children: Vec<ScopeContext> = (0..128).map(|_| context.clone()).collect();
 
-    signatures.borrow_mut().insert(
+    signatures.borrow_mut().signatures.insert(
         callable_path,
         ResolvedFunctionSignature {
             receiver: None,

@@ -1,8 +1,25 @@
+//! Follows nested templates through finalisation to check what folds, what
+//! enters the owned runtime handoff and which helpers cannot escape into it.
+
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::{DeclarationValue, MatchExhaustiveness};
 use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    PlaceProjection, PlaceRecord, SuccessShape,
+};
+use crate::compiler_frontend::ast::statements::match_patterns::{MatchArm, PatternValue};
+use crate::compiler_frontend::ast::statements::value_production::ProducedValues;
+use crate::compiler_frontend::ast::statements::value_production::types::{
+    ValueIfBlock, ValueLexicalScope, ValueMatchBlock,
+};
 use crate::compiler_frontend::ast::templates::tir::TemplateIrNodeId;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
+};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId};
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 fn runtime_template_handoff_from_expression(
     expressions: &AstExpressionBuilder,
@@ -49,7 +66,6 @@ fn conditional_tir_root_normalizes_into_owned_runtime_handoff() {
                 builtin_type_ids::BOOL,
                 location,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -89,6 +105,7 @@ fn conditional_tir_root_normalizes_into_owned_runtime_handoff() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -156,7 +173,6 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
                 builtin_type_ids::BOOL,
                 location,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -195,13 +211,29 @@ fn loop_tir_root_normalizes_into_owned_runtime_handoff() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
     };
 
+    #[cfg(feature = "benchmark_counters")]
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    #[cfg(feature = "benchmark_counters")]
+    let _guard = lock_counter_test();
+    #[cfg(feature = "benchmark_counters")]
+    reset_ast_counters();
+
     normalize_expression_templates(&mut expression, &mut context)
         .expect("loop TIR root should normalize through the finalized effective view");
+    #[cfg(feature = "benchmark_counters")]
+    assert_eq!(
+        test_read_ast_counter(AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized),
+        6,
+        "the loop, body, aggregate sequence, and its three children are materialized",
+    );
 
     let handoff = runtime_template_handoff_from_expression(&expressions, expression);
     let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Loop { .. }) = handoff.body
@@ -216,54 +248,16 @@ fn collect_owned_handoff_string_slice_expressions_with_owners(
     handoff: &OwnedRuntimeTemplateHandoff,
     string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
 ) {
-    match &handoff.body {
-        OwnedRuntimeTemplateBody::Render(root) => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                root,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateBody::RuntimeSlotApplication(slot_handoff) => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                &slot_handoff.wrapper,
-                string_slices,
-            );
-            for source in &slot_handoff.contribution_sources {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    &source.render_root,
-                    string_slices,
-                );
-            }
-            for site in &slot_handoff.slot_sites {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    &site.render_root,
-                    string_slices,
-                );
-            }
-        }
-    }
-}
+    use crate::compiler_frontend::ast::templates::runtime_handoff::walk_owned_runtime_template_handoff;
 
-fn collect_owned_node_string_slice_expressions(
-    expressions: &AstExpressionBuilder,
-    constants: &ConstValueStore,
-    node: &OwnedRuntimeTemplateNode,
-    string_slices: &mut Vec<crate::compiler_frontend::symbols::string_interning::StringId>,
-) {
-    match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
-            if let ExpressionOperationView::Constant(value) = expressions
-                .view(*expression)
-                .expect("validated handoff leaf")
-                .operation()
+    let result: Result<(), std::convert::Infallible> =
+        walk_owned_runtime_template_handoff(handoff, &mut |node| {
+            if let OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+            | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } = node
+                && let ExpressionOperationView::Constant(value) = expressions
+                    .view(*expression)
+                    .expect("validated handoff leaf")
+                    .operation()
                 && let Some(
                     crate::compiler_frontend::ast::const_values::store::ConstValuePayload::String(
                         crate::compiler_frontend::ast::const_values::store::ConstStringValue::Text(
@@ -274,74 +268,9 @@ fn collect_owned_node_string_slice_expressions(
             {
                 string_slices.push(*text);
             }
-        }
-        OwnedRuntimeTemplateNode::Sequence { children, .. } => {
-            for child in children {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    child,
-                    string_slices,
-                );
-            }
-        }
-        OwnedRuntimeTemplateNode::Conditional { body, .. } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                body,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::Loop {
-            body,
-            aggregate_wrapper,
-            ..
-        } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                body,
-                string_slices,
-            );
-            if let Some(wrapper) = aggregate_wrapper {
-                collect_owned_node_string_slice_expressions(
-                    expressions,
-                    constants,
-                    wrapper,
-                    string_slices,
-                );
-            }
-        }
-        OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => {
-            collect_owned_handoff_string_slice_expressions_with_owners(
-                expressions,
-                constants,
-                template,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                child,
-                string_slices,
-            );
-            collect_owned_node_string_slice_expressions(
-                expressions,
-                constants,
-                wrapper,
-                string_slices,
-            );
-        }
-        OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
-        | OwnedRuntimeTemplateNode::AggregateOutput
-        | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
-        | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
-        | OwnedRuntimeTemplateNode::Slot { .. } => {}
-    }
+            Ok(())
+        });
+    result.unwrap_or_else(|never| match never {});
 }
 
 /// Builds a `Template` with a registered TIR root containing a text segment and
@@ -370,7 +299,6 @@ fn registered_runtime_template(
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference expression")
         .id();
@@ -434,6 +362,7 @@ fn ordinary_runtime_template_handoff_uses_module_tir_store() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -629,6 +558,7 @@ fn folded_template_preserves_selected_effective_dynamic_provenance() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -702,6 +632,7 @@ fn runtime_template_expression_normalization_replaces_template_with_owned_handof
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -780,7 +711,6 @@ fn runtime_template_expression_handoff_uses_finalized_expression_overlay_view() 
                 builtin_type_ids::STRING,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("reference expression")
             .id();
@@ -827,6 +757,7 @@ fn runtime_template_expression_handoff_uses_finalized_expression_overlay_view() 
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -923,6 +854,7 @@ fn nested_runtime_template_normalizes_through_final_view() {
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -990,10 +922,6 @@ fn find_runtime_handoff_in_node(
             if let Some(wrapper) = aggregate_wrapper {
                 find_runtime_handoff_in_node(expressions, wrapper, found);
             }
-        }
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_handoff_in_node(expressions, child, found);
-            find_runtime_handoff_in_node(expressions, wrapper, found);
         }
         _ => {}
     }
@@ -1064,6 +992,7 @@ fn nested_const_template_folds_through_final_view() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
             },
             TemplatePreparationMode::Value,
         )
@@ -1076,7 +1005,7 @@ fn nested_const_template_folds_through_final_view() {
     );
 }
 
-/// Normalizes one standalone `$in` root whose body is built by `build_body`.
+/// Normalizes one standalone `in` root whose body is built by `build_body`.
 ///
 /// The store, template expression and finalization context are fixed so both artifact tests spell
 /// only their distinct body shape.
@@ -1129,6 +1058,7 @@ fn normalize_slot_insert_root(
         string_table,
         template_ir_store,
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -1136,7 +1066,7 @@ fn normalize_slot_insert_root(
     normalize_expression_templates(&mut expression, &mut context)
 }
 
-/// Asserts one normalization run rejected a standalone `$in` helper and returns its primary site.
+/// Asserts one normalization run rejected a standalone `in` helper and returns its primary site.
 fn helper_rejection_primary_span(
     result: Result<(), TemplateNormalizationError>,
 ) -> Option<SourceSpan> {
@@ -1198,7 +1128,7 @@ fn helper_artifact_rejected_after_final_view_traversal() {
     );
 }
 
-/// Proves that a root `$in` helper stays a structural helper when its own
+/// Proves that a root `in` helper stays a structural helper when its own
 /// content is runtime-dependent.
 ///
 /// WHAT: the TIR root is a `SlotInsert` whose body is one dynamic expression.
@@ -1220,7 +1150,6 @@ fn dynamic_slot_insert_helper_artifact_rejected_after_final_view_traversal() {
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("reference expression")
         .id();
@@ -1253,7 +1182,7 @@ fn dynamic_slot_insert_helper_artifact_rejected_after_final_view_traversal() {
     assert_eq!(
         helper_rejection_primary_span(result),
         Some(directive_span),
-        "helper diagnostic must name the authored `$in` token, not the template opener"
+        "helper diagnostic must name the authored `in` token, not the template opener"
     );
 }
 
@@ -1264,7 +1193,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
     let mut constants = ConstValueStore::default();
     let mut type_environment = TypeEnvironment::new();
     let option_string_type_id = type_environment.intern_option(builtin_type_ids::STRING);
-    let _path_fork = PathInternerFork::empty();
+    let path_fork = PathInternerFork::empty();
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
     let template = registered_runtime_template(
         string_table.intern("inactive: "),
@@ -1300,6 +1229,7 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         string_table: &mut string_table,
         template_ir_store,
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -1309,14 +1239,17 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
         .expect("static-true assertion messages should normalize before discard");
     // The production finalizer calls this cleanup immediately after its authoritative type/TIR
     // validation pass. This unit test exercises the same post-validation boundary directly.
-    discard_inactive_assertion_messages(
-        std::slice::from_mut(&mut node),
+    let mut nodes = vec![node];
+    discard_nonexecutable_template_artifacts(
+        &mut nodes,
         &mut expressions,
         &mut constants,
+        &path_fork,
+        &mut string_table,
     )
     .expect("normalized inactive assertion messages should discard successfully");
 
-    let NodeKind::Assert { message, .. } = node.kind else {
+    let NodeKind::Assert { message, .. } = nodes[0].kind else {
         panic!("expected the test node to remain an assertion");
     };
     let normalized = expressions.view(message).expect("validated inert message");
@@ -1331,6 +1264,349 @@ fn static_true_assertion_discards_normalized_runtime_template_message_after_vali
             == option_string_type_id
     );
     assert!(normalized.occurrence_facts().is_none());
+}
+
+fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTable) -> ConstValueId {
+    let title = strings.intern("title");
+    constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Template {
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::SlotInsert(SlotKey::Named(title)),
+                        output: TemplateOutput::Text,
+                        receivers: Vec::new(),
+                        pieces: Vec::new(),
+                        folded_provenance: SyntheticInterfaceProvenance::empty(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
+                folded: None,
+            },
+            None,
+        )
+        .unwrap()
+}
+
+#[test]
+fn folded_field_selection_skips_unsupported_siblings_and_reports_nested_path() {
+    use crate::compiler_frontend::ast::const_values::store::ConstValueField;
+
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let mut paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let outer = paths
+        .try_intern_portable_path("Settings", &mut strings)
+        .unwrap();
+    let nested_name = strings.intern("nested");
+    let bad_name = strings.intern("helper");
+    let good_name = strings.intern("enabled");
+    let nested_path = paths.try_intern_child(outer, nested_name).unwrap();
+    let bad_path = paths.try_intern_child(nested_path, bad_name).unwrap();
+    let good_path = paths.try_intern_child(outer, good_name).unwrap();
+    let bad = stored_title_insert(&mut constants, &mut strings);
+    let good = constants
+        .insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)
+        .unwrap();
+    let nested = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Record(vec![ConstValueField {
+                name: bad_path,
+                value: bad,
+            }]),
+            None,
+        )
+        .unwrap();
+    let root = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Record(vec![
+                ConstValueField {
+                    name: nested_path,
+                    value: nested,
+                },
+                ConstValueField {
+                    name: good_path,
+                    value: good,
+                },
+            ]),
+            None,
+        )
+        .unwrap();
+    let aggregate = expressions
+        .constant(
+            root,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .unwrap();
+    let projection = expressions
+        .field_access(
+            aggregate,
+            good_name,
+            0,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .unwrap();
+
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
+    let path = scratch.unsupported_member_path(root, &constants).unwrap();
+    assert_eq!(scratch.string_table.resolve(path), "nested.helper");
+    assert!(
+        scratch
+            .validate_folded_read(expressions.view_owned(projection).unwrap(), &constants)
+            .unwrap()
+    );
+    assert!(
+        scratch
+            .validate_folded_read(expressions.view_owned(aggregate).unwrap(), &constants)
+            .is_err()
+    );
+}
+
+fn discard_fixture_node(kind: NodeKind) -> AstNode {
+    AstNode {
+        kind,
+        span: None,
+        scope: PathId::ROOT,
+    }
+}
+
+fn discard_fixture_then(expression: ExprId) -> AstNode {
+    discard_fixture_node(NodeKind::ThenValue(ProducedValues {
+        expressions: vec![expression],
+        span: None,
+    }))
+}
+
+#[test]
+fn nested_value_block_discard_visits_each_owned_edge_once() {
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let mut paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let mode = ValueMode::ImmutableOwned;
+    let bool_type = builtin_type_ids::BOOL;
+    let collection_type = TypeEnvironment::new().intern_collection(bool_type, None);
+    let target_path = paths
+        .try_intern_portable_path("target", &mut strings)
+        .unwrap();
+    let insert_path = paths
+        .try_intern_portable_path("insert", &mut strings)
+        .unwrap();
+    let artifact = stored_title_insert(&mut constants, &mut strings);
+    constants
+        .bind_body_local(insert_path, artifact, artifact.index())
+        .unwrap();
+    let index = expressions
+        .fixed_scalar(
+            &mut constants,
+            FixedScalarValue::signed(FixedScalar::I32, 0).unwrap(),
+            None,
+            mode,
+        )
+        .unwrap();
+    let projections = expressions
+        .append_place_projections(
+            vec![PlaceProjection::Index {
+                index,
+                result_type: bool_type,
+            }],
+            None,
+        )
+        .unwrap();
+    let target = expressions
+        .append_place(
+            PlaceRecord {
+                root: target_path,
+                root_type_id: collection_type,
+                projections,
+                type_id: bool_type,
+                value_mode: ValueMode::MutableOwned,
+                span: None,
+            },
+            None,
+        )
+        .unwrap();
+    let mut boolean = |value| {
+        expressions
+            .bool(&mut constants, value, None, mode)
+            .unwrap()
+            .id()
+    };
+    let condition = boolean(true);
+    let assigned = boolean(true);
+    let produced = boolean(false);
+    let inner = expressions
+        .value_block(
+            ValueBlock::If(ValueIfBlock {
+                condition,
+                then_body: vec![
+                    discard_fixture_node(NodeKind::VariableDeclaration(Declaration {
+                        id: insert_path,
+                        type_id: builtin_type_ids::STRING,
+                        type_syntax: None,
+                        value_mode: mode,
+                        value: DeclarationValue::Absent,
+                        binding_span: None,
+                        config_contract: None,
+                    })),
+                    discard_fixture_node(NodeKind::Assignment {
+                        target,
+                        value: assigned,
+                    }),
+                    discard_fixture_then(produced),
+                ],
+                else_body: vec![discard_fixture_then(produced)],
+                then_scope: PathId::ROOT,
+                else_scope: PathId::ROOT,
+                span: None,
+                generic_request_ranges: Default::default(),
+                result_type_ids: vec![bool_type],
+            }),
+            None,
+            SuccessShape::One(bool_type),
+            mode,
+        )
+        .unwrap()
+        .id();
+    let mut outer = expressions
+        .value_block(
+            ValueBlock::LexicalScope(ValueLexicalScope {
+                body: vec![discard_fixture_then(inner)],
+                scope: PathId::ROOT,
+                result_type_ids: vec![bool_type],
+                folded_result: false,
+            }),
+            None,
+            SuccessShape::One(bool_type),
+            mode,
+        )
+        .unwrap()
+        .id();
+    let original = outer;
+    let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
+    scratch.visited_reads = Some(Vec::new());
+
+    discard_nonexecutable_template_artifacts_in_expression(
+        &mut outer,
+        &mut expressions,
+        &mut constants,
+        &mut scratch,
+    )
+    .expect("stored declaration is pruned before inspecting executable reads");
+
+    assert_eq!(
+        scratch.visited_reads.as_deref(),
+        Some(
+            &[
+                original,
+                inner,
+                assigned,
+                index.id(),
+                produced,
+                produced,
+                condition,
+            ][..]
+        )
+    );
+    let ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(outer)) =
+        expressions.view(outer).unwrap().operation()
+    else {
+        panic!("outer value block");
+    };
+    let NodeKind::ThenValue(result) = &outer.body[0].kind else {
+        panic!("outer result");
+    };
+    let ExpressionOperationView::ValueBlock(ValueBlock::If(inner)) =
+        expressions.view(result.expressions[0]).unwrap().operation()
+    else {
+        panic!("inner value block");
+    };
+    assert!(matches!(inner.then_body.as_slice(), [
+        AstNode { kind: NodeKind::Assignment { target: retained, .. }, .. },
+        AstNode { kind: NodeKind::ThenValue(_), .. },
+    ] if *retained == target));
+    assert_eq!(inner.condition, condition);
+}
+
+#[test]
+fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let mut constants = ConstValueStore::default();
+    let paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let mode = ValueMode::ImmutableOwned;
+    let artifact = stored_title_insert(&mut constants, &mut strings);
+    let mut spans = ExtendedSpanBuilder::new();
+    let mut test_span = |start| {
+        Some(SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(start, 1, &mut spans).unwrap(),
+        ))
+    };
+    let pattern_span = test_span(0);
+    let scrutinee_span = test_span(2);
+    let body_span = test_span(4);
+    let string_type = builtin_type_ids::STRING;
+    let scrutinee = expressions
+        .constant(artifact, string_type, scrutinee_span, mode)
+        .unwrap()
+        .id();
+    let body_read = expressions
+        .constant(artifact, string_type, body_span, mode)
+        .unwrap()
+        .id();
+    let portable_pattern = constants
+        .insert_resolved(
+            string_type,
+            ConstValuePayload::String(ConstStringValue::Text(strings.intern("portable"))),
+            None,
+        )
+        .unwrap();
+    for (pattern_value, expected) in [(artifact, pattern_span), (portable_pattern, body_span)] {
+        let mut expression = expressions
+            .value_block(
+                ValueBlock::Match(ValueMatchBlock {
+                    scrutinee,
+                    arms: vec![MatchArm {
+                        pattern: MatchPattern::Literal(PatternValue {
+                            kind: PatternValueKind::Constant(pattern_value),
+                            type_id: string_type,
+                            span: pattern_span,
+                        }),
+                        guard: None,
+                        body: vec![discard_fixture_then(body_read)],
+                    }],
+                    default: Some(vec![discard_fixture_then(body_read)]),
+                    exhaustiveness: MatchExhaustiveness::HasDefault,
+                    span: None,
+                    result_type_ids: vec![string_type],
+                }),
+                None,
+                SuccessShape::One(string_type),
+                mode,
+            )
+            .unwrap()
+            .id();
+        let mut scratch = ArtifactDiscardScratch::new(&constants, &paths, &mut strings);
+        assert_eq!(
+            helper_rejection_primary_span(discard_nonexecutable_template_artifacts_in_expression(
+                &mut expression,
+                &mut expressions,
+                &mut constants,
+                &mut scratch,
+            )),
+            expected
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1418,7 +1694,7 @@ fn signature_parameter<'a>(
 #[test]
 fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature() {
     // Receiver ownership publishes this private method through Counter's public surface.
-    let source = "$export\nCounter = | count I32 = 0 |\n$export\nrun || -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n;\nbump |this Counter, label String = [\"joined \", \"default\"]| -> I32:\n    return this.count\n;\n";
+    let source = "$export\nCounter = ( count I32 = 0 )\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("an ordinary receiver method with a template default should finalize");
@@ -1440,7 +1716,7 @@ fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature
     );
     let entry = root_receiver_entry(receiver_entries, &path_fork, &string_table, "bump")
         .expect("the public receiver method must join the root table");
-    assert_eq!(entry.receiver, ReceiverKey::Struct(struct_path));
+    assert_eq!(entry.receiver, ReceiverKey::Custom(struct_path));
     assert!(
         !entry.receiver_mutable,
         "an immutable this receiver must not mark the entry mutable"
@@ -1543,7 +1819,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
     // signatures are the retained normalization owner. Aligned generic receivers cannot yet
     // author an extra defaulted parameter, so the retained template default rides the
     // supported exported generic free function sharing `synchronize_normalized_public_defaults`.
-    let source = "$export\nCell type T = |\n    value T,\n|\n$export\npick type T |value T, tag String = [\"joined \", \"n/a\"]| -> T:\n    return value\n;\ncell_value type T |this Cell of T| -> T:\n    return this.value\n;\n";
+    let source = "$export\nCell type T = (\n    value T,\n)\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("generic receiver and function roots with retained defaults should finalize");
@@ -1568,7 +1844,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
         .roots
         .iter()
         .filter(|root| {
-            matches!(&root.kind, ResolvedPublicTypeRootKind::Struct { .. })
+            matches!(&root.kind, ResolvedPublicTypeRootKind::Custom { .. })
                 && path_display_name(root.path, &path_fork, &string_table).as_deref()
                     == Some("Cell")
         })
@@ -1577,7 +1853,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
         .expect("the exported generic struct must retain a struct root");
     assert_eq!(
         entry.receiver,
-        ReceiverKey::Struct(struct_path),
+        ReceiverKey::Custom(struct_path),
         "a generic receiver's key must resolve to its generic struct base path"
     );
 
@@ -1623,7 +1899,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
 
 #[test]
 fn finalization_keeps_private_receiver_methods_out_of_public_roots_and_fills_call_defaults() {
-    let source = "Counter = | count I32 = 0 |\nbump |this Counter, step I32 = 7| -> I32:\n    return this.count + step\n;\n$export\nrun || -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n;\n";
+    let source = "Counter = ( count I32 = 0 )\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth").expect(
             "a private receiver method on a private struct should finalize and stay callable",

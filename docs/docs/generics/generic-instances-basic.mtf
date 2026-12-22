@@ -1,11 +1,12 @@
 When you apply concrete types to a generic declaration, you get a concrete instance.
 
-### A concrete generic struct
+### A concrete field-only type
 
 [codeblock, $code "moth":
-    Box type A = |
+    A = {}
+    Box of A = (
         value A,
-    |
+    )
 
     int_box Box of I32 = Box(42)
     string_box Box of String = Box("hello")
@@ -13,19 +14,20 @@ When you apply concrete types to a generic declaration, you get a concrete insta
 
 `Box of I32` and `Box of String` are different types. You cannot assign one to the other.
 
-### A concrete generic choice
+### A concrete type with variants
 
 [codeblock, $code "moth":
-    Maybe type A ::
-        Some | value A |,
+    A = {}
+    Maybe of A = (:
+        Some = (value A),
         Empty,
-    ;
+    )
 
     name Maybe of String = Maybe::Some("Priya")
 ]
 
 `Maybe of String` stores a `String` payload. `Maybe of I32` stores an `I32` payload.
 
-Generic shapes stay fixed while eligible numeric origins in their known fields
-can resolve within one body. This doesn't infer an unknown shape or a
-nonnumeric type argument. See @#generic-inference (Generic inference).
+Both variants need a receiving type, even the one without a payload.
+With the declaration above, write `missing Maybe of String = Maybe::Empty`.
+See @#type-application (Type application).

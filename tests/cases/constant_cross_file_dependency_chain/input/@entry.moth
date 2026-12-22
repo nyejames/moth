@@ -6,4 +6,5 @@
 
 total #I32 = later + 1
 
-~[:[total]]
+$runtime
+[:[total]]

@@ -1,9 +1,9 @@
-one || -> String:
-    xs = {"a", $config}
+one {  -> String:
+    xs = ["a" = $config]
     return "x"
-;
-two || -> String:
-    ys = {"a",
-        $code}
+}
+two {  -> String:
+    ys = ["a" =
+        $code]
     return "y"
-;
+}

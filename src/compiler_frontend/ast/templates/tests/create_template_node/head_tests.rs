@@ -1,9 +1,13 @@
+//! Shared head fixtures parse source or build TIR directly to isolate view
+//! transitions. `template_head_tests` covers grammar and diagnostic sites,
+//! `handler_runtime_tests` covers preparation and `control_flow_tests`
+//! inspects the resulting conditional and loop structure.
+
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, TemplateConstValueKind, TemplateSegmentOrigin, TemplateType,
@@ -40,7 +44,7 @@ use crate::compiler_frontend::ast::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::CompactDiagnosticBagForTest;
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
@@ -103,9 +107,11 @@ fn assert_stale_template_directive_argument_is_infrastructure(source: &str) {
         )
     };
     let style_directives = frontend_test_style_directives();
+    // A const template reads the initializer rather than an ordinary runtime reference,
+    // so the malformed TIR authority reaches the directive's constant classifier.
     let context = with_test_path_context(
         ScopeContext::new_for_tests(
-            ContextKind::Template,
+            ContextKind::ConstTemplate,
             scope,
             Rc::new(TopLevelDeclarationTable::new(vec![declaration], &path_fork)),
             Arc::new(ExternalPackageRegistry::default()),
@@ -130,7 +136,6 @@ fn assert_stale_template_directive_argument_is_infrastructure(source: &str) {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -183,7 +188,6 @@ fn imported_const_template_context(
 fn const_required_option_capture_template_with_direct_tir(
     scrutinee: ExprId,
     expression_builder: &mut AstExpressionBuilder,
-    capture_name: StringId,
     capture_path: PathId,
     inner_type_id: TypeId,
     context: &ScopeContext,
@@ -192,13 +196,7 @@ fn const_required_option_capture_template_with_direct_tir(
     let span = None;
 
     let capture_reference = expression_builder
-        .reference_with_type_id(
-            capture_path,
-            inner_type_id,
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(capture_path, inner_type_id, span, ValueMode::ImmutableOwned)
         .expect("capture reference should build")
         .id();
 
@@ -218,12 +216,12 @@ fn const_required_option_capture_template_with_direct_tir(
         );
         let conditional_body = builder.push_sequence_node(vec![hello_node, capture_node], span);
 
-        let selector = TemplateBranchSelector::OptionPresentCapture {
+        let selector = TemplateBranchSelector::Pattern {
             scrutinee,
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: capture_name,
                 binding_path: capture_path,
                 inner_type_id,
+                mutable: false,
                 span,
                 binding_span: None,
             }),
@@ -236,7 +234,6 @@ fn const_required_option_capture_template_with_direct_tir(
             text_byte_count: "Hello ".len(),
             dynamic_expression_count: 1,
             max_depth: 2,
-            has_control_flow: true,
             ..TemplateIrSummary::default()
         };
 
@@ -259,6 +256,83 @@ fn const_required_option_capture_template_with_direct_tir(
         },
         span: None,
         body_only_directive_span: None,
+    }
+}
+
+#[test]
+fn slot_loop_operation_reports_the_outer_use_and_owning_header() {
+    use crate::compiler_frontend::compiler_messages::SlotLoopOperation;
+    use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+
+    for (source, operation, token) in [
+        (
+            "[loop from [I32] |n|:[1000 +\n n]]",
+            SlotLoopOperation::Arithmetic,
+            "+",
+        ),
+        (
+            "[loop from [I32] |n|:[if 0 < n:yes]]",
+            SlotLoopOperation::Condition,
+            "<",
+        ),
+        (
+            "[loop from [Bool] |b|:[if true and b:yes]]",
+            SlotLoopOperation::Condition,
+            "and",
+        ),
+        (
+            "[loop from [Bool] |b|:[if false or b:yes]]",
+            SlotLoopOperation::Condition,
+            "or",
+        ),
+        (
+            "[loop from [String] |s|:[s.length()]]",
+            SlotLoopOperation::Call,
+            "length",
+        ),
+        (
+            "[loop from [[I32]] |row|:[loop row |v|:[v]]]",
+            SlotLoopOperation::Source,
+            "row",
+        ),
+        (
+            "[loop from [I32] |n|:[loop 0 to 4 by 1 + n |i|:[i]]]",
+            SlotLoopOperation::Step,
+            "+",
+        ),
+        (
+            "[loop from [I32] |n|:[0 < n]]",
+            SlotLoopOperation::Other,
+            "<",
+        ),
+    ] {
+        let diagnostic = parse_template_error(source);
+        assert_invalid_template_structure(
+            &diagnostic,
+            InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation },
+        );
+        let view = diagnostic.first().unwrap();
+        let mut labels = view.durable_labels();
+        let header = labels.next().expect("slot loop header");
+        assert!(matches!(
+            header.message,
+            DurableLabelMessage::SlotLoopStartsHere
+        ));
+        assert!(labels.next().is_none());
+        for (site, expected) in [(view.primary_site(), token), (header.site, "loop")] {
+            let SiteRef::Local(span) = site else {
+                panic!("expected local slot loop site");
+            };
+            let range = span.local().inline_range().unwrap();
+            assert_eq!(
+                &source[range.start() as usize..range.end() as usize],
+                expected,
+                "{source}"
+            );
+            if expected == "loop" {
+                assert_eq!(range.start(), 1);
+            }
+        }
     }
 }
 
@@ -289,7 +363,6 @@ fn parse_template_error(source: &str) -> CompactDiagnosticBagForTest {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -328,13 +401,13 @@ fn parse_control_flow_template_after_composition(
         &mut type_interner,
         expression_builder,
         const_values,
-        Vec::new(),
         NestedTemplateParseOptions::runtime_capable(),
         TemplatePathTables {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
         },
     )
+    .and_then(|child| child.into_prepared())
     .expect("control-flow template should parse through composition")
     .template;
 
@@ -373,7 +446,6 @@ fn parse_control_flow_template_after_composition_error(
             &mut type_interner,
             &mut expression_builder,
             &mut const_values,
-            Vec::new(),
             NestedTemplateParseOptions::runtime_capable(),
             TemplatePathTables {
                 string_table: &mut string_table,
@@ -414,6 +486,8 @@ fn parse_runtime_template_without_validation(
         Some(token_stream.current_span()),
     );
 
+    construction_context
+        .set_output(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text);
     let opening_span = Some(token_stream.current_span());
     let parsed_head = parse_template_head(
         &mut token_stream,
@@ -428,6 +502,8 @@ fn parse_runtime_template_without_validation(
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     )
     .expect("template head should parse");
@@ -438,12 +514,12 @@ fn parse_runtime_template_without_validation(
         &mut construction_context,
         TemplateBodyParseRequest {
             context: &context,
+            head_receiver_output: None,
             end_policy: TemplateBodyEndPolicy::RequireClose,
             type_interner: &mut type_interner,
             expression_builder,
             const_values,
             body_mode: parsed_head.body_mode,
-            direct_child_wrappers: &[],
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
             string_table: &mut string_table,
             path_fork: &mut path_fork,
@@ -541,7 +617,6 @@ fn const_required_construction(
         &context,
         expression_builder,
         const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -575,7 +650,6 @@ fn parse_const_required_template(
         &context,
         expression_builder,
         const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -611,7 +685,6 @@ fn parse_const_required_template_error(source: &str) -> CompactDiagnosticBagForT
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -716,7 +789,6 @@ fn install_expression_overlay_on_template(
     let context = TemplateViewContext {
         expression_overlay: Some(overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     {
@@ -742,7 +814,7 @@ fn find_slot_occurrence_id_in_subtree(
     let node = store.get_node(node_id)?;
     match &node.kind {
         TemplateIrNodeKind::Slot { placeholder } => {
-            Some((placeholder.occurrence_id, placeholder.key.clone()))
+            Some((placeholder.occurrence_id, placeholder.key))
         }
         TemplateIrNodeKind::Sequence { children } => children
             .iter()
@@ -757,7 +829,7 @@ fn find_slot_occurrence_id_in_subtree(
         } => find_slot_occurrence_id_in_subtree(store, *body).or_else(|| {
             aggregate_wrapper.and_then(|wrapper| find_slot_occurrence_id_in_subtree(store, wrapper))
         }),
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let template_id = reference.root;
             let template_ir = store.get_template(template_id)?;
             find_slot_occurrence_id_in_subtree(store, template_ir.root)
@@ -784,7 +856,6 @@ fn install_slot_resolution_overlay_on_template(
     let context = TemplateViewContext {
         expression_overlay: None,
         slot_resolution: Some(overlay_id),
-        wrapper_context: None,
     };
 
     {
@@ -853,7 +924,7 @@ fn collect_static_tir_fragments(
             }
         }
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             let child_id = reference.root;
             if let Some(template) = store.get_template(child_id) {
                 collect_static_tir_fragments(
@@ -932,7 +1003,7 @@ fn collect_static_tir_fragments(
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => {}
         // A retained position has no static fragment yet: its value is installed by body-root
         // numeric completion.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => {}
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => {}
     }
 }
 
@@ -961,7 +1032,7 @@ fn tir_subtree_contains_slot(
             .iter()
             .any(|child| tir_subtree_contains_slot(*child, store)),
 
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => store
+        TemplateIrNodeKind::ChildTemplate { reference } => store
             .get_template(reference.root)
             .is_some_and(|template| tir_subtree_contains_slot(template.root, store)),
         TemplateIrNodeKind::InsertContribution { template } => store
@@ -986,7 +1057,7 @@ fn tir_subtree_contains_slot(
         | TemplateIrNodeKind::RuntimeSlotSite { .. }
         | TemplateIrNodeKind::RuntimeSlotContributionSource { .. } => false,
         // A retained position is not an unresolved slot declaration.
-        TemplateIrNodeKind::RetainedNumericIntake(_) => false,
+        TemplateIrNodeKind::RetainedNumericIntake(_) | TemplateIrNodeKind::Provenance(_) => false,
     }
 }
 
@@ -1032,16 +1103,29 @@ fn assert_body_node_static_excludes(
     );
 }
 
-fn expect_conditional_node(template: &Template, context: &ScopeContext) -> TemplateIrNodeId {
-    let store = context.template_ir_store.borrow();
-    let template_root = store
+fn control_flow_root(template: &Template, store: &TemplateIrStore) -> TemplateIrNodeId {
+    let root = store
         .get_template(template.tir_reference.root)
         .expect("template should exist in the store")
         .root;
-    let control_flow_node_id = store
-        .control_flow_node_id_in_subtree(template_root)
-        .expect("control-flow lookup")
-        .expect("template should contain a control-flow node");
+    match &store
+        .get_node(root)
+        .expect("template root should exist")
+        .kind
+    {
+        TemplateIrNodeKind::Sequence { children } => {
+            let [control] = children.as_slice() else {
+                panic!("expected a single control-flow child, found {children:?}");
+            };
+            *control
+        }
+        _ => root,
+    }
+}
+
+fn expect_conditional_node(template: &Template, context: &ScopeContext) -> TemplateIrNodeId {
+    let store = context.template_ir_store.borrow();
+    let control_flow_node_id = control_flow_root(template, &store);
     let node = store
         .get_node(control_flow_node_id)
         .expect("control-flow node should exist in the store");
@@ -1054,14 +1138,7 @@ fn expect_conditional_node(template: &Template, context: &ScopeContext) -> Templ
 
 fn expect_loop_node(template: &Template, context: &ScopeContext) -> TemplateIrNodeId {
     let store = context.template_ir_store.borrow();
-    let template_root = store
-        .get_template(template.tir_reference.root)
-        .expect("template should exist in the store")
-        .root;
-    let control_flow_node_id = store
-        .control_flow_node_id_in_subtree(template_root)
-        .expect("control-flow lookup")
-        .expect("template should contain a control-flow node");
+    let control_flow_node_id = control_flow_root(template, &store);
     let node = store
         .get_node(control_flow_node_id)
         .expect("control-flow node should exist in the store");

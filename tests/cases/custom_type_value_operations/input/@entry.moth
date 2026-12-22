@@ -1,0 +1,31 @@
+Packet = (meta = (version I32), tag String : Data = (body = (id I32)), Closed)
+Graph = (first [I32] : Linked = (second [I32]), Single)
+Marker = ()
+
+sharing { -> I32:
+    child [I32] = [1]
+    original = Graph::Linked(child, child)
+    detached ~= copy original
+    ~detached.first.push(2)
+    return if detached {
+        case Linked |second|: then second.length() * 10 + original.first.length()
+        case Single: then 0
+    }
+}
+
+run { -> String:
+    packet ~= Packet::Data((version = 1), "live", (id = 5))
+    other ~= copy packet
+    same = packet is other and packet.meta is other.meta
+    if other is Data |~body| { ~body.id += 1 }
+    different = packet is not other
+    tag_changed = packet is not Packet::Closed((version = 1), "live")
+    common_changed = packet is not Packet::Data((version = 2), "live", (id = 5))
+    return if packet {
+        case Data |body|: then [:[same]/[different]/[tag_changed]/[common_changed]/[body.id]]
+        case Closed: then "closed"
+    }
+}
+marker ~= Marker()
+$runtime
+[:[run()]/[sharing()]/[marker is Marker()]]

@@ -1,13 +1,13 @@
 $export
-Counter = |
+Counter = (
     count I32,
-|
+)
 
 $export
-make_counter || -> Counter:
+make_counter {  -> Counter:
     return Counter(41)
-;
+}
 
-tick |this Counter| -> I32:
+tick {this Counter  -> I32:
     return this.count + 1 catch then 0
-;
+}

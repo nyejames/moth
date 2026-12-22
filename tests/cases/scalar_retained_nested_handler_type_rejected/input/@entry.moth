@@ -13,17 +13,17 @@
 -- `pending` stays unannotated so the origin is genuinely pending and the catch
 -- fragment is retained rather than a concrete equivalent.
 
-failing |value I32| -> I32, Error!:
+failing {value I32  -> I32, Error!:
     return! Error("nested handler")
-;
+}
 
-nested_handler |flag Bool, fallback I32| -> I32:
+nested_handler {flag Bool, fallback I32  -> I32:
     pending = 1
-    return failing(pending) + 10 catch:
-        if flag:
+    return failing(pending) + 10 catch {
+        if flag {
             then fallback
-        else
+        else:
             then "wrong"
-        ;
-    ;
-;
+        }
+    }
+}

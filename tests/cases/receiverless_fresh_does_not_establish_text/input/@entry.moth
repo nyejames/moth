@@ -1,0 +1,21 @@
+need_i32 {n I32:}
+
+ready_selected {n I32:
+    out = [:[@data imported_char, if true:[n]]]
+}
+
+ready_skipped {n I32:
+    out = [:[@data imported_char, if false:[n]]]
+}
+
+late_selected {:
+    n = 3
+    out = [:[@data imported_char, if true:[n]]]
+    need_i32(n)
+}
+
+late_skipped {:
+    n = 3
+    out = [:[@data imported_char, if false:[n]]]
+    need_i32(n)
+}

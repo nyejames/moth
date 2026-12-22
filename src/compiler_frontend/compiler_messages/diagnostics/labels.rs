@@ -31,7 +31,16 @@ pub(crate) struct GenericSubstitutionDiagnostic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LabelDraftMessage {
     PreviousDeclaration,
+    ExpectedTypeOrigin,
+    FoundTypeOrigin,
+    EarlierSelectedField,
+    EarlierCaptureBinding,
     ConflictingAccess,
+    MapKeyUse,
+    /// The earlier entry whose known key a later entry repeats.
+    EarlierMapKey,
+    ConstReferenceAcquired,
+    ConstInvalidatingWrite,
     #[cfg(test)]
     ValueMovedHere,
     ConfigInputOrigin {
@@ -47,15 +56,13 @@ pub(crate) enum LabelDraftMessage {
     EarlierTemplateHeadItem,
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
+    SlotLoopStartsHere,
+    TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,
     UnclosedDelimiterStartsHere,
     InnerBlockCloser,
-    /// The active opener of the scope that a misplaced closer tried to close.
-    ScopeOpenerStartsHere,
-    /// The opener that already occupies the physical line a nested opener shares.
-    EarlierScopeOpenerOnLine,
-    /// The legal `;` that authored content follows, or that a stacked closer duplicates.
+    /// The scope closer before disallowed trailing content.
     ScopeCloserBeforeThis,
     MissingExportDeclaration,
     ExternalImportSite,
@@ -89,6 +96,8 @@ pub(super) struct LabelMessageCode(u8);
 impl LabelMessageCode {
     pub(super) const NONE: Self = Self(0);
     pub(super) const PREVIOUS_DECLARATION: Self = Self(1);
+    pub(super) const EARLIER_SELECTED_FIELD: Self = Self(52);
+    pub(super) const EARLIER_CAPTURE_BINDING: Self = Self(53);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -118,12 +127,18 @@ impl LabelMessageCode {
     pub(super) const UNCLOSED_SCOPE_STARTS_HERE: Self = Self(27);
     pub(super) const UNCLOSED_DELIMITER_STARTS_HERE: Self = Self(28);
     pub(super) const INNER_BLOCK_CLOSER: Self = Self(29);
-    pub(super) const SCOPE_OPENER_STARTS_HERE: Self = Self(30);
-    pub(super) const EARLIER_SCOPE_OPENER_ON_LINE: Self = Self(31);
     pub(super) const SCOPE_CLOSER_BEFORE_THIS: Self = Self(32);
     pub(super) const CONSTRAINT_DIRECTIVE: Self = Self(33);
     pub(super) const CONSTRAINT_EVIDENCE: Self = Self(34);
     pub(super) const CONSTRAINT_CALL_HOP: Self = Self(35);
+    pub(super) const CONST_REFERENCE_ACQUIRED: Self = Self(36);
+    pub(super) const CONST_INVALIDATING_WRITE: Self = Self(37);
+    pub(super) const MAP_KEY_USE: Self = Self(38);
+    pub(super) const TEMPLATE_INSERT_APPLICATION: Self = Self(39);
+    pub(super) const EARLIER_MAP_KEY: Self = Self(40);
+    pub(super) const SLOT_LOOP_STARTS_HERE: Self = Self(41);
+    pub(super) const EXPECTED_TYPE_ORIGIN: Self = Self(50);
+    pub(super) const FOUND_TYPE_ORIGIN: Self = Self(51);
 
     /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
     /// and write-back origins carry data; the rest never read the row.
@@ -149,7 +164,14 @@ impl LabelMessageCode {
         match self {
             Self::NONE => "NONE",
             Self::PREVIOUS_DECLARATION => "PREVIOUS_DECLARATION",
+            Self::EXPECTED_TYPE_ORIGIN => "EXPECTED_TYPE_ORIGIN",
+            Self::FOUND_TYPE_ORIGIN => "FOUND_TYPE_ORIGIN",
+            Self::EARLIER_SELECTED_FIELD => "EARLIER_SELECTED_FIELD",
+            Self::EARLIER_CAPTURE_BINDING => "EARLIER_CAPTURE_BINDING",
             Self::CONFLICTING_ACCESS => "CONFLICTING_ACCESS",
+            Self::MAP_KEY_USE => "MAP_KEY_USE",
+            Self::CONST_REFERENCE_ACQUIRED => "CONST_REFERENCE_ACQUIRED",
+            Self::CONST_INVALIDATING_WRITE => "CONST_INVALIDATING_WRITE",
             #[cfg(test)]
             Self::VALUE_MOVED_HERE => "VALUE_MOVED_HERE",
             Self::CONFIG_INPUT_ORIGIN => "CONFIG_INPUT_ORIGIN",
@@ -169,11 +191,12 @@ impl LabelMessageCode {
             Self::RECEIVER_METHOD_SITE => "RECEIVER_METHOD_SITE",
             Self::EARLIER_TEMPLATE_HEAD_ITEM => "EARLIER_TEMPLATE_HEAD_ITEM",
             Self::TEMPLATE_STARTS_HERE => "TEMPLATE_STARTS_HERE",
+            Self::SLOT_LOOP_STARTS_HERE => "SLOT_LOOP_STARTS_HERE",
+            Self::TEMPLATE_INSERT_APPLICATION => "TEMPLATE_INSERT_APPLICATION",
+            Self::EARLIER_MAP_KEY => "EARLIER_MAP_KEY",
             Self::UNCLOSED_SCOPE_STARTS_HERE => "UNCLOSED_SCOPE_STARTS_HERE",
             Self::UNCLOSED_DELIMITER_STARTS_HERE => "UNCLOSED_DELIMITER_STARTS_HERE",
             Self::INNER_BLOCK_CLOSER => "INNER_BLOCK_CLOSER",
-            Self::SCOPE_OPENER_STARTS_HERE => "SCOPE_OPENER_STARTS_HERE",
-            Self::EARLIER_SCOPE_OPENER_ON_LINE => "EARLIER_SCOPE_OPENER_ON_LINE",
             Self::SCOPE_CLOSER_BEFORE_THIS => "SCOPE_CLOSER_BEFORE_THIS",
             Self::CONSTRAINT_DIRECTIVE => "CONSTRAINT_DIRECTIVE",
             Self::CONSTRAINT_EVIDENCE => "CONSTRAINT_EVIDENCE",
@@ -254,7 +277,21 @@ pub(super) fn encode_label(
     };
     Ok(match message {
         LabelDraftMessage::PreviousDeclaration => plain(LabelMessageCode::PREVIOUS_DECLARATION),
+        LabelDraftMessage::ExpectedTypeOrigin => plain(LabelMessageCode::EXPECTED_TYPE_ORIGIN),
+        LabelDraftMessage::FoundTypeOrigin => plain(LabelMessageCode::FOUND_TYPE_ORIGIN),
+        LabelDraftMessage::EarlierSelectedField => plain(LabelMessageCode::EARLIER_SELECTED_FIELD),
+        LabelDraftMessage::EarlierCaptureBinding => {
+            plain(LabelMessageCode::EARLIER_CAPTURE_BINDING)
+        }
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
+        LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
+        LabelDraftMessage::EarlierMapKey => plain(LabelMessageCode::EARLIER_MAP_KEY),
+        LabelDraftMessage::ConstReferenceAcquired => {
+            plain(LabelMessageCode::CONST_REFERENCE_ACQUIRED)
+        }
+        LabelDraftMessage::ConstInvalidatingWrite => {
+            plain(LabelMessageCode::CONST_INVALIDATING_WRITE)
+        }
         #[cfg(test)]
         LabelDraftMessage::ValueMovedHere => plain(LabelMessageCode::VALUE_MOVED_HERE),
         LabelDraftMessage::ConfigInputOrigin { input_name, origin } => DraftLabel {
@@ -275,6 +312,10 @@ pub(super) fn encode_label(
             plain(LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM)
         }
         LabelDraftMessage::TemplateStartsHere => plain(LabelMessageCode::TEMPLATE_STARTS_HERE),
+        LabelDraftMessage::SlotLoopStartsHere => plain(LabelMessageCode::SLOT_LOOP_STARTS_HERE),
+        LabelDraftMessage::TemplateInsertApplication => {
+            plain(LabelMessageCode::TEMPLATE_INSERT_APPLICATION)
+        }
         LabelDraftMessage::UnclosedScopeStartsHere => {
             plain(LabelMessageCode::UNCLOSED_SCOPE_STARTS_HERE)
         }
@@ -282,12 +323,6 @@ pub(super) fn encode_label(
             plain(LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE)
         }
         LabelDraftMessage::InnerBlockCloser => plain(LabelMessageCode::INNER_BLOCK_CLOSER),
-        LabelDraftMessage::ScopeOpenerStartsHere => {
-            plain(LabelMessageCode::SCOPE_OPENER_STARTS_HERE)
-        }
-        LabelDraftMessage::EarlierScopeOpenerOnLine => {
-            plain(LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE)
-        }
         LabelDraftMessage::ScopeCloserBeforeThis => {
             plain(LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS)
         }
@@ -432,7 +467,19 @@ impl LabelWord {
         match self.message_code() {
             LabelMessageCode::NONE => DurableLabelMessage::None,
             LabelMessageCode::PREVIOUS_DECLARATION => DurableLabelMessage::PreviousDeclaration,
+            LabelMessageCode::EXPECTED_TYPE_ORIGIN => DurableLabelMessage::ExpectedTypeOrigin,
+            LabelMessageCode::FOUND_TYPE_ORIGIN => DurableLabelMessage::FoundTypeOrigin,
+            LabelMessageCode::EARLIER_SELECTED_FIELD => DurableLabelMessage::EarlierSelectedField,
+            LabelMessageCode::EARLIER_CAPTURE_BINDING => DurableLabelMessage::EarlierCaptureBinding,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
+            LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
+            LabelMessageCode::EARLIER_MAP_KEY => DurableLabelMessage::EarlierMapKey,
+            LabelMessageCode::CONST_REFERENCE_ACQUIRED => {
+                DurableLabelMessage::ConstReferenceAcquired
+            }
+            LabelMessageCode::CONST_INVALIDATING_WRITE => {
+                DurableLabelMessage::ConstInvalidatingWrite
+            }
             #[cfg(test)]
             LabelMessageCode::VALUE_MOVED_HERE => DurableLabelMessage::ValueMovedHere,
             LabelMessageCode::CONFIG_INPUT_ORIGIN => {
@@ -494,6 +541,10 @@ impl LabelWord {
                 DurableLabelMessage::ConflictsWithEarlierHeadItem
             }
             LabelMessageCode::TEMPLATE_STARTS_HERE => DurableLabelMessage::TemplateStartsHere,
+            LabelMessageCode::SLOT_LOOP_STARTS_HERE => DurableLabelMessage::SlotLoopStartsHere,
+            LabelMessageCode::TEMPLATE_INSERT_APPLICATION => {
+                DurableLabelMessage::TemplateInsertApplication
+            }
             LabelMessageCode::UNCLOSED_SCOPE_STARTS_HERE => {
                 DurableLabelMessage::UnclosedScopeStartsHere
             }
@@ -501,12 +552,6 @@ impl LabelWord {
                 DurableLabelMessage::UnclosedDelimiterStartsHere
             }
             LabelMessageCode::INNER_BLOCK_CLOSER => DurableLabelMessage::InnerBlockCloser,
-            LabelMessageCode::SCOPE_OPENER_STARTS_HERE => {
-                DurableLabelMessage::ScopeOpenerStartsHere
-            }
-            LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE => {
-                DurableLabelMessage::EarlierScopeOpenerOnLine
-            }
             LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS => {
                 DurableLabelMessage::ScopeCloserBeforeThis
             }
@@ -549,7 +594,7 @@ impl SecondaryDiagnosticLabel {
         }
     }
 
-    /// The span this label points at. `None` when the span belongs to a foreign site.
+    /// The stored span, if present. A foreign-site record selects the owning context separately.
     pub(super) fn span(self) -> Option<SourceSpan> {
         self.span
     }
@@ -565,7 +610,16 @@ impl SecondaryDiagnosticLabel {
 pub(crate) enum DurableLabelMessage<'a> {
     None,
     PreviousDeclaration,
+    ExpectedTypeOrigin,
+    FoundTypeOrigin,
+    EarlierSelectedField,
+    EarlierCaptureBinding,
     ConflictingAccess,
+    MapKeyUse,
+    /// The earlier entry whose known key a later entry repeats.
+    EarlierMapKey,
+    ConstReferenceAcquired,
+    ConstInvalidatingWrite,
     #[cfg(test)]
     ValueMovedHere,
     ConfigInputOrigin {
@@ -581,15 +635,13 @@ pub(crate) enum DurableLabelMessage<'a> {
     EarlierTemplateHeadItem,
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
+    SlotLoopStartsHere,
+    TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,
     UnclosedDelimiterStartsHere,
     InnerBlockCloser,
-    /// The active opener of the scope that a misplaced closer tried to close.
-    ScopeOpenerStartsHere,
-    /// The opener that already occupies the physical line a nested opener shares.
-    EarlierScopeOpenerOnLine,
-    /// The legal `;` that authored content follows, or that a stacked closer duplicates.
+    /// The scope closer before disallowed trailing content.
     ScopeCloserBeforeThis,
     MissingExportDeclaration,
     ExternalImportSite,

@@ -9,40 +9,49 @@
 //! `InfrastructureFailure::hir_transformation` in this module means an internal
 //! HIR transformation or lowering invariant failure only. Normal user-facing source failures
 //! must be emitted during AST processing or earlier.
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::source::SourceSpan;
 
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringValue, ConstValueId, ConstValueVisit,
+    ConstStringValue, ConstValueGraphVisit, ConstValueId, ConstValueMetadata, ConstValueStore,
+    ConstValueVisit,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionStore;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastPolicyId, is_folded_collection_capacity_erasure,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::TypeId;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirVariantFieldRange;
 use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX, ValueKind,
+    HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField, OPTION_SOME_VARIANT_INDEX,
+    ValueKind,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
+use crate::compiler_frontend::hir::hir_expression::{LoweredExpression, LoweredResults};
 use crate::compiler_frontend::hir::hir_side_table::{HirLocalOriginKind, HirLocation};
-use crate::compiler_frontend::hir::ids::{FieldId, HirValueId, LocalId};
+use crate::compiler_frontend::hir::ids::{HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::regions::HirRegion;
-use crate::compiler_frontend::hir::statements::HirWriteTarget;
-use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
+use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+
+#[derive(Default)]
+struct ConstGraphLowering {
+    prelude: Vec<HirStatement>,
+    // Indices follow first occurrence, but initialisers complete in dependency order.
+    definitions: Vec<Option<LocalId>>,
+}
 
 impl<'a> HirBuilder<'a> {
     // WHAT: pre-registers all structs and functions before any HIR body lowering starts.
@@ -51,10 +60,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         ast: &Ast,
     ) -> Result<(), HirConstructionFailure> {
-        // Register choices FIRST so struct and function signature lowering can resolve them.
-        // WHY: choices are nominal types discovered from AST declarations. Pre-registering
-        //      them before expression lowering ensures `resolve_choice_id` is a pure
-        //      lookup and never needs lazy creation.
+        // Register named choices first. Hidden types may be materialised on demand.
         for choice_def in &ast.choice_definitions {
             self.register_choice_id(&choice_def.nominal_path)?;
         }
@@ -84,226 +90,337 @@ impl<'a> HirBuilder<'a> {
         self.validate_entry_presence(ast)
     }
 
-    // WHAT: registers folded AST module constants in the HIR lookup used by expression lowering.
-    // WHY: module constants stay compile-time data owned by the const store, so HIR only needs
-    // the path-to-value bindings that constant references resolve through.
-    pub(crate) fn lower_module_constants(&mut self) {
-        self.module_constants_by_name.clear();
-        for (path, id) in self.module_const_values.path_value_bindings() {
-            self.module_constants_by_name.insert(*path, id);
-        }
-    }
-
-    /// Lower one module-store value directly to a constant HIR expression.
-    ///
-    /// WHAT: maps the shared postorder store visitor to HIR's expression vocabulary for
-    /// references and const-record field access.
-    /// WHY: module constants are already folded; HIR must not rebuild an AST expression tree or
-    /// recursively lower a cloned declaration.
+    /// Lower one folded value as its own runtime materialisation.
     pub(crate) fn lower_const_store_expression(
         &mut self,
         value_id: ConstValueId,
         span: &Option<SourceSpan>,
-    ) -> Result<HirValueId, HirConstructionFailure> {
-        let store = std::mem::take(&mut self.module_const_values);
-        let result = store.fold_value(value_id, &mut |metadata, visit| {
-            let region = self.current_region_or_error()?;
-            let ty = self.lower_type_id(metadata.type_id)?;
-            #[cfg(feature = "benchmark_counters")]
-            if matches!(
-                visit,
-                ConstValueVisit::FixedScalar(_) | ConstValueVisit::Bool(_) | ConstValueVisit::Char(_)
-            ) {
-                increment_frontend_counter(FrontendCounter::CensusHirScalarPayloadCopiesSampled);
-            }
-            match visit {
-                ConstValueVisit::Number(value) => {
-                    #[cfg(feature = "benchmark_counters")]
-                    increment_frontend_counter(FrontendCounter::CensusHirNumberPayloadClonesSampled);
-                    self.validate_number_value_type(value, metadata.type_id)?;
-                    self.make_expression(
-                        span,
-                        HirExpressionKind::Number(value.clone()),
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    )
-                }
-                ConstValueVisit::FixedScalar(value) => self.make_expression(
-                    span,
-                    HirExpressionKind::FixedScalar(value),
-                    ty,
-                    ValueKind::Const,
-                    region,
-                ),
-                ConstValueVisit::Bool(value) => {
-                    self.make_expression(span, HirExpressionKind::Bool(value), ty, ValueKind::Const, region)
-                }
-                ConstValueVisit::Char(value) => {
-                    self.make_expression(span, HirExpressionKind::Char(value), ty, ValueKind::Const, region)
-                }
-                ConstValueVisit::String(value) => match value {
-                    ConstStringValue::Text(text) => self.make_expression(
-                        span,
-                        HirExpressionKind::StringLiteral(
-                            self.string_table.resolve(*text).to_owned(),
-                        ),
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    ),
-
-                    // Pieces stay structural in constant expressions exactly like
-                    // `HirExpressionKind::StructuralString` values from template lowering;
-                    // physical variant planning owns final URL text.
-                    ConstStringValue::Pieces(pieces) => {
-                        #[cfg(feature = "benchmark_counters")]
-                        increment_frontend_counter(FrontendCounter::CensusHirStructuralPiecesClonesSampled);
-                        let pieces = self.module.expressions.append_string_pieces(pieces, *span)?;
-                        self.make_expression(
-                            span,
-                            HirExpressionKind::StructuralString { pieces },
-                            ty,
-                            ValueKind::Const,
-                            region,
-                        )
-                    }
-                },
-                ConstValueVisit::Collection(values) => {
-                    let values = self.module.expressions.append_values(&values, *span)?;
-                    self.make_expression(
-                        span,
-                        HirExpressionKind::Collection(values),
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    )
-                }
-                ConstValueVisit::Record(fields) => {
-                    let struct_id = self.resolve_const_struct_id(metadata.type_id)?;
-                    let fields: Vec<(FieldId, HirValueId)> = fields
-                        .into_iter()
-                        .map(|field| {
-                            Ok((
-                                self.resolve_field_id_or_error(struct_id, field.name)?,
-                                field.value,
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, HirConstructionFailure>>()?;
-                    let fields = self.module.expressions.append_struct_fields(&fields, *span)?;
-                    self.make_expression(
-                        span,
-                        HirExpressionKind::StructConstruct { struct_id, fields },
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    )
-                }
-                ConstValueVisit::Choice {
-                    nominal_path,
-                    tag,
-                    fields,
-                } => {
-                    let choice_id = self.resolve_const_choice_id(
-                        nominal_path,
-                        metadata.type_id,
-                        span,
-                    )?;
-                    let fields: Vec<HirVariantField> = fields
-                        .into_iter()
-                        .map(|field| HirVariantField {
-                            name: self.path_fork.component(*field.name),
-                            value: field.value,
-                        })
-                        .collect();
-                    let fields = self.module.expressions.append_variant_fields(&fields, *span)?;
-                    self.make_expression(
-                        span,
-                        HirExpressionKind::VariantConstruct {
-                            carrier: HirVariantCarrier::Choice { choice_id },
-                            variant_index: tag,
-                            fields,
-                        },
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    )
-                }
-                ConstValueVisit::Range { start, end } => self.make_expression(
-                    span,
-                    HirExpressionKind::Range {
-                        start,
-                        end,
-                    },
-                    ty,
-                    ValueKind::Const,
-                    region,
-                ),
-                ConstValueVisit::Coerced(value) => Ok(value),
-                ConstValueVisit::OptionSome(value) => {
-                    // Option payload fields are named `value`, matching runtime
-                    // `VariantConstruct` producers and `VariantPayloadGet` readers.
-                    let value_name = self.string_table.intern("value");
-                    let fields = self.module.expressions.append_variant_fields(
-                        &[HirVariantField {
-                            name: Some(value_name),
-                            value,
-                        }],
-                        *span,
-                    )?;
-                    self.make_expression(
-                        span,
-                        HirExpressionKind::VariantConstruct {
-                            carrier: HirVariantCarrier::Option,
-                            variant_index: OPTION_SOME_VARIANT_INDEX,
-                            fields,
-                        },
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    )
-                }
-                ConstValueVisit::OptionNone => self.make_expression(
-                    span,
-                    HirExpressionKind::VariantConstruct {
-                        carrier: HirVariantCarrier::Option,
-                        variant_index: 0,
-                        fields: HirVariantFieldRange::empty(),
-                    },
-                    ty,
-                    ValueKind::Const,
-                    region,
-                ),
-                ConstValueVisit::Template { folded, .. } => match folded {
-                    Some(ConstStringValue::Text(value)) => self.make_expression(
-                        span,
-                        HirExpressionKind::StringLiteral(
-                            self.string_table.resolve(*value).to_owned(),
-                        ),
-                        ty,
-                        ValueKind::Const,
-                        region,
-                    ),
-
-                    // A piece-bearing template fold is the same structural string the
-                    // `String` arm above keeps constant, so it lowers with the same
-                    // expression vocabulary as `HirExpressionKind::StructuralString`.
-                    Some(ConstStringValue::Pieces(pieces)) => {
-                        let pieces = self.module.expressions.append_string_pieces(pieces, *span)?;
-                        self.make_expression(
-                            span,
-                            HirExpressionKind::StructuralString { pieces },
-                            ty,
-                            ValueKind::Const,
-                            region,
-                        )
-                    }
-                    None => Err(InfrastructureFailure::hir_transformation("HIR invariant: Template constant reached HIR constant expression lowering before AST materialized it. Non-renderable template.").into()),
-                },
-            }
+    ) -> Result<LoweredExpression, HirConstructionFailure> {
+        let placeholder =
+            ConstValueStore::with_execution_meter(self.module_const_values.execution_meter());
+        let store = std::mem::replace(&mut self.module_const_values, placeholder);
+        let mut graph = ConstGraphLowering::default();
+        let value = store.fold_value_graph(value_id, &mut |metadata, event| {
+            self.lower_const_graph_node(&mut graph, span, metadata, event)
         });
+        if value.is_ok()
+            && let Some(provenance) = store.folded_string_provenance(value_id)
+        {
+            // A named read, copy, or projection reaches this same selected value. Record its
+            // emitted dependency in the block that materialises it without walking its siblings.
+            self.accumulate_block_provenance(provenance.as_ref());
+        }
         self.module_const_values = store;
-        result
+        Ok(LoweredExpression {
+            prelude: graph.prelude,
+            value: value?,
+        })
+    }
+
+    /// Lower all the validated slots of one folded result with a shared allocation context.
+    pub(crate) fn lower_const_store_expressions(
+        &mut self,
+        roots: &[ConstValueId],
+        span: &Option<SourceSpan>,
+    ) -> Result<LoweredResults, HirConstructionFailure> {
+        if roots.is_empty() {
+            return Ok(LoweredResults {
+                prelude: Vec::new(),
+                values: Vec::new(),
+            });
+        }
+        let placeholder =
+            ConstValueStore::with_execution_meter(self.module_const_values.execution_meter());
+        let store = std::mem::replace(&mut self.module_const_values, placeholder);
+        let mut graph = ConstGraphLowering::default();
+        let mut values = Vec::with_capacity(roots.len());
+        let result = store
+            .fold_value_graph_roots(roots, |metadata, event| {
+                self.lower_const_graph_node(&mut graph, span, metadata, event)
+            })
+            .try_for_each(|value| {
+                values.push(value?);
+                Ok::<_, HirConstructionFailure>(())
+            });
+        if result.is_ok() {
+            for &root in roots {
+                if let Some(provenance) = store.folded_string_provenance(root) {
+                    self.accumulate_block_provenance(provenance.as_ref());
+                }
+            }
+        }
+        self.module_const_values = store;
+        result?;
+        Ok(LoweredResults {
+            prelude: graph.prelude,
+            values,
+        })
+    }
+
+    fn lower_const_graph_node(
+        &mut self,
+        graph: &mut ConstGraphLowering,
+        span: &Option<SourceSpan>,
+        metadata: &ConstValueMetadata,
+        event: ConstValueGraphVisit<'_, HirValueId>,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        let region = self.current_region_or_error()?;
+        let ty = self.lower_type_id(metadata.type_id)?;
+        let local = match event {
+            ConstValueGraphVisit::Reference(index) => graph
+                .definitions
+                .get(index)
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation(
+                        "Folded reference reached HIR before its allocation definition",
+                    )
+                })?,
+            ConstValueGraphVisit::Value {
+                visit, definition, ..
+            } => {
+                let value = self.lower_const_store_payload(
+                    span,
+                    metadata.type_id,
+                    ty,
+                    region,
+                    visit,
+                    // Without a definition there is no runtime load anywhere in the children.
+                    !graph.prelude.is_empty(),
+                )?;
+                let Some(index) = definition else {
+                    return Ok(value);
+                };
+                let initializer = self.module.expressions.expression(value);
+                let value = if initializer.ty == ty {
+                    value
+                } else {
+                    // Other transparent coercions may retype a constructor, but a load's
+                    // type must still agree with its place.
+                    if matches!(initializer.kind, HirExpressionKind::Load(_)) {
+                        return Err(InfrastructureFailure::hir_transformation(
+                            "Folded coercion changes the type of a shared allocation load",
+                        )
+                        .into());
+                    }
+                    self.replace_expression_metadata(value, span, Some(ty), None)?
+                };
+                let local = self.allocate_temp_local(ty, None)?;
+                let statement = HirStatement {
+                    id: self.allocate_node_id(),
+                    kind: HirStatementKind::Write {
+                        target: HirWriteTarget::DefineLocal(local),
+                        value,
+                    },
+                    span: None,
+                };
+                self.side_table.map_statement(*span, &statement);
+                graph.prelude.push(statement);
+                if index >= graph.definitions.len() {
+                    graph.definitions.resize(index + 1, None);
+                }
+                graph.definitions[index] = Some(local);
+                local
+            }
+        };
+        self.make_local_load_expression(local, ty, span, region)
+    }
+
+    fn lower_const_store_payload(
+        &mut self,
+        span: &Option<SourceSpan>,
+        type_id: TypeId,
+        ty: TypeId,
+        region: RegionId,
+        visit: ConstValueVisit<'_, HirValueId>,
+        may_load: bool,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        use ConstValueVisit as Value;
+        #[cfg(feature = "benchmark_counters")]
+        if matches!(
+            visit,
+            Value::FixedScalar(_) | Value::Bool(_) | Value::Char(_)
+        ) {
+            increment_frontend_counter(FrontendCounter::CensusHirScalarPayloadCopiesSampled);
+        }
+
+        let mut value_kind = ValueKind::Const;
+        let kind = match visit {
+            Value::Number(value) => {
+                #[cfg(feature = "benchmark_counters")]
+                increment_frontend_counter(FrontendCounter::CensusHirNumberPayloadClonesSampled);
+                self.validate_number_value_type(value, type_id)?;
+                HirExpressionKind::Number(value.clone())
+            }
+            Value::FixedScalar(value) => HirExpressionKind::FixedScalar(value),
+            Value::Bool(value) => HirExpressionKind::Bool(value),
+            Value::Char(value) => HirExpressionKind::Char(value),
+            Value::String(value)
+            | Value::Template {
+                folded: Some(value),
+                ..
+            } => match value {
+                ConstStringValue::Text(text) => {
+                    HirExpressionKind::StringLiteral(self.string_table.resolve(*text).to_owned())
+                }
+                // The physical variant planner resolves URL text for piece-bearing strings.
+                ConstStringValue::Pieces(pieces) => {
+                    #[cfg(feature = "benchmark_counters")]
+                    if matches!(visit, Value::String(_)) {
+                        increment_frontend_counter(
+                            FrontendCounter::CensusHirStructuralPiecesClonesSampled,
+                        );
+                    }
+                    HirExpressionKind::StructuralString {
+                        pieces: self
+                            .module
+                            .expressions
+                            .append_string_pieces(pieces, *span)?,
+                    }
+                }
+            },
+            Value::Collection(values) => {
+                value_kind = self.const_payload_value_kind(may_load, values.iter().copied());
+                HirExpressionKind::Collection(
+                    self.module.expressions.append_values(&values, *span)?,
+                )
+            }
+            Value::Map(entries) => {
+                value_kind = self.const_payload_value_kind(
+                    may_load,
+                    entries.iter().flat_map(|entry| [entry.key, entry.value]),
+                );
+                let entries = entries
+                    .into_iter()
+                    .map(|entry| HirMapEntry {
+                        key: entry.key,
+                        value: entry.value,
+                    })
+                    .collect::<Vec<_>>();
+                HirExpressionKind::MapLiteral(
+                    self.module
+                        .expressions
+                        .append_map_entries(&entries, *span)?,
+                )
+            }
+            Value::Record(fields) => {
+                let struct_id = self.struct_id_for_type(type_id)?;
+                let mut hir_fields = Vec::with_capacity(fields.len());
+                for field in fields {
+                    if may_load
+                        && value_kind == ValueKind::Const
+                        && self.module.expressions.expression(field.value).value_kind
+                            != ValueKind::Const
+                    {
+                        value_kind = ValueKind::RValue;
+                    }
+                    let field_id = self.resolve_field_id_or_error(struct_id, field.name)?;
+                    hir_fields.push((field_id, field.value));
+                }
+                HirExpressionKind::StructConstruct {
+                    struct_id,
+                    fields: self
+                        .module
+                        .expressions
+                        .append_struct_fields(&hir_fields, *span)?,
+                }
+            }
+            Value::Choice { tag, fields } => {
+                let choice_id = self.choice_id_for_type(type_id)?;
+                let mut hir_fields = Vec::with_capacity(fields.len());
+                for field in fields {
+                    if may_load
+                        && value_kind == ValueKind::Const
+                        && self.module.expressions.expression(field.value).value_kind
+                            != ValueKind::Const
+                    {
+                        value_kind = ValueKind::RValue;
+                    }
+                    hir_fields.push(HirVariantField {
+                        name: self.path_fork.component(*field.name),
+                        value: field.value,
+                    });
+                }
+                HirExpressionKind::VariantConstruct {
+                    carrier: HirVariantCarrier::Choice { choice_id },
+                    variant_index: tag,
+                    fields: self
+                        .module
+                        .expressions
+                        .append_variant_fields(&hir_fields, *span)?,
+                }
+            }
+            Value::Range { start, end } => {
+                value_kind = self.const_payload_value_kind(may_load, [start, end]);
+                HirExpressionKind::Range { start, end }
+            }
+            Value::Coerced(value) => {
+                let source = self.module.expressions.expression(value);
+                if source.ty == ty {
+                    return Ok(value);
+                }
+                let types = &self.type_environment;
+                if !is_folded_collection_capacity_erasure(types, source.ty, ty) {
+                    if types.is_collection(source.ty) || types.is_collection(ty) {
+                        return Err(InfrastructureFailure::hir_transformation(
+                            "Folded coercion cannot change collection type except to erase capacity",
+                        )
+                        .into());
+                    }
+                    return Ok(value);
+                }
+                value_kind = source.value_kind;
+                HirExpressionKind::Cast {
+                    source: value,
+                    policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+                }
+            }
+            Value::OptionSome(value) => {
+                value_kind = self.const_payload_value_kind(may_load, [value]);
+                let value_name = self.string_table.intern("value");
+                let fields = self.module.expressions.append_variant_fields(
+                    &[HirVariantField {
+                        name: Some(value_name),
+                        value,
+                    }],
+                    *span,
+                )?;
+                HirExpressionKind::VariantConstruct {
+                    carrier: HirVariantCarrier::Option,
+                    variant_index: OPTION_SOME_VARIANT_INDEX,
+                    fields,
+                }
+            }
+            Value::OptionNone => HirExpressionKind::VariantConstruct {
+                carrier: HirVariantCarrier::Option,
+                variant_index: 0,
+                fields: HirVariantFieldRange::empty(),
+            },
+            Value::Template { folded: None, .. } => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "HIR invariant: Template constant reached HIR constant expression lowering before AST materialized it. Non-renderable template.",
+                )
+                .into());
+            }
+        };
+        self.make_expression(span, kind, ty, value_kind, region)
+    }
+
+    fn const_payload_value_kind(
+        &self,
+        may_load: bool,
+        values: impl IntoIterator<Item = HirValueId>,
+    ) -> ValueKind {
+        if !may_load
+            || values
+                .into_iter()
+                .all(|id| self.module.expressions.expression(id).value_kind == ValueKind::Const)
+        {
+            ValueKind::Const
+        } else {
+            ValueKind::RValue
+        }
     }
 
     fn validate_number_value_type(
@@ -322,168 +439,42 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
-    fn resolve_const_struct_id(
-        &mut self,
-        type_id: TypeId,
-    ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
-        if let Some(TypeIdentityKey::GenericInstance(key)) =
-            self.type_environment.type_id_to_type_identity_key(type_id)
-        {
-            let nominal_path = self
-                .type_environment
-                .nominal_path(type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::HirConstruction,
-                        "HIR const record generic instance has no nominal path",
-                    )
-                })?
-                .to_owned();
-            return self.resolve_or_register_generic_struct(&key, &nominal_path, type_id);
-        }
-
-        let TypeDefinition::Struct(definition) =
-            self.type_environment.get(type_id).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    "HIR const record has unknown type",
-                )
-            })?
-        else {
-            return Err(InfrastructureFailure::hir_transformation(
-                "HIR invariant: const record value does not carry a struct type",
-            )
-            .into());
-        };
-        self.resolve_struct_id_from_nominal_path(&definition.path)
-    }
-
-    fn resolve_const_choice_id(
-        &mut self,
-        nominal_path: &PathId,
-        type_id: TypeId,
-        span: &Option<SourceSpan>,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        if let Some(TypeIdentityKey::GenericInstance(key)) =
-            self.type_environment.type_id_to_type_identity_key(type_id)
-        {
-            return self.resolve_or_register_generic_choice(&key, nominal_path, type_id, span);
-        }
-        self.resolve_choice_id(nominal_path)
-    }
-
-    fn register_struct_declaration(
+    pub(crate) fn register_struct_declaration(
         &mut self,
         name: &PathId,
         span: &Option<SourceSpan>,
-    ) -> Result<(), HirConstructionFailure> {
-        if self.structs_by_name.contains_key(name) {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "HIR invariant: duplicate struct declaration '{}' during HIR lowering",
-                self.symbol_name_for_diagnostics(name)
-            ))
-            .into());
-        }
-
-        let frontend_type_id = self
+    ) -> Result<crate::compiler_frontend::hir::ids::StructId, HirConstructionFailure> {
+        let type_id = self
             .type_environment
             .nominal_id_for_path(name)
-            .and_then(|nominal_id| self.type_environment.type_id_for_nominal_id(nominal_id))
+            .and_then(|id| self.type_environment.type_id_for_nominal_id(id))
             .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(CompilerStage::HirConstruction, format!(
-                    "HIR invariant: struct '{}' is not registered in TypeEnvironment during HIR lowering",
-                    self.symbol_name_for_diagnostics(name)
-                ))
-            })?;
-
-        let fields = self
-            .type_environment
-            .struct_definition_for(frontend_type_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    format!(
-                        "HIR invariant: nominal type '{}' is not a struct during HIR lowering",
-                        self.symbol_name_for_diagnostics(name)
-                    ),
+                InfrastructureFailure::hir_transformation(
+                    "Struct declaration has no canonical TypeId",
                 )
-            })?
-            .fields
-            .to_vec();
-
-        let struct_id = self.allocate_struct_id();
-        let mut hir_fields = Vec::with_capacity(fields.len());
-
-        for field in &fields {
-            // AST guarantees module-wide unique PathId symbols. For struct fields this
-            // means each field path must be prefixed by its parent struct path.
-            let Some(parent) = self.path_fork.try_parent(field.name) else {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: field '{}' has no parent struct path during HIR lowering",
-                    self.symbol_name_for_diagnostics(&field.name)
-                ))
-                .into());
-            };
-
-            if parent != *name {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: field '{}' is not prefixed by struct '{}'",
-                    self.symbol_name_for_diagnostics(&field.name),
-                    self.symbol_name_for_diagnostics(name)
-                ))
-                .into());
-            }
-
-            if self
-                .fields_by_struct_and_name
-                .contains_key(&(struct_id, field.name))
-            {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                    "HIR invariant: duplicate field '{}' in struct '{}'",
-                    self.symbol_name_for_diagnostics(&field.name),
-                    self.symbol_name_for_diagnostics(name)
-                ))
-                .into());
-            }
-
-            let field_location = if field.span.is_none() {
-                *span
-            } else {
-                field.span
-            };
-
-            let field_type = self.lower_type_id(field.type_id)?;
-            let field_id = self.allocate_field_id();
-
-            self.fields_by_struct_and_name
-                .insert((struct_id, field.name), field_id);
-            self.side_table.bind_field_name(field_id, field.name);
-            self.side_table
-                .map_ast_to_hir(field_location, HirLocation::Field(field_id));
-            self.side_table
-                .map_hir_source_span(HirLocation::Field(field_id), field.span);
-
-            hir_fields.push(HirField {
-                id: field_id,
-                ty: field_type,
-            });
-        }
-
-        let hir_struct = HirStruct {
-            id: struct_id,
-            frontend_type_id,
-            fields: hir_fields,
-        };
-
-        self.structs_by_name.insert(*name, struct_id);
-        self.side_table.bind_struct_name(struct_id, *name);
+            })?;
+        let id = self.struct_id_for_type(type_id)?;
         self.side_table
-            .map_ast_to_hir(*span, HirLocation::Struct(struct_id));
+            .map_ast_to_hir(*span, HirLocation::Struct(id));
         self.side_table
-            .map_hir_source_span(HirLocation::Struct(struct_id), *span);
-        self.push_struct(hir_struct);
+            .map_hir_source_span(HirLocation::Struct(id), *span);
+        Ok(id)
+    }
 
-        Ok(())
+    pub(crate) fn register_choice_id(
+        &mut self,
+        name: &PathId,
+    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
+        let type_id = self
+            .type_environment
+            .nominal_id_for_path(name)
+            .and_then(|id| self.type_environment.type_id_for_nominal_id(id))
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "Choice declaration has no canonical TypeId",
+                )
+            })?;
+        self.choice_id_for_type(type_id)
     }
 
     fn register_function_declaration(
@@ -559,7 +550,9 @@ impl<'a> HirBuilder<'a> {
         };
 
         let region_id = self.allocate_region_id();
-        self.push_region(HirRegion::lexical(region_id, None));
+        self.module
+            .regions
+            .push(HirRegion::lexical(region_id, None));
 
         let entry_block_id = self.allocate_block_id();
         let entry_block = crate::compiler_frontend::hir::blocks::HirBlock {
@@ -645,22 +638,21 @@ impl<'a> HirBuilder<'a> {
             .initializer()
             .map(|id| expressions.view(id))
             .transpose()?;
-        if initializer.is_some_and(|initializer| initializer.is_const_record_value()) {
-            if !self.module_constants_by_name.contains_key(&variable.id) {
-                return Err(InfrastructureFailure::hir_transformation(format!(
-                        "HIR invariant: body-local const record '{}' reached HIR without a folded store binding",
-                        self.symbol_name_for_diagnostics(&variable.id)
-                    )).into());
-            }
+        // Folded bindings have no runtime storage. Each use materialises its own graph.
+        if self
+            .module_const_values
+            .value_for_path(&variable.id)
+            .is_some()
+        {
             return Ok(());
         }
 
         if matches!(
             variable.value,
             DeclarationValue::PendingConstant
+                | DeclarationValue::PendingDefault
                 | DeclarationValue::Shell(_)
                 | DeclarationValue::Default(_)
-                | DeclarationValue::StructDefinition(_)
         ) {
             return Err(InfrastructureFailure::hir_transformation(
                 "Unresolved or non-runtime declaration owner reached HIR statement lowering",
@@ -710,6 +702,21 @@ impl<'a> HirBuilder<'a> {
             .into());
         }
 
+        let local_id = self.register_authored_local(name, ty, mutable, span, span)?;
+        self.locals_by_name.insert(name, local_id);
+        Ok(local_id)
+    }
+
+    /// Record source identity independently of visibility. Loop and pattern bindings
+    /// enter scope only on the edges where their values have been defined.
+    pub(super) fn register_authored_local(
+        &mut self,
+        name: PathId,
+        ty: TypeId,
+        mutable: bool,
+        span: Option<SourceSpan>,
+        ast_span: Option<SourceSpan>,
+    ) -> Result<LocalId, HirConstructionFailure> {
         let region = self.current_region_or_error()?;
         let block_id = self.current_block_id_or_error()?;
         let local_id = self.allocate_local_id();
@@ -725,12 +732,11 @@ impl<'a> HirBuilder<'a> {
         self.side_table.map_local_source(&local);
         self.register_local_in_block(block_id, local)?;
 
-        self.locals_by_name.insert(name, local_id);
         self.side_table.bind_local_name(local_id, name);
         self.side_table
             .bind_local_origin(local_id, HirLocalOriginKind::User, None, None);
         self.side_table
-            .map_ast_to_hir(span, HirLocation::Local(local_id));
+            .map_ast_to_hir(ast_span, HirLocation::Local(local_id));
 
         Ok(local_id)
     }

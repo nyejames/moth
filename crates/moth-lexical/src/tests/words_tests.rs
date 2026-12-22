@@ -1,6 +1,7 @@
 //! Tests for the shared exact source-word inventory.
 
 use super::{SourceWord, SourceWordClass, classify_source_word};
+use crate::identifier::is_reserved_user_name;
 
 #[test]
 fn non_word_spellings_stay_unclassified() {
@@ -22,9 +23,7 @@ fn non_word_spellings_stay_unclassified() {
         "block",
         "_block",
         "block_value",
-        "in",
         "group",
-        "into",
         "where",
         "u8",
         "i64",
@@ -55,4 +54,76 @@ fn exact_word_identity_preserves_case_and_literal_type_distinctions() {
     assert_eq!(true_literal.bool_literal_value(), Some(true));
     assert_eq!(true_type.class(), SourceWordClass::BuiltinType);
     assert_eq!(true_type.bool_literal_value(), None);
+}
+
+#[test]
+fn structural_words_are_exact_keywords_and_reserve_case_variants() {
+    for (spelling, word) in [
+        ("case", SourceWord::Case),
+        ("from", SourceWord::From),
+        ("in", SourceWord::In),
+        ("into", SourceWord::Into),
+        ("through", SourceWord::Through),
+        ("when", SourceWord::When),
+    ] {
+        assert_eq!(classify_source_word(spelling), Some(word));
+        assert_eq!(word.class(), SourceWordClass::Keyword);
+        assert!(is_reserved_user_name(spelling));
+    }
+    for reserved in [
+        "Case",
+        "__CASE",
+        "From",
+        "FROM",
+        "fRoM",
+        "_from",
+        "_From",
+        "__FROM",
+        "In",
+        "IN",
+        "iN",
+        "_in",
+        "_IN",
+        "__in",
+        "Into",
+        "_INTO",
+        "Through",
+        "__through",
+        "When",
+        "_WHEN",
+    ] {
+        assert_eq!(classify_source_word(reserved), None, "{reserved:?}");
+        assert!(
+            is_reserved_user_name(reserved),
+            "{reserved:?} should be reserved"
+        );
+    }
+    for ordinary in [
+        "caseload",
+        "fromage",
+        "from_",
+        "_from_x",
+        "inner",
+        "in_",
+        "_inx",
+        "into_value",
+        "throughput",
+        "whenever",
+    ] {
+        assert!(
+            !is_reserved_user_name(ordinary),
+            "{ordinary:?} only contains a structural keyword and stays ordinary"
+        );
+    }
+}
+
+#[test]
+fn retired_block_and_readiness_words_are_ordinary_names() {
+    for ordinary in [
+        "select", "Select", "_SELECT", "async", "Async", "__ASYNC", "yield", "Yield", "__yield",
+        "checked", "Checked", "_CHECKED",
+    ] {
+        assert_eq!(classify_source_word(ordinary), None, "{ordinary:?}");
+        assert!(!is_reserved_user_name(ordinary), "{ordinary:?}");
+    }
 }

@@ -1,8 +1,9 @@
--- A colon-spelled arm header is a statement boundary, not a target.
-classify |value I32| -> I32:
-    if value is:
-        1 => return 1
+-- A case header starts a sibling arm, not an export target.
+classify {value I32  -> I32:
+    if value {
+        case 1: return 1
         $export @missing symbol
-        next:
-    ;
-;
+        case 2: return 2
+        else: return 0
+    }
+}

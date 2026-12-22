@@ -29,11 +29,10 @@
 //!
 //! The view carries one `TemplateViewContext` produced by the shared
 //! composition path. The overlay-dimension entry accessors
-//! ([`TirView::expression_overlay`], [`TirView::slot_resolution_overlay`],
-//! [`TirView::wrapper_context_overlay`]) resolve which overlays are in play.
-//! Occurrence-keyed lookups ([`TirView::effective_expression_for_site`],
-//! [`TirView::effective_slot_resolution`], and
-//! [`TirView::effective_wrapper_context`]) resolve an effective value for a
+//! ([`TirView::expression_overlay`], [`TirView::slot_resolution_overlay`])
+//! resolve which overlays are in play. Occurrence-keyed lookups
+//! ([`TirView::effective_expression_for_site`] and
+//! [`TirView::effective_slot_resolution`]) resolve an effective value for a
 //! specific site or occurrence by reading the current view context. When no
 //! overlay entry covers the requested key, the caller falls back to the
 //! structural node.
@@ -49,18 +48,17 @@ use std::fmt;
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 
-use super::ids::ChildTemplateOccurrenceId;
 use super::ids::{ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionView,
 };
 use crate::compiler_frontend::ast::templates::template::Template;
 
-use super::node::{TemplateIr, TemplateIrNode, TirSlotPlaceholder};
+use super::node::{TemplateIr, TemplateIrNode};
+use crate::compiler_frontend::source::SourceSpan;
 
 use super::overlays::{
     TemplateViewContext, TirExpressionOverlay, TirSlotResolution, TirSlotResolutionOverlay,
-    TirWrapperContext, TirWrapperContextOverlay,
 };
 use super::store::TemplateIrStore;
 
@@ -108,14 +106,11 @@ pub(super) fn structural_transition_context(
 ) -> TemplateViewContext {
     TemplateViewContext {
         expression_overlay: parent_context.expression_overlay,
-        slot_resolution: reference_phase
-            .is_at_least(TemplateTirPhase::Composed)
-            .then_some(referenced_context.slot_resolution)
-            .flatten(),
-        wrapper_context: reference_phase
-            .is_at_least(TemplateTirPhase::Composed)
-            .then_some(referenced_context.wrapper_context)
-            .flatten(),
+        slot_resolution: if reference_phase.is_at_least(TemplateTirPhase::Composed) {
+            referenced_context.slot_resolution
+        } else {
+            parent_context.slot_resolution
+        },
     }
 }
 
@@ -287,31 +282,17 @@ impl<'a> TirView<'a> {
 
     /// Enters a structural child while retaining the current complete expression overlay.
     ///
-    /// Parsed references cannot yet authorize their slot or wrapper dimensions. Composed and
-    /// later references carry those dimensions, while the current root overlay remains the
-    /// expression authority for the complete structural subtree.
+    /// A parsed child inherits the parent's slot resolution. From composition onwards
+    /// the child supplies its own slot resolution, even when it has no overrides.
     pub(crate) fn structural_child(
         &self,
         reference: super::refs::TemplateTirChildReference,
     ) -> Result<TirView<'a>, InfrastructureFailure> {
-        self.structural_transition(
+        self.transition(
             reference.root,
             reference.phase,
-            reference.context,
+            structural_transition_context(self.context(), reference.phase, reference.context),
             "structural_child",
-        )
-    }
-
-    /// Enters a wrapper through the same structural transition as a child template.
-    pub(crate) fn wrapper(
-        &self,
-        reference: super::refs::TemplateWrapperReference,
-    ) -> Result<TirView<'a>, InfrastructureFailure> {
-        self.structural_transition(
-            reference.root,
-            reference.phase,
-            reference.context,
-            "wrapper",
         )
     }
 
@@ -345,17 +326,6 @@ impl<'a> TirView<'a> {
             reference.context,
             "nested_template_value",
         )
-    }
-
-    fn structural_transition(
-        &self,
-        root: TemplateIrId,
-        phase: TemplateTirPhase,
-        referenced_context: TemplateViewContext,
-        owner: &str,
-    ) -> Result<TirView<'a>, InfrastructureFailure> {
-        let context = structural_transition_context(self.context(), phase, referenced_context);
-        self.transition(root, phase, context, owner)
     }
 
     fn transition(
@@ -415,12 +385,28 @@ impl<'a> TirView<'a> {
         self.store
     }
 
-    /// Looks up a slot placeholder by occurrence.
-    pub(crate) fn slot_placeholder(
+    /// A forwarded receiver is filled by the outer application, not by
+    /// the declaration that supplied its capacity. An ordinary child starts
+    /// an independent construction and must not inherit that attribution.
+    pub(super) fn receiver_span(
         &self,
-        occurrence: SlotOccurrenceId,
-    ) -> Option<&'a TirSlotPlaceholder> {
-        self.store.slot_placeholder(occurrence)
+        node: &TemplateIrNode,
+        enclosing: Option<SourceSpan>,
+    ) -> Result<Option<SourceSpan>, InfrastructureFailure> {
+        if node.inherits_slot_contract {
+            // A guard shares its parent's proof. A projected receiver
+            // also carries the original application site, even when local
+            // reconstruction has flattened the enclosing construction.
+            return Ok(if node.is_head_receiver_application {
+                enclosing.or(node.span)
+            } else {
+                enclosing
+            });
+        }
+        if node.is_head_receiver_application {
+            return Ok(enclosing.or(self.root_template()?.span).or(node.span));
+        }
+        Ok(None)
     }
 
     /// Resolves the root template or reports broken store authority.
@@ -431,6 +417,19 @@ impl<'a> TirView<'a> {
                 self.identity.root
             ))
         })
+    }
+
+    /// Plan markers refer to render roots owned by the application, not
+    /// by each replay site. Visit those roots once under this exact view.
+    pub(in crate::compiler_frontend::ast::templates) fn render_roots(
+        &self,
+    ) -> Result<impl Iterator<Item = TemplateIrNodeId> + 'a, InfrastructureFailure> {
+        let template = self.root_template()?;
+        let plan = template
+            .runtime_slot_plan
+            .map(|id| super::slot_plan::runtime_slot_plan_roots(self.store, id))
+            .transpose()?;
+        Ok(std::iter::once(template.root).chain(plan.into_iter().flatten()))
     }
 
     /// Returns an immutable borrow of the effective node at `node_ref`.
@@ -515,29 +514,6 @@ impl<'a> TirView<'a> {
         Ok(Some(overlay))
     }
 
-    /// Resolves the wrapper-context overlay named by this view.
-    pub(crate) fn wrapper_context_overlay(
-        &self,
-    ) -> Result<Option<&'a TirWrapperContextOverlay>, InfrastructureFailure> {
-        let Some(overlay_id) = self.identity.context.wrapper_context else {
-            return Ok(None);
-        };
-
-        let overlay = self
-            .store
-            .wrapper_context_overlay(overlay_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!(
-                        "TirView::wrapper_context_overlay: overlay {} does not exist in the store",
-                        overlay_id
-                    ),
-                )
-            })?;
-
-        Ok(Some(overlay))
-    }
     /// Returns the override expression for an `ExpressionSiteId`, if the view
     /// context provides one.
     ///
@@ -586,26 +562,6 @@ impl<'a> TirView<'a> {
 
         Ok(overlay.resolution_for_occurrence(occurrence_id))
     }
-
-    /// Returns the effective wrapper context for a child-template occurrence.
-    ///
-    /// WHAT: resolves the wrapper-context overlay entry for this view's value
-    ///       context, then looks up the context for `occurrence_id` within that
-    ///       entry. Returns `Ok(None)` when no wrapper-context overlay exists or
-    ///       the overlay has no entry for this child occurrence.
-    /// WHY: view-native folding uses this to apply inherited child
-    ///      wrappers around a child-template emission without mutating the
-    ///      shared structural root.
-    pub(crate) fn effective_wrapper_context(
-        &self,
-        occurrence_id: ChildTemplateOccurrenceId,
-    ) -> Result<Option<&'a TirWrapperContext>, InfrastructureFailure> {
-        let Some(overlay) = self.wrapper_context_overlay()? else {
-            return Ok(None);
-        };
-
-        Ok(overlay.context_for_occurrence(occurrence_id))
-    }
 }
 
 // `owner` only reaches error text. Taking it as `Display` lets the transition pass
@@ -630,15 +586,6 @@ pub(crate) fn validate_context(
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!("{owner}: slot resolution overlay {id} does not exist in the store"),
-        ));
-    }
-
-    if let Some(id) = context.wrapper_context
-        && store.wrapper_context_overlay(id).is_none()
-    {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!("{owner}: wrapper context overlay {id} does not exist in the store"),
         ));
     }
 

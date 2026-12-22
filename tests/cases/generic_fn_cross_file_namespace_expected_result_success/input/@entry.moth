@@ -1,4 +1,5 @@
 @helpers as helpers
 
-values {I32} = helpers.empty_values()
-~[: [values.length()] ]
+values [I32] = helpers.empty_values()
+$runtime
+[: [values.length()] ]

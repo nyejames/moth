@@ -1,0 +1,4 @@
+$export
+open #String = [:[if from who:Yes]]
+$export
+closed #= [open:]

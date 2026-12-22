@@ -323,7 +323,7 @@ fn expand_node<'a>(
         | NodeKind::ExpressionStatement(value) => push_expression(*value, context, out),
 
         NodeKind::NeverCall(call) => {
-            if let Some(receiver) = call.receiver {
+            if let Some((receiver, _)) = call.receiver {
                 push_expression(receiver, context, out);
             }
             for argument in &call.arguments {
@@ -404,6 +404,12 @@ fn expand_expression<'a>(
             })?;
         }
         Operation::Reference(_) => {}
+        Operation::PendingDefault(_) => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "pending field default reached completed AST validation",
+            ));
+        }
         Operation::Copy(place) => expand_place(place, context, out)?,
         Operation::FieldAccess { base, .. } => push_expression(base.id(), context, out),
         Operation::NumericUnary { operand, facts } => {
@@ -494,9 +500,7 @@ fn expand_expression<'a>(
                 push_expression(entry.value().id(), context, out);
             }
         }
-        Operation::Struct { fields }
-        | Operation::Choice { fields, .. }
-        | Operation::RouteConstruct { fields, .. } => {
+        Operation::Struct { fields } | Operation::Choice { fields, .. } => {
             for field in fields.iter() {
                 push_expression(field.value().id(), context, out);
             }
@@ -687,24 +691,54 @@ fn expand_owned_runtime_template_node<'a>(
     out: &mut Vec<Step<'a>>,
 ) -> Result<(), InfrastructureFailure> {
     match node {
-        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. } => {
+        OwnedRuntimeTemplateNode::DynamicExpression { expression, .. }
+        | OwnedRuntimeTemplateNode::OrderedExpression { expression, .. } => {
             push_expression(*expression, context, out);
             Ok(())
         }
+
+        OwnedRuntimeTemplateNode::Ordered {
+            collection_type,
+            element_type,
+            ..
+        } => {
+            validate_type_id(*collection_type, context)?;
+            validate_type_id(*element_type, context)
+        }
+        OwnedRuntimeTemplateNode::FixedText {
+            collection_type, ..
+        } => validate_type_id(*collection_type, context),
 
         OwnedRuntimeTemplateNode::Conditional { selector, .. } => {
             expand_template_branch_selector(selector, context, out)
         }
 
-        OwnedRuntimeTemplateNode::Loop { header, .. } => {
+        OwnedRuntimeTemplateNode::Loop {
+            header,
+            slot_source,
+            ..
+        } => {
+            if let Some(slot_source) = slot_source {
+                validate_type_id(slot_source.collection_type, context)?;
+                validate_type_id(slot_source.element_type, context)?;
+            }
             expand_template_loop_header(header, context, out)
+        }
+        OwnedRuntimeTemplateNode::LoopHead(head) => {
+            if let Some(element) = head.aggregate_element {
+                validate_type_id(element, context)?;
+            }
+            Ok(())
         }
 
         OwnedRuntimeTemplateNode::Sequence { .. }
         | OwnedRuntimeTemplateNode::Text { .. }
-        | OwnedRuntimeTemplateNode::ConstantText { .. }
+        | OwnedRuntimeTemplateNode::OrderedConstant { .. }
         | OwnedRuntimeTemplateNode::ChildTemplate { .. }
-        | OwnedRuntimeTemplateNode::ConditionalWrapper { .. }
+        | OwnedRuntimeTemplateNode::OrderedChild { .. }
+        | OwnedRuntimeTemplateNode::Provenance(_)
+        | OwnedRuntimeTemplateNode::LoopHeadReceiver
+        | OwnedRuntimeTemplateNode::LoopAggregate(_)
         | OwnedRuntimeTemplateNode::AggregateOutput
         | OwnedRuntimeTemplateNode::RuntimeSlotSite { .. }
         | OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { .. }
@@ -722,7 +756,7 @@ fn expand_template_branch_selector<'a>(
             push_expression(*condition, context, out);
             Ok(())
         }
-        TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
+        TemplateBranchSelector::Pattern { scrutinee, pattern } => {
             push_expression(*scrutinee, context, out);
             expand_match_pattern(pattern, context, out)
         }
@@ -757,6 +791,9 @@ fn expand_template_loop_header<'a>(
                 push_expression(*step, context, out);
             }
         }
+        TemplateLoopHeader::SlotCollection { bindings } => {
+            expand_loop_bindings(bindings, context, out)?;
+        }
     }
     Ok(())
 }
@@ -783,7 +820,7 @@ fn expand_match_pattern<'a>(
                 }
             }
         }
-        MatchPattern::ChoiceVariant { captures, .. } => {
+        MatchPattern::Custom { captures, .. } => {
             for capture in captures {
                 validate_type_id(capture.type_id, context)?;
             }

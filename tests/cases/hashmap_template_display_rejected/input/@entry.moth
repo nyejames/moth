@@ -1,2 +1,3 @@
-scores ~{String = I32} = {"Priya" = 10}
-~[:[scores]]
+scores ~[String = I32] = ["Priya" = 10]
+$runtime
+[:[scores]]

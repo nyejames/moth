@@ -1,0 +1,8 @@
+card #String = [:[from = "Draft"]]
+echo {value String -> String:
+    return value
+}
+wrong_grouped_argument { -> String:
+    return echo((card))
+}
+[:ok]

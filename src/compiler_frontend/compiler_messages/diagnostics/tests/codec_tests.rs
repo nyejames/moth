@@ -226,8 +226,8 @@ fn type_fact_stores_raw_ids_until_capture_and_reads_display_ids() {
 
 #[test]
 fn unit_fact_round_trips_every_type_mismatch_context() {
-    for code in 1..=23 {
-        let context = TypeMismatchContext::from_code(code).expect("codes 1 to 23 are assigned");
+    for code in 1..=24 {
+        let context = TypeMismatchContext::from_code(code).expect("codes 1 to 24 are assigned");
         assert_eq!(context.code(), code);
         let mut word = [0u32; 1];
         UnitFact::<TypeMismatchContext>::encode(&context, &mut word)
@@ -238,7 +238,7 @@ fn unit_fact_round_trips_every_type_mismatch_context() {
         );
     }
     assert!(TypeMismatchContext::from_code(0).is_none());
-    assert!(TypeMismatchContext::from_code(24).is_none());
+    assert!(TypeMismatchContext::from_code(25).is_none());
 }
 
 #[test]
@@ -247,6 +247,7 @@ fn capacity_resource_fact_round_trips_every_group() {
         CapacityResource::Hir(HirCapacityResource::ExpressionRows),
         CapacityResource::Ast(AstCapacityResource::ExpressionRows),
         CapacityResource::PathNodes,
+        CapacityResource::CustomTypeNesting,
         CapacityResource::Store(DiagnosticCapacityResource::Records),
         CapacityResource::Store(DiagnosticCapacityResource::FactValue),
         CapacityResource::Store(DiagnosticCapacityResource::TypeDisplays),
@@ -314,6 +315,39 @@ fn message_less_labels_encode_to_none_and_keep_their_span() {
 }
 
 #[test]
+fn spread_structure_reasons_round_trip_through_unit_codec() {
+    use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason as Reason;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateStructureCode;
+    use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+
+    for (reason, type_id) in [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            Some(builtin_type_ids::BOOL),
+        ),
+        (
+            Reason::SpreadRequiresString {
+                type_id: builtin_type_ids::CHAR,
+            },
+            Some(builtin_type_ids::CHAR),
+        ),
+        (Reason::SpreadInSlotArgument, None),
+        (Reason::SpreadRequiresCompletedValue, None),
+    ] {
+        let code = InvalidTemplateStructureCode::of(&reason);
+        let mut words = [0];
+        UnitFact::<InvalidTemplateStructureCode>::encode(&code, &mut words).unwrap();
+        let decoded = UnitFact::<InvalidTemplateStructureCode>::decode(&words).unwrap();
+        assert_eq!(decoded.to_reason(type_id, None), Some(reason));
+        if type_id.is_some() {
+            assert!(decoded.to_reason(None, None).is_none());
+        }
+    }
+}
+
+#[test]
 fn template_head_conflict_codec_round_trips_every_reason_and_kind() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::OptTemplateHeadConflictFact;
     use crate::compiler_frontend::compiler_messages::{
@@ -324,21 +358,21 @@ fn template_head_conflict_codec_round_trips_every_reason_and_kind() {
     use TemplateHeadConflictOwner::{EarlierItem, IncomingItem};
     use TemplateHeadConflictReason::{
         DiscardedCommentDirectiveMustBeOnlyMeaningfulItem, DuplicateExclusiveDirective,
-        MultipleFormatters, SlotDirectiveMustBeExclusive, SuppliedDirectiveMustBeExclusive,
+        MultipleFormatters, PresenceGuardMustBeExclusive, SlotDeclarationMustBeExclusive,
     };
-    use TemplateHeadItemKind::{ControlFlow, Directive, Expression};
+    use TemplateHeadItemKind::{ControlFlow, Directive, Expression, Keyword};
 
     let reasons = [
         MultipleFormatters,
         DuplicateExclusiveDirective,
         DiscardedCommentDirectiveMustBeOnlyMeaningfulItem,
-        SuppliedDirectiveMustBeExclusive,
-        SlotDirectiveMustBeExclusive,
+        PresenceGuardMustBeExclusive,
+        SlotDeclarationMustBeExclusive,
     ];
     for reason in reasons {
         for owner in [EarlierItem, IncomingItem] {
-            for incoming_kind in [Directive, Expression, ControlFlow] {
-                for earlier_kind in [Directive, Expression, ControlFlow] {
+            for incoming_kind in [Directive, Keyword, Expression, ControlFlow] {
+                for earlier_kind in [Directive, Keyword, Expression, ControlFlow] {
                     let conflict = StoredTemplateHeadConflict {
                         reason,
                         owner,
@@ -369,17 +403,19 @@ fn template_head_conflict_codec_rejects_reserved_and_malformed_words() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::OptTemplateHeadConflictFact;
 
     // Reason 1, incoming directive, earlier directive.
-    let valid = 1 | (1 << 4) | (1 << 6);
+    let valid = 1 | (1 << 4) | (1 << 7);
     assert!(OptTemplateHeadConflictFact::decode(&[valid]).is_some());
 
     for (word, why) in [
-        (valid | (1 << 8), "a bit above the packed fields"),
+        (valid | (1 << 10), "a bit above the packed fields"),
         (valid | (1 << 31), "a high reserved bit"),
-        ((1 << 4) | (1 << 6), "reason zero"),
-        (6 | (1 << 4) | (1 << 6), "an unused reason code"),
-        (7 | (1 << 4) | (1 << 6), "an unused reason code"),
+        ((1 << 4) | (1 << 7), "reason zero"),
+        (6 | (1 << 4) | (1 << 7), "an unused reason code"),
+        (7 | (1 << 4) | (1 << 7), "an unused reason code"),
         (1 | (1 << 4), "an absent earlier item kind"),
-        (1 | (1 << 6), "an absent incoming item kind"),
+        (1 | (1 << 7), "an absent incoming item kind"),
+        (1 | (5 << 4) | (1 << 7), "an unused incoming item kind"),
+        (1 | (1 << 4) | (5 << 7), "an unused earlier item kind"),
     ] {
         assert_eq!(
             OptTemplateHeadConflictFact::decode(&[word]),
@@ -396,6 +432,14 @@ fn every_label_message_maps_to_its_code() {
         (
             LabelDraftMessage::PreviousDeclaration,
             LabelMessageCode::PREVIOUS_DECLARATION,
+        ),
+        (
+            LabelDraftMessage::EarlierSelectedField,
+            LabelMessageCode::EARLIER_SELECTED_FIELD,
+        ),
+        (
+            LabelDraftMessage::EarlierCaptureBinding,
+            LabelMessageCode::EARLIER_CAPTURE_BINDING,
         ),
         (
             LabelDraftMessage::ConflictingAccess,
@@ -499,19 +543,10 @@ fn every_label_message_maps_to_its_code() {
             LabelMessageCode::EXTERNAL_IMPORT_SITE,
         ),
         (
-            LabelDraftMessage::ScopeOpenerStartsHere,
-            LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
-        ),
-        (
-            LabelDraftMessage::EarlierScopeOpenerOnLine,
-            LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE,
-        ),
-        (
             LabelDraftMessage::ScopeCloserBeforeThis,
             LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS,
         ),
     ];
-    assert_eq!(cases.len(), 27);
     for (message, code) in cases {
         let (label, _) = encode(message);
         assert_eq!(label.message, code);
@@ -1003,17 +1038,6 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
                 target_name,
                 reason_name: Some(requirement_name),
                 trait_name: None,
-            },
-            0,
-        ),
-        (
-            Shape::ParameterContractMismatch { parameter_index: 2 },
-            Shape::ParameterContractMismatch { parameter_index: 2 },
-            vec![target_name, requirement_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: Some(requirement_name),
-                trait_name: Some(trait_name),
             },
             0,
         ),

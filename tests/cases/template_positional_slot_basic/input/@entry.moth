@@ -1,6 +1,15 @@
 wrapper #= [:
-Positional 1: [$slot 1]
-Default: [$slot]
+Positional 1: [from 1]
+Default: [from]
 ]
 
-~[wrapper, "P1": Body Text]
+$runtime
+[wrapper, "P1": Body Text]
+count #I32 = 42
+$runtime
+[wrapper, count: Numeric Body]
+letters #[2 Char] = ['a', 'b']
+$runtime
+[wrapper, letters: Fixed Body]
+$runtime
+['a', 'b', 'c', wrapper, 2, 3, 5: Routed]

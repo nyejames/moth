@@ -339,7 +339,10 @@ fn boracle_hir_projection_to_distinct_destination_preserves_stored_child_origin(
         use_row.kind == UseKind::Read
             && problem.places()[use_row.place.index()].root == source_binding
             && problem.places()[use_row.place.index()].projections.as_ref()
-                == [super::super::problem::ProjectionElem::FixedIndex(0)]
+                == [super::super::problem::ProjectionElem::Payload {
+                    variant: OPTION_SOME_VARIANT_INDEX as u32,
+                    field: 0,
+                }]
     }));
     assert!(problem.uses().iter().any(|use_row| {
         use_row.kind == UseKind::BindingWrite(projection.2) && use_row.place == projection.2.place()
@@ -409,7 +412,10 @@ fn boracle_hir_aggregate_rebinding_replaces_stale_child_origin() {
             && problem.places()[use_row.place.index()].root
                 == problem.places()[projection.1.index()].root
             && problem.places()[use_row.place.index()].projections.as_ref()
-                == [super::super::problem::ProjectionElem::FixedIndex(0)]
+                == [super::super::problem::ProjectionElem::Payload {
+                    variant: OPTION_SOME_VARIANT_INDEX as u32,
+                    field: 0,
+                }]
     }));
     assert!(problem.uses().iter().any(|use_row| {
         use_row.kind == UseKind::BindingWrite(projection.2) && use_row.place == projection.2.place()
@@ -765,7 +771,7 @@ fn boracle_alpha_shared_subset_differential_disagreements_are_classified() {
         let external_packages = ExternalPackageRegistry::new();
         let path_fork = crate::compiler_frontend::symbols::path_interner::PathInternerFork::empty();
         let type_environment = TypeEnvironment::new();
-        let alpha_accepts = super::super::check_borrows(
+        let alpha_accepts = super::super::check_borrows_cold(
             &module,
             &type_environment,
             &external_packages,
@@ -773,7 +779,7 @@ fn boracle_alpha_shared_subset_differential_disagreements_are_classified() {
             &string_table,
         )
         .is_ok();
-        let problem = super::super::problem::from_hir(&module, &function, None, None)
+        let problem = super::super::problem::from_hir(&module, &function, None, None, None)
             .expect("shared differential HIR should extract");
         let boracle_accepts = !super::BoracleSolver::solve(&problem)
             .expect("shared differential problem should solve")
@@ -2008,6 +2014,7 @@ fn alias_params_call_parts(parameter_indices: Vec<usize>) -> BorrowProblemParts 
         calls: vec![Call {
             id: super::super::problem::CallId::new(0),
             label: "alias-call".to_owned(),
+            opaque_stores: false,
         }],
         uses: vec![
             Use {
@@ -2044,6 +2051,7 @@ fn alias_params_call_parts(parameter_indices: Vec<usize>) -> BorrowProblemParts 
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -2057,6 +2065,7 @@ fn alias_params_call_parts(parameter_indices: Vec<usize>) -> BorrowProblemParts 
                     arguments: vec![CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     }]
                     .into_boxed_slice(),
@@ -2117,6 +2126,7 @@ fn uninitialized_argument_alias_params_problem() -> BorrowProblem {
         calls: vec![Call {
             id: super::super::problem::CallId::new(0),
             label: "alias-call".to_owned(),
+            opaque_stores: false,
         }],
         uses: vec![
             Use {
@@ -2144,6 +2154,7 @@ fn uninitialized_argument_alias_params_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -2157,6 +2168,7 @@ fn uninitialized_argument_alias_params_problem() -> BorrowProblem {
                     arguments: vec![CallArgument {
                         place: PlaceId::new(0),
                         access: super::super::problem::AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     }]
                     .into_boxed_slice(),
@@ -2221,6 +2233,7 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
         calls: vec![Call {
             id: super::super::problem::CallId::new(0),
             label: "partial-alias-call".to_owned(),
+            opaque_stores: false,
         }],
         uses: vec![
             Use {
@@ -2264,6 +2277,7 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(0),
                         access: AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(0),
                     },
                 },
@@ -2278,6 +2292,7 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
                     argument: CallArgument {
                         place: PlaceId::new(1),
                         access: AccessKind::Shared,
+                        reserve_then_activate: false,
                         use_id: UseId::new(1),
                     },
                 },
@@ -2292,11 +2307,13 @@ fn partial_argument_alias_params_problem() -> BorrowProblem {
                         CallArgument {
                             place: PlaceId::new(0),
                             access: AccessKind::Shared,
+                            reserve_then_activate: false,
                             use_id: UseId::new(0),
                         },
                         CallArgument {
                             place: PlaceId::new(1),
                             access: AccessKind::Shared,
+                            reserve_then_activate: false,
                             use_id: UseId::new(1),
                         },
                     ]
@@ -2654,11 +2671,13 @@ fn same_call_conflict_problem() -> BorrowProblem {
     let first_argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Shared,
+        reserve_then_activate: false,
         use_id: UseId::new(0),
     };
     let second_argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Exclusive,
+        reserve_then_activate: false,
         use_id: UseId::new(1),
     };
     BorrowProblem::new(with_return_terminator(BorrowProblemParts {
@@ -2695,6 +2714,7 @@ fn same_call_conflict_problem() -> BorrowProblem {
         calls: vec![Call {
             id: super::super::problem::CallId::new(0),
             label: "same-call-conflict".to_owned(),
+            opaque_stores: false,
         }],
         events: vec![
             Event::new(
@@ -2800,11 +2820,8 @@ fn hir_option_projection_problem_with_rebinding(rebind: bool) -> BorrowProblem {
     );
     let projected = append_hir_expression(
         &mut module,
-        HirExpressionKind::VariantPayloadGet {
-            carrier: HirVariantCarrier::Option,
+        HirExpressionKind::OptionPayloadGet {
             source: source_load,
-            variant_index: OPTION_SOME_VARIANT_INDEX,
-            field_index: 0,
         },
         ValueKind::RValue,
         region,
@@ -2868,7 +2885,7 @@ fn hir_option_projection_problem_with_rebinding(rebind: bool) -> BorrowProblem {
             None,
         )),
     };
-    super::super::problem::from_hir(&module, &function, None, None)
+    super::super::problem::from_hir(&module, &function, None, None, None)
         .expect("option payload projection should extract")
 }
 

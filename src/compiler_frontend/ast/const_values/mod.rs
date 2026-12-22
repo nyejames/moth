@@ -16,6 +16,7 @@
 
 pub(crate) mod binding;
 pub(crate) mod const_execution;
+pub(crate) mod required_calls;
 pub(crate) mod resolver;
 pub(crate) mod store;
 

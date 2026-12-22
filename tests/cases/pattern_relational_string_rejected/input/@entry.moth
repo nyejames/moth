@@ -2,7 +2,7 @@
 
 value ~= "apple"
 
-if value is:
-    < "m" => [:unreachable]
-    else => [:fallback]
-;
+if value {
+    case < "m": [:unreachable]
+    else: [:fallback]
+}

@@ -18,17 +18,22 @@
 //! carries source diagnostics when authored input exceeds a compact HIR store capacity; other
 //! source failures are emitted by AST or earlier stages.
 
+use std::num::NonZeroU32;
+
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    ArgumentListView, CallView, CastFacts, CollectionCall, ExpressionListView,
-    ExpressionOperationView, ExpressionView, FieldListView, HandlingRecord, MapCall, MapListView,
-    PlaceView, ResolvedCallableTarget,
+    ArgumentListView, CallView, CastFacts, CollectionCall, ConstructorFieldView,
+    ExpressionListView, ExpressionOperationView, ExpressionView, FieldListView, HandlingRecord,
+    MapCall, MapListView, PlaceView, ResolvedCallableTarget,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     CastHandling, FallibleExpressionHandling, ResolvedCastEvidence,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::FailureDisposition;
+use crate::compiler_frontend::ast::statements::value_production::expression_build::{
+    constant_result_block_slots, validate_result_slots,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
-    ValueBlock, ValueCatchBlock,
+    ValueBlock, ValueCatchBlock, optional_cast_catch_target,
 };
 use crate::compiler_frontend::builtins::casts::evidence::type_id_for_builtin_target;
 use crate::compiler_frontend::builtins::casts::targets::{
@@ -37,21 +42,19 @@ use crate::compiler_frontend::builtins::casts::targets::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::TypeIdentityKey;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::CallTarget;
-use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
-use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
+use crate::compiler_frontend::hir::blocks::HirLocal;
+use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirProjection};
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField,
     OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
-use crate::compiler_frontend::hir::ids::{HirValueId, LocalId, RegionId};
-use crate::compiler_frontend::hir::module::HirChoice;
+use crate::compiler_frontend::hir::ids::{HirNodeId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
@@ -72,8 +75,9 @@ mod option_propagation;
 mod places;
 mod runtime;
 mod templates;
-mod types;
+pub(super) mod types;
 
+use self::calls::{CallReceiver, method_receiver, receiver_access};
 use self::fallible::EmittedFallibleResults;
 pub(crate) use self::fallible::FallibleBranchingContext;
 
@@ -89,6 +93,67 @@ pub(crate) struct LoweredExpression {
 pub(crate) struct LoweredResults {
     pub prelude: Vec<HirStatement>,
     pub values: Vec<HirValueId>,
+}
+
+#[derive(Default)]
+struct AggregatePrelude {
+    statements: Vec<HirStatement>,
+    // Unchecked suffix: later work or field permutation can overtake work still inline here.
+    pending_start: usize,
+}
+
+#[derive(Clone, Copy)]
+enum OperandPin {
+    SharedCall,
+    MutableCall,
+    Stored,
+}
+
+enum AggregateOperandCapture {
+    Pin {
+        payload: HirValueId,
+        place: HirPlace,
+    },
+    Evaluate,
+}
+
+fn authored_operand_order_key(slot: usize, ordinal: Option<NonZeroU32>) -> (bool, usize) {
+    match ordinal {
+        Some(ordinal) => (false, ordinal.get() as usize),
+        None => (true, slot),
+    }
+}
+
+fn constructor_field_order_key((slot, field): (usize, ConstructorFieldView<'_>)) -> (bool, usize) {
+    authored_operand_order_key(slot, field.authored_ordinal())
+}
+
+fn constructor_fields_are_ordered(fields: FieldListView<'_>) -> bool {
+    // Omitted defaults are completed values, not events in the authored sequence.
+    fields
+        .iter()
+        .filter_map(ConstructorFieldView::authored_ordinal)
+        .is_sorted()
+}
+
+fn restore_operand_slot_order<T, U>(authored: &mut [(usize, T)], values: &mut [U]) {
+    for position in 0..authored.len() {
+        while authored[position].0 != position {
+            let slot = authored[position].0;
+            authored.swap(position, slot);
+            values.swap(position, slot);
+        }
+    }
+}
+
+fn pending_map_operands(
+    entries: &mut [HirMapEntry],
+    start: usize,
+) -> impl Iterator<Item = &mut HirValueId> {
+    entries[start / 2..]
+        .iter_mut()
+        .flat_map(|entry| [&mut entry.key, &mut entry.value])
+        .skip(start % 2)
 }
 
 impl<'a> HirBuilder<'a> {
@@ -151,7 +216,7 @@ impl<'a> HirBuilder<'a> {
                 self.lower_bound_call_results(expr, call, None)?
             }
             ExpressionOperationView::MethodCall { receiver, call } => {
-                self.lower_bound_call_results(expr, call, Some(receiver))?
+                self.lower_bound_call_results(expr, call, Some(method_receiver(receiver, call)?))?
             }
             ExpressionOperationView::CollectionBuiltin {
                 receiver,
@@ -198,7 +263,10 @@ impl<'a> HirBuilder<'a> {
         self.lower_call_results(
             CallTarget::External(facts.operation.external_function_id()),
             arguments,
-            Some(receiver),
+            Some((
+                receiver,
+                receiver_access(facts.operation.requires_mutable_receiver()),
+            )),
             types,
             span,
         )
@@ -279,7 +347,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         expression: ExpressionView<'_>,
         call: CallView<'_>,
-        receiver: Option<ExpressionView<'_>>,
+        receiver: Option<CallReceiver<'_>>,
     ) -> Result<LoweredResults, HirConstructionFailure> {
         let metadata = call.metadata();
         let span = &expression.span();
@@ -384,20 +452,11 @@ impl<'a> HirBuilder<'a> {
         // Constant content crosses into HIR only through the constant-store visitor.
         let mut lowered = match expr.operation() {
             ExpressionOperationView::Choice { tag, fields } => {
-                self.lower_choice_expression(expr, tag, fields, None)
+                self.lower_choice_expression(expr, tag, fields)
             }
-            ExpressionOperationView::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            } => self.lower_choice_expression(expr, tag, fields, Some(future_input)),
 
             ExpressionOperationView::Constant(value) => {
-                let value = self.lower_const_store_expression(value, &expr.span())?;
-                Ok(LoweredExpression {
-                    prelude: Vec::new(),
-                    value,
-                })
+                self.lower_const_store_expression(value, &expr.span())
             }
             ExpressionOperationView::Cast { source, facts } => self.lower_cast_expression(
                 source,
@@ -408,6 +467,13 @@ impl<'a> HirBuilder<'a> {
 
             ExpressionOperationView::Reference(name) => {
                 self.lower_reference_expression(&name, expr.value_type_id()?, &expr.span())
+            }
+
+            ExpressionOperationView::PendingDefault(_) => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "pending field default reached HIR lowering",
+                )
+                .into());
             }
 
             ExpressionOperationView::Copy(place) => self.lower_copy_expression(expr, place),
@@ -424,9 +490,17 @@ impl<'a> HirBuilder<'a> {
                 .into());
             }
 
-            ExpressionOperationView::FieldAccess { base, field } => {
-                self.lower_field_access_expression(base, field, expr.value_type_id()?, &expr.span())
-            }
+            ExpressionOperationView::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => self.lower_field_access_expression(
+                base,
+                field,
+                common_index,
+                expr.value_type_id()?,
+                &expr.span(),
+            ),
 
             ExpressionOperationView::Call(_)
             | ExpressionOperationView::MethodCall { .. }
@@ -601,51 +675,60 @@ impl<'a> HirBuilder<'a> {
         })
     }
 
-    /// Lowers an authored choice constructor or route into a variant carrier.
+    /// Lowers an authored choice constructor into a variant carrier.
     fn lower_choice_expression(
         &mut self,
         expr: ExpressionView<'_>,
         tag: u32,
         fields: FieldListView<'_>,
-        route_future_input: Option<bool>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
         let type_id = expr.value_type_id()?;
-        let nominal_path = self
-            .type_environment
-            .nominal_path(type_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    "Choice has no nominal identity",
-                )
-            })?
-            .to_owned();
-        let choice_id = if let Some(TypeIdentityKey::GenericInstance(key)) = self
-            .type_environment
-            .type_id_to_type_identity_key(expr.value_type_id()?)
-        {
-            self.resolve_or_register_generic_choice(
-                &key,
-                &nominal_path,
-                expr.value_type_id()?,
-                &expr.span(),
-            )?
-        } else {
-            self.resolve_choice_id(&nominal_path)?
-        };
+        let choice_id = self.choice_id_for_type(type_id)?;
         let region = self.current_region_or_error()?;
-        let ty = self.lower_type_id(expr.value_type_id()?)?;
-
-        let mut prelude = Vec::new();
-        let mut hir_fields = Vec::with_capacity(fields.len());
-
-        for field in fields.iter() {
-            let value = self.lower_child_expression_for_parent(&mut prelude, field.value())?;
-            hir_fields.push(HirVariantField {
-                name: self.path_fork.component(field.name()),
-                value,
-            });
+        let ty = self.lower_type_id(type_id)?;
+        let canonical_common = self.type_environment.fields_for(type_id).ok_or_else(|| {
+            InfrastructureFailure::hir_transformation("Choice constructor has no canonical fields")
+        })?;
+        let canonical_variant = self
+            .type_environment
+            .variants_for(type_id)
+            .and_then(|variants| variants.get(tag as usize))
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "Choice constructor has an invalid variant",
+                )
+            })?;
+        let canonical_fields = canonical_common
+            .iter()
+            .chain(canonical_variant.payload.iter());
+        if fields.len() != canonical_fields.clone().count()
+            || fields
+                .iter()
+                .zip(canonical_fields)
+                .any(|(field, canonical)| field.name() != canonical.name)
+        {
+            return Err(InfrastructureFailure::hir_transformation(
+                "Choice constructor fields disagree with canonical members",
+            )
+            .into());
         }
+
+        let (prelude, hir_fields) = self.lower_constructor_fields(
+            fields,
+            |builder, index, _, value| {
+                let choice = &builder.module.choices[choice_id.0 as usize];
+                let name = if let Some(field) = choice.common_fields.get(index) {
+                    field.name
+                } else {
+                    choice.variants[tag as usize].fields[index - choice.common_fields.len()].name
+                };
+                Ok(HirVariantField {
+                    name: Some(name),
+                    value,
+                })
+            },
+            |field| &mut field.value,
+        )?;
 
         // WHY: classify const-ness from the already-lowered HIR field values
         //      instead of reaching back into AST no-store expression classification.
@@ -654,7 +737,7 @@ impl<'a> HirBuilder<'a> {
         let fields_are_const = hir_fields.iter().all(|field| {
             self.module.expressions.expression(field.value).value_kind == ValueKind::Const
         });
-        let value_kind = if route_future_input.is_none() && fields_are_const {
+        let value_kind = if fields_are_const {
             ValueKind::Const
         } else {
             ValueKind::RValue
@@ -668,18 +751,10 @@ impl<'a> HirBuilder<'a> {
             prelude,
             value: self.make_expression(
                 &expr.span(),
-                match route_future_input {
-                    Some(future_input) => HirExpressionKind::RouteConstruct {
-                        choice_id,
-                        variant_index: tag as usize,
-                        fields: field_range,
-                        future_input,
-                    },
-                    None => HirExpressionKind::VariantConstruct {
-                        carrier: HirVariantCarrier::Choice { choice_id },
-                        variant_index: tag as usize,
-                        fields: field_range,
-                    },
+                HirExpressionKind::VariantConstruct {
+                    carrier: HirVariantCarrier::Choice { choice_id },
+                    variant_index: tag as usize,
+                    fields: field_range,
                 },
                 ty,
                 value_kind,
@@ -694,23 +769,73 @@ impl<'a> HirBuilder<'a> {
         expr: ExpressionView<'_>,
         items: ExpressionListView<'_>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
-        let mut prelude = Vec::new();
+        let mut prelude = AggregatePrelude::default();
         let mut lowered_items = Vec::with_capacity(items.len());
-
         for item in items.iter() {
-            let lowered_item = self.lower_child_expression_for_parent(&mut prelude, item)?;
-            lowered_items.push(lowered_item);
+            let position = lowered_items.len();
+            let value = self.lower_aggregate_operand(&mut prelude, position, item, |start| {
+                lowered_items[start..].iter_mut()
+            })?;
+            lowered_items.push(value);
         }
 
         let region = self.current_region_or_error()?;
         let ty = self.lower_type_id(expr.value_type_id()?)?;
+        if ty == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
+            let span = expr.span();
+            let append = |builder: &mut Self, left, right| {
+                builder.make_expression(
+                    &span,
+                    HirExpressionKind::BinOp {
+                        left,
+                        op: crate::compiler_frontend::hir::operators::HirBinOp::StringAppend,
+                        right,
+                    },
+                    ty,
+                    ValueKind::RValue,
+                    region,
+                )
+            };
+            // Pair neighbours without copying the operand run. Every consumer still visits
+            // leaves left to right, but flat authored literals use logarithmic append depth.
+            let mut len = lowered_items.len();
+            while len > 1 {
+                for index in 0..len / 2 {
+                    lowered_items[index] =
+                        append(self, lowered_items[2 * index], lowered_items[2 * index + 1])?;
+                }
+                if len % 2 != 0 {
+                    lowered_items[len / 2] = lowered_items[len - 1];
+                }
+                len = len.div_ceil(2);
+            }
+            let text = if lowered_items.len() >= 2 {
+                lowered_items[0]
+            } else {
+                let empty = self.make_expression(
+                    &span,
+                    HirExpressionKind::StringLiteral(String::new()),
+                    ty,
+                    ValueKind::RValue,
+                    region,
+                )?;
+                match lowered_items.first() {
+                    Some(&scalar) => append(self, empty, scalar)?,
+                    None => empty,
+                }
+            };
+            return Ok(LoweredExpression {
+                prelude: prelude.statements,
+                value: text,
+            });
+        }
         let item_range = self
             .module
             .expressions
             .append_values(&lowered_items, expr.span())?;
 
         Ok(LoweredExpression {
-            prelude,
+            prelude: prelude.statements,
             value: self.make_expression(
                 &expr.span(),
                 HirExpressionKind::Collection(item_range),
@@ -727,11 +852,22 @@ impl<'a> HirBuilder<'a> {
         expr: ExpressionView<'_>,
         entries: MapListView<'_>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
-        let mut prelude = Vec::new();
-        let mut hir_entries = Vec::with_capacity(entries.len());
+        let mut prelude = AggregatePrelude::default();
+        let mut hir_entries: Vec<HirMapEntry> = Vec::with_capacity(entries.len());
         for entry in entries.iter() {
-            let key = self.lower_child_expression_for_parent(&mut prelude, entry.key())?;
-            let value = self.lower_child_expression_for_parent(&mut prelude, entry.value())?;
+            let key_position = hir_entries.len() * 2;
+            let mut key =
+                self.lower_aggregate_operand(&mut prelude, key_position, entry.key(), |start| {
+                    pending_map_operands(&mut hir_entries, start)
+                })?;
+            let value = self.lower_aggregate_operand(
+                &mut prelude,
+                key_position + 1,
+                entry.value(),
+                |start| {
+                    pending_map_operands(&mut hir_entries, start).chain(std::iter::once(&mut key))
+                },
+            )?;
             hir_entries.push(HirMapEntry { key, value });
         }
         let region = self.current_region_or_error()?;
@@ -741,7 +877,7 @@ impl<'a> HirBuilder<'a> {
             .expressions
             .append_map_entries(&hir_entries, expr.span())?;
         Ok(LoweredExpression {
-            prelude,
+            prelude: prelude.statements,
             value: self.make_expression(
                 &expr.span(),
                 HirExpressionKind::MapLiteral(entry_range),
@@ -758,37 +894,36 @@ impl<'a> HirBuilder<'a> {
         expr: ExpressionView<'_>,
         args: FieldListView<'_>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
-        // INVARIANT: const-record runtime use should have been rejected in AST.
-        // If a const record reaches HIR struct lowering, push validation earlier
-        // instead of converting this into a user diagnostic here.
-        if expr.is_const_record_value() {
-            return Err(InfrastructureFailure::hir_transformation("HIR invariant: Const record reached runtime HIR struct lowering; field access should select a member before HIR generation").into());
-        }
-
-        let Some(nominal_path) = self.type_environment.nominal_path(expr.value_type_id()?) else {
+        let type_id = expr.value_type_id()?;
+        let struct_id = self.struct_id_for_type(type_id)?;
+        let canonical_fields = self.type_environment.fields_for(type_id).ok_or_else(|| {
+            InfrastructureFailure::hir_transformation("Struct constructor has no canonical fields")
+        })?;
+        if args.len() != canonical_fields.len()
+            || args
+                .iter()
+                .zip(canonical_fields)
+                .any(|(field, canonical)| field.name() != canonical.name)
+        {
             return Err(InfrastructureFailure::hir_transformation(
-                "Struct instance reached HIR lowering without a nominal struct identity",
+                "Struct constructor fields disagree with canonical members",
             )
             .into());
-        };
-        let nominal_path = nominal_path.to_owned();
-        let struct_id = if let Some(TypeIdentityKey::GenericInstance(key)) = self
-            .type_environment
-            .type_id_to_type_identity_key(expr.value_type_id()?)
-        {
-            self.resolve_or_register_generic_struct(&key, &nominal_path, expr.value_type_id()?)?
-        } else {
-            self.resolve_struct_id_from_nominal_path(&nominal_path)?
-        };
-        let mut prelude = Vec::new();
-        let mut fields = Vec::with_capacity(args.len());
-
-        for arg in args.iter() {
-            let field_id = self.resolve_field_id_or_error(struct_id, &arg.name())?;
-            let lowered_value =
-                self.lower_child_expression_for_parent(&mut prelude, arg.value())?;
-            fields.push((field_id, lowered_value));
         }
+        let (prelude, fields) = self.lower_constructor_fields(
+            args,
+            |builder, index, _, value| {
+                Ok((
+                    builder.common_field_id_for_type(
+                        type_id,
+                        index as u32,
+                        builder.module.expressions.expression(value).ty,
+                    )?,
+                    value,
+                ))
+            },
+            |(_, value)| value,
+        )?;
 
         let region = self.current_region_or_error()?;
         let ty = self.lower_type_id(expr.value_type_id()?)?;
@@ -812,6 +947,310 @@ impl<'a> HirBuilder<'a> {
         })
     }
 
+    fn lower_constructor_fields<T>(
+        &mut self,
+        fields: FieldListView<'_>,
+        mut make_field: impl FnMut(
+            &mut Self,
+            usize,
+            PathId,
+            HirValueId,
+        ) -> Result<T, HirConstructionFailure>,
+        field_value: impl Fn(&mut T) -> &mut HirValueId,
+    ) -> Result<(Vec<HirStatement>, Vec<T>), HirConstructionFailure> {
+        let mut prelude = AggregatePrelude::default();
+        let mut lowered = Vec::with_capacity(fields.len());
+        let mut lower_field =
+            |builder: &mut Self, index: usize, field: ConstructorFieldView<'_>| {
+                let position = lowered.len();
+                let value = builder.lower_aggregate_operand(
+                    &mut prelude,
+                    position,
+                    field.value(),
+                    |start| lowered[start..].iter_mut().map(&field_value),
+                )?;
+                lowered.push(make_field(builder, index, field.name(), value)?);
+                Ok::<_, HirConstructionFailure>(())
+            };
+        if constructor_fields_are_ordered(fields) {
+            for (index, field) in fields.iter().enumerate() {
+                lower_field(self, index, field)?;
+            }
+        } else {
+            let mut authored = fields.iter().enumerate().collect::<Vec<_>>();
+            authored.sort_unstable_by_key(|&entry| constructor_field_order_key(entry));
+            for &(index, field) in &authored {
+                lower_field(self, index, field)?;
+            }
+            // Capture only the pending prefix that would be overtaken when restoring layout.
+            let mut next_slot = usize::MAX;
+            let start = prelude.pending_start;
+            if let Some(last_crossed) = authored[start..]
+                .iter()
+                .zip(&mut lowered[start..])
+                .rposition(|(&(slot, field), lowered)| {
+                    field.authored_ordinal().is_some()
+                        && self
+                            .aggregate_operand_capture(*field_value(lowered))
+                            .is_some()
+                        && slot > std::mem::replace(&mut next_slot, slot)
+                })
+            {
+                let end = prelude.pending_start + last_crossed + 1;
+                self.capture_aggregate_operands(
+                    &mut prelude.statements,
+                    lowered[prelude.pending_start..end]
+                        .iter_mut()
+                        .map(field_value),
+                )?;
+            }
+            restore_operand_slot_order(&mut authored, &mut lowered);
+        }
+        Ok((prelude.statements, lowered))
+    }
+
+    fn lower_aggregate_operand<'operand, I: Iterator<Item = &'operand mut HirValueId>>(
+        &mut self,
+        prelude: &mut AggregatePrelude,
+        position: usize,
+        operand: ExpressionView<'_>,
+        pending: impl FnOnce(usize) -> I,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        if self.expression_needs_current_block_lowering(operand) {
+            self.capture_aggregate_operands(
+                &mut prelude.statements,
+                pending(prelude.pending_start),
+            )?;
+            prelude.pending_start = position;
+            self.flush_expression_prelude(&mut prelude.statements)?;
+            self.lower_expression_value_to_current_block(operand)
+        } else {
+            let lowered = self.lower_expression(operand)?;
+            if !lowered.prelude.is_empty() {
+                self.capture_aggregate_operands(
+                    &mut prelude.statements,
+                    pending(prelude.pending_start),
+                )?;
+                prelude.pending_start = position;
+                prelude.statements.extend(lowered.prelude);
+            }
+            Ok(lowered.value)
+        }
+    }
+
+    fn capture_aggregate_operands<'operand>(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        operands: impl Iterator<Item = &'operand mut HirValueId>,
+    ) -> Result<(), HirConstructionFailure> {
+        for operand in operands {
+            match self.aggregate_operand_capture(*operand) {
+                Some(AggregateOperandCapture::Pin { payload, place }) => {
+                    let span = self.module.expressions.expression(payload).span;
+                    let (_, captured) =
+                        self.pin_operand(prelude, payload, place, span, OperandPin::Stored)?;
+                    *operand = self.rewrap_option_some(*operand, payload, captured)?;
+                }
+                Some(AggregateOperandCapture::Evaluate) => {
+                    let span = self.module.expressions.expression(*operand).span;
+                    let (_, captured) = self.stage_operand_value(prelude, *operand, span)?;
+                    *operand = captured;
+                }
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn aggregate_operand_capture(&self, operand: HirValueId) -> Option<AggregateOperandCapture> {
+        let expression = self.module.expressions.expression(operand);
+        if expression.value_kind == ValueKind::Const {
+            return None;
+        }
+        let payload_id = self.unwrap_option_some(operand);
+        let payload = self.module.expressions.expression(payload_id);
+        if let HirExpressionKind::Load(place) = payload.kind {
+            (payload.value_kind == ValueKind::Place && self.load_needs_operand_pin(place))
+                .then_some(AggregateOperandCapture::Pin {
+                    payload: payload_id,
+                    place,
+                })
+        } else {
+            Self::operand_has_deferred_evaluation(&expression.kind)
+                .then_some(AggregateOperandCapture::Evaluate)
+        }
+    }
+
+    fn load_needs_operand_pin(&self, place: HirPlace) -> bool {
+        !place.projections.is_empty()
+            || self
+                .side_table
+                .local_origin_kind(place.root)
+                .is_none_or(|kind| kind == HirLocalOriginKind::User)
+    }
+
+    fn operand_has_deferred_evaluation(kind: &HirExpressionKind) -> bool {
+        !matches!(
+            kind,
+            HirExpressionKind::FixedScalar(_)
+                | HirExpressionKind::Number(_)
+                | HirExpressionKind::Bool(_)
+                | HirExpressionKind::Char(_)
+                | HirExpressionKind::StringLiteral(_)
+                | HirExpressionKind::Load(_)
+        )
+    }
+
+    /// Rebuilds `operand` around `captured` when `payload` sat under an implicit `some`.
+    fn rewrap_option_some(
+        &mut self,
+        operand: HirValueId,
+        payload: HirValueId,
+        captured: HirValueId,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        if operand == payload {
+            return Ok(captured);
+        }
+        let wrapper = self.module.expressions.expression(operand);
+        let (ty, span, region) = (wrapper.ty, wrapper.span, wrapper.region);
+        let HirExpressionKind::VariantConstruct { fields, .. } = wrapper.kind else {
+            return Err(InfrastructureFailure::hir_transformation(
+                "captured operand payload lost its option wrapper",
+            )
+            .into());
+        };
+        let name = self.module.expressions.variant_fields(fields)[0].name;
+        let fields = self.module.expressions.append_variant_fields(
+            &[HirVariantField {
+                name,
+                value: captured,
+            }],
+            span,
+        )?;
+        self.make_expression(
+            &span,
+            HirExpressionKind::VariantConstruct {
+                carrier: HirVariantCarrier::Option,
+                variant_index: OPTION_SOME_VARIANT_INDEX,
+                fields,
+            },
+            ty,
+            ValueKind::RValue,
+            region,
+        )
+    }
+
+    /// Names the authored operand place for diagnostics, stopping at the first index.
+    fn place_display_path(&mut self, place: HirPlace) -> Result<PathId, HirConstructionFailure> {
+        let side_table = &self.side_table;
+        let component = |path: Option<PathId>| path.and_then(|path| self.path_fork.component(path));
+        let mut text = component(side_table.local_name_path(place.root))
+            .map(|name| self.string_table.resolve(name).to_owned())
+            .unwrap_or_default();
+        for projection in self.module.expressions.projections(place.projections) {
+            let HirProjection::Field(field) = projection else {
+                break;
+            };
+            if let Some(name) = component(side_table.field_name_path(*field)) {
+                text.push('.');
+                text.push_str(self.string_table.resolve(name));
+            }
+        }
+        let text = self.string_table.intern(&text);
+        self.path_fork
+            .try_intern_child(PathId::ROOT, text)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HirConstruction,
+                    "path table exhausted while naming an operand capture",
+                )
+                .into()
+            })
+    }
+
+    /// An implicit `some` leaves the payload read deferred until its consumer uses it.
+    fn unwrap_option_some(&self, operand: HirValueId) -> HirValueId {
+        let expressions = &self.module.expressions;
+        match expressions.expression(operand).kind {
+            HirExpressionKind::VariantConstruct {
+                carrier: HirVariantCarrier::Option,
+                variant_index: OPTION_SOME_VARIANT_INDEX,
+                fields,
+            } => match expressions.variant_fields(fields) {
+                [field] => field.value,
+                _ => operand,
+            },
+            _ => operand,
+        }
+    }
+
+    fn pin_operand(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        operand: HirValueId,
+        place: HirPlace,
+        span: Option<SourceSpan>,
+        pin: OperandPin,
+    ) -> Result<(HirNodeId, HirValueId), HirConstructionFailure> {
+        let ty = self.module.expressions.expression(operand).ty;
+        let display = self.place_display_path(place)?;
+        let mutable = matches!(pin, OperandPin::MutableCall);
+        let origin = match pin {
+            OperandPin::SharedCall | OperandPin::MutableCall => HirLocalOriginKind::User,
+            OperandPin::Stored => HirLocalOriginKind::CompilerAggregateOperandPin,
+        };
+        let local = self.allocate_compiler_local(ty, span, origin, mutable, None, None)?;
+        self.side_table.bind_operand_capture_display(local, display);
+        let kind = if mutable {
+            ValueKind::Place
+        } else {
+            ValueKind::RValue
+        };
+        self.define_operand(prelude, operand, local, span, span, kind)
+    }
+
+    pub(super) fn stage_operand_value(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        value: HirValueId,
+        span: Option<SourceSpan>,
+    ) -> Result<(HirNodeId, HirValueId), HirConstructionFailure> {
+        let ty = self.module.expressions.expression(value).ty;
+        let local = self.allocate_temp_local(ty, span)?;
+        self.define_operand(prelude, value, local, span, span, ValueKind::RValue)
+    }
+
+    fn define_operand(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+        value: HirValueId,
+        local: LocalId,
+        span: Option<SourceSpan>,
+        ast_span: Option<SourceSpan>,
+        value_kind: ValueKind,
+    ) -> Result<(HirNodeId, HirValueId), HirConstructionFailure> {
+        let definition = HirStatement {
+            id: self.allocate_node_id(),
+            kind: HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(local),
+                value,
+            },
+            span,
+        };
+        let id = definition.id;
+        self.side_table.map_statement(ast_span, &definition);
+        prelude.push(definition);
+
+        let presentation = self.make_expression(
+            &span,
+            HirExpressionKind::Load(HirPlace::local(local)),
+            self.module.expressions.expression(value).ty,
+            value_kind,
+            self.current_region_or_error()?,
+        )?;
+        Ok((id, presentation))
+    }
+
     /// Lower an expression and emit its sequencing work into the active block immediately.
     ///
     /// WHAT: turns expression preludes into current-block statements and, when the expression is
@@ -824,10 +1263,8 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         expr: ExpressionView<'_>,
     ) -> Result<HirValueId, HirConstructionFailure> {
-        let lowered = self.lower_expression(expr)?;
-        for prelude in lowered.prelude {
-            self.emit_statement_to_current_block(prelude)?;
-        }
+        let mut lowered = self.lower_expression(expr)?;
+        self.flush_expression_prelude(&mut lowered.prelude)?;
 
         Ok(lowered.value)
     }
@@ -845,9 +1282,7 @@ impl<'a> HirBuilder<'a> {
         expr: ExpressionView<'_>,
     ) -> Result<HirValueId, HirConstructionFailure> {
         if self.expression_needs_current_block_lowering(expr) {
-            for prelude in pending_prelude.drain(..) {
-                self.emit_statement_to_current_block(prelude)?;
-            }
+            self.flush_expression_prelude(pending_prelude)?;
 
             return self.lower_expression_value_to_current_block(expr);
         }
@@ -855,6 +1290,16 @@ impl<'a> HirBuilder<'a> {
         let lowered = self.lower_expression(expr)?;
         pending_prelude.extend(lowered.prelude);
         Ok(lowered.value)
+    }
+
+    pub(crate) fn flush_expression_prelude(
+        &mut self,
+        prelude: &mut Vec<HirStatement>,
+    ) -> Result<(), HirConstructionFailure> {
+        for statement in prelude.drain(..) {
+            self.emit_statement_to_current_block(statement)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn expression_needs_current_block_lowering(&self, expr: ExpressionView<'_>) -> bool {
@@ -910,12 +1355,8 @@ impl<'a> HirBuilder<'a> {
     //  Value-Block Lowering
     // -------------------------
 
-    /// Lowers a value-producing control-flow block into CFG statements.
-    ///
-    /// WHAT: dispatches on the value-block kind (currently only `If`) and builds the
-    ///       prelude statements + result value needed by the expression lowering contract.
-    /// WHY: value blocks are expressions that build control flow; they must return a
-    ///      `LoweredExpression` so the caller can emit their prelude and use their value.
+    /// Lower a value block in its evaluating control-flow region, or directly return the
+    /// ordered roots of a compiler-made folded result graph.
     pub(super) fn lower_value_block(
         &mut self,
         block: &ValueBlock,
@@ -926,6 +1367,18 @@ impl<'a> HirBuilder<'a> {
         match block {
             ValueBlock::If(value_if) => {
                 self.lower_value_block_if(owner.store(), value_if, span, result_type_ids)
+            }
+            ValueBlock::LexicalScope(scope) if scope.folded_result => {
+                let rows = constant_result_block_slots(owner)?.ok_or_else(|| {
+                    InfrastructureFailure::hir_transformation(
+                        "Marked folded value block has no constant result rows",
+                    )
+                })?;
+                let roots = rows.collect::<Result<Vec<_>, _>>()?;
+                validate_result_slots(result_type_ids, roots.iter().copied(), |id| {
+                    self.module_const_values.metadata(id).map(|row| row.type_id)
+                })?;
+                self.lower_const_store_expressions(&roots, span)
             }
             ValueBlock::LexicalScope(value_lexical_scope) => self.lower_value_lexical_scope(
                 owner.store(),
@@ -967,19 +1420,10 @@ impl<'a> HirBuilder<'a> {
         };
         let err_type = self.lower_type_id(error_type_id)?;
 
-        // The direct catch root joins cast target values before applying an optional receiving
-        // wrap. Nested casts keep their receiving type because a parent expression may need it.
-        let cast_with_optional_receiving_wrap = match protected.operation() {
-            ExpressionOperationView::Cast { facts, .. }
-                if facts.requires_optional_wrap_after_cast =>
-            {
-                Some(facts)
-            }
-            _ => None,
-        };
+        let optional_cast_target = optional_cast_catch_target(protected);
         let inner_result_type_ids;
-        let result_type_ids = if let Some(cast) = cast_with_optional_receiving_wrap {
-            inner_result_type_ids = [cast.target_type_id];
+        let result_type_ids = if let Some(target) = optional_cast_target {
+            inner_result_type_ids = [target];
             inner_result_type_ids.as_slice()
         } else {
             result_type_ids
@@ -1000,12 +1444,10 @@ impl<'a> HirBuilder<'a> {
             },
             // Every protected shape lowers through the ordinary expression path while the
             // handler is active; producers route their error edges to that handler themselves.
-            |builder| match cast_with_optional_receiving_wrap {
-                Some(cast) => {
-                    let lowered = builder.lower_expression_with_root_cast_result_type(
-                        protected,
-                        Some(cast.target_type_id),
-                    )?;
+            |builder| match optional_cast_target {
+                Some(target) => {
+                    let lowered = builder
+                        .lower_expression_with_root_cast_result_type(protected, Some(target))?;
                     Ok(LoweredResults {
                         prelude: lowered.prelude,
                         values: vec![lowered.value],
@@ -1014,7 +1456,7 @@ impl<'a> HirBuilder<'a> {
                 None => builder.lower_expression_results(protected),
             },
         )?;
-        if cast_with_optional_receiving_wrap.is_some() {
+        if optional_cast_target.is_some() {
             let value = self.wrap_value_to_optional_type(
                 lowered.values[0],
                 protected.value_type_id()?,
@@ -1344,6 +1786,7 @@ impl<'a> HirBuilder<'a> {
                     call_target,
                     &[source],
                     prelude,
+                    None,
                     &[cast.target_type_id],
                     span,
                 )?;
@@ -1489,8 +1932,11 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         statement: HirStatement,
     ) -> Result<(), HirConstructionFailure> {
-        let block = self.current_block_mut_or_error()?;
-        block.statements.push(statement);
+        let block = self.current_block_id_or_error()?;
+        self.note_emitted_call_operand_statement(block, &statement)?;
+        self.block_mut_by_id_or_error(block)?
+            .statements
+            .push(statement);
         Ok(())
     }
 
@@ -1528,6 +1974,21 @@ impl<'a> HirBuilder<'a> {
             ty,
             source_info,
             HirLocalOriginKind::CompilerTemp,
+            true,
+            None,
+            None,
+        )
+    }
+
+    pub(crate) fn allocate_read_only_temp_local(
+        &mut self,
+        ty: TypeId,
+    ) -> Result<LocalId, HirConstructionFailure> {
+        self.allocate_compiler_local(
+            ty,
+            None,
+            HirLocalOriginKind::CompilerTemp,
+            false,
             None,
             None,
         )
@@ -1544,6 +2005,7 @@ impl<'a> HirBuilder<'a> {
             ty,
             source_info,
             HirLocalOriginKind::CompilerFreshMutableArg,
+            true,
             call_span,
             Some(argument_index),
         )
@@ -1554,6 +2016,7 @@ impl<'a> HirBuilder<'a> {
         ty: TypeId,
         source_info: Option<SourceSpan>,
         origin: HirLocalOriginKind,
+        mutable: bool,
         call_span: Option<SourceSpan>,
         argument_index: Option<usize>,
     ) -> Result<LocalId, HirConstructionFailure> {
@@ -1564,7 +2027,7 @@ impl<'a> HirBuilder<'a> {
         let local = HirLocal {
             id: local_id,
             ty,
-            mutable: true,
+            mutable,
             region,
             span: source_info,
         };
@@ -1597,16 +2060,6 @@ impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Expression Construction
     // -------------------------
-
-    // WHAT: returns mutable access to the active block or a structured lowering error.
-    // WHY: most expression helpers need to append locals or statements, and failing early
-    //      produces clearer diagnostics than assuming block state exists.
-    pub(crate) fn current_block_mut_or_error(
-        &mut self,
-    ) -> Result<&mut HirBlock, HirConstructionFailure> {
-        let block_id = self.current_block_id_or_error()?;
-        Ok(self.block_mut_by_id_or_error(block_id)?)
-    }
 
     // WHAT: allocates one HIR expression node with its identity and typing metadata attached.
     // WHY: centralizing expression construction keeps IDs, source mappings, and value kinds
@@ -1690,75 +2143,6 @@ impl<'a> HirBuilder<'a> {
     // -------------------------
     //  Choice Support
     // -------------------------
-
-    /// Register a choice declaration, allocating a stable `ChoiceId`.
-    ///
-    /// WHAT: called during `prepare_hir_declarations` to build the complete choice registry
-    /// before any expression or statement lowering.
-    /// WHY: separating registration from lookup keeps choice resolution a pure lookup
-    ///      path and prevents lazy-creation ordering bugs.
-    pub(crate) fn register_choice_id(
-        &mut self,
-        nominal_path: &PathId,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        if let Some(&choice_id) = self.choices_by_name.get(nominal_path) {
-            return Ok(choice_id);
-        }
-
-        let frontend_type_id = self
-            .type_environment
-            .nominal_id_for_path(nominal_path)
-            .and_then(|nominal_id| self.type_environment.type_id_for_nominal_id(nominal_id))
-            .ok_or_else(|| {
-                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                    CompilerStage::HirConstruction,
-                    format!(
-                        "Choice '{}' is not registered in TypeEnvironment during HIR lowering",
-                        self.symbol_name_for_diagnostics(nominal_path)
-                    ),
-                )
-            })?;
-
-        let choice_id = self.allocate_choice_id();
-
-        // Push a placeholder BEFORE lowering variants so recursive registrations
-        // preserve the invariant: ChoiceId(N) maps to module.choices[N].
-        self.choices_by_name
-            .insert(nominal_path.to_owned(), choice_id);
-        self.side_table
-            .bind_choice_name(choice_id, nominal_path.to_owned());
-        let index = choice_id.0 as usize;
-        debug_assert!(index == self.module.choices.len());
-        self.module.choices.push(HirChoice {
-            id: choice_id,
-            frontend_type_id,
-            variants: vec![],
-        });
-
-        let hir_variants = self.lower_choice_variants_for_type_id(frontend_type_id)?;
-        self.module.choices[index].variants = hir_variants;
-
-        Ok(choice_id)
-    }
-
-    /// Look up a pre-registered choice by its canonical path.
-    ///
-    /// WHAT: resolves a `ChoiceId` after `prepare_hir_declarations` has registered all choices.
-    /// WHY: expression and statement lowering should never create new choice metadata;
-    ///      missing entries indicate an AST → HIR contract violation.
-    pub(crate) fn resolve_choice_id(
-        &self,
-        nominal_path: &PathId,
-    ) -> Result<crate::compiler_frontend::hir::ids::ChoiceId, HirConstructionFailure> {
-        let Some(choice_id) = self.choices_by_name.get(nominal_path).copied() else {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "Choice '{}' was not pre-registered during HIR declaration preparation",
-                self.symbol_name_for_diagnostics(nominal_path)
-            ))
-            .into());
-        };
-        Ok(choice_id)
-    }
 
     // -------------------------
     //  Diagnostics & Logging

@@ -8,23 +8,24 @@
 
 enabled #= true
 
-identity type A |value A| -> A:
+identity type A {value A  -> A:
     return value
-;
+}
 
-append_label |target ~{String}|:
+append_label {target ~[String] :
     ~target.push("inactive")
-;
+}
 
 active ~= 0
 inactive ~= ""
-labels ~{String} = {}
+labels ~[String] = []
 
-if enabled:
+if enabled {
     ~active = identity(41) + 1
-else
+else:
     ~inactive = identity("never-generated")
     append_label(~labels)
-;
+}
 
-~[:inactive_work active=[active] inactive=[inactive] labels=[labels.length()]]
+$runtime
+[:inactive_work active=[active] inactive=[inactive] labels=[labels.length()]]

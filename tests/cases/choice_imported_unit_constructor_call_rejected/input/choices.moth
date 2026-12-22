@@ -1,1 +1,1 @@
-RemoteStatus :: Ready, Busy;
+RemoteStatus = (: Ready, Busy)

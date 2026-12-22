@@ -1,0 +1,15 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+flags = ["release"]
+artifacts_must_not_exist = ["packages/renderer/2027.2/index.html"]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    '<html lang="en-GB">',
+    "<main>game: renderer debug / wireframe</main>",
+]

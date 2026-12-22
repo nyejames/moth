@@ -9,7 +9,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, ExpressionView,
 };
-use crate::compiler_frontend::ast::generic_functions::numeric_origins::DeclaredChoiceSubject;
+use crate::compiler_frontend::ast::generic_functions::numeric_origins::DeclaredCustomSubject;
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -42,42 +42,47 @@ pub(crate) enum MatchSubject {
     Known(TypeId),
     /// The subject is a pending numeric origin whose exact type is not selected yet.
     Pending,
-    /// The subject is a retained generic choice: its declared owner fixes the variant names.
-    PendingChoice(DeclaredChoiceSubject),
+    /// The retained generic owner fixes common fields and any available variants.
+    PendingChoice(DeclaredCustomSubject),
     /// The subject is a retained optional: its inner shape is known while the optional instance
     /// stays unselected, so a payload capture or value pattern can name its payload shape.
     PendingOption { inner: KnownShapeId },
 }
 
-/// One payload field capture inside a choice-variant match pattern.
-///
-/// WHY: match arms can destructure payload variants by binding each field to a
-/// local name. Captured names must exactly match the declared field
-/// names in declaration order.
+/// A selected field and its source-local name, before installing the arm scope.
 #[derive(Debug, Clone)]
-pub struct ParsedChoicePayloadCapture {
+pub struct ParsedCustomCapture {
     pub binding_name: StringId,
-    pub field_index: usize,
+    pub selector: CaptureSelector,
+    pub mutable: bool,
     pub type_id: TypeId,
-    /// Exact span of the declared payload field name in the pattern.
+    /// Span of the selected common or payload field, before any rename.
     pub span: Option<SourceSpan>,
     /// Exact span of the actual local binding (`as` alias or field name).
     pub binding_span: Option<SourceSpan>,
 }
 
-/// Resolved payload capture for a choice-variant match pattern.
+/// A resolved common or selected payload field.
 ///
 /// Produced after path resolution; carries the fully-qualified `binding_path`
 /// that later lowering stages use to register the arm-local binding.
 #[derive(Debug, Clone)]
-pub struct ChoicePayloadCapture {
-    pub field_index: usize,
+pub struct CustomCapture {
+    pub selector: CaptureSelector,
+    pub mutable: bool,
     pub type_id: TypeId,
     pub binding_path: PathId,
-    /// Exact span of the declared payload field name in the pattern.
+    /// Span of the selected common or payload field, before any rename.
     pub span: Option<SourceSpan>,
     /// Exact span of the actual local binding (`as` alias or field name).
     pub binding_span: Option<SourceSpan>,
+}
+
+/// A selected common field or a field of the active variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureSelector {
+    Common(usize),
+    Payload(usize),
 }
 
 /// A pattern value keeps constant content separate from occurrence metadata.
@@ -116,7 +121,7 @@ pub enum MatchPattern {
 
     /// Presence check for compiler-owned option values.
     ///
-    /// WHAT: `none =>` matches only the absent branch of a `T?` scrutinee.
+    /// WHAT: `case none:` matches only the absent branch of a `T?` scrutinee.
     /// WHY: option matching intentionally supports presence checks and capture
     /// patterns without introducing public `Option` constructors.
     OptionNone {
@@ -125,7 +130,7 @@ pub enum MatchPattern {
 
     /// Value comparison against the inner payload of a compiler-owned option.
     ///
-    /// WHAT: `<literal> =>` on a `T?` scrutinee checks the option is present
+    /// WHAT: `case <literal>:` on a `T?` scrutinee checks the option is present
     /// and then compares the contained `T` value.
     /// WHY: option matches use explicit option-aware pattern forms rather than
     /// exposing public `Option` constructors in source code.
@@ -136,14 +141,13 @@ pub enum MatchPattern {
 
     /// Present-value capture for compiler-owned option values.
     ///
-    /// WHAT: `|name| =>` on a `T?` scrutinee matches any present value and binds
+    /// WHAT: `case |name|:` on a `T?` scrutinee matches any present value and binds
     /// the inner `T` payload to `name` for the guard and arm body.
-    /// WHY: option unwrapping uses the same capture-local registration and
-    /// guard-substitution model as choice payload captures.
+    /// A guard observes the inner place before mutable access activates in the body.
     OptionPresentCapture {
-        name: StringId,
         binding_path: PathId,
         inner_type_id: TypeId,
+        mutable: bool,
         span: Option<SourceSpan>,
         binding_span: Option<SourceSpan>,
     },
@@ -154,10 +158,9 @@ pub enum MatchPattern {
         span: Option<SourceSpan>,
     },
 
-    ChoiceVariant {
-        nominal_path: PathId,
-        tag: usize,
-        captures: Vec<ChoicePayloadCapture>,
+    Custom {
+        tag: Option<usize>,
+        captures: Vec<CustomCapture>,
         span: Option<SourceSpan>,
     },
 }
@@ -171,7 +174,7 @@ impl MatchPattern {
             | MatchPattern::OptionValue { span, .. }
             | MatchPattern::OptionPresentCapture { span, .. }
             | MatchPattern::Relational { span, .. }
-            | MatchPattern::ChoiceVariant { span, .. } => *span,
+            | MatchPattern::Custom { span, .. } => *span,
         }
     }
 
@@ -200,11 +203,10 @@ impl MatchPattern {
     }
 }
 
-pub struct ParsedChoicePattern {
-    pub nominal_path: PathId,
-    pub variant: StringId,
-    pub tag: usize,
-    pub captures: Vec<ParsedChoicePayloadCapture>,
+pub struct ParsedCustomPattern {
+    pub variant: Option<StringId>,
+    pub tag: Option<usize>,
+    pub captures: Vec<ParsedCustomCapture>,
     pub span: Option<SourceSpan>,
 }
 

@@ -1,2 +1,2 @@
-card #= [:title=[$slot title = "Imported fallback"]|body=[$slot = "Imported body fallback"]]
-stored_title #= [$in title:Stored title]
+card #= [:title=[from title = "Imported fallback"]|body=[from = "Imported body fallback"]]
+stored_title #= [in title:Stored title]

@@ -1,2 +1,3 @@
 -- A runtime fragment root is not a template body child.
-~[$supplied title: hi]
+$runtime
+[if from title: hi]

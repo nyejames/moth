@@ -1,0 +1,3 @@
+@helpers insert
+other #String = [:[from title]]
+result #String = [other:[insert]]

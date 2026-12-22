@@ -1,28 +1,29 @@
-bump |value I32| -> I32:
+bump {value I32  -> I32:
     return value + 2147483647
-;
+}
 
 -- The handler returns instead of producing `then`; the uncaught addition below
 -- keeps this helper on the inferred-failure lane.
-guarded |value I32| -> I32:
-    recovered = bump(value) catch:
+guarded {value I32  -> I32:
+    recovered = bump(value) catch {
         return 0
-    ;
+    }
     return recovered + 2147483647
-;
+}
 
-safe_bump |value I32| -> I32, Error!:
+safe_bump {value I32  -> I32, Error!:
     return bump(value)
-;
+}
 
 ok I32 = 0 - 2147483647 - 1
 recovered = guarded(2)
 exact = guarded(ok)
 
 fail_code ~U32 = 0
-failed = safe_bump(2) catch |fail_err|:
-    ~fail_code = fail_err.code
+failed = safe_bump(2) catch |fail_err| {
+    ~fail_code = copy fail_err.code
     then 0 - 1
-;
+}
 
-~[: handler return recovered=[recovered] exact=[exact] failed=[failed] code=[fail_code]]
+$runtime
+[: handler return recovered=[recovered] exact=[exact] failed=[failed] code=[fail_code]]

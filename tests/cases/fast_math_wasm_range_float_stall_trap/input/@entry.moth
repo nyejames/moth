@@ -5,7 +5,8 @@ end F32 = 2e20
 tiny_step F32 = 1.0
 count ~= 0
 $fast_math
-loop start to & end by tiny_step |value|:
+loop start through end by tiny_step |value| {
     ~count += 1
-;
-~[:count=[count]]
+}
+$runtime
+[:count=[count]]

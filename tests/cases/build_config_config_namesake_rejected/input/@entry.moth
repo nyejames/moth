@@ -1,3 +1,4 @@
 $config
 enabled #Bool = true
-~[:namesake [enabled]]
+$runtime
+[:namesake [enabled]]

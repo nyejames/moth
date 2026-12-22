@@ -1,5 +1,6 @@
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-~[:identity_result [identity(3)]]
+$runtime
+[:identity_result [identity(3)]]

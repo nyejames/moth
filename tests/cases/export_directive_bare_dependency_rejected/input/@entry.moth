@@ -1,3 +1,4 @@
 @sub
 
-~[:export_directive_bare_dependency_rejected]
+$runtime
+[:export_directive_bare_dependency_rejected]

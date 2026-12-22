@@ -8,7 +8,7 @@ zero U64 = identity_uint(0)
 small U64 = identity_uint(17)
 large U64 = identity_uint(5000000000)
 safe_limit U64 = identity_uint(9007199254740991)
-loaded U64 = load_safe() catch |load_err|:
+loaded U64 = load_safe() catch |load_err| {
     then 0
-;
+}
 io.line([: external_native_uint64 zero=[zero] small=[small] large=[large] safe=[safe_limit] loaded=[loaded]])

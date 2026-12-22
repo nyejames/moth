@@ -1,7 +1,10 @@
 @types Response
 
 e = Response::Err("bad")
-if e is:
-    Success => io.line("ok")
-    Err(message) => io.line("err")
-;
+observed ~= ""
+if e {
+    case Success: ~observed = "success"
+    case Err |message|: ~observed = [:[message]]
+}
+$runtime
+[:imported=[observed]]

@@ -1,8 +1,8 @@
 $export
-Shape = |
+Shape = (
     label String,
-|
+)
 
-measure |this Shape| -> String:
+measure {this Shape  -> String:
     return [:shape:[this.label]]
-;
+}

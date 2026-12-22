@@ -245,6 +245,7 @@ fn print_retention(retention: &moth::benchmarking::FrontendBenchmarkRetention) {
         source_tokens_shape_capacity_bytes,
         source_tokens_span_bytes,
         source_tokens_span_capacity_bytes,
+        source_tokens_bracket_pair_bytes,
         source_tokens_numeric_store_bytes,
         source_tokens_numeric_store_capacity_bytes,
         source_tokens_path_store_bytes,
@@ -325,7 +326,6 @@ fn main() {
     let result = moth::benchmarking::run_frontend_benchmark_with_report_owner(
         moth::benchmarking::FrontendBenchmarkOptions {
             entry_path: PathBuf::from(entry),
-            build_profile: moth::benchmarking::FrontendBenchmarkBuildProfile::Dev,
             build_config_inputs: Vec::new(),
         },
     );

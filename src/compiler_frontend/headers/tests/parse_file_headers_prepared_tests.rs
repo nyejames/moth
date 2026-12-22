@@ -132,7 +132,7 @@ fn diagnosed_aggregation_preserves_the_source_span_builder() {
     // The function keeps the large retained literal; the invalid `$config` default makes
     // aggregation diagnose the source after the file itself prepared successfully.
     let source = format!(
-        "helper ||:\n    value = \"{quoted}\"\n    setting #I32 = 1\n;\n$config\nbad #Bool = other\n"
+        "helper {{ :\n    value = \"{quoted}\"\n    setting #I32 = 1\n}}\n$config\nbad #Bool = other\n"
     );
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -418,10 +418,6 @@ fn diagnosed_header_failure_keeps_source_identity_and_extended_span_owner() {
         }
     };
 
-    assert!(
-        error.warnings.as_slice().is_empty(),
-        "a dangling `$export` should not emit preparation warnings"
-    );
     let diagnostic_bag = diagnostic_view_for_test(error.diagnostic);
     let diagnostic = diagnostic_bag
         .first()

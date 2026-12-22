@@ -1,2 +1,3 @@
 @child value
-~[:ok]
+$runtime
+[:ok]

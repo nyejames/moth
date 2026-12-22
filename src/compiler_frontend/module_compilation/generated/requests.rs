@@ -12,7 +12,8 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionInstantiationRequest, GenericFunctionTemplate, ModuleMaterialisationCapture,
     bootstrap_call_summary_from_signature, substitute_function_signature,
 };
-use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract};
+use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
+use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract, can_root_ordered_formal};
 use crate::compiler_frontend::builtins::casts::evidence::builtin_cast_proves_core_trait;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalEvidenceIdentity, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
@@ -156,60 +157,12 @@ pub(crate) fn install_generated_request_contracts<'a>(
     let requests = requests.into_iter();
     let mut identities = Vec::with_capacity(requests.size_hint().0);
     for request in requests {
-        let template = templates.get(&request.key.function_path).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "Deferred generic request has no requester-local generic contract",
-            )
-        })?;
-        let declaration_identity = template.declaration_identity.clone().ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "Deferred generic request template has no stable declaration identity",
-            )
-        })?;
-        if let Some(request_identity) = request.declaration_identity.as_ref()
-            && request_identity != &declaration_identity
-        {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "Deferred generic request declaration identity disagrees with its template",
-            ));
-        }
-
-        let canonical_type_arguments = {
-            let nominal_origins = GeneratedRequestNominalOrigins {
-                type_environment: &materialisation_context.type_environment,
-            };
-            let generic_parameter_origins = GeneratedRequestGenericParameters {
-                type_environment: &materialisation_context.type_environment,
-                templates,
-                string_table: &materialisation_context.string_table,
-            };
-            let projection_context = CanonicalTypeProjectionContext::new(
-                &nominal_origins,
-                &generic_parameter_origins,
-                external_registry,
-            );
-            let mut canonical_type_arguments = Vec::with_capacity(request.key.type_arguments.len());
-            for type_id in request.key.type_arguments.iter().copied() {
-                canonical_type_arguments.push(project_type_id_to_canonical_identity(
-                    type_id,
-                    &materialisation_context.type_environment,
-                    &projection_context,
-                )?);
-            }
-            canonical_type_arguments
-        };
-        let identity = GeneratedFunctionIdentity::new(
-            declaration_identity,
-            canonical_type_arguments.into_boxed_slice(),
-            canonicalize_generated_request_evidence(
-                request,
-                materialisation_context,
-                external_registry,
-            )?,
-        );
+        let (identity, template) = canonicalize_generated_request(
+            request,
+            materialisation_context,
+            templates,
+            external_registry,
+        )?;
 
         // Active occurrences arrive before assertion-only validation occurrences. Shared
         // instances need one contract and one diagnostic request site, but path equality alone
@@ -258,12 +211,20 @@ pub(crate) fn install_generated_request_contracts<'a>(
             call_span: request.call_span,
         });
         let summary = bootstrap_call_summary_from_signature(&signature);
+        let function_type_id = (return_contract.ordinary().is_some()
+            && signature.parameters.iter().any(|parameter| {
+                parameter.value_mode.is_mutable()
+                    && can_root_ordered_formal(&module_ast.type_environment, parameter.type_id)
+            }))
+        .then(|| intern_resolved_function_signature(&signature, &mut module_ast.type_environment));
         let contract = AstImportedFunctionContract {
             target: SourceFunctionTarget::Generated {
                 identity,
                 local_path: request.instance_path,
             },
             summary,
+            ordered_descriptor: None,
+            function_type_id,
             return_contract,
         };
 
@@ -273,6 +234,71 @@ pub(crate) fn install_generated_request_contracts<'a>(
     }
 
     Ok(identities)
+}
+
+/// Resolve the stable request identity without installing a callable contract.
+pub(super) fn canonicalize_generated_request<'a>(
+    request: &GenericFunctionInstantiationRequest,
+    materialisation_context: &ModuleMaterialisationCapture,
+    templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
+    external_registry: &ExternalPackageRegistry,
+) -> Result<(GeneratedFunctionIdentity, &'a GenericFunctionTemplate), InfrastructureFailure> {
+    let template = templates.get(&request.key.function_path).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::ProjectBuildAssembly,
+            "Deferred generic request has no requester-local generic contract",
+        )
+    })?;
+    let declaration_identity = template.declaration_identity.clone().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::ProjectBuildAssembly,
+            "Deferred generic request template has no stable declaration identity",
+        )
+    })?;
+    if let Some(request_identity) = request.declaration_identity.as_ref()
+        && request_identity != &declaration_identity
+    {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ProjectBuildAssembly,
+            "Deferred generic request declaration identity disagrees with its template",
+        ));
+    }
+
+    let canonical_type_arguments = {
+        let nominal_origins = GeneratedRequestNominalOrigins {
+            type_environment: &materialisation_context.type_environment,
+        };
+        let generic_parameter_origins = GeneratedRequestGenericParameters {
+            type_environment: &materialisation_context.type_environment,
+            templates,
+            string_table: &materialisation_context.string_table,
+        };
+        let projection_context = CanonicalTypeProjectionContext::new(
+            &nominal_origins,
+            &generic_parameter_origins,
+            external_registry,
+        );
+        let mut canonical_type_arguments = Vec::with_capacity(request.key.type_arguments.len());
+        for type_id in request.key.type_arguments.iter().copied() {
+            canonical_type_arguments.push(project_type_id_to_canonical_identity(
+                type_id,
+                &materialisation_context.type_environment,
+                &projection_context,
+            )?);
+        }
+        canonical_type_arguments
+    };
+    let identity = GeneratedFunctionIdentity::new(
+        declaration_identity,
+        canonical_type_arguments.into_boxed_slice(),
+        canonicalize_generated_request_evidence(
+            request,
+            materialisation_context,
+            external_registry,
+        )?,
+    );
+
+    Ok((identity, template))
 }
 
 fn canonicalize_generated_request_evidence(

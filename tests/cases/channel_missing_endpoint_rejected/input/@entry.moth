@@ -1,0 +1,3 @@
+if {
+    when result = << : io.line(result)
+}

@@ -1,9 +1,9 @@
 @data/constants double_spacing, app_title
 
-Theme = |
+Theme = (
     name String,
     spacing I32,
-|
+)
 
 default_theme #= Theme(app_title, double_spacing)
 accent #= "hsl(220, 80%, 55%)"

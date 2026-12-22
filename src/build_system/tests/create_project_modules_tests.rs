@@ -8,6 +8,7 @@ use super::module_artifact_store::ModuleArtifactStore;
 use super::module_identity::ModuleId;
 use super::prepared_source::{PreparedSourceInput, PreparedSourceKind};
 use super::project_module_graph::ProjectModuleGraph;
+use super::project_roots::build_project_path_resolver_with_index;
 use super::resource_inputs::ResourceInputRegistry;
 use super::source_discovery::{ResolvedDependencyEdge, ResolvedSourcePackageDependency};
 use super::*;
@@ -16,7 +17,9 @@ use crate::build_system::create_project_modules::module_namespace::{
     DirectoryDependencyResolution, ModuleNamespaceSet, ResolvedDependency,
 };
 use crate::build_system::create_project_modules::source_package_discovery::build_source_package_boundary_indexes;
-use crate::build_system::create_project_modules::source_tree_index::SourceTreeIndex;
+use crate::build_system::create_project_modules::source_tree_index::{
+    SourceTreeIndex, SourceTreeProjectContext,
+};
 use crate::build_system::project_config::{
     ProjectConfigFailure, ProjectConfigParseServices, compile_project_config_file,
     load_project_config,
@@ -27,7 +30,9 @@ use crate::builder_surface::external_import_providers::provider::{
     ResolvedExternalImport, RuntimeAssetIdentity,
 };
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
-use crate::builder_surface::{PackageOrigin, SourceFileKind};
+use crate::builder_surface::{
+    PackageOrigin, SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry,
+};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::compiler_errors::{
@@ -132,6 +137,31 @@ fn root_directory_name(path: &Path) -> &str {
 
     name.to_str()
         .unwrap_or_else(|| panic!("module root name {name:?} should be valid UTF-8"))
+}
+
+/// Build only the resolver for callers that don't need the directory module inventory.
+fn build_project_path_resolver(
+    config: &Config,
+    builder_source_packages: &SourcePackageRegistry,
+    source_file_kinds: &SourceFileKindRegistry,
+    string_table: &mut StringTable,
+) -> Result<ProjectPathResolver, PreparedFailure> {
+    // Test-only resolver construction defaults to no external import providers; tests that
+    // exercise provider-owned indexing call `build_project_path_resolver_with_index` directly.
+    let external_import_providers = ExternalImportProviderRegistry::default();
+    build_project_path_resolver_with_index(
+        config,
+        SourceTreeProjectContext {
+            validated_output_settings: None,
+            config_source: None,
+        },
+        Default::default(),
+        builder_source_packages,
+        source_file_kinds,
+        &external_import_providers,
+        string_table,
+    )
+    .map(|setup| setup.resolver)
 }
 
 fn configured_resolver(config: &Config) -> ProjectPathResolver {
@@ -693,6 +723,7 @@ fn discover_modules_for_test_with_resource_inputs(
         crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable::new();
     let source_package_boundary_indexes = match build_source_package_boundary_indexes(
         &crate::builder_surface::SourcePackageRegistry::default(),
+        None,
         resolver.source_file_kinds(),
         &external_import_providers,
         &mut string_table,
@@ -828,6 +859,7 @@ fn discover_modules_for_test_with_providers(
         crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable::new();
     let source_package_boundary_indexes = match build_source_package_boundary_indexes(
         &crate::builder_surface::SourcePackageRegistry::default(),
+        None,
         resolver.source_file_kinds(),
         external_import_providers,
         &mut string_table,
@@ -978,6 +1010,7 @@ fn with_namespace_resolution_and_routes(
         super::project_module_graph::ProjectModuleGraph::from_source_tree_index(&source_tree_index);
     let source_package_boundary_indexes = build_source_package_boundary_indexes(
         source_packages,
+        None,
         resolver.source_file_kinds(),
         &external_import_providers,
         &mut string_table,
@@ -1257,7 +1290,7 @@ fn synthetic_identity_fixture(dependency_order: &[&str]) -> Vec<SyntheticPrepare
     for name in ["alpha", "beta"] {
         fs::write(
             root.join(format!("{name}.moth")),
-            "greet||:\n    io.line([: [\"hello\"]])\n;\n",
+            "greet {: \n    io.line([: [\"hello\"]])\n}\n",
         )
         .expect("should write synthetic provider");
     }
@@ -1293,7 +1326,7 @@ fn synthetic_identity_fixture(dependency_order: &[&str]) -> Vec<SyntheticPrepare
     )
     .expect("synthetic origin should construct");
     #[cfg(feature = "timers")]
-    let (prepared, _) = preparation_context
+    let prepared = preparation_context
         .prepare_module(
             stable_origin,
             input_files,
@@ -1307,7 +1340,7 @@ fn synthetic_identity_fixture(dependency_order: &[&str]) -> Vec<SyntheticPrepare
         )
         .expect("synthetic outputs should prepare against the retained source table");
     #[cfg(not(feature = "timers"))]
-    let (prepared, _) = preparation_context
+    let prepared = preparation_context
         .prepare_module(
             stable_origin,
             input_files,
@@ -1426,6 +1459,7 @@ pub(super) fn discover_modules_and_graph_for_test_with_check_only_snapshot(
         crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable::new();
     let source_package_boundary_indexes = build_source_package_boundary_indexes(
         source_packages,
+        None,
         resolver.source_file_kinds(),
         providers,
         &mut string_table,
@@ -1846,14 +1880,20 @@ fn write_cross_module_project(
 }
 
 pub(super) fn compiled_package(prefix: &str) -> CompiledSourcePackage {
-    use crate::compiler_frontend::semantic_identity::{
-        ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
-    };
+    compiled_package_with_identity(
+        crate::compiler_frontend::semantic_identity::StablePackageIdentity::source_package(
+            PackageOrigin::ProjectLocal,
+            prefix,
+        ),
+    )
+}
 
-    let package_identity = StablePackageIdentity::source_package(
-        crate::builder_surface::PackageOrigin::ProjectLocal,
-        prefix,
-    );
+fn compiled_package_with_identity(
+    package_identity: crate::compiler_frontend::semantic_identity::StablePackageIdentity,
+) -> CompiledSourcePackage {
+    use crate::compiler_frontend::semantic_identity::{ModuleRootRole, StableModuleOriginIdentity};
+
+    let prefix = package_identity.name();
     let origin = StableModuleOriginIdentity::from_portable_path(
         package_identity.clone(),
         format!("{prefix}/@mod.moth"),
@@ -1878,6 +1918,7 @@ pub(super) fn compiled_package(prefix: &str) -> CompiledSourcePackage {
                     declarations: Vec::new(),
                     reusable_evidence: Vec::new(),
                     concrete_call_summaries: Vec::new(),
+                    ordered_call_descriptors: Vec::new(),
                 }),
                 support_interface: None,
             },
@@ -1996,7 +2037,7 @@ fn direct_selection_resolves_cross_module_child_facade() {
     fs::write(src.join("@entry.moth"), "@child greet\n[:entry]\n").expect("should write entry");
     fs::write(
         src.join("child/@mod.moth"),
-        "$export\ngreet || -> String:\n    return \"hi\"\n;\n",
+        "$export\ngreet {  -> String:\n    return \"hi\"\n}\n",
     )
     .expect("should write child module root");
 
@@ -2409,7 +2450,7 @@ fn direct_selection_resolves_source_package_facade() {
         .expect("should write entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nadd |a I32, b I32| -> I32:\n    return a + b\n;\n",
+        "$export\nadd {a I32, b I32  -> I32:\n    return a + b\n}\n",
     )
     .expect("should write helper package root");
 
@@ -2487,7 +2528,7 @@ fn underscore_prefixed_source_package_prefix_precedes_hidden_directory_rejection
     .expect("should write entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nadd |a I32, b I32| -> I32:\n    return a + b\n;\n",
+        "$export\nadd {a I32, b I32  -> I32:\n    return a + b\n}\n",
     )
     .expect("should write toolkit package root");
 

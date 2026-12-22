@@ -84,12 +84,12 @@ fn direct_external_calls_retains_lowered_call_and_invoke_sites_in_order() {
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
             "@builder/test/default notify, attempt\n\
-             probe || -> Error!:\n\
+             probe {  -> Error!:\n\
                  notify()\n\
                  notify()\n\
                  attempt()!\n\
                  notify()\n\
-             ;\n",
+             }\n",
             registry.clone(),
         )
         .expect("external call fixture must parse through the frontend");
@@ -1343,7 +1343,6 @@ fn block(id: BlockId, statements: Vec<HirStatement>, terminator: HirTerminator) 
 fn match_arm(body: BlockId) -> HirMatchArm {
     HirMatchArm {
         pattern: HirPattern::Wildcard,
-        guard: None,
         body,
     }
 }
@@ -1592,7 +1591,7 @@ fn reachability_collects_runtime_casts_in_assignment_place_indexes() {
 }
 
 #[test]
-fn reachability_collects_runtime_casts_in_match_guards() {
+fn reachability_collects_runtime_casts_in_cfg_guards() {
     let module = hir_module(
         FunctionId(0),
         vec![function(FunctionId(0), BlockId(0))],
@@ -1600,13 +1599,10 @@ fn reachability_collects_runtime_casts_in_match_guards() {
             block(
                 BlockId(0),
                 vec![],
-                HirTerminator::Match {
-                    scrutinee: bool_expression(10),
-                    arms: vec![HirMatchArm {
-                        pattern: HirPattern::Wildcard,
-                        guard: Some(cast_expression(10)),
-                        body: BlockId(1),
-                    }],
+                HirTerminator::If {
+                    condition: cast_expression(10),
+                    then_block: BlockId(1),
+                    else_block: BlockId(1),
                 },
             ),
             block(
@@ -1641,7 +1637,6 @@ fn reachability_collects_runtime_casts_in_match_pattern_values() {
                     arms: vec![
                         HirMatchArm {
                             pattern: HirPattern::Literal(cast_expression(10)),
-                            guard: None,
                             body: BlockId(1),
                         },
                         HirMatchArm {
@@ -1649,7 +1644,6 @@ fn reachability_collects_runtime_casts_in_match_pattern_values() {
                                 op: HirRelationalPatternOp::GreaterThan,
                                 value: cast_expression(10),
                             },
-                            guard: None,
                             body: BlockId(1),
                         },
                     ],
@@ -1729,17 +1723,17 @@ fn never_call_reachability_keeps_nested_argument_calls_and_map_facts() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee |value I32, values {I32 = {I32 = I32}}| -> !:
+            r#"callee {value I32, values [I32 = [I32 = I32]]  -> !:
     assert(false)
-;
+}
 
-empty || -> I32:
+empty {  -> I32:
     return 1
-;
+}
 
-runner || -> !:
-    callee(empty(), {1 = {2 = 3}})
-;
+runner {  -> !:
+    callee(empty(), [1 = [2 = 3]])
+}
 "#,
             registry.clone(),
         )
@@ -1775,13 +1769,13 @@ fn never_call_reachability_keeps_a_generated_target_requirement() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee || -> !:
+            r#"callee {  -> !:
     assert(false)
-;
+}
 
-runner || -> !:
+runner {  -> !:
     callee()
-;
+}
 "#,
             registry.clone(),
         )
@@ -1823,13 +1817,13 @@ fn never_call_reachability_keeps_a_binding_backed_target_import() {
     let registry = ExternalPackageRegistry::new();
     let (build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_registry(
-            r#"callee || -> !:
+            r#"callee {  -> !:
     assert(false)
-;
+}
 
-runner || -> !:
+runner {  -> !:
     callee()
-;
+}
 "#,
             registry.clone(),
         )
@@ -1987,6 +1981,7 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::IoDebug => "builtin:debug".to_owned(),
         ExternalFunctionId::IoWarn => "builtin:warn".to_owned(),
         ExternalFunctionId::IoError => "builtin:error".to_owned(),
+        ExternalFunctionId::IoTaskYield => "builtin:io_task_yield".to_owned(),
         ExternalFunctionId::IoInputNew => "builtin:io_input_new".to_owned(),
         ExternalFunctionId::IoInputUpdate => "builtin:io_input_update".to_owned(),
         ExternalFunctionId::IoInputClose => "builtin:io_input_close".to_owned(),
@@ -2014,6 +2009,7 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::CollectionSet => "builtin:collection_set".to_owned(),
         ExternalFunctionId::CollectionPushGrowable => "builtin:collection_push_growable".to_owned(),
         ExternalFunctionId::CollectionPushFixed => "builtin:collection_push_fixed".to_owned(),
+        ExternalFunctionId::CollectionAppendProven => "builtin:collection_append_proven".to_owned(),
         ExternalFunctionId::CollectionRemove => "builtin:collection_remove".to_owned(),
         ExternalFunctionId::CollectionLength => "builtin:collection_length".to_owned(),
         ExternalFunctionId::Synthetic(id) => format!("synthetic:{id}"),

@@ -34,11 +34,11 @@ fn retained_handoff_edges_include_nested_values_selectors_headers_and_slot_roots
         .expect("test bool is valid")
         .id();
     let slot_application = OwnedRuntimeSlotApplicationHandoff {
+        inherits_slot_plan: false,
         wrapper: dynamic(original),
         contribution_sources: vec![OwnedRuntimeSlotContributionSource {
             source: RuntimeSlotContributionSourceId(0),
             render_root: dynamic(original),
-            renders_wrapper_unconditionally: false,
         }],
         slot_sites: vec![OwnedRuntimeSlotSite {
             site: RuntimeSlotSiteId(0),
@@ -55,6 +55,7 @@ fn retained_handoff_edges_include_nested_values_selectors_headers_and_slot_roots
                     span: None,
                 },
                 OwnedRuntimeTemplateNode::Loop {
+                    slot_source: None,
                     header: TemplateLoopHeader::Conditional {
                         condition: original,
                     },

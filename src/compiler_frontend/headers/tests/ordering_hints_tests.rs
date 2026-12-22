@@ -167,7 +167,7 @@ fn constant_initializer_content_value_records_content_hint() {
 #[test]
 fn source_directive_operand_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("$doc [@docs/intro.mtf]\nvalue #= 1\n");
+        prepare_source("$doc [:[@docs/intro.mtf]]\nvalue #= 1\n");
 
     let header = header_of_kind(&output.headers, "constant", |kind| {
         matches!(kind, HeaderKind::Constant { .. })
@@ -211,9 +211,9 @@ fn repeated_content_values_in_one_shell_retain_each_occurrence_hint() {
 #[test]
 fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "label |prefix String = [: [@docs/intro.md] ]| -> String:\n\
+        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n\
      \x20   io.line([: [@docs/body.md]])\n\
-     ;\n",
+     }\n",
     );
 
     let function_header = header_of_kind(&output.headers, "function", |kind| {
@@ -235,11 +235,13 @@ fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
 #[test]
 fn struct_field_default_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("Options = |\n    path String = [: [@docs/intro.md] ],\n|\n");
+        prepare_source("Options = (\n    path String = [: [@docs/intro.md] ],\n)\n");
 
-    let struct_header = header_of_kind(&output.headers, "struct", |kind| {
-        matches!(kind, HeaderKind::Struct { .. })
-    });
+    let struct_header = header_of_kind(
+        &output.headers,
+        "struct",
+        |kind| matches!(kind, HeaderKind::Custom { members, .. } if members.variants.is_empty()),
+    );
 
     let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
     assert_eq!(occurrences.len(), 1);
@@ -279,7 +281,7 @@ fn runtime_start_body_content_value_records_no_content_hint() {
     let (output, _, _span_builder, _path_fork) = prepare_source("io.line([: [@docs/intro.mtf]])\n");
 
     let start_header = header_of_kind(&output.headers, "start", |kind| {
-        matches!(kind, HeaderKind::StartFunction)
+        matches!(kind, HeaderKind::StartFunction { .. })
     });
 
     // The entry body must genuinely contain a classified content occurrence, so the no-hint
@@ -312,11 +314,13 @@ fn resource_file_value_records_no_content_hint() {
 #[test]
 fn struct_field_resource_default_records_no_content_hint() {
     let (output, _strings, _span_builder, _path_fork) =
-        prepare_source("Options = |\n    icon_url String = @assets/logo.svg,\n|\n");
+        prepare_source("Options = (\n    icon_url String = @assets/logo.svg,\n)\n");
 
-    let struct_header = header_of_kind(&output.headers, "struct", |kind| {
-        matches!(kind, HeaderKind::Struct { .. })
-    });
+    let struct_header = header_of_kind(
+        &output.headers,
+        "struct",
+        |kind| matches!(kind, HeaderKind::Custom { members, .. } if members.variants.is_empty()),
+    );
 
     // The field default must genuinely classify as a resource occurrence, so the no-hint
     // assertion below cannot pass on a shape preparation stopped visiting.
@@ -403,7 +407,7 @@ fn recollecting_content_hints_deduplicates_into_the_hint_set() {
 #[test]
 fn config_declaration_directive_operand_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "$config\n$doc [@docs/intro.mtf]\napi_url #String = \"https://example.test\"\n",
+        "$config\n$doc [:[@docs/intro.mtf]]\napi_url #String = \"https://example.test\"\n",
     );
 
     let header = header_of_kind(&output.headers, "constant", |kind| {
@@ -592,17 +596,17 @@ b_target #= 2
 c_target #= 3
 d_target #= 4
 runtime_target #= 5
-helper_fn || -> I32:
+helper_fn {  -> I32:
     return 1
-;
+}
 alpha #= @helper a_target
 beta #= [: [@helper b_target] [@helper c_target] ]
 delta #= @helper d_target
 missing_ref #= @helper absent_target
 function_ref #= @helper helper_fn
-render || -> String:
+render {  -> String:
     return [: [@helper runtime_target] ]
-;
+}
 ";
     let helper_source = "\
 e_target #= 6

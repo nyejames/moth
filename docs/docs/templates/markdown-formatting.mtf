@@ -74,7 +74,12 @@ A target beginning with a single `/` is a site route. It renders through the sit
 
 Under `origin #= "/moth"` that renders `href="/moth/docs/packages"`, and `href="/docs/packages"` when no origin is configured. This is the same site-root piece that bare `@/` produces in expression position. See @../resources/#file-paths (File paths).
 
-Every other target renders literally:
+To check a generated route, write `@::hello (Read)`, `@blog::hello (Read)`
+or `@/blog::hello (Read)`. Link targets can't evaluate expressions.
+Use a nested expression in `$html` for a computed key. See
+@../project-structure/#html-routing-and-artifacts (HTML routes).
+
+These targets render literally:
 
 - `./` and `../` relative targets
 - `#` fragment and `?` query targets
@@ -116,18 +121,19 @@ Use `$code "language"` for highlighted code blocks.
 
 Backticks format Markdown after Moth has parsed nested templates. They do not
 protect square brackets from Moth's template parser. To show Moth syntax
-literally inside inline code, insert a quoted String:
+literally inside inline code, insert a quoted string.
 
 [codeblock, $code "text":
     -- Source in a .mtf file or a $md template body:
-    Static fragment: `["[...]"]`
-    Runtime fragment: `["~[...]"]`
-    Builder slot: `["[$in title:...]"]`
+    Entry fragment: `["[...]"]`
+    Runtime directive: `$runtime`
+    Builder slot: `["[in title:...]"]`
 ]
 
-For example, `["~[...]"]` displays the literal runtime-fragment syntax
-without interpreting it as a nested template. Backslashes in template bodies
-are ordinary text, so they cannot escape template brackets.
+For example, `["[...]"]` displays literal fragment syntax without interpreting
+it as a nested template. In entry source, `$runtime` goes on the preceding
+line to select runtime evaluation for one direct body fragment. Backslashes
+in template bodies are ordinary text, so they cannot escape template brackets.
 
 ### Dynamic content boundaries
 

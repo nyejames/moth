@@ -1,0 +1,5 @@
+Event = (: Open = (id I32))
+edit {value ~I32 -> Bool: ~value += 1
+    return true }
+event ~= Event::Open(1)
+if event is Open |~id| if edit(~id) { ~id = 2 }

@@ -9,21 +9,22 @@
 use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, NodeKind};
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView;
-use crate::compiler_frontend::ast::expressions::failure_facts::{
-    ImplicitFailureContributor, ImplicitFailureSource,
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    ConditionedFailureContributor, PredicateNode,
 };
+use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSource;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureContributor, HirBuiltinFailureSource,
     HirConstraintBoundary, HirConstraintEvidence, HirDeferredCustomCatchCheck,
-    HirFastUseProvenance, HirFastUseWitness, HirFunctionFailureFacts, HirLiveErasedCallSite,
-    HirSelectedCallSite, HirSelectedCallSiteLedger,
+    HirFastUseProvenance, HirFastUseWitness, HirFunctionFailureFacts, HirSelectedCallSiteLedger,
 };
 use crate::compiler_frontend::hir::functions::{HirFunctionOrigin, HirStableFunctionOrigin};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
@@ -34,6 +35,8 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 use crate::compiler_frontend::hir::utils::{collect_reachable_blocks, for_each_terminator_target};
 use crate::compiler_frontend::module_metadata::ModuleDocFragment;
 use crate::compiler_frontend::source::{SourceSpan, SpanResolutionSources};
+use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::convert::Infallible;
 
@@ -48,17 +51,27 @@ impl<'a> HirBuilder<'a> {
         let Some(occurrence) = expression.occurrence_facts() else {
             return;
         };
-        if occurrence.provenance.is_empty() {
+        self.accumulate_block_provenance(&occurrence.provenance);
+    }
+
+    pub(crate) fn accumulate_block_provenance(
+        &mut self,
+        provenance: &SyntheticInterfaceProvenance,
+    ) {
+        if provenance.is_empty() {
             return;
         }
         let Some(function_id) = self.current_function else {
             return;
         };
-        self.module
+        let block_provenance = self
+            .module
             .function_provenance_by_block
             .entry((function_id, self.current_block))
-            .or_default()
-            .merge(&occurrence.provenance);
+            .or_default();
+        if !provenance.is_subset_of(block_provenance) {
+            block_provenance.merge(provenance);
+        }
     }
 
     pub(super) fn assign_function_origins(&mut self) -> Result<(), InfrastructureFailure> {
@@ -159,13 +172,12 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
-    /// Project pre-fold failure facts and constraint evidence onto HIR functions.
+    /// Project AST failure facts and constraint evidence onto HIR functions.
     ///
     /// WHAT: reads the authored-order contributors, deferred catches and assertion-message calls
     ///       finalization retained on the AST, then freezes the same function's constraint evidence.
-    /// WHY: release folding runs before HIR, so reclassifying the post-fold AST would let erasure
-    ///      add, remove or reorder a failure fact. The AST classifier is the single owner of that
-    ///      decision; this pass only resolves its facts onto HIR call targets.
+    /// WHY: the AST classifier is the single owner of failure decisions; this pass only resolves
+    ///      its facts onto HIR call targets instead of reclassifying the frozen AST.
     pub(super) fn project_function_failure_facts(
         &mut self,
         ast: &Ast,
@@ -178,6 +190,7 @@ impl<'a> HirBuilder<'a> {
                     CanonicalBuiltinType::Error,
                 ));
 
+        let mut call_targets = FxHashMap::default();
         for node in &ast.nodes {
             let signature = match &node.kind {
                 NodeKind::Function(_, signature, _) | NodeKind::EntryStart(signature, _) => {
@@ -214,28 +227,48 @@ impl<'a> HirBuilder<'a> {
                     None => HirBuiltinFailureBoundary::InferPrivate,
                 }
             };
-            let pending = ast.pre_fold_failure_facts.get(&identity).ok_or_else(|| {
+            let pending = ast.function_failure_facts.get(&identity).ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::HirConstruction,
-                    "completed function has no pre-fold failure facts",
+                    "completed function has no AST failure facts",
                 )
             })?;
             let constraint = constraint_evidence.remove(&function_id).unwrap_or_default();
-            let contributors = self.project_failure_contributors(&pending.body.implicit)?;
-            // Inert messages still carry private-call obligations. The module service installs
-            // canonical generated contracts for these validation-only roots before AST release;
-            // resolving their targets here creates no executable call or link dependency.
-            let assertion_message_calls =
-                self.project_failure_contributors(&pending.assertion_message_calls)?;
+            let mut predicates = Vec::with_capacity(pending.predicates.len());
+            for predicate in &pending.predicates {
+                predicates.push(match predicate {
+                    PredicateNode::Call { target, span } => PredicateNode::Call {
+                        target: self.failure_call_target(*target, &mut call_targets)?,
+                        span: *span,
+                    },
+                    PredicateNode::Either(left, right) => PredicateNode::Either(*left, *right),
+                    PredicateNode::Through(left, right) => PredicateNode::Through(*left, *right),
+                    PredicateNode::StaticArm { .. } => {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::HirConstruction,
+                            "selected function has a static failure choice",
+                        )
+                        .into());
+                    }
+                });
+            }
+            let contributors =
+                self.project_failure_contributors(&pending.contributors, &mut call_targets)?;
+            // Inert messages can validate exact generated summaries without a runtime edge.
+            let assertion_message_calls = self.project_failure_contributors(
+                &pending.assertion_message_calls,
+                &mut call_targets,
+            )?;
             let mut deferred_custom_catches =
-                Vec::with_capacity(pending.body.deferred_custom_catches.len());
-            for check in &pending.body.deferred_custom_catches {
+                Vec::with_capacity(pending.deferred_custom_catches.len());
+            for check in &pending.deferred_custom_catches {
                 deferred_custom_catches.push(HirDeferredCustomCatchCheck {
                     catch_span: check.catch_span,
                     error_type_id: check.error_type_id,
                     typed_producer_span: check.typed_producer_span,
                     eligibility_only: check.eligibility_only,
-                    candidates: self.project_failure_contributors(&check.candidates)?,
+                    candidates: self
+                        .project_failure_contributors(&check.candidates, &mut call_targets)?,
                 });
             }
             self.module.function_failure_facts.insert(
@@ -249,6 +282,7 @@ impl<'a> HirBuilder<'a> {
                         }
                         AstFunctionIdentity::Entry => None,
                     },
+                    predicates,
                     contributors,
                     assertion_message_calls,
                     deferred_custom_catches,
@@ -283,7 +317,7 @@ impl<'a> HirBuilder<'a> {
             .collect::<FxHashMap<_, _>>();
 
         self.project_authored_constraint_evidence(ast, span_sources, &mut evidence);
-        self.project_selected_hir_evidence(ast, span_sources, &mut evidence)?;
+        self.project_selected_hir_evidence(ast, span_sources, &mut evidence);
 
         for function_evidence in evidence.values_mut() {
             function_evidence.fast_use.sort_unstable();
@@ -360,11 +394,10 @@ impl<'a> HirBuilder<'a> {
         ast: &Ast,
         span_sources: &SpanResolutionSources<'_>,
         evidence: &mut FxHashMap<FunctionId, HirConstraintEvidence>,
-    ) -> Result<(), HirConstructionFailure> {
+    ) {
         for function in &self.module.functions {
             let mut fast_use = Vec::new();
-            let mut live_selected_call_sites = HirSelectedCallSiteLedger::default();
-            let mut live_erased_call_sites: Vec<HirLiveErasedCallSite> = Vec::new();
+            let mut selected_call_sites = HirSelectedCallSiteLedger::default();
             let function_blocks = self.selected_function_blocks(function.id, function.entry);
             for block_id in &function_blocks {
                 let Some(block) = self
@@ -377,11 +410,11 @@ impl<'a> HirBuilder<'a> {
                 self.record_block_constraint_evidence(
                     block,
                     &mut fast_use,
-                    &mut live_selected_call_sites,
+                    &mut selected_call_sites,
                 );
             }
-            // Skipped and release-erased call evidence is filtered by the same callable identity
-            // and discarded static-`if` spans as the authored evidence ledger.
+            // Skipped call evidence is filtered by the same callable identity and discarded
+            // static-`if` spans as the authored evidence ledger.
             let identity = if self.module.start_function == Some(function.id) {
                 Some(AstFunctionIdentity::Entry)
             } else {
@@ -397,23 +430,15 @@ impl<'a> HirBuilder<'a> {
                     })
                 })
             };
-            let skipped_source = self.skipped_source_evidence.get(&function.id);
-            let mut skipped_call_sites = Vec::new();
-            if let Some(skipped) = skipped_source {
+            if let Some(skipped) = self.skipped_source_evidence.get(&function.id) {
                 // The omitted statements still have authored source. Drop evidence that lives only
                 // in an inactive static-`if` branch, using the same pruned regions and span rule as
-                // the authored evidence ledger.
-                // One skipped catch handler can name hundreds of calls; reserve once instead of
-                // regrowing the site list one row at a time.
-                skipped_call_sites.reserve(skipped.call_sites().len());
+                // the authored evidence ledger. Skipped rows follow the live rows they share a
+                // ledger with, so deduplication keeps the live occurrence.
                 for site in skipped.call_sites() {
-                    if is_pruned(site.span) {
-                        continue;
+                    if !is_pruned(site.span) {
+                        selected_call_sites.push(&site.target, site.span);
                     }
-                    skipped_call_sites.push(HirSelectedCallSite {
-                        target: site.target.clone(),
-                        span: site.span,
-                    });
                 }
                 for witness in skipped.fast_use() {
                     if !is_pruned(witness.span) {
@@ -421,49 +446,10 @@ impl<'a> HirBuilder<'a> {
                     }
                 }
             }
-            // Release folding erased these calls before HIR existed, but they were selected source.
-            // Adding the row here makes callee summary bits and witness hops identical to a debug
-            // build that keeps the runtime call. Resolution uses the ordinary call-target mapping
-            // rather than a second AST-path translation. The rows also feed liveness-conditioned
-            // trap and escaping-failure analysis.
-            for site in &ast.release_erased_call_sites {
-                if identity != Some(site.function) || is_pruned(Some(site.span)) {
-                    continue;
-                }
-                let target = self.resolve_call_target_or_error(&site.target)?;
-                // Release speculation never folds a catch handler body or a handled subject, so
-                // every recorded row is ordinary executable source that HIR lowered. No row needs
-                // per-handler containment: a call that can fail here really does escape.
-                insert_live_erased_site_in_source_order(
-                    &mut live_erased_call_sites,
-                    HirLiveErasedCallSite {
-                        target,
-                        span: site.span,
-                    },
-                    span_sources,
-                );
-            }
-            let mut live_sites = live_selected_call_sites.into_sites();
-            for site in &live_erased_call_sites {
-                insert_selected_site_in_source_order(
-                    &mut live_sites,
-                    HirSelectedCallSite {
-                        target: site.target.clone(),
-                        span: Some(site.span),
-                    },
-                    span_sources,
-                );
-            }
-            let mut selected_call_sites = HirSelectedCallSiteLedger::default();
-            for site in live_sites.into_iter().chain(skipped_call_sites) {
-                selected_call_sites.push(&site.target, site.span);
-            }
             let function_evidence = evidence.entry(function.id).or_default();
             function_evidence.fast_use.extend(fast_use);
             function_evidence.selected_call_sites = selected_call_sites.into_sites();
-            function_evidence.live_erased_call_sites = live_erased_call_sites;
         }
-        Ok(())
     }
 
     /// Block ids of one function's selected code, including unrouted catch-handler subgraphs.
@@ -577,10 +563,12 @@ impl<'a> HirBuilder<'a> {
 
     fn project_failure_contributors(
         &self,
-        pending: &[ImplicitFailureContributor],
+        pending: &[ConditionedFailureContributor],
+        call_targets: &mut FxHashMap<PathId, CallTarget>,
     ) -> Result<Vec<HirBuiltinFailureContributor>, HirConstructionFailure> {
         let mut contributors = Vec::with_capacity(pending.len());
-        for contributor in pending {
+        for entry in pending {
+            let contributor = entry.origin;
             let source = match contributor.source {
                 ImplicitFailureSource::NumericOperation => {
                     HirBuiltinFailureSource::NumericOperation
@@ -596,16 +584,30 @@ impl<'a> HirBuilder<'a> {
                     arithmetic_span,
                 },
                 ImplicitFailureSource::PrivateCall(path) => {
-                    HirBuiltinFailureSource::Call(self.resolve_call_target_or_error(&path)?)
+                    HirBuiltinFailureSource::Call(self.failure_call_target(path, call_targets)?)
                 }
             };
             contributors.push(HirBuiltinFailureContributor {
+                condition: entry.condition,
                 source,
                 span: contributor.span,
                 codes: contributor.codes.to_vec(),
             });
         }
         Ok(contributors)
+    }
+
+    fn failure_call_target(
+        &self,
+        path: PathId,
+        targets: &mut FxHashMap<PathId, CallTarget>,
+    ) -> Result<CallTarget, HirConstructionFailure> {
+        if let Some(target) = targets.get(&path) {
+            return Ok(target.clone());
+        }
+        let target = self.resolve_call_target_or_error(&path)?;
+        targets.insert(path, target.clone());
+        Ok(target)
     }
 
     pub(super) fn resolve_doc_fragments(&mut self, ast: &Ast) {
@@ -621,59 +623,4 @@ impl<'a> HirBuilder<'a> {
                 });
         }
     }
-}
-
-/// Insert one erased call into an evaluation-ordered selected-site list.
-///
-/// WHAT: places the row before the first retained site the erased call is evaluated before.
-/// WHY: debug lowering emits argument calls before their outer call statement, so containment
-///      outranks source start. Disjoint calls follow authored source order, which is the order
-///      retained HIR statements already use.
-fn insert_selected_site_in_source_order(
-    sites: &mut Vec<HirSelectedCallSite>,
-    site: HirSelectedCallSite,
-    sources: &SpanResolutionSources<'_>,
-) {
-    let Some(site_span) = site.span else {
-        sites.push(site);
-        return;
-    };
-    let position = sites.iter().position(|existing| {
-        existing
-            .span
-            .is_some_and(|existing| site_precedes(site_span, existing, sources))
-    });
-    match position {
-        Some(index) => sites.insert(index, site),
-        None => sites.push(site),
-    }
-}
-
-/// Insert one live erased call into an evaluation-ordered selected-site list.
-fn insert_live_erased_site_in_source_order(
-    sites: &mut Vec<HirLiveErasedCallSite>,
-    site: HirLiveErasedCallSite,
-    sources: &SpanResolutionSources<'_>,
-) {
-    let site_span = site.span;
-    let position = sites
-        .iter()
-        .position(|existing| site_precedes(site_span, existing.span, sources));
-    match position {
-        Some(index) => sites.insert(index, site),
-        None => sites.push(site),
-    }
-}
-
-fn site_precedes(left: SourceSpan, right: SourceSpan, sources: &SpanResolutionSources<'_>) -> bool {
-    if left == right {
-        return false;
-    }
-    if sources.span_within(left, right, right) {
-        return true;
-    }
-    if sources.span_within(right, left, left) {
-        return false;
-    }
-    left < right
 }

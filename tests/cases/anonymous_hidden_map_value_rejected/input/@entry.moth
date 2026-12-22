@@ -1,0 +1,3 @@
+Holder = (child = (value I32))
+holder = Holder(child = (value = 7))
+items = ["key" = holder.child]

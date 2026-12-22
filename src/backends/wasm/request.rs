@@ -14,14 +14,12 @@ pub(crate) struct WasmBackendRequest {
     /// Builder-selected export set and stable names.
     /// WHY: export naming must stay under build-system control.
     pub export_policy: WasmExportPolicy,
-    /// Feature toggles for planned Wasm emission/runtime behavior.
-    /// WHY: lets lowering plan for capabilities before binary emission exists.
+    /// Target feature requests checked by backend preflight.
+    /// WHY: unsupported enabled features fail before lowering and emission.
     pub target_features: WasmTargetFeatures,
     /// Controls LIR -> Wasm emission behavior.
     /// WHY: keeping emission policy explicit makes the experimental backend testable.
     pub emit_options: WasmEmitOptions,
-    /// Optional debug dumps aligned with existing compiler debug workflow.
-    pub debug_flags: WasmDebugFlags,
     /// External package metadata visible to this builder.
     ///
     /// WHAT: lets Wasm lowering name unsupported host calls accurately.
@@ -99,13 +97,6 @@ pub(crate) struct WasmTargetFeatures {
     /// Requests GC-proposal codegen. The backend rejects this flag because the emitter
     /// targets core linear-memory Wasm only.
     pub use_wasm_gc: bool,
-    /// Ownership-aware runtime lowering flag. No lowering reads it; the debug dump reports it.
-    /// Ownership lowering emits `DropIfOwned` statements that call conservative no-op helpers,
-    /// and it does not consume `ValidatedMemoryPlan`. Release semantics are not implemented.
-    pub enable_runtime_ownership: bool,
-    /// Runtime helpers use bulk-memory instructions; `enable_bulk_memory` has no code-generation
-    /// effect.
-    pub enable_bulk_memory: bool,
     /// Reserved feature toggle, currently rejected. Native scalar multi-result lowering
     /// works without this flag and fallible channels remain target-gated.
     pub enable_multi_value: bool,
@@ -134,24 +125,4 @@ impl Default for WasmEmitOptions {
             cfg_lowering_strategy: WasmCfgLoweringStrategy::DispatcherLoop,
         }
     }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct WasmDebugFlags {
-    /// Emit high-level lowering plan summary text.
-    pub show_wasm_plan: bool,
-    /// Emit full textual LIR dump.
-    pub show_lir: bool,
-    /// Emit requested export -> lowered symbol mapping.
-    pub show_wasm_exports: bool,
-    /// Emit runtime memory/layout summary.
-    pub show_wasm_runtime_layout: bool,
-    /// Emit Wasm section ordering and counts.
-    pub show_wasm_sections: bool,
-    /// Emit Wasm type/function/global/data index maps.
-    pub show_wasm_indices: bool,
-    /// Emit deterministic static-data and heap-base placement.
-    pub show_wasm_data_layout: bool,
-    /// Emit validation result details.
-    pub show_wasm_validation: bool,
 }

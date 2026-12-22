@@ -29,6 +29,9 @@ use crate::compiler_frontend::ast::generic_functions::{
     IfGenericRequestRanges,
 };
 use crate::compiler_frontend::ast::statements::control_flow_exits::analyze_control_flow_exits;
+use crate::compiler_frontend::ast::statements::control_flow_exits::{
+    StaticIfSelections, StaticIfSite,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, ValueLexicalScope,
 };
@@ -89,6 +92,11 @@ impl StaticIfCandidate {
         &mut self.ast
     }
 
+    /// Choices stay keyed to the authored tree when the candidate replaces its selected nodes.
+    pub(super) fn selections(&self) -> &StaticIfSelections {
+        &self.specialization.authored_selections
+    }
+
     /// Publishes the candidate only when it contains selected static control flow.
     pub(super) fn publish(self, authored_ast: &mut Vec<AstNode>) -> StaticIfSpecialization {
         if self.specialization.has_selections() {
@@ -110,6 +118,7 @@ pub(super) struct StaticIfSpecialization {
     inactive_constraint_regions: Vec<AstConstraintPrunedRegion>,
     selection_count: usize,
     function_provenance: FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
+    authored_selections: StaticIfSelections,
 }
 
 impl StaticIfSpecialization {
@@ -167,6 +176,7 @@ impl StaticIfSpecialization {
             selection_count: 0,
             current_function: None,
             function_provenance: FxHashMap::default(),
+            authored_selections: StaticIfSelections::default(),
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
         };
@@ -181,6 +191,7 @@ impl StaticIfSpecialization {
             inactive_constraint_regions: specializer.inactive_constraint_regions,
             selection_count: specializer.selection_count,
             function_provenance: specializer.function_provenance,
+            authored_selections: specializer.authored_selections,
         })
     }
 
@@ -268,6 +279,7 @@ struct StaticIfSpecializer<'a> {
     selection_count: usize,
     current_function: Option<AstFunctionIdentity>,
     function_provenance: FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
+    authored_selections: StaticIfSelections,
     expression_pending: Vec<SpecializationFrame>,
     expression_results: Vec<(ExprId, ExprId)>,
 }
@@ -339,6 +351,10 @@ impl StaticIfSpecializer<'_> {
                 };
 
                 if let Some((select_then, provenance)) = selection {
+                    self.record_authored_selection(
+                        StaticIfSite::Statement(branch_metadata.then_scope),
+                        select_then,
+                    )?;
                     self.record_selected_provenance(&provenance);
                     self.record_inactive_range(branch_metadata.request_ranges, select_then);
                     let discarded = if select_then {
@@ -381,7 +397,7 @@ impl StaticIfSpecializer<'_> {
                 None
             }
             NodeKind::NeverCall(call) => {
-                if let Some(receiver) = &mut call.receiver {
+                if let Some((receiver, _)) = &mut call.receiver {
                     self.specialize_expression(receiver, environment)?;
                 }
                 for argument in &mut call.arguments {
@@ -641,6 +657,9 @@ impl StaticIfSpecializer<'_> {
                 )?;
 
                 if let Some((select_then, provenance)) = selection {
+                    if let Some(site) = StaticIfSite::value(value_if) {
+                        self.record_authored_selection(site, select_then)?;
+                    }
                     self.record_selected_provenance(&provenance);
                     self.record_inactive_range(value_if.generic_request_ranges, select_then);
                     let (discarded_body, discarded_scope) = if select_then {
@@ -687,6 +706,7 @@ impl StaticIfSpecializer<'_> {
                         body,
                         scope,
                         result_type_ids: value_if.result_type_ids.clone(),
+                        folded_result: false,
                     })
                 } else {
                     self.merge_provenance_map(then_provenance);
@@ -873,6 +893,22 @@ impl StaticIfSpecializer<'_> {
         } else {
             ranges.then_branch
         });
+    }
+
+    fn record_authored_selection(
+        &mut self,
+        site: StaticIfSite,
+        select_then: bool,
+    ) -> Result<(), InfrastructureFailure> {
+        if let Some(previous) = self.authored_selections.insert(site, select_then)
+            && previous != select_then
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("static selection disagrees for authored occurrence {site:?}"),
+            ));
+        }
+        Ok(())
     }
 }
 

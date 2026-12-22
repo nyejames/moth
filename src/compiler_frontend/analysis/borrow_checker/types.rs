@@ -3,7 +3,11 @@
 //! WHAT: defines the immutable analysis records produced while validating HIR borrows.
 //! WHY: transfer and diagnostics need a shared vocabulary for states, facts, and summaries.
 
+use super::metadata::BorrowMetadataCache;
+#[cfg(test)]
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirNodeId, HirValueId, LocalId};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::symbols::string_interning::StringIdRemap;
 use rustc_hash::FxHashMap;
@@ -12,9 +16,37 @@ use rustc_hash::FxHashMap;
 pub(crate) struct BorrowCheckReport {
     pub analysis: BorrowAnalysis,
     pub stats: BorrowCheckStats,
+    pub(crate) metadata: BorrowMetadataCache,
+    /// Declaring arena used for canonical projection of the base module. Its stable identities
+    /// are keyed by dense type IDs, which do not change when executable strings and paths remap.
+    #[cfg(test)]
+    pub(crate) declaring_types_for_cold_check: Option<TypeEnvironment>,
 }
 
 impl BorrowCheckReport {
+    /// Start a new graph epoch for the affected bodies and their local reverse dependants.
+    /// Cross-owner callers and installed copies are reset by the generated allocation graph.
+    pub(crate) fn invalidate_call_metadata(
+        &mut self,
+        module: &HirModule,
+        functions: impl IntoIterator<Item = FunctionId>,
+    ) {
+        let summaries = &mut self.analysis.public_call_summaries;
+        self.metadata.invalidate_bodies(module, functions, |id| {
+            summaries
+                .get_mut(&id)
+                .expect("seeded declaration")
+                .reset_graph_payload();
+            true
+        });
+    }
+
+    /// Validation produces fresh final facts, not a new metadata convergence epoch.
+    pub(crate) fn replace_validation(&mut self, checked: Self) {
+        self.analysis = checked.analysis;
+        self.stats = checked.stats;
+    }
+
     pub(crate) fn borrow_facts(&self) -> &BorrowAnalysis {
         &self.analysis
     }

@@ -1,7 +1,8 @@
-render_forward || -> String:
-    items ~{capacity String} = {}
+render_forward {  -> String:
+    items ~[capacity String] = []
     capacity #I32 = 4
     return ""
-;
+}
 
-~[:[render_forward()]]
+$runtime
+[:[render_forward()]]

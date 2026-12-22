@@ -1,7 +1,8 @@
-hidden ||:
+hidden { :
     small U64 = 1
     natural I32 = 1
     value = small + natural
-;
+}
 
-~[:unreachable]
+$runtime
+[:unreachable]

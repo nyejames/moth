@@ -12,11 +12,13 @@ Other helper files in the folder hold shared code. All roots can bind that share
 
 ### The names are fixed
 
-Only those three names work as roots. Apart from the reserved `@config.moth`, the compiler rejects any other `.moth` name that starts with `@`, `+` or `#`. The error names the invalid file and lists the three accepted root files.
+Only those three names work as roots. Apart from `@config.moth` and `@resources.moth`, the compiler rejects any other `.moth` name that starts with `@`, `+` or `#`. The error names the invalid file and lists the three accepted root files.
 
-`@config.moth` is the one extra reserved filename. It holds build settings at the selected project root, but it is not a root, it cannot be imported and a nested copy does nothing. A helper named `config.moth` is ordinary source and resolves as `@config`. Case variants such as `@Config.moth` are invalid.
+`@config.moth` holds build settings at the selected project root, but it is not a root, it cannot be imported and a nested copy does nothing. A helper named `config.moth` is ordinary source and resolves as `@config`. Case variants such as `@Config.moth` are invalid.
 
-A `+` prefix is not a root marker in another source file. An ordinary supported file such as `+notes.mtf` can be bound like any other helper source.
+`@resources.moth` marks a @../resources/#file-paths (shared resource
+directory). It creates no module. A document such as `+notes.mtf` follows
+the ordinary rules for file selections.
 
 ### Roots keep their declarations private
 
@@ -37,6 +39,10 @@ All three roots may bind `shared.moth`. None of them can read another root's pri
 `@mod.moth` and `@package.moth` hold declarations and functions. They may export an API. They cannot hold page runtime code, page fragments or builder metadata.
 
 `@entry.moth` holds page runtime code, page fragments and builder metadata. It also owns the page's entry point. It cannot export an API.
+
+Bare direct page fragments finish at compile time. `$runtime` above one
+direct body fragment makes that fragment run at startup. Builder metadata
+remains compile-time only.
 
 An imported module never runs its entry. The build command runs only selected entries.
 

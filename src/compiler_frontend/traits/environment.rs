@@ -5,7 +5,6 @@
 //! WHY: source and compiler-owned trait contracts receive stable identities and share one
 //!      deterministic name-resolution path.
 
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
 };
@@ -140,7 +139,7 @@ impl TraitEnvironment {
         // Core cast traits never use mutable source access; `cast` must not
         // require mutable access or consume the source. `DISPLAYABLE` follows
         // the same convention because user receiver methods implement
-        // `display |This| -> String` immutably.
+        // `display {This -> String}` immutably.
         let receiver = TraitReceiverRequirement::Immutable { this_type };
         // Fallible core cast traits propagate the cast failure through a dedicated `Error!`
         // return channel so the resolved expression keeps the user-authored source's existing
@@ -501,13 +500,11 @@ pub(crate) fn requirement_parameter_from_type(
     value_mode: ValueMode,
     type_id: TypeId,
     span: Option<SourceSpan>,
-    contract: ParameterContract,
 ) -> ResolvedTraitParameter {
     ResolvedTraitParameter {
         name,
         value_mode,
         type_id,
-        contract,
         span,
     }
 }

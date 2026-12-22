@@ -32,13 +32,13 @@ const MODULE_LIMIT_CONFIG_SOURCE: &str =
 
 /// Two independent ordinary bodies, so the first retained error ends discovery early.
 const TWO_FAILING_BODIES_PAGE_SOURCE: &str = "\
-first || -> I32:
+first {  -> I32:
     return missing_one
-;
+}
 
-second || -> I32:
+second {  -> I32:
     return missing_two
-;
+}
 ";
 
 /// A record literal that is never closed, so the frontend rejects the project before any builder
@@ -50,15 +50,16 @@ const UNTERMINATED_RECORD_PAGE_SOURCE: &str = "stats #= (a = 1\n";
 const DUPLICATE_LITERAL_PAGE_SOURCE: &str = r#"value ~= "hello"
 result ~= "unset"
 
-if value is:
-    "hello" => ~result = "one"
-    "hello" => ~result = "two"
-    "hello" => ~result = "three"
-    "hello" => ~result = "four"
-    else => ~result = "other"
-;
+if value {
+    case "hello": ~result = "one"
+    case "hello": ~result = "two"
+    case "hello": ~result = "three"
+    case "hello": ~result = "four"
+    else: ~result = "other"
+}
 
-~[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
+$runtime
+[:pattern_unreachable_after_duplicate_literal_warning result=[result]]
 "#;
 
 const INVALID_DEFINITION_MESSAGE: &str = "The test definition is invalid.";

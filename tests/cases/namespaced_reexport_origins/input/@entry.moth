@@ -1,12 +1,13 @@
-@library/forms shape_label, Form, FORM_UNIT
+@library/forms shape_label, Form, form_unit
 @library/ext external_text
-@chain/mirror/deep twice, Counter as NestedCounter, FALLBACK_BASE
+@chain/mirror/deep twice, Counter as NestedCounter, fallback_base
 
 form Form = Form(2, 3)
 counter NestedCounter = NestedCounter(41)
-text = external_text("done") catch:
+text = external_text("done") catch {
     then "failed"
-;
+}
 label = shape_label("ok")
 nested = twice("tw")
-~[:label=[label] area=[form.area()] unit=[FORM_UNIT] mirror=[nested] bump=[counter.bump()] base=[FALLBACK_BASE] ext=[text]]
+$runtime
+[:label=[label] area=[form.area()] unit=[form_unit] mirror=[nested] bump=[counter.bump()] base=[fallback_base] ext=[text]]

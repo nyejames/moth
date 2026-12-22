@@ -2,16 +2,42 @@
 -- preparation or replace their dynamic loops. The loop input is built at runtime, so a static
 -- replacement would drop or duplicate an item.
 
-helper #|| -> I32:
+helper #{  -> I32:
     return 1
-;
+}
 
-render |items {I32}| -> String:
-    return [: [loop items |item|:[item];] ]
-;
+fail #{ -> I32:
+    assert(false, "inactive body ran")
+    return 9
+}
 
-values ~= {1}
+off #{-> Bool: return false}
+repeat #String = [:[from key][from key]]
+echo #{text String -> String: return text}
+guard #String = [:[if from ready:Y]]
+
+render {items [I32]  -> String:
+    step = 1
+    extra = echo([repeat:[in key:[helper()]]])
+    prefix = echo([:ok[if false:[fail()]][loop 0 to 0:[fail()]]])
+    return [: [prefix][extra][if off():[step + fail()]][if items.length() > 0:[step + helper()]][if false:[step + fail()]][loop 0 to 0 by step:[fail()]][loop "" |ch|:[fail()]][loop items |item|:[item];][[:P[from key = [guard:[in ready:[fail()]]]][from]]:Z] ]
+}
+
+values ~= [1]
 ~values.push(2)
 ~values.push(3)
 
-~[: [render(values)] ]
+frame #String = [:[from]]
+show {n I32 -> String:
+    bound String = [frame:[if off():X]]
+    return [:([n])[([frame:[if off():X]])]([bound])([([frame:[if not off():[""]]])])]
+}
+
+skipped = echo([:(["A"])[([frame:[if off():X]])]])
+selected = echo([:(["A"])([([frame:[if not off():[""]]])])])
+Item = (x I32)
+digit #{n I32 -> I32: return n}
+combine {this Item, a I32, b I32 -> I32: return this.x * 100 + a * 10 + b}
+number = Item(digit(1)).combine(b = digit(3), a = digit(2))
+$runtime
+[: [if false:[fail()]][render(values)]|[show(1)]|[skipped]/[selected]|[number] ]

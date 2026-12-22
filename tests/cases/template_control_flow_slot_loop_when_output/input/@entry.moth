@@ -1,0 +1,10 @@
+list #String = [:
+    <ul>[loop from [String] |item|:<li class="wrapped-child">[item]</li>]</ul>
+]
+
+$runtime
+[list:
+    [if true:
+        [:visible child]
+    ]
+]

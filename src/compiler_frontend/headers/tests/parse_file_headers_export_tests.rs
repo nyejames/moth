@@ -12,7 +12,7 @@ use super::*;
 
 #[test]
 fn unmarked_authored_declarations_in_module_root_remain_private() {
-    let source = "Button = | label String |\nrender |button Button| -> String:\n    return button.label\n;\n";
+    let source = "Button = ( label String )\nrender {button Button  -> String:\n    return button.label\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
         "headers should parse",
@@ -21,7 +21,7 @@ fn unmarked_authored_declarations_in_module_root_remain_private() {
     let non_start_headers: Vec<_> = headers
         .headers
         .iter()
-        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction))
+        .filter(|header| !matches!(header.kind, HeaderKind::StartFunction { .. }))
         .collect();
 
     assert!(
@@ -35,7 +35,7 @@ fn unmarked_authored_declarations_in_module_root_remain_private() {
 #[test]
 fn duplicate_declaration_detection_works_with_exported_declarations() {
     let result = parse_single_file_headers_with_entry(
-        "$export\nButton = | label String |\nButton = | title String |\n",
+        "$export\nButton = ( label String )\nButton = ( title String )\n",
         "src/@mod.moth",
         "src/@entry.moth",
     );

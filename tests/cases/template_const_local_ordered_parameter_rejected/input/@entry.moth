@@ -1,0 +1,7 @@
+probe {row [I32] -> I32:
+    pairs #[[I32]] = [:[row][row]]
+    return pairs.length()
+}
+
+$runtime
+[:[probe([4])]]

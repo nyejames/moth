@@ -1,9 +1,9 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "unused=<i tick>seen</i>|used=<i>x</i>"
+rendered_output_exact = "unused=<i tick>seen</i>|used=<i>x</i>|fixed=Y\n<li data-mark>first</li>middle<li>third</li>|middle<li>third</li>"
 
 [backends.html_wasm]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "unused=<i tick>seen</i>|used=<i>x</i>"
+rendered_output_exact = "unused=<i tick>seen</i>|used=<i>x</i>|fixed=Y\n<li data-mark>first</li>middle<li>third</li>|middle<li>third</li>"

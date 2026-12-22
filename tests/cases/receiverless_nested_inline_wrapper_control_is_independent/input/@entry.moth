@@ -1,0 +1,18 @@
+need_i32 {n I32:}
+
+ready_selected {n I32:
+    out = [:[:[n]][[:<b>[:[from]]</b>], if true:word]]
+}
+ready_skipped {n I32:
+    out = [:[:[n]][[:<b>[:[from]]</b>], if false:word]]
+}
+late_selected {:
+    n = 3
+    out = [:[:[n]][[:<b>[:[from]]</b>], if true:word]]
+    need_i32(n)
+}
+late_skipped {:
+    n = 3
+    out = [:[:[n]][[:<b>[:[from]]</b>], if false:word]]
+    need_i32(n)
+}

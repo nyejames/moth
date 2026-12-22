@@ -3,10 +3,3 @@ mode = "success"
 warnings = "forbid"
 rendered_output_exact = ""
 runtime_error_contains = ["custom message"]
-
-[[backends.html.artifact_assertions]]
-path = "index.html"
-kind = "html"
-must_contain = [
-    "let __assert_message_0 = { tag: \"some\", \"value\": __moth_read(",
-]

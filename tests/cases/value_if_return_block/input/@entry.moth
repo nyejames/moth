@@ -1,10 +1,10 @@
-choose |condition Bool| -> I32:
-    return if condition:
+choose {condition Bool  -> I32:
+    return if condition {
         then 10
-    else
+    else:
         then 20
-    ;
-;
+    }
+}
 
 value = choose(false)
 io.line("value if return block test")

@@ -22,13 +22,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
     CompactDiagnosticBagForTest, compact_bag_for_test,
 };
+use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
@@ -51,6 +51,7 @@ use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{
     HirNumericOp, HirNumericOperands, NumericFailureMode,
 };
+use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::reachability::{
     ReachableFloatStatementKind, ReachableNumericDelivery, collect_module_function_link_facts,
@@ -75,6 +76,146 @@ fn validate_hir_backend_feature_support(
     let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
     validate_hir_backend_feature_support_with_builder(input, &mut diagnostic_strings)
 }
+#[test]
+fn wasm_rejects_selected_custom_equality_and_copy_but_not_dormant_operations() {
+    let mut strings = StringTable::new();
+    let mut types = TypeEnvironment::new();
+    let (_, aggregate) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: PathId::ROOT,
+        fields: Box::new([FieldDefinition {
+            name: PathId::ROOT,
+            type_id: builtin_type_ids::BOOL,
+            span: None,
+        }]),
+        generic_parameters: None,
+        variants: Box::new([]),
+    });
+
+    let optional_aggregate = types.intern_option(aggregate);
+    for (aggregate, operation) in [
+        (aggregate, Some(HirBinOp::Eq)),
+        (aggregate, Some(HirBinOp::Ne)),
+        (aggregate, None),
+        (optional_aggregate, Some(HirBinOp::Eq)),
+        (optional_aggregate, Some(HirBinOp::Ne)),
+        (optional_aggregate, None),
+    ] {
+        let mut expressions = test_expression_store();
+        let place = HirPlace::local(LocalId(1));
+        let operand = append_test_expression(
+            &mut expressions,
+            HirExpressionKind::Load(place),
+            aggregate,
+            ValueKind::Place,
+            None,
+        );
+        let (kind, result_type) = match operation {
+            Some(op) => (
+                HirExpressionKind::BinOp {
+                    left: operand,
+                    op,
+                    right: operand,
+                },
+                builtin_type_ids::BOOL,
+            ),
+            None => (HirExpressionKind::Copy(place), aggregate),
+        };
+        let value = append_test_expression(
+            &mut expressions,
+            kind,
+            result_type,
+            ValueKind::RValue,
+            Some(test_source_span(50)),
+        );
+        let values = append_values(&mut expressions, &[value]);
+        let mut module = hir_module_with_expressions(
+            FunctionId(0),
+            vec![
+                function(FunctionId(0), BlockId(0)),
+                function_with_signature(FunctionId(1), BlockId(1), vec![LocalId(1)], result_type),
+            ],
+            vec![
+                block(
+                    BlockId(0),
+                    vec![],
+                    HirTerminator::Return(HirValueRange::empty()),
+                ),
+                block_with_locals(
+                    BlockId(1),
+                    vec![HirLocal {
+                        id: LocalId(1),
+                        ty: aggregate,
+                        mutable: false,
+                        region: RegionId(0),
+                        span: None,
+                    }],
+                    vec![],
+                    HirTerminator::Return(values),
+                ),
+            ],
+            expressions,
+        );
+        let reachability = test_reachability(&module);
+        for target in [BackendTarget::Wasm, BackendTarget::Js] {
+            assert!(
+                validate_hir_backend_feature_support(
+                    BackendFeatureValidationInput {
+                        hir: &module,
+                        reachability: &reachability,
+                        target,
+                        type_environment: Some(&types),
+                    },
+                    &mut strings,
+                )
+                .is_ok(),
+                "unselected operation must not be rejected"
+            );
+        }
+
+        module.start_function = Some(FunctionId(1));
+        let diagnostic = wasm_feature_validation_diagnostic(
+            &module,
+            &types,
+            &mut strings,
+            "selected aggregate operation must be rejected",
+        );
+        let reason = if operation.is_some() {
+            UnsupportedBackendFeatureReason::CustomTypeEquality
+        } else {
+            UnsupportedBackendFeatureReason::CustomTypeCopy
+        };
+        assert_unsupported_feature(&diagnostic, &mut strings, reason);
+        assert_eq!(diagnostic.primary_span, Some(test_source_span(50)));
+        let view = diagnostic
+            .compact
+            .first()
+            .expect("selected operation diagnostic");
+        let render = view.family().render.expect("backend feature renderer");
+        let message = render(&view, DiagnosticRenderContext::new(&strings)).message;
+        let action = if operation.is_some() {
+            "equality"
+        } else {
+            "copying"
+        };
+        assert!(message.contains(action), "{message}");
+        let reachability = test_reachability(&module);
+        assert!(
+            validate_hir_backend_feature_support(
+                BackendFeatureValidationInput {
+                    hir: &module,
+                    reachability: &reachability,
+                    target: BackendTarget::Js,
+                    type_environment: Some(&types),
+                },
+                &mut strings,
+            )
+            .is_ok(),
+            "JS supports aggregate operations"
+        );
+    }
+}
+
 #[test]
 fn wasm_feature_validation_matches_explicit_numeric_cast_cases() {
     let mut string_table = StringTable::new();
@@ -275,7 +416,7 @@ fn wasm_mutable_parameter_gate_preserves_existing_type_reason_precedence() {
     // Error field is not exempt: field classification still runs for the outer struct, so its
     // independent fixed-width and Dec members keep priority over the later Error-value and
     // mutable-parameter gates.
-    let (_, error_with_u32_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_with_u32_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([
@@ -291,10 +432,10 @@ fn wasm_mutable_parameter_gate_preserves_existing_type_reason_precedence() {
             },
         ]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let (_, error_with_number_type) =
-        type_environment.register_nominal_struct(StructTypeDefinition {
+        type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path: PathId::ROOT,
             fields: Box::new([
@@ -310,7 +451,7 @@ fn wasm_mutable_parameter_gate_preserves_existing_type_reason_precedence() {
                 },
             ]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
     let span = test_source_span(59);
 
@@ -1013,7 +1154,7 @@ fn wasm_feature_validation_accepts_fast_traps_without_recoverable_capability() {
 
 #[test]
 fn wasm_feature_validation_keeps_fast_narrow_and_f16_operations_gated() {
-    // D5: fast mode does not widen support. Every domain its ordinary counterpart rejects keeps
+    // Fast mode does not widen support. Every domain its ordinary counterpart rejects keeps
     // the same precise capability reason rather than failing later during lowering.
     let mut string_table = StringTable::new();
     let type_environment = TypeEnvironment::new();
@@ -1601,7 +1742,7 @@ fn wasm_feature_validation_rejects_reachable_canonical_error_values() {
     let mut type_environment = TypeEnvironment::new();
     let error_type = register_test_builtin_error_type(&mut type_environment);
     let nested_error_type = type_environment.intern_option(error_type);
-    let (_, error_member_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_member_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([FieldDefinition {
@@ -1610,7 +1751,7 @@ fn wasm_feature_validation_rejects_reachable_canonical_error_values() {
             span: None,
         }]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let authored_span = test_source_span(7);
 
@@ -1654,12 +1795,12 @@ fn wasm_feature_validation_rejects_fallible_control_flow_with_authored_span_and_
     let mut string_table = StringTable::new();
     let mut type_environment = TypeEnvironment::new();
     let _builtin_error_type = register_test_builtin_error_type(&mut type_environment);
-    let (_, custom_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, custom_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let authored_span = test_source_span(13);
     let mut expressions = test_expression_store();
@@ -1776,12 +1917,12 @@ fn wasm_feature_validation_keeps_spanless_fallible_sites_and_ignores_unreachable
     let mut string_table = StringTable::new();
     let mut type_environment = TypeEnvironment::new();
     let error_type = register_test_builtin_error_type(&mut type_environment);
-    let (_, custom_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, custom_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let unreachable_span = test_source_span(21);
     let mut expressions = test_expression_store();
@@ -2161,7 +2302,7 @@ fn backend_feature_validation_rejects_reachable_nested_number_values() {
         NumberScale::new(2).expect("the test Number scale is within the canonical capacity"),
     );
     let number_collection = type_environment.intern_collection(number_type, None);
-    let _ = type_environment.register_nominal_struct(StructTypeDefinition {
+    let _ = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([FieldDefinition {
@@ -2170,7 +2311,7 @@ fn backend_feature_validation_rejects_reachable_nested_number_values() {
             span: None,
         }]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let nested_generic_type = type_environment
         .intern_generic_instance(NominalTypeId(0), vec![number_collection].into_boxed_slice());
@@ -2354,7 +2495,7 @@ fn backend_feature_validation_rejects_fixed_width_scalars_in_nominal_members() {
     // A struct field and a choice payload each reach a fixed-width scalar through their member type.
     let ledger_entries =
         type_environment.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I64), None);
-    let (_, ledger_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, ledger_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([FieldDefinition {
@@ -2363,24 +2504,23 @@ fn backend_feature_validation_rejects_fixed_width_scalars_in_nominal_members() {
             span: None,
         }]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let sample_value =
         type_environment.intern_option(builtin_type_ids::fixed_scalar(FixedScalar::F32));
-    let (_, reading_type) = type_environment.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, reading_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
-        variants: Box::new([ChoiceVariantDefinition {
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
             name: string_table.intern("Sample"),
             tag: 0,
-            payload: ChoiceVariantPayloadDefinition::Record {
-                fields: Box::new([FieldDefinition {
-                    name: PathId::ROOT,
-                    type_id: sample_value,
-                    span: None,
-                }]),
-            },
+            payload: Box::new([FieldDefinition {
+                name: PathId::ROOT,
+                type_id: sample_value,
+                span: None,
+            }]),
             span: None,
         }]),
         generic_parameters: None,
@@ -3875,7 +4015,7 @@ fn module_with_result_channels(
 /// Registers the canonical builtin Error shape (String `message`, U32 `code`) so type-shape
 /// gates exercise the real builtin representation, including its fixed-width `code` field.
 fn register_test_builtin_error_type(type_environment: &mut TypeEnvironment) -> TypeId {
-    let (_, error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
         fields: Box::new([
@@ -3891,7 +4031,7 @@ fn register_test_builtin_error_type(type_environment: &mut TypeEnvironment) -> T
             },
         ]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     type_environment
         .register_canonical_identity(

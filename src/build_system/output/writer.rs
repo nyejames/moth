@@ -42,6 +42,8 @@ pub(crate) enum OutputRejectionReason {
     DestinationIsOutputRoot,
     NonLosslessCanonicalPath,
     ReservedManifestDestinationCanonical,
+    RetainedManifestPathConflict,
+    ManifestPathConflict,
     DirectoryDestinationExistsAsNonDirectory,
     FileDestinationExistsAsNonFile,
     HardLinkedDestination,
@@ -75,6 +77,8 @@ impl OutputRejectionReason {
             Self::DestinationIsOutputRoot => "destination-is-output-root",
             Self::NonLosslessCanonicalPath => "non-lossless-canonical-path",
             Self::ReservedManifestDestinationCanonical => "reserved-manifest-destination-canonical",
+            Self::RetainedManifestPathConflict => "retained-manifest-path-conflict",
+            Self::ManifestPathConflict => "manifest-path-conflict",
             Self::DirectoryDestinationExistsAsNonDirectory => {
                 "directory-destination-exists-as-non-directory"
             }
@@ -103,6 +107,7 @@ impl OutputRejectionReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedOutputWrite {
     destinations: Vec<PreparedDestination>,
+    pub(super) canonical_output_root: PathBuf,
     pub(crate) managed_artifact_paths: HashSet<PathBuf>,
     pub(crate) explicit_directory_paths: HashSet<PathBuf>,
     pub(crate) manifest_destination: PathBuf,
@@ -204,6 +209,7 @@ pub(crate) fn prepare_output_write(
 
     Ok(PreparedOutputWrite {
         destinations,
+        canonical_output_root,
         managed_artifact_paths,
         explicit_directory_paths,
         manifest_destination,

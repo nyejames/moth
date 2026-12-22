@@ -48,12 +48,19 @@ impl ScopeFrameId {
 ///      traverse during name resolution.
 pub(crate) struct ScopeArena {
     frames: Vec<ScopeFrame>,
+    pub(super) constant_owner: Option<PathId>,
+    // The span only recognises repeat visits in this parse. Only the ordinal leaves the arena.
+    literal_sites: FxHashMap<SourceSpan, u32>,
 }
 
 impl ScopeArena {
     /// Build an empty arena.
     pub(crate) fn new() -> Self {
-        Self { frames: Vec::new() }
+        Self {
+            frames: Vec::new(),
+            constant_owner: None,
+            literal_sites: FxHashMap::default(),
+        }
     }
 
     /// Build an arena with pre-allocated frame storage.
@@ -70,7 +77,20 @@ impl ScopeArena {
             add_frontend_counter(FrontendCounter::ScopeArenaCapacity, allocated_capacity);
         }
 
-        Self { frames }
+        Self {
+            frames,
+            constant_owner: None,
+            literal_sites: FxHashMap::default(),
+        }
+    }
+
+    pub(crate) fn literal_site(&mut self, span: SourceSpan) -> (Option<PathId>, u32) {
+        // There cannot be more distinct openings than tokens in this source.
+        let next = self.literal_sites.len() as u32;
+        (
+            self.constant_owner,
+            *self.literal_sites.entry(span).or_insert(next),
+        )
     }
 
     /// Allocate a root frame with a pre-allocated declaration buffer.
@@ -88,10 +108,11 @@ impl ScopeArena {
 
     /// Allocate a child frame linked to the provided parent.
     pub(crate) fn alloc_child_frame(&mut self, parent: ScopeFrameId) -> ScopeFrameId {
-        let depth = self.frames[parent.as_usize()].depth + 1;
+        let source = self.frame(parent);
+        let child = ScopeFrame::new_child(parent, source);
         let id = self.next_id();
         let previous_capacity = self.frames.capacity();
-        self.frames.push(ScopeFrame::new_child(Some(parent), depth));
+        self.frames.push(child);
         self.record_frame_allocation(previous_capacity);
         id
     }
@@ -134,21 +155,26 @@ impl ScopeArena {
     ) -> Option<(LocalDeclarationSlot, Option<SourceSpan>)> {
         let mut steps: usize = 0;
         let mut current_id = Some(frame_id);
+        let mut visible = usize::MAX;
 
         while let Some(id) = current_id {
             let frame = self.frame(id);
-            if let Some(indices) = frame.local_declarations_by_name.get(name) {
+            if let Some(indices) = frame.local_declarations_by_name.get(name)
+                && let Some(index) = indices
+                    .iter()
+                    .rev()
+                    .find(|&&index| (index as usize) < visible)
+            {
                 add_ast_counter(AstCounter::ScopeFrameLookupAncestorSteps, steps);
-                return indices.last().map(|index| {
-                    let entry = &frame.local_declarations[*index as usize];
-                    (entry.slot.clone(), entry.binding_span)
-                });
+                let entry = &frame.local_declarations[*index as usize];
+                return Some((entry.slot.clone(), entry.binding_span));
             }
 
             let Some(parent_id) = frame.parent else {
                 add_ast_counter(AstCounter::ScopeFrameLookupAncestorSteps, steps);
                 return None;
             };
+            visible = frame.parent_len as usize;
             current_id = Some(parent_id);
             steps += 1;
         }
@@ -232,6 +258,64 @@ impl ScopeArena {
     }
 }
 
+/// Record only the frame that introduced a loop. Captures themselves already live in
+/// that frame and pending numeric bindings can be upgraded before a nested call resumes.
+#[derive(Clone, Copy)]
+enum TemplateLoopScope {
+    Ordinary,
+    Slot(SourceSpan),
+}
+
+impl ScopeContext {
+    pub(crate) fn enter_template_loop(&mut self, slot_header: Option<SourceSpan>) {
+        let mut arena = self.arena.borrow_mut();
+        let frame = arena.frame_mut(self.current_frame_id);
+        if !frame.local_declarations.is_empty() {
+            frame.template_loop = Some((
+                slot_header.map_or(TemplateLoopScope::Ordinary, TemplateLoopScope::Slot),
+                frame.local_declarations.len(),
+            ));
+        }
+    }
+
+    pub(crate) fn template_loop_bindings(
+        &self,
+    ) -> impl Iterator<Item = (PathId, Option<SourceSpan>)> + '_ {
+        let arena = self.arena.borrow();
+        let mut frame_id = Some(self.current_frame_id);
+        let mut index = 0;
+        std::iter::from_fn(move || {
+            loop {
+                let frame = arena.frame(frame_id?);
+                if let Some((kind, count)) = frame.template_loop
+                    && index < count
+                {
+                    let local = &frame.local_declarations[index];
+                    index += 1;
+                    let path = match &local.slot {
+                        LocalDeclarationSlot::Ready(declaration) => declaration.id,
+                        LocalDeclarationSlot::Pending { binding, domain }
+                            if *domain == self.numeric_domain_id() =>
+                        {
+                            self.numeric_state().binding(*binding).path
+                        }
+                        LocalDeclarationSlot::Pending { .. } => continue,
+                    };
+                    return Some((
+                        path,
+                        match kind {
+                            TemplateLoopScope::Ordinary => None,
+                            TemplateLoopScope::Slot(span) => Some(span),
+                        },
+                    ));
+                }
+                frame_id = frame.parent;
+                index = 0;
+            }
+        })
+    }
+}
+
 impl Default for ScopeArena {
     fn default() -> Self {
         Self::new()
@@ -303,8 +387,13 @@ pub(crate) struct ScopeFrame {
     /// Module constants live in the top-level `ResolvedConstantSet`; this path-keyed set owns only
     pub(crate) explicit_compile_time_constant_declarations: Option<Rc<FxHashSet<PathId>>>,
 
+    template_loop: Option<(TemplateLoopScope, usize)>,
+
     /// Parent frame holding visible ancestor declarations.
     parent: Option<ScopeFrameId>,
+    /// The parent may acquire more locals before a retained child resumes.
+    /// Bound lookup by slot count, not slot value: pending upgrades stay visible.
+    parent_len: u32,
 
     /// Frame depth from the root (root = 0).
     ///
@@ -319,7 +408,9 @@ impl ScopeFrame {
             local_declarations: Vec::with_capacity(declarations_capacity),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
+            template_loop: None,
             parent: None,
+            parent_len: 0,
             depth: 0,
         }
     }
@@ -328,13 +419,15 @@ impl ScopeFrame {
     ///
     /// WHAT: creates a new empty frame whose parent chain includes all visible ancestor
     ///       declarations without copying them.
-    pub(crate) fn new_child(parent: Option<ScopeFrameId>, depth: usize) -> Self {
+    fn new_child(parent: ScopeFrameId, source: &Self) -> Self {
         Self {
             local_declarations: Vec::new(),
             local_declarations_by_name: FxHashMap::default(),
             explicit_compile_time_constant_declarations: None,
-            parent,
-            depth,
+            template_loop: None,
+            parent: Some(parent),
+            parent_len: source.local_declarations.len() as u32,
+            depth: source.depth + 1,
         }
     }
 

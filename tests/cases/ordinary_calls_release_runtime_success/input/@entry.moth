@@ -1,0 +1,10 @@
+double {value I32  -> I32:
+    return value * 2
+}
+
+dynamic {value I32  -> I32:
+    return double(value)
+}
+
+$runtime
+[: [double(2)] [dynamic(3)] ]

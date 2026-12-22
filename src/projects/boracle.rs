@@ -7,7 +7,7 @@
 
 use crate::build_system::build::{BuildBootstrap, BuilderSelection, bootstrap_project_build};
 use crate::build_system::create_project_modules::compile_single_file_boracle;
-use crate::build_system::path_validation::check_if_valid_path;
+use crate::build_system::path_validation::{check_if_valid_path, normalize_entry_path};
 use crate::compiler_frontend::analysis::borrow_checker::{
     BoracleDump, BoracleRuleSelection, BoracleServiceOptions, run_hir_module,
 };
@@ -67,8 +67,7 @@ fn solve_boracle(path: &str) -> CompilationResult<BoracleModuleReport> {
 }
 
 fn compile_boracle_input(path: &str) -> CompilationResult<(BoracleModuleInput, StringTable)> {
-    let normalized_path = if path.trim().is_empty() { "." } else { path };
-    let valid_path = check_if_valid_path(normalized_path)?;
+    let valid_path = check_if_valid_path(normalize_entry_path(path))?;
     let builder_selection = BuilderSelection::new(HtmlProjectBuilder::new());
     let BuildBootstrap {
         config,
@@ -80,6 +79,7 @@ fn compile_boracle_input(path: &str) -> CompilationResult<(BoracleModuleInput, S
         builder_selection.backend.as_ref(),
         valid_path,
         &BuildConfigInputSet::new(),
+        None,
     ) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {

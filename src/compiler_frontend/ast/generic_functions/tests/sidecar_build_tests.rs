@@ -6,7 +6,6 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironmentBuilder,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicConstTemplatePiece};
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -23,9 +22,9 @@ use std::sync::Arc;
 fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
     let (mut build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result(concat!(
-            "probe type T, E |value T, err E, label String = [:requester-default[$slot]]| -> T, E, E!:\n",
+            "probe type T, E {value T, err E, label String = [[:requester-default[from]]:]  -> T, E, E!:\n",
             "    return value, err\n",
-            ";\n",
+            "}\n",
         ))
         .expect("generic native-channel signature should build");
     let identity = ModulePrivateExecutableIdentity::new(
@@ -79,7 +78,6 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         path_fork: &mut path_fork,
         entry_dir,
         synthesizes_entry_start: false,
-        build_profile: requester.build_profile,
         file_value_resolution: None,
         config_resolution: None,
         build_config_values: Arc::new(Default::default()),
@@ -114,12 +112,13 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         .resolved_struct_fields_by_path
         .extend(builtin_manifest.resolved_struct_fields_by_path);
     module_symbols
-        .struct_source_by_path
-        .extend(builtin_manifest.struct_source_by_path);
+        .nominal_source_by_path
+        .extend(builtin_manifest.nominal_source_by_path);
     let mut generated = AstModuleEnvironmentBuilder::new(&mut phase_context, paths)
         .build(
             &[],
             AstEnvironmentInput {
+                declaring_const_callables: None,
                 module_symbols,
                 binding_environment: HeaderBindingEnvironment::default(),
                 source_token_owners: Default::default(),
@@ -148,8 +147,9 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         external_registry: &requester.external_package_registry,
         template_ir_store: &phase_context.template_ir_store,
         module_resources: resources,
-        expression_builder: &mut phase_context.expression_builder,
         const_values: &mut phase_context.const_values,
+        budget_span: None,
+        budget_owner: None,
     };
     install_generated_requester_template(
         method_path,
@@ -230,13 +230,8 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
     );
     assert!(matches!(
         phase_context.const_values.payload(default),
-        Some(ConstValuePayload::Template {
-            template,
-            folded: Some(ConstStringValue::Text(text)),
-        }) if strings.resolve(*text) == "requester-default" && matches!(
-            template.pieces.first(),
-            Some(PublicConstTemplatePiece::Text(OwnedFoldedString::Text(text))) if text == "requester-default"
-        )
+        Some(ConstValuePayload::String(ConstStringValue::Text(text)))
+            if strings.resolve(*text) == "requester-default"
     ));
     assert!(
         installed.body_tokens.is_none(),

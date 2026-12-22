@@ -1,10 +1,11 @@
-last_number || -> I32:
+last_number {  -> I32:
     return 3
-;
+}
 
-~[:
+$runtime
+[:
     template_loop_range_runtime
-    [loop 1 to & last_number() |numeric_value|:
+    [loop 1 through last_number() |numeric_value|:
         range-[numeric_value];
     ]
 ]

@@ -1,0 +1,2 @@
+$export
+guarded_cells #String = [$html:[if from show:[loop from [String] |cell|:<i>[cell]</i>]]]

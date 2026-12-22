@@ -2,8 +2,8 @@ use crate::benchmarking::FrontendBenchmarkOutcome;
 #[cfg(feature = "data_layout_memory_probe")]
 use crate::benchmarking::frontend::run_frontend_benchmark_with_record_limit;
 use crate::benchmarking::frontend::{
-    FrontendBenchmarkBuildProfile, FrontendBenchmarkFailureKind, FrontendBenchmarkInput,
-    FrontendBenchmarkInputValue, FrontendBenchmarkOptions, run_frontend_benchmark,
+    FrontendBenchmarkFailureKind, FrontendBenchmarkInput, FrontendBenchmarkInputValue,
+    FrontendBenchmarkOptions, run_frontend_benchmark,
 };
 use std::io::Write;
 
@@ -30,7 +30,6 @@ fn frontend_benchmark_runs_for_simple_file() {
 
     let options = FrontendBenchmarkOptions {
         entry_path: file_path,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     };
 
@@ -96,13 +95,12 @@ fn frontend_benchmark_threads_typed_build_config_inputs() {
     let file_path = temp_dir.path().join("config_input.moth");
     std::fs::write(
         &file_path,
-        "$config\nenabled #Bool\nresult ~= 0\nif enabled:\n    ~result = 1\n;\n",
+        "$config\nenabled #Bool\nresult ~= 0\nif enabled {\n    ~result = 1\n}\n",
     )
     .expect("should write config-input source");
 
     run_frontend_benchmark(FrontendBenchmarkOptions {
         entry_path: file_path,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: vec![FrontendBenchmarkInput::new(
             "enabled",
             FrontendBenchmarkInputValue::Bool(true),
@@ -173,13 +171,13 @@ fn frontend_benchmark_retains_warning_count_and_codes() {
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    else: ~result = \"other\"
+}
 ";
 
     {
@@ -190,7 +188,6 @@ if value is:
 
     let options = FrontendBenchmarkOptions {
         entry_path: file_path,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     };
 
@@ -217,20 +214,19 @@ fn frontend_benchmark_warning_capacity_failure_retains_diagnosed_reports() {
 value ~= \"hello\"
 result ~= \"unset\"
 
-if value is:
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    \"one\" => ~result = \"one\"
-    else => ~result = \"other\"
-;
+if value {
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    case \"one\": ~result = \"one\"
+    else: ~result = \"other\"
+}
 ";
     std::fs::write(&file_path, warning_source).expect("should write warning source");
 
     let report = run_frontend_benchmark_with_record_limit(
         FrontendBenchmarkOptions {
             entry_path: file_path,
-            build_profile: FrontendBenchmarkBuildProfile::Dev,
             build_config_inputs: Vec::new(),
         },
         2,
@@ -268,18 +264,17 @@ fn frontend_benchmark_retains_source_package_warning() {
     std::fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     std::fs::write(
         package.join("@package.moth"),
-        "$export\nrun || -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return 1\n;\n",
+        "$export\nrun {  -> I32:\n    value ~= \"hello\"\n    result ~= \"unset\"\n\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return 1\n}\n",
     )
     .expect("should write warning package root");
     std::fs::write(
         clean_package.join("@package.moth"),
-        "$export\nrun || -> I32:\n    return 1\n;\n",
+        "$export\nrun {  -> I32:\n    return 1\n}\n",
     )
     .expect("should write diagnostic-free package root");
 
     let options = FrontendBenchmarkOptions {
         entry_path: root.to_path_buf(),
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     };
 
@@ -330,7 +325,6 @@ fn frontend_benchmark_fails_for_missing_file() {
 
     let options = FrontendBenchmarkOptions {
         entry_path: missing_file,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     };
 
@@ -365,7 +359,6 @@ fn frontend_benchmark_converts_failed_directory_compilation() {
 
     let report = run_frontend_benchmark(FrontendBenchmarkOptions {
         entry_path: temp_dir.path().to_path_buf(),
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     })
     .expect("a diagnosed directory should produce a benchmark report");
@@ -395,7 +388,6 @@ fn frontend_benchmark_rejects_a_busy_raw_session_before_path_validation() {
 
     let error = run_frontend_benchmark(FrontendBenchmarkOptions {
         entry_path: missing_entry,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     })
     .expect_err("busy raw benchmark should fail before the entry path is validated");
@@ -432,7 +424,6 @@ fn frontend_benchmark_rejects_a_busy_raw_session_before_compilation() {
 
     let error = run_frontend_benchmark(FrontendBenchmarkOptions {
         entry_path,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     })
     .expect_err("busy raw benchmark should fail before compiler work");
@@ -465,7 +456,6 @@ fn frontend_benchmark_reports_invalid_syntax() {
 
     let options = FrontendBenchmarkOptions {
         entry_path: file_path,
-        build_profile: FrontendBenchmarkBuildProfile::Dev,
         build_config_inputs: Vec::new(),
     };
 

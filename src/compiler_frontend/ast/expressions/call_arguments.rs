@@ -16,7 +16,7 @@
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
+use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -27,30 +27,24 @@ use crate::compiler_frontend::ast::expressions::call_validation::{
     CallDiagnosticName, ExpectedParameterType, ParameterExpectation,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::generic_nominal_retention::GenericNominalConstructor;
 use crate::compiler_frontend::ast::expressions::parse_expression::{
     create_expression_with_trailing_newline_policy, fragment_typed_error_summary,
-    register_direct_receiver_witness,
+    register_direct_receiver_witness, unexpected_bracket_close,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
-use crate::compiler_frontend::ast::field_access::reference_expression_from_declaration;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
-use crate::compiler_frontend::ast::module_ast::scope_context::{
-    RouteParameterReference, ScopeDeclarationRef,
-};
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredCall, DeferredCallArgument, DeferredCallArgumentShape, deferred_numeric_expression,
+    DeferredCallArgument, DeferredCallArgumentShape, deferred_numeric_expression,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     fragment_shape, register_shape_witness, union_shape_classes,
 };
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -61,10 +55,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidBuiltinCallReason,
-    InvalidCallShapeReason, InvalidExpressionReason, InvalidGenericInstantiationReason,
-    ValueReceiverContext,
+    CompileTimeEvaluationErrorReason, DeferredFeatureReason, DiagnosticToken,
+    InvalidBuiltinCallReason, InvalidCallShapeReason, InvalidExpressionReason,
+    InvalidGenericInstantiationReason, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
@@ -78,32 +73,11 @@ use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id,
     is_numeric_literal_destination_type_id,
 };
-use crate::compiler_frontend::utilities::token_scan::count_remaining_top_level_positional_items;
+use crate::compiler_frontend::utilities::token_scan::{
+    NestingDepth, count_remaining_top_level_positional_items,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
-
-/// Naming policy selected by a receiving call-shaped surface.
-///
-/// WHAT: keeps declaration-order signature routing distinct from named-only field routing.
-/// WHY: named-only values have no declaration slots to fabricate, while ordinary calls retain
-/// their existing positional-then-named semantics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CallArgumentNamingPolicy {
-    PositionalThenNamed,
-    PositionalOnly,
-    NamedOnly,
-}
-
-/// Value-evaluation policy selected by a receiving call-shaped surface.
-///
-/// WHAT: records whether the receiving surface accepts ordinary expressions or requires a
-/// compile-time value.
-/// WHY: the shared owner must carry this distinction without adding a second expression parser.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CallArgumentValuePolicy {
-    Ordinary,
-    ConstRequired,
-}
 
 /// Classification of an expression that starts with an opening parenthesis.
 ///
@@ -152,11 +126,7 @@ pub(crate) fn classify_parenthesized_expression(
     }
 }
 
-/// Surface diagnostic descriptor for one call-shaped owner.
-///
-/// WHAT: carries the existing call/builtin diagnostic lane and no-argument builtin policy.
-/// WHY: naming and value evaluation are typed receiving policies, while this descriptor preserves
-/// current diagnostics and call-site compatibility.
+/// The authored surface controls argument syntax and its diagnostics.
 #[derive(Clone, Copy)]
 pub(crate) enum CallArgumentSyntax {
     Supported {
@@ -175,130 +145,22 @@ pub(crate) enum CallArgumentSyntax {
         member_name: Option<StringId>,
         takes_no_arguments: bool,
     },
+    /// A received anonymous literal has named entries and declaration-order slots.
+    AnonymousCustom,
     /// Anonymous const-record fields have no callee or declaration-order slots.
     AnonymousConstRecord,
 }
 
-/// Diagnostic identity carried by the shared argument owner.
-///
-/// WHAT: keeps the existing call/builtin diagnostic lane together with the optional operation
-/// name used by a const-required receiving context.
-/// WHY: naming and value policies must not manufacture a second parser or lose the receiving
-/// surface that owns source diagnostics.
-#[derive(Clone, Copy)]
-pub(crate) struct CallArgumentDiagnosticContext {
-    pub(crate) syntax: CallArgumentSyntax,
-    pub(crate) const_operation: Option<CallDiagnosticName<'static>>,
-    /// Opening-delimiter span retained for receiving-boundary diagnostics.
-    ///
-    /// WHAT: preserves the authored `(` span independently from each entry span.
-    /// WHY: empty, nested and const-required boundary diagnostics may need the receiving
-    /// delimiter even when no value expression exists.
-    pub(crate) opening_span: Option<SourceSpan>,
-}
-
-impl CallArgumentDiagnosticContext {
-    pub(crate) fn from_syntax(syntax: CallArgumentSyntax) -> Self {
-        let const_operation = match syntax {
-            CallArgumentSyntax::Supported { callee_name }
-            | CallArgumentSyntax::Assertion { callee_name }
-            | CallArgumentSyntax::UnsupportedCall { callee_name } => {
-                callee_name.map(CallDiagnosticName::Interned)
-            }
-            CallArgumentSyntax::Constructor { callee_name } => Some(callee_name),
-            CallArgumentSyntax::UnsupportedBuiltinMember { member_name, .. } => {
-                member_name.map(CallDiagnosticName::Interned)
-            }
-            CallArgumentSyntax::AnonymousConstRecord => None,
-        };
-
-        Self {
-            syntax,
-            const_operation,
-            opening_span: None,
-        }
-    }
-
-    pub(crate) fn with_opening_span(mut self, opening_span: Option<SourceSpan>) -> Self {
-        self.opening_span = opening_span;
-        self
-    }
-}
-
 /// Whether a receiving owner can retain a numeric-dependent argument for body-root completion.
 ///
-/// WHAT: keeps the per-argument retention choice with the shared list's receiving policy.
-/// WHY: owners with a completion or consumption lane keep complete argument deferrals; others
-///      propagate them to their enclosing owner.
+/// Owners with a completion or consumption lane keep complete argument deferrals. Others
+/// propagate them to their enclosing owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CallArgumentNumericRetention {
+enum CallArgumentNumericRetention {
     /// The owner propagates numeric deferrals to its enclosing receiving boundary.
     Propagate,
     /// The owner keeps a complete numeric-dependent argument as a retained list item.
     Retain,
-}
-
-/// Typed receiving context for one shared call-argument list.
-///
-/// WHAT: carries naming, value-evaluation, numeric-retention and diagnostic policy through the one
-/// parenthesised list loop.
-/// WHY: future named-only/const-required surfaces can select their policy without fabricating
-/// declaration slots or introducing a second delimiter parser.
-#[derive(Clone, Copy)]
-pub(crate) struct CallArgumentReceivingContext {
-    pub(crate) naming_policy: CallArgumentNamingPolicy,
-    pub(crate) value_policy: CallArgumentValuePolicy,
-    pub(crate) numeric_retention: CallArgumentNumericRetention,
-    pub(crate) diagnostics: CallArgumentDiagnosticContext,
-}
-
-impl CallArgumentReceivingContext {
-    pub(crate) fn existing_call(syntax: CallArgumentSyntax) -> Self {
-        let naming_policy = match syntax {
-            CallArgumentSyntax::Supported { .. }
-            | CallArgumentSyntax::Constructor { .. }
-            | CallArgumentSyntax::Assertion { .. } => CallArgumentNamingPolicy::PositionalThenNamed,
-            CallArgumentSyntax::UnsupportedCall { .. }
-            | CallArgumentSyntax::UnsupportedBuiltinMember { .. } => {
-                CallArgumentNamingPolicy::PositionalOnly
-            }
-            CallArgumentSyntax::AnonymousConstRecord => CallArgumentNamingPolicy::NamedOnly,
-        };
-
-        Self {
-            naming_policy,
-            value_policy: CallArgumentValuePolicy::Ordinary,
-            numeric_retention: CallArgumentNumericRetention::Propagate,
-            diagnostics: CallArgumentDiagnosticContext::from_syntax(syntax),
-        }
-    }
-
-    pub(crate) fn with_policies(
-        diagnostics: CallArgumentDiagnosticContext,
-        naming_policy: CallArgumentNamingPolicy,
-        value_policy: CallArgumentValuePolicy,
-    ) -> Self {
-        Self {
-            naming_policy,
-            value_policy,
-            numeric_retention: CallArgumentNumericRetention::Propagate,
-            diagnostics,
-        }
-    }
-
-    /// Opt into retaining arguments for an owner that completes or consumes this list.
-    pub(crate) fn with_numeric_retention(
-        mut self,
-        numeric_retention: CallArgumentNumericRetention,
-    ) -> Self {
-        self.numeric_retention = numeric_retention;
-        self
-    }
-
-    pub(crate) fn with_naming_policy(mut self, naming_policy: CallArgumentNamingPolicy) -> Self {
-        self.naming_policy = naming_policy;
-        self
-    }
 }
 
 /// One retained-capable call-argument list: fully complete, or holding retained arguments.
@@ -329,24 +191,23 @@ impl<E> ParsedCallArguments<E> {
     }
 }
 
-/// Parses one call-shaped list through the shared receiving-context policy.
+/// Parse a call-shaped list whose owner propagates numeric deferrals.
 ///
-/// The `expectations` slice is only a declaration-order signature. Named-only receivers pass
-/// `None` (or have it ignored by this owner), so no synthetic parameter slots are created.
+/// Expectations supply declaration-order slots and immediate receivers such as cast targets.
+/// Named-only records have no declaration-order slots.
 #[allow(
     clippy::too_many_arguments,
     reason = "argument parsing keeps the token stream, scope, mutable interner/string/path state, syntax contexts, and optional expectations as separate borrows"
 )]
-pub(crate) fn parse_call_arguments_with_receiving_context(
+pub(in crate::compiler_frontend::ast::expressions) fn parse_call_arguments_ready(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
-    receiving_context: CallArgumentReceivingContext,
     expectations: Option<&[ParameterExpectation]>,
-    syntax_context: CallArgumentSyntaxContext,
+    argument_syntax: CallArgumentSyntax,
     path_fork: &mut PathInternerFork,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
     match parse_call_arguments_inner(
@@ -356,8 +217,9 @@ pub(crate) fn parse_call_arguments_with_receiving_context(
         expression_builder,
         const_values,
         string_table,
-        syntax_context,
-        receiving_context,
+        CallArgumentSyntaxContext::Ordinary,
+        argument_syntax,
+        CallArgumentNumericRetention::Propagate,
         expectations,
         path_fork,
     )? {
@@ -372,6 +234,37 @@ pub(crate) fn parse_call_arguments_with_receiving_context(
             .into(),
         ),
     }
+}
+
+/// Parse ready source receiver arguments with the declared slots needed for instantiation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "receiver argument parsing keeps the token stream, scope, type interner, expression builder, const store, string table, expectations, member name, and path fork as separate borrows"
+)]
+pub(in crate::compiler_frontend::ast) fn parse_source_receiver_arguments_ready(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    expectations: &[ParameterExpectation],
+    member_name: StringId,
+    path_fork: &mut PathInternerFork,
+) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
+    parse_call_arguments_ready(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        Some(expectations),
+        CallArgumentSyntax::Supported {
+            callee_name: Some(member_name),
+        },
+        path_fork,
+    )
 }
 
 /// Parses a call's argument list while retaining numeric-dependent arguments.
@@ -404,41 +297,8 @@ pub(crate) fn parse_call_arguments_typed_with_numeric_retention(
         const_values,
         string_table,
         CallArgumentSyntaxContext::Ordinary,
-        CallArgumentReceivingContext::existing_call(argument_syntax)
-            .with_numeric_retention(CallArgumentNumericRetention::Retain),
-        Some(expectations),
-        path_fork,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "route capture parsing reuses the shared list owner while selecting its positional-prefix naming policy"
-)]
-pub(crate) fn parse_route_capture_arguments(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    expectations: &[ParameterExpectation],
-    callee_name: CallDiagnosticName<'static>,
-    path_fork: &mut PathInternerFork,
-) -> Result<ParsedCallArguments<OwnedExpr>, ExpressionParseError> {
-    parse_call_arguments_inner(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        CallArgumentSyntaxContext::Ordinary,
-        CallArgumentReceivingContext::existing_call(CallArgumentSyntax::Constructor {
-            callee_name,
-        })
-        .with_naming_policy(CallArgumentNamingPolicy::PositionalOnly)
-        .with_numeric_retention(CallArgumentNumericRetention::Retain),
+        argument_syntax,
+        CallArgumentNumericRetention::Retain,
         Some(expectations),
         path_fork,
     )
@@ -467,47 +327,9 @@ pub(crate) fn parse_call_arguments_without_expectations(
         const_values,
         string_table,
         CallArgumentSyntaxContext::Ordinary,
-        CallArgumentReceivingContext::existing_call(CallArgumentSyntax::Supported {
-            callee_name: None,
-        })
-        .with_numeric_retention(CallArgumentNumericRetention::Retain),
+        CallArgumentSyntax::Supported { callee_name: None },
+        CallArgumentNumericRetention::Retain,
         None,
-        path_fork,
-    )
-}
-
-/// Parses a call argument list with explicit parameter expectations threaded into each argument.
-///
-/// WHAT: gives every argument expression a `CastTargetContext` derived from its corresponding
-///      parameter type, so `cast` can resolve at concrete source/receiver/host
-///      parameters and generic parameter slots can reject `cast` with `TargetIsGenericParameter`.
-/// WHY: threading expectations into argument parsing keeps
-///      the cast-target channel narrow and local to the argument parser.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "argument parsing keeps the token stream, scope, type interner, expression builder, const store, string table, expectations, syntax, and path fork as separate borrows"
-)]
-pub(crate) fn parse_call_arguments_typed_with_expectations(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    expectations: &[ParameterExpectation],
-    argument_syntax: CallArgumentSyntax,
-    path_fork: &mut PathInternerFork,
-) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    parse_call_arguments_with_receiving_context(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        CallArgumentReceivingContext::existing_call(argument_syntax),
-        Some(expectations),
-        CallArgumentSyntaxContext::Ordinary,
         path_fork,
     )
 }
@@ -537,17 +359,17 @@ pub(crate) fn parse_generic_call_arguments_typed(
         CallArgumentSyntaxContext::GenericFunction {
             function_name: generic_function_name,
         },
-        CallArgumentReceivingContext::existing_call(CallArgumentSyntax::Supported {
+        CallArgumentSyntax::Supported {
             callee_name: generic_function_name,
-        })
-        .with_numeric_retention(CallArgumentNumericRetention::Retain),
+        },
+        CallArgumentNumericRetention::Retain,
         Some(expectations),
         path_fork,
     )
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum CallArgumentSyntaxContext {
+enum CallArgumentSyntaxContext {
     Ordinary,
     GenericFunction { function_name: Option<StringId> },
 }
@@ -634,6 +456,91 @@ fn cast_target_context_for_parameter_expectation(
     }
 }
 
+/// A contextual literal is a call argument, never a general brace expression. Keep its
+/// parameter punctuation and nested body inside this argument until callbacks are supported.
+fn parse_closure_argument(
+    cursor: &mut AstCursor,
+    context: &ScopeContext,
+    strings: &mut StringTable,
+) -> Result<ExpressionParseError, InfrastructureFailure> {
+    let opening = cursor.current_span();
+    cursor.advance();
+    cursor.skip_newlines();
+    let mut names = Vec::new();
+    while cursor.current_tag() == TokenTag::SYMBOL {
+        let span = Some(cursor.current_span());
+        let Some(name) = cursor.current_string_id_in(strings)? else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "closure parameter has no symbol",
+            ));
+        };
+        if let Some(previous) = context.get_reference(&name) {
+            return Ok(context
+                .duplicate_declaration(name, span, previous.binding_span())
+                .into());
+        }
+        if let Some((_, earlier)) = names.iter().find(|(id, _)| *id == name) {
+            return Ok(context.duplicate_declaration(name, span, *earlier).into());
+        }
+        if let Some(error) = context.check_body_binding_visibility(name, span, strings) {
+            return Ok(error.into());
+        }
+        names.push((name, span));
+        cursor.advance();
+        cursor.skip_newlines();
+        if cursor.current_tag() != TokenTag::COMMA {
+            break;
+        }
+        cursor.advance();
+        cursor.skip_newlines();
+    }
+    if cursor.current_tag() != TokenTag::COLON {
+        return Ok(token_lexical::expected_token_from_projections(
+            DiagnosticToken::from_static_tag(TokenTag::COLON),
+            cursor.current_diagnostic_token(strings).map_err(|error| {
+                InfrastructureFailure::malformed_token_projection(
+                    "closure parameter boundary",
+                    error,
+                )
+            })?,
+            Some(cursor.current_span()),
+        )
+        .into());
+    }
+    cursor.advance();
+    let mut depth = NestingDepth::default();
+    while !cursor.is_at_end() && cursor.current_tag() != TokenTag::EOF {
+        let tag = cursor.current_tag();
+        if depth.is_top_level() && tag == TokenTag::CLOSE_CURLY {
+            cursor.advance();
+            return Ok(names_declarations::deferred_feature_reason(
+                DeferredFeatureReason::CallbackSlot,
+                Some(opening),
+            )
+            .into());
+        }
+        if depth.is_top_level()
+            && matches!(tag, TokenTag::CLOSE_PARENTHESIS | TokenTag::TEMPLATE_CLOSE)
+        {
+            break;
+        }
+        if tag == TokenTag::TEMPLATE_HEAD && cursor.skip_current_bracket()? {
+            continue;
+        }
+        depth.step_tag(tag);
+        cursor.advance();
+    }
+    Ok(
+        token_lexical::missing_closing_delimiter(strings.intern("}"), Some(cursor.current_span()))
+            .with_label(
+                Some(opening),
+                Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
+            )
+            .into(),
+    )
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "argument parsing keeps the token stream, scope, mutable interner/string/path state, syntax contexts, and optional expectations as separate borrows"
@@ -646,27 +553,16 @@ fn parse_call_arguments_inner(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     syntax_context: CallArgumentSyntaxContext,
-    receiving_context: CallArgumentReceivingContext,
+    argument_syntax: CallArgumentSyntax,
+    numeric_retention: CallArgumentNumericRetention,
     expectations: Option<&[ParameterExpectation]>,
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedCallArguments<OwnedExpr>, ExpressionParseError> {
     ast_log!("Creating function call arguments");
-    let mut receiving_context = receiving_context;
-    let opening_span = Some(token_stream.current_span());
-    if receiving_context.diagnostics.opening_span.is_none() {
-        receiving_context.diagnostics = receiving_context
-            .diagnostics
-            .with_opening_span(opening_span);
-    }
-
-    let argument_syntax = receiving_context.diagnostics.syntax;
-    // Named-only receivers own fields by label, not by declaration-order signature slots.
-    // Keeping this as `None` is the invariant that prevents fabricated `ParameterSlot`s.
-    let routed_expectations = match receiving_context.naming_policy {
-        CallArgumentNamingPolicy::NamedOnly => None,
-        CallArgumentNamingPolicy::PositionalThenNamed
-        | CallArgumentNamingPolicy::PositionalOnly => expectations,
-    };
+    let untyped_record = matches!(argument_syntax, CallArgumentSyntax::AnonymousConstRecord);
+    let named_record =
+        untyped_record || matches!(argument_syntax, CallArgumentSyntax::AnonymousCustom);
+    let routed_expectations = if untyped_record { None } else { expectations };
 
     if let CallArgumentSyntax::UnsupportedBuiltinMember {
         member_name: Some(member_name),
@@ -718,62 +614,104 @@ fn parse_call_arguments_inner(
         .into());
     }
 
+    let opening = token_stream.position();
     token_stream.advance();
     token_stream.skip_newlines();
-
     if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
         token_stream.advance();
         return Ok(ParsedCallArguments::Ready(Vec::new()));
     }
 
-    let mut arguments = ParsedCallArguments::Ready(Vec::new());
-    let mut slot_router = ParameterSlotRouter::new(routed_expectations, receiving_context);
+    // Only a paired `]` ends the enclosing operand. A stray `]` in `f(1])`
+    // is unexpected but does not establish that the call is unclosed.
+    let interrupted_call = |stream: &AstCursor<'_>| {
+        let opener = stream
+            .current()
+            .filter(|token| {
+                stream
+                    .source_tokens()
+                    .is_paired_bracket_close(token.index())
+            })
+            .and_then(|_| stream.span_at(opening));
+        unexpected_bracket_close(stream.current_span(), opener)
+    };
+    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+    let (mut arguments, mut slot_router, mut current) =
+        if let Some(saved) = context.directive_frame() {
+            let DirectiveFrame::Arguments(frame) = saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            token_stream.set_position(frame.position)?;
+            (frame.arguments, frame.router, Some(frame.current))
+        } else {
+            (
+                ParsedCallArguments::Ready(Vec::new()),
+                ParameterSlotRouter::new(routed_expectations, argument_syntax),
+                None,
+            )
+        };
     // ------------------------
     //  Parse each argument
     // ------------------------
     loop {
         token_stream.skip_newlines();
-        if token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS {
-            token_stream.advance();
-            break;
+        match token_stream.current_tag() {
+            TokenTag::CLOSE_PARENTHESIS => {
+                token_stream.advance();
+                break;
+            }
+            TokenTag::TEMPLATE_CLOSE => return Err(interrupted_call(token_stream)),
+            _ => {}
         }
 
-        let argument_span = Some(token_stream.current_span());
+        let RoutedArgument {
+            named_target,
+            parameter_slot,
+            access_mode,
+            marker_span,
+        } = if let Some(current) = current.take() {
+            current
+        } else {
+            let argument_span = Some(token_stream.current_span());
 
-        reject_simple_generic_argument_type_ascription(token_stream, syntax_context)?;
-        let lookahead_base = token_stream.position();
+            reject_simple_generic_argument_type_ascription(
+                token_stream,
+                syntax_context,
+                string_table,
+            )?;
+            let lookahead_base = token_stream.position();
 
-        // Detect named-target syntax (`name = expr`) or reject unsupported variants.
-        // Pure lookahead only: probe deeper tokens without advancing the stream.
-        let lookahead_third_is_assign =
-            lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
-                == Some(TokenTag::ASSIGN);
-        let lookahead_third_is_close_paren =
-            lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
-                == Some(TokenTag::CLOSE_PARENTHESIS);
-        let lookahead_fourth_is_assign =
-            lookahead_tag_at(token_stream, lookahead_base.saturating_add(3))
-                == Some(TokenTag::ASSIGN);
-        let named_target = match token_stream.current_tag() {
-            // `~name = expr` is not supported.
-            TokenTag::MUTABLE
-                if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
-                    && lookahead_third_is_assign =>
-            {
-                return Err(token_lexical::unexpected_token_from_tag(
-                    DiagnosticToken::from_static_tag(TokenTag::MUTABLE),
-                    Some(token_stream.current_span()),
-                )
-                .into());
-            }
-
-            // Standard named argument: `name = expr`.
-            TokenTag::SYMBOL if next_token_tag(token_stream) == Some(TokenTag::ASSIGN) => {
-                if let Some(error) = c_family_operator_mistake_near(token_stream) {
-                    return Err(error.into());
+            // Detect named-target syntax (`name = expr`) or reject unsupported variants.
+            // Pure lookahead only: probe deeper tokens without advancing the stream.
+            let lookahead_third_is_assign =
+                lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
+                    == Some(TokenTag::ASSIGN);
+            let lookahead_third_is_close_paren =
+                lookahead_tag_at(token_stream, lookahead_base.saturating_add(2))
+                    == Some(TokenTag::CLOSE_PARENTHESIS);
+            let lookahead_fourth_is_assign =
+                lookahead_tag_at(token_stream, lookahead_base.saturating_add(3))
+                    == Some(TokenTag::ASSIGN);
+            let named_target = match token_stream.current_tag() {
+                // `~name = expr` is not supported.
+                TokenTag::MUTABLE
+                    if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
+                        && lookahead_third_is_assign =>
+                {
+                    return Err(token_lexical::unexpected_token_from_tag(
+                        DiagnosticToken::from_static_tag(TokenTag::MUTABLE),
+                        Some(token_stream.current_span()),
+                    )
+                    .into());
                 }
-                let target_span = Some(token_stream.current_span());
-                let target_name = token_stream
+
+                // Standard named argument: `name = expr`.
+                TokenTag::SYMBOL if next_token_tag(token_stream) == Some(TokenTag::ASSIGN) => {
+                    if let Some(error) = c_family_operator_mistake_near(token_stream) {
+                        return Err(error.into());
+                    }
+                    let target_span = Some(token_stream.current_span());
+                    let target_name = token_stream
                     .current_string_id_in(string_table)?
                     .ok_or_else(|| {
                         crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
@@ -781,146 +719,99 @@ fn parse_call_arguments_inner(
                             "named argument symbol had no string payload",
                         )
                     })?;
-                token_stream.advance();
-                token_stream.advance();
-                token_stream.skip_newlines();
-                Some((target_name, target_span))
-            }
+                    token_stream.advance();
+                    token_stream.advance();
+                    token_stream.skip_newlines();
+                    Some((target_name, target_span))
+                }
 
-            // Parenthesized names like `(name) = expr` are not supported.
-            TokenTag::OPEN_PARENTHESIS
-                if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
-                    && lookahead_third_is_close_paren
-                    && lookahead_fourth_is_assign =>
-            {
-                return Err(token_lexical::unexpected_token_from_tag(
-                    DiagnosticToken::from_static_tag(TokenTag::OPEN_PARENTHESIS),
+                // Parenthesized names like `(name) = expr` are not supported.
+                TokenTag::OPEN_PARENTHESIS
+                    if next_token_tag(token_stream) == Some(TokenTag::SYMBOL)
+                        && lookahead_third_is_close_paren
+                        && lookahead_fourth_is_assign =>
+                {
+                    return Err(token_lexical::unexpected_token_from_tag(
+                        DiagnosticToken::from_static_tag(TokenTag::OPEN_PARENTHESIS),
+                        Some(token_stream.current_span()),
+                    )
+                    .into());
+                }
+
+                _ => None,
+            };
+
+            if named_record && named_target.is_none() {
+                return Err(token_lexical::invalid_expression(
+                    InvalidExpressionReason::AnonymousRecordFieldNotNamed,
                     Some(token_stream.current_span()),
                 )
                 .into());
             }
 
-            _ => None,
-        };
+            let parameter_slot = slot_router.route(
+                routed_expectations,
+                named_target.as_ref(),
+                argument_span,
+                token_stream,
+                string_table,
+            )?;
 
-        if matches!(
-            receiving_context.naming_policy,
-            CallArgumentNamingPolicy::NamedOnly
-        ) && named_target.is_none()
-        {
-            // A named-only receiver has no signature-slot diagnostic to report here. Keep the
-            // parser-level ownership truthful by rejecting the positional token directly; record
-            // conversion owns field identity validation after the shared list is retained.
-            let found = token_stream
-                .current_diagnostic_token(string_table)
-                .map_err(|error| {
-                    InfrastructureFailure::malformed_token_projection(
-                        "named-only argument diagnostic",
-                        error,
-                    )
-                })?
-                .unwrap_or_else(|| DiagnosticToken::from_static_tag(token_stream.current_tag()));
-            let diagnostic = if matches!(argument_syntax, CallArgumentSyntax::AnonymousConstRecord)
-            {
-                token_lexical::invalid_expression(
-                    InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-                    Some(token_stream.current_span()),
-                )
+            let (access_mode, marker_span) = if token_stream.current_tag() == TokenTag::MUTABLE {
+                let marker_span = Some(token_stream.current_span());
+                token_stream.advance();
+                token_stream.skip_newlines();
+                (CallAccessMode::Mutable, marker_span)
             } else {
-                token_lexical::unexpected_token_from_tag(found, argument_span)
+                (CallAccessMode::Shared, None)
             };
-            return Err(diagnostic.into());
-        }
 
-        let parameter_slot = slot_router.route(
-            named_target.as_ref(),
-            argument_span,
-            token_stream,
-            string_table,
-        )?;
-
-        let (access_mode, marker_span) = if token_stream.current_tag() == TokenTag::MUTABLE {
-            let marker_span = Some(token_stream.current_span());
-            token_stream.advance();
-            (CallAccessMode::Mutable, marker_span)
-        } else {
-            (CallAccessMode::Shared, None)
-        };
-
-        // A named target or access mode without a following value is an error.
-        if token_stream.current_tag() == TokenTag::COMMA
-            || token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS
-        {
-            let found = token_stream
-                .current_diagnostic_token(string_table)
-                .map_err(|error| {
-                    InfrastructureFailure::malformed_token_projection(
-                        "call argument value diagnostic",
-                        error,
-                    )
-                })?
-                .unwrap_or_else(|| DiagnosticToken::from_static_tag(token_stream.current_tag()));
-            let diagnostic = if matches!(argument_syntax, CallArgumentSyntax::AnonymousConstRecord)
+            // A named target or access mode without a following value is an error.
+            if token_stream.current_tag() == TokenTag::TEMPLATE_CLOSE {
+                return Err(interrupted_call(token_stream));
+            }
+            if token_stream.current_tag() == TokenTag::COMMA
+                || token_stream.current_tag() == TokenTag::CLOSE_PARENTHESIS
             {
-                token_lexical::invalid_expression(
-                    InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-                    Some(token_stream.current_span()),
-                )
-            } else {
-                token_lexical::unexpected_token_from_tag(found, Some(token_stream.current_span()))
-            };
-            return Err(diagnostic.into());
-        }
+                let found = token_stream
+                    .current_diagnostic_token(string_table)
+                    .map_err(|error| {
+                        InfrastructureFailure::malformed_token_projection(
+                            "call argument value diagnostic",
+                            error,
+                        )
+                    })?
+                    .unwrap_or_else(|| {
+                        DiagnosticToken::from_static_tag(token_stream.current_tag())
+                    });
+                let diagnostic = if named_record {
+                    token_lexical::invalid_expression(
+                        InvalidExpressionReason::AnonymousRecordFieldNotNamed,
+                        Some(token_stream.current_span()),
+                    )
+                } else {
+                    token_lexical::unexpected_token_from_tag(
+                        found,
+                        Some(token_stream.current_span()),
+                    )
+                };
+                return Err(diagnostic.into());
+            }
 
+            RoutedArgument {
+                named_target,
+                parameter_slot,
+                access_mode,
+                marker_span,
+            }
+        };
+        if token_stream.current_tag() == TokenTag::OPEN_CURLY && !named_record {
+            return Err(parse_closure_argument(token_stream, context, string_table)?);
+        }
+        let position = token_stream.position();
         let parameter_expectation = parameter_slot
             .and_then(|slot| routed_expectations.and_then(|items| items.get(slot.index())));
 
-        let route_argument_context = match parameter_expectation {
-            Some(expectation) => match expectation.contract {
-                ParameterContract::Route { input } => {
-                    let output_type = match expectation.expected_type {
-                        ExpectedParameterType::Known(type_id)
-                        | ExpectedParameterType::GenericParameter(type_id) => type_id,
-                        ExpectedParameterType::ConstructionShape(_)
-                        | ExpectedParameterType::UnknownExternal => {
-                            return Err(calls_data::invalid_call_shape(
-                                InvalidCallShapeReason::RouteArgumentNotDirect,
-                                None,
-                                Some(token_stream.current_span()),
-                            )
-                            .into());
-                        }
-                    };
-                    if access_mode == CallAccessMode::Mutable
-                        || token_stream.current_tag() != TokenTag::SYMBOL
-                    {
-                        return Err(calls_data::invalid_call_shape(
-                            InvalidCallShapeReason::RouteArgumentNotDirect,
-                            None,
-                            Some(token_stream.current_span()),
-                        )
-                        .into());
-                    }
-                    Some(crate::compiler_frontend::ast::expressions::parse_expression_input::RouteArgumentContext {
-                        output_type,
-                        input_type: input,
-                    })
-                }
-                ParameterContract::Value | ParameterContract::Wire => None,
-            },
-            None => None,
-        };
-        if parameter_expectation
-            .is_some_and(|expectation| expectation.contract == ParameterContract::Wire)
-            && access_mode == CallAccessMode::Mutable
-        {
-            return Err(calls_data::invalid_call_shape(
-                InvalidCallShapeReason::WireArgumentMutableMarker,
-                None,
-                marker_span,
-            )
-            .into());
-        }
         // A construction-shape slot keeps its literal unresolved until completion, and its ready
         // and retained arguments join the slot's numeric class.
         let construction_shape =
@@ -954,11 +845,11 @@ fn parse_call_arguments_inner(
         // either, keeps its pending fragment, so the slot's exact receiver types the fragment's
         // literal leaves before body-root defaults run. The optional layer peels exactly as the
         // receiver witness peels it. A generic-parameter slot is handled by `generic_slot` below.
-        let retains_known_aggregate =
-            matches!(
-                receiving_context.numeric_retention,
-                CallArgumentNumericRetention::Retain
-            ) && parameter_expectation.is_some_and(|expectation| match expectation.expected_type {
+        // A `#` initializer has no later body-root completion: its concrete parameter already
+        // supplies the context needed to type the literal at this boundary.
+        let retains_known_aggregate = !context.kind.is_constant_context()
+            && numeric_retention == CallArgumentNumericRetention::Retain
+            && parameter_expectation.is_some_and(|expectation| match expectation.expected_type {
                 ExpectedParameterType::Known(type_id) => {
                     let environment = type_interner.environment();
                     let receiver = environment.option_inner_type(type_id).unwrap_or(type_id);
@@ -977,185 +868,62 @@ fn parse_call_arguments_inner(
                 ExpectedParameterType::GenericParameter(_)
             )
         });
-        // The argument's authored extent is needed by the Wire-origin check below. The expression
-        // parse consumes the argument's trailing newlines, so the token position cannot describe
-        // the argument: capture the first token's span and compare the parsed expression's span
-        // against it instead.
-        let argument_source_span = token_stream.current_span();
-        let argument_is_bare_symbol = token_stream.current_tag() == TokenTag::SYMBOL;
-        let mut route_future_input_type = None;
-        let route_forwarding_value = if route_argument_context.is_some() && argument_is_bare_symbol
-        {
-            let name = token_stream
-                .current_string_id_in(string_table)?
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "route argument symbol token had no string payload",
-                    )
-                })?;
-            let route_reference: Option<RouteParameterReference<'_>> =
-                context.get_route_argument_reference(&name);
-            match route_reference {
-                Some(route_reference) => {
-                    let route_context = route_argument_context.ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "Route parameter lookup escaped its route argument context",
-                        )
-                    })?;
-                    let declaration = route_reference.declaration();
-                    let route_input_type = route_reference.input_type();
-                    if !route_context.matches_contract(
-                        declaration.type_id,
-                        route_input_type,
-                        type_interner.environment(),
-                    ) {
-                        return Err(calls_data::invalid_call_shape(
-                            InvalidCallShapeReason::RouteForwardingContractMismatch,
-                            None,
-                            Some(argument_source_span),
-                        )
-                        .into());
-                    }
-                    route_future_input_type = route_input_type;
-
-                    token_stream.advance();
-                    token_stream.skip_newlines();
-                    if !matches!(
-                        token_stream.current_tag(),
-                        TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS
-                    ) {
-                        return Err(calls_data::invalid_call_shape(
-                            InvalidCallShapeReason::RouteArgumentNotDirect,
-                            None,
-                            Some(argument_source_span),
-                        )
-                        .into());
-                    }
-
-                    Some(reference_expression_from_declaration(
-                        declaration,
-                        context,
-                        type_interner,
-                        expression_builder,
-                        const_values,
-                        string_table,
-                        Some(argument_source_span),
-                    )?)
-                }
-                None => {
-                    match context.get_reference(&name) {
-                        Some(ScopeDeclarationRef::PendingNumeric { .. }) => {
-                            return Err(calls_data::invalid_call_shape(
-                                InvalidCallShapeReason::RouteArgumentNotDirect,
-                                None,
-                                Some(argument_source_span),
-                            )
-                            .into());
-                        }
-                        Some(ScopeDeclarationRef::Local { .. })
-                        | Some(ScopeDeclarationRef::Shared(_))
-                        | Some(ScopeDeclarationRef::RouteParameter(_))
-                        | None => {}
-                    }
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let is_route_forwarding_argument = route_forwarding_value.is_some();
         // Only an argument list that can retain a deferral treats its arguments as owners of their
         // own complete fragment. Every other surface keeps raising non-owning deferrals, so a
         // nested parse that swallowed enclosing structure can never be consumed as a whole
         // argument by an outer retention site.
         let producer_start = context.numeric_state().forward_producer_checkpoint();
-        let argument_result = if let Some(value) = route_forwarding_value {
-            Ok(value)
-        } else {
-            let mut input = ExpressionParseInput::call_argument(
-                ExpressionParseResources {
-                    token_stream,
-                    scope_context: context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    expected_type: &mut inferred,
-                    cast_target_context: &mut cast_target_context,
-                    value_mode: &ValueMode::ImmutableOwned,
-                    string_table,
-                    path_fork,
-                },
-                matches!(
-                    receiving_context.numeric_retention,
-                    CallArgumentNumericRetention::Retain
-                ),
-            );
-            if let Some(route_argument_context) = route_argument_context {
-                input = input.with_route_argument_context(route_argument_context);
-            }
-            if construction_shape.is_some() || retains_known_aggregate || generic_slot {
-                input = input.with_retained_pending_numeric_fragment();
-            }
+        let mut input = ExpressionParseInput::call_argument(
+            ExpressionParseResources {
+                token_stream,
+                scope_context: context,
+                type_interner,
+                expression_builder,
+                const_values,
+                expected_type: &mut inferred,
+                cast_target_context: &mut cast_target_context,
+                value_mode: &ValueMode::ImmutableOwned,
+                string_table,
+                path_fork,
+            },
+            numeric_retention == CallArgumentNumericRetention::Retain,
+        );
+        input.construction_receiver =
+            parameter_expectation.and_then(|expectation| match expectation.expected_type {
+                ExpectedParameterType::Known(type_id) => Some(type_id),
+                // A hidden child already has its declaration identity even while the
+                // enclosing constructor is still inferring its type arguments.
+                ExpectedParameterType::GenericParameter(type_id)
+                    if input
+                        .type_interner
+                        .environment()
+                        .is_anonymous_custom_type(type_id) =>
+                {
+                    Some(type_id)
+                }
+                _ => None,
+            });
+        if construction_shape.is_some() || retains_known_aggregate || generic_slot {
+            input = input.with_retained_pending_numeric_fragment();
+        }
 
-            if matches!(
-                receiving_context.naming_policy,
-                CallArgumentNamingPolicy::NamedOnly
-            ) {
-                input.stop_at_named_entry = true;
-            }
+        if untyped_record {
+            input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
+        }
+        if named_record {
+            input.stop_at_named_entry = true;
+        }
 
-            create_expression_with_trailing_newline_policy(input)
-        };
+        let argument_result = create_expression_with_trailing_newline_policy(input);
         let argument = match argument_result {
             Ok(value) => {
-                if route_argument_context.is_some() {
-                    let argument_view = expression_builder.view_owned(value)?;
-                    let direct_route_root = match argument_view.operation() {
-                        ExpressionOperationView::RouteConstruct { .. } => true,
-                        ExpressionOperationView::Reference(_) => {
-                            is_route_forwarding_argument
-                                && argument_view.span() == Some(argument_source_span)
-                        }
-                        _ => false,
-                    };
-                    if !direct_route_root {
-                        return Err(calls_data::invalid_call_shape(
-                            InvalidCallShapeReason::RouteArgumentNotDirect,
-                            None,
-                            argument_view.span(),
-                        )
-                        .into());
-                    }
-                }
-                if parameter_expectation
-                    .is_some_and(|expectation| expectation.contract == ParameterContract::Wire)
-                {
-                    let argument_view = expression_builder.view_owned(value)?;
-                    if !wire_argument_origin_is_eligible(
-                        argument_view,
-                        argument_is_bare_symbol,
-                        argument_source_span,
-                        context,
-                        path_fork,
-                    ) {
-                        return Err(calls_data::invalid_call_shape(
-                            InvalidCallShapeReason::WireArgumentOrigin,
-                            None,
-                            argument_view.span(),
-                        )
-                        .into());
-                    }
-                }
-                validate_argument_value_policy(
+                validate_argument_value(
                     const_values,
-                    string_table,
                     expression_builder,
                     expression_builder.view_owned(value)?,
                     context,
                     path_fork,
-                    receiving_context,
+                    argument_syntax,
                 )?;
                 // Preserve the value-expression span, named-parameter span, and authored `~`
                 // marker span independently so diagnostics can point at whichever source the
@@ -1165,10 +933,6 @@ fn parse_call_arguments_inner(
                     CallArgument::named(value, name, access_mode, value_span, target_span)
                 } else {
                     CallArgument::positional(value, access_mode, value_span)
-                };
-                let argument = match route_future_input_type {
-                    Some(input_type) => argument.with_route_future_input_type(input_type),
-                    None => argument,
                 };
                 let argument = argument.with_marker_span(marker_span);
                 let argument = if let Some(parameter_slot) = parameter_slot {
@@ -1192,44 +956,29 @@ fn parse_call_arguments_inner(
 
                 DeferredCallArgument::Ready(argument)
             }
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames
+                    .push(DirectiveFrame::Arguments(Box::new(ArgumentFrame {
+                        arguments,
+                        router: slot_router,
+                        position,
+                        current: RoutedArgument {
+                            named_target,
+                            parameter_slot,
+                            access_mode,
+                            marker_span,
+                        },
+                    })));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
             Err(error) => {
-                if matches!(
-                    receiving_context.numeric_retention,
-                    CallArgumentNumericRetention::Propagate
-                ) {
+                if numeric_retention == CallArgumentNumericRetention::Propagate {
                     return Err(error);
                 }
 
                 // Only the argument's own complete fragment may be retained: a nested parse that
                 // swallowed enclosing argument structure would otherwise lose that structure.
                 let deferral = error.take_numeric_deferral("a call argument")?;
-                if route_argument_context.is_some()
-                    && !retained_route_argument_is_constructor_root(&deferral.items)
-                {
-                    return Err(calls_data::invalid_call_shape(
-                        InvalidCallShapeReason::RouteArgumentNotDirect,
-                        None,
-                        deferral.span,
-                    )
-                    .into());
-                }
-                // Deferred expressions have no completed operation view; only one pending
-                // authored binding can still be the direct Wire source.
-                if parameter_expectation
-                    .is_some_and(|expectation| expectation.contract == ParameterContract::Wire)
-                    && !(argument_is_bare_symbol
-                        && matches!(
-                            deferral.items.as_slice(),
-                            [ExpressionRpnItem::PendingNumericBinding { is_copy: false, .. }]
-                        ))
-                {
-                    return Err(calls_data::invalid_call_shape(
-                        InvalidCallShapeReason::WireArgumentOrigin,
-                        None,
-                        deferral.span,
-                    )
-                    .into());
-                }
                 // A known non-numeric parameter is the exact receiver of its argument's direct origin,
                 // so its shape constrains the origin's numeric leaves before body-root defaults. A
                 // numeric parameter already registers through its literal destination.
@@ -1327,8 +1076,9 @@ fn parse_call_arguments_inner(
                 };
                 match forward {
                     Some((class, fragment)) => {
-                        let typed_errors =
+                        let mut typed_errors =
                             fragment_typed_error_summary(expression_builder, &deferral.items)?;
+                        typed_errors.record_suffix(deferral.suffix);
                         let expression = deferred_numeric_expression(
                             deferral.items,
                             deferral.expected,
@@ -1371,6 +1121,7 @@ fn parse_call_arguments_inner(
                 token_stream.advance();
                 (argument, true)
             }
+            TokenTag::TEMPLATE_CLOSE => return Err(interrupted_call(token_stream)),
             _ => {
                 let found = token_stream
                     .current_diagnostic_token(string_table)
@@ -1383,11 +1134,7 @@ fn parse_call_arguments_inner(
                     .unwrap_or_else(|| {
                         DiagnosticToken::from_static_tag(token_stream.current_tag())
                     });
-                let diagnostic = if matches!(
-                    receiving_context.naming_policy,
-                    CallArgumentNamingPolicy::NamedOnly
-                ) && current_token_starts_named_entry(token_stream)
-                {
+                let diagnostic = if named_record && current_token_starts_named_entry(token_stream) {
                     token_lexical::expected_token_from_projections(
                         DiagnosticToken::from_static_tag(TokenTag::COMMA),
                         Some(found),
@@ -1467,87 +1214,6 @@ fn with_following_separator_span<E>(
     }
 }
 
-/// Preserve the direct-constructor obligation when a route constructor waits for numeric completion.
-fn retained_route_argument_is_constructor_root(items: &[ExpressionRpnItem]) -> bool {
-    matches!(
-        items,
-        [ExpressionRpnItem::PendingNumericCall { call, .. }]
-            if match call.as_ref() {
-                DeferredCall::Choice(choice) => choice.is_route,
-                DeferredCall::GenericNominal(nominal) => matches!(
-                    &nominal.constructor,
-                    GenericNominalConstructor::Choice {
-                        route_future_input: Some(_),
-                        ..
-                    }
-                ),
-                _ => false,
-            }
-    )
-}
-
-/// Whether one parsed `Wire` argument names an eligible authored binding.
-///
-/// WHAT: accepts exactly one authored symbol whose parsed value is a single `Reference` naming
-///       either a `Wire` parameter of the enclosing callable or a runtime body-local binding that
-///       is not a compile-time constant.
-/// WHY: a `Wire` argument transmits an existing value binding, so its source must be a binding
-///      rather than a computed value, must be runtime state rather than compile-time content, and
-///      must not be an ordinary parameter (which carries no transmitted binding). The argument's
-///      authored extent is its first token's span compared against the parsed expression's span,
-///      because the expression parse consumes trailing newlines and a token-position count would
-///      reject a call whose argument list spans lines.
-fn wire_argument_origin_is_eligible(
-    argument_view: ExpressionView<'_>,
-    argument_is_bare_symbol: bool,
-    argument_source_span: SourceSpan,
-    context: &ScopeContext,
-    path_fork: &PathInternerFork,
-) -> bool {
-    if !argument_is_bare_symbol || argument_view.span() != Some(argument_source_span) {
-        return false;
-    }
-
-    let ExpressionOperationView::Reference(path) = argument_view.operation() else {
-        return false;
-    };
-
-    if let Some(contract) = context
-        .enclosing_callable
-        .as_ref()
-        .and_then(|callable| callable.parameter_contract(path))
-    {
-        // A parameter of the callable being parsed is not an authored body binding: only the
-        // callable's own `Wire` parameter forwards the capability. Ordinary and `Route`
-        // parameters stop here instead of reaching the local-binding arm through their
-        // default-less `Absent` value.
-        return contract == ParameterContract::Wire;
-    }
-
-    path_fork.component(path).is_some_and(|name| {
-        context
-            .get_reference(&name)
-            .is_some_and(|reference| match reference {
-                ScopeDeclarationRef::Local {
-                    declaration,
-                    binding_span,
-                } => {
-                    declaration.id == path
-                        && binding_span.is_some()
-                        && declaration.binding_span.is_some()
-                        && matches!(
-                            &declaration.value,
-                            DeclarationValue::Initializer(_) | DeclarationValue::Absent
-                        )
-                        && !context.is_explicit_compile_time_constant(&declaration)
-                }
-                ScopeDeclarationRef::Shared(_)
-                | ScopeDeclarationRef::PendingNumeric { .. }
-                | ScopeDeclarationRef::RouteParameter(_) => false,
-            })
-    })
-}
-
 /// Returns whether the current argument is exactly `none` before its call delimiter.
 ///
 fn argument_is_bare_none(token_stream: &AstCursor) -> bool {
@@ -1564,33 +1230,52 @@ fn argument_is_bare_none(token_stream: &AstCursor) -> bool {
         .is_some_and(|tag| matches!(tag, TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS))
 }
 
-/// Apply a receiving value policy after ordinary expression parsing has established the value.
-///
-/// WHAT: const-required receivers reuse the canonical expression const classifier and module-local
-/// template store instead of token filtering or a second evaluator.
-/// WHY: expression parsing still owns grouping, casts, generic inference and contextual `none`;
-/// this check only decides whether the completed value satisfies the receiving boundary.
-fn validate_argument_value_policy(
+/// Validate required operands before a projection can hide a field. They
+/// cannot become stored values until declaration completion selects the call.
+pub(super) fn retains_const_field(
+    value: ExprId,
+    context: &ScopeContext,
+    expression_builder: &AstExpressionBuilder,
     const_values: &ConstValueStore,
-    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<bool, ExpressionParseError> {
+    if !has_deferred_required_call(value, expression_builder, context)? {
+        return Ok(false);
+    }
+    // Routed dependencies are not yet values. The scheduler validates them before execution.
+    Ok(context.schedules_required_calls()
+        || context.is_const_body()
+        || super::function_calls::const_argument_kind(
+            expression_builder.view(value)?,
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
+        .is_compile_time_value())
+}
+
+/// Validate the argument at its own receiving boundary.
+///
+/// Anonymous records reuse the canonical expression const classifier rather than filtering
+/// tokens or adding another evaluator.
+fn validate_argument_value(
+    const_values: &ConstValueStore,
     expression_builder: &AstExpressionBuilder,
     value: ExpressionView<'_>,
     context: &ScopeContext,
     path_fork: &PathInternerFork,
-    receiving_context: CallArgumentReceivingContext,
+    syntax: CallArgumentSyntax,
 ) -> Result<(), ExpressionParseError> {
-    let receiver = match receiving_context.diagnostics.syntax {
-        CallArgumentSyntax::Constructor { .. } | CallArgumentSyntax::AnonymousConstRecord => {
-            ValueReceiverContext::ConstructorArgument
-        }
+    let receiver = match syntax {
+        CallArgumentSyntax::Constructor { .. }
+        | CallArgumentSyntax::AnonymousCustom
+        | CallArgumentSyntax::AnonymousConstRecord => ValueReceiverContext::ConstructorArgument,
         CallArgumentSyntax::Assertion { .. } => ValueReceiverContext::AssertionArgument,
         _ => ValueReceiverContext::FunctionArgument,
     };
     value.require_single(receiver)?;
-    if !matches!(
-        receiving_context.value_policy,
-        CallArgumentValuePolicy::ConstRequired
-    ) {
+    if !matches!(syntax, CallArgumentSyntax::AnonymousConstRecord) {
         return Ok(());
     }
 
@@ -1598,9 +1283,7 @@ fn validate_argument_value_policy(
         if let ExpressionOperationView::Reference(path) = value.operation() {
             path_fork
                 .component(path)
-                .map(|name| context.get_value_reference(&name, value.span()))
-                .transpose()?
-                .flatten()
+                .and_then(|name| context.get_reference(&name))
                 .and_then(|reference| {
                     reference
                         .ready_declaration()
@@ -1612,6 +1295,13 @@ fn validate_argument_value_policy(
         };
 
     let is_compile_time_value = is_placeholder_reference
+        || retains_const_field(
+            value.id(),
+            context,
+            expression_builder,
+            const_values,
+            path_fork,
+        )?
         || value
             .const_value_kind_with_template_classifier(const_values, &mut |template| {
                 classify_template_from_effective_tir(
@@ -1630,29 +1320,39 @@ fn validate_argument_value_policy(
 
     Err(choices_control_flow::compile_time_evaluation_error(
         CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-        receiving_context
-            .diagnostics
-            .const_operation
-            .map(|operation| operation.diagnostic_callee_name(string_table)),
+        None,
         value.span(),
     )
     .into())
 }
 
-struct ParameterSlotRouter<'a> {
-    expectations: Option<&'a [ParameterExpectation]>,
-    receiving_context: CallArgumentReceivingContext,
+pub(crate) struct ArgumentFrame {
+    arguments: ParsedCallArguments<OwnedExpr>,
+    router: ParameterSlotRouter,
+    current: RoutedArgument,
+    position: usize,
+}
+
+struct RoutedArgument {
+    named_target: Option<(StringId, Option<SourceSpan>)>,
+    parameter_slot: Option<ParameterSlot>,
+    access_mode: CallAccessMode,
+    marker_span: Option<SourceSpan>,
+}
+
+struct ParameterSlotRouter {
+    argument_syntax: CallArgumentSyntax,
     parameter_name_to_slot: FxHashMap<StringId, usize>,
     named_target_spans: Option<FxHashMap<StringId, Option<SourceSpan>>>,
     positional_cursor: usize,
     saw_named_argument: bool,
-    occupied_parameter_slots: Option<Vec<bool>>,
+    supplied_at: Vec<Option<SourceSpan>>,
 }
 
-impl<'a> ParameterSlotRouter<'a> {
+impl ParameterSlotRouter {
     fn new(
-        expectations: Option<&'a [ParameterExpectation]>,
-        receiving_context: CallArgumentReceivingContext,
+        expectations: Option<&[ParameterExpectation]>,
+        argument_syntax: CallArgumentSyntax,
     ) -> Self {
         let parameter_name_to_slot = expectations
             .map(|items| {
@@ -1663,25 +1363,23 @@ impl<'a> ParameterSlotRouter<'a> {
                     .collect()
             })
             .unwrap_or_default();
-        let named_target_spans = matches!(
-            receiving_context.naming_policy,
-            CallArgumentNamingPolicy::NamedOnly
-        )
-        .then(FxHashMap::default);
+        let named_target_spans =
+            matches!(argument_syntax, CallArgumentSyntax::AnonymousConstRecord)
+                .then(FxHashMap::default);
 
         Self {
-            expectations,
-            receiving_context,
+            argument_syntax,
             parameter_name_to_slot,
             named_target_spans,
             positional_cursor: 0,
             saw_named_argument: false,
-            occupied_parameter_slots: expectations.map(|items| vec![false; items.len()]),
+            supplied_at: vec![None; expectations.map_or(0, <[_]>::len)],
         }
     }
 
     fn route(
         &mut self,
+        expectations: Option<&[ParameterExpectation]>,
         named_target: Option<&(StringId, Option<SourceSpan>)>,
         argument_span: Option<SourceSpan>,
         token_stream: &AstCursor,
@@ -1706,13 +1404,8 @@ impl<'a> ParameterSlotRouter<'a> {
             named_target_spans.insert(*target_name, *target_span);
         }
 
-        if let Some((_, target_span)) = named_target
-            && matches!(
-                self.receiving_context.naming_policy,
-                CallArgumentNamingPolicy::PositionalOnly
-            )
-        {
-            match self.receiving_context.diagnostics.syntax {
+        if let Some((_, target_span)) = named_target {
+            match self.argument_syntax {
                 CallArgumentSyntax::UnsupportedCall { callee_name } => {
                     return Err(calls_data::invalid_call_shape(
                         InvalidCallShapeReason::NamedArgumentsNotSupported,
@@ -1729,21 +1422,11 @@ impl<'a> ParameterSlotRouter<'a> {
                     )
                     .into());
                 }
-                CallArgumentSyntax::Supported { .. }
-                | CallArgumentSyntax::Constructor { .. }
-                | CallArgumentSyntax::Assertion { .. } => {
-                    return Err(calls_data::invalid_call_shape(
-                        InvalidCallShapeReason::NamedArgumentsNotSupported,
-                        self.callee_name(string_table),
-                        *target_span,
-                    )
-                    .into());
-                }
-                CallArgumentSyntax::AnonymousConstRecord => {}
+                _ => {}
             }
         }
 
-        let Some(expectations) = self.expectations else {
+        let Some(expectations) = expectations else {
             if named_target.is_some() {
                 self.saw_named_argument = true;
             } else {
@@ -1755,43 +1438,32 @@ impl<'a> ParameterSlotRouter<'a> {
 
         if let Some((target_name, target_span)) = named_target {
             self.saw_named_argument = true;
-            match self.receiving_context.diagnostics.syntax {
-                CallArgumentSyntax::UnsupportedCall { callee_name } => {
-                    return Err(calls_data::invalid_call_shape(
-                        InvalidCallShapeReason::NamedArgumentsNotSupported,
-                        callee_name,
-                        *target_span,
-                    )
-                    .into());
-                }
-                CallArgumentSyntax::UnsupportedBuiltinMember { member_name, .. } => {
-                    return Err(calls_data::invalid_builtin_call(
-                        InvalidBuiltinCallReason::NamedArgumentsNotSupported,
-                        member_name,
-                        *target_span,
-                    )
-                    .into());
-                }
-                CallArgumentSyntax::Supported { .. }
-                | CallArgumentSyntax::Constructor { .. }
-                | CallArgumentSyntax::Assertion { .. } => {
-                    let Some(slot) = self.parameter_name_to_slot.get(target_name).copied() else {
-                        return Err(calls_data::invalid_call_shape(
-                            InvalidCallShapeReason::NamedArgumentNotFound {
-                                name: *target_name,
-                                known_parameters: known_parameter_names(expectations),
-                            },
-                            self.callee_name(string_table),
-                            *target_span,
-                        )
-                        .into());
-                    };
+            let Some(slot) = self.parameter_name_to_slot.get(target_name).copied() else {
+                return Err(calls_data::invalid_call_shape(
+                    InvalidCallShapeReason::NamedArgumentNotFound {
+                        name: *target_name,
+                        known_parameters: known_parameter_names(expectations),
+                    },
+                    self.callee_name(string_table),
+                    *target_span,
+                )
+                .into());
+            };
 
-                    self.mark_slot_occupied(slot, *target_span, string_table)?;
-                    return Ok(Some(ParameterSlot::new(slot)));
-                }
-                CallArgumentSyntax::AnonymousConstRecord => return Ok(None),
+            if let Some(first) = self.supplied_at[slot] {
+                let diagnostic = calls_data::invalid_call_shape(
+                    InvalidCallShapeReason::DuplicateArgument {
+                        parameter_name: expectations[slot].name,
+                        parameter_index: slot,
+                    },
+                    self.callee_name(string_table),
+                    *target_span,
+                )
+                .with_label(Some(first), None);
+                return Err(diagnostic.into());
             }
+            self.supplied_at[slot] = *target_span;
+            return Ok(Some(ParameterSlot::new(slot)));
         }
 
         if self.saw_named_argument {
@@ -1803,16 +1475,8 @@ impl<'a> ParameterSlotRouter<'a> {
             .into());
         }
 
-        let Some(slot_count) = self.declared_slot_count() else {
-            let slot = self.positional_cursor;
-            self.positional_cursor += 1;
-            return Ok(Some(ParameterSlot::new(slot)));
-        };
-
-        while self.positional_cursor < slot_count && self.slot_is_occupied(self.positional_cursor) {
-            self.positional_cursor += 1;
-        }
-
+        // Positional arguments precede all named arguments, so this is a dense prefix.
+        let slot_count = expectations.len();
         if self.positional_cursor >= slot_count {
             let remaining = count_remaining_top_level_positional_items(token_stream).max(1);
             return Err(calls_data::invalid_call_shape(
@@ -1827,62 +1491,13 @@ impl<'a> ParameterSlotRouter<'a> {
         }
 
         let slot = self.positional_cursor;
-        self.occupy_slot(slot);
+        self.supplied_at[slot] = argument_span;
         self.positional_cursor += 1;
         Ok(Some(ParameterSlot::new(slot)))
     }
 
-    fn mark_slot_occupied(
-        &mut self,
-        slot: usize,
-        span: Option<SourceSpan>,
-        string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        let parameter_name = self
-            .expectations
-            .and_then(|items| items.get(slot))
-            .and_then(|expectation| expectation.name);
-
-        if self.slot_is_occupied(slot) {
-            let diagnostic = calls_data::invalid_call_shape(
-                InvalidCallShapeReason::DuplicateArgument {
-                    parameter_name,
-                    parameter_index: slot,
-                },
-                self.callee_name(string_table),
-                span,
-            );
-            return Err(diagnostic.into());
-        }
-
-        self.occupy_slot(slot);
-        Ok(())
-    }
-
-    /// The parameter slots this list routes, when the receiving surface declares them.
-    ///
-    /// WHAT: `None` marks a surface with no declaration-order slots, whose positional arguments
-    ///       carry no routing decision.
-    fn declared_slot_count(&self) -> Option<usize> {
-        self.occupied_parameter_slots.as_ref().map(Vec::len)
-    }
-
-    /// Whether a declared slot already holds an argument.
-    fn slot_is_occupied(&self, slot: usize) -> bool {
-        self.occupied_parameter_slots
-            .as_ref()
-            .is_some_and(|occupied_slots| occupied_slots[slot])
-    }
-
-    /// Marks a declared slot occupied after this list accepted an argument for it.
-    fn occupy_slot(&mut self, slot: usize) {
-        if let Some(occupied_slots) = self.occupied_parameter_slots.as_mut() {
-            occupied_slots[slot] = true;
-        }
-    }
-
     fn callee_name(&self, string_table: &mut StringTable) -> Option<StringId> {
-        match self.receiving_context.diagnostics.syntax {
+        match self.argument_syntax {
             CallArgumentSyntax::Supported { callee_name }
             | CallArgumentSyntax::Assertion { callee_name }
             | CallArgumentSyntax::UnsupportedCall { callee_name } => callee_name,
@@ -1890,6 +1505,7 @@ impl<'a> ParameterSlotRouter<'a> {
                 Some(callee_name.diagnostic_callee_name(string_table))
             }
             CallArgumentSyntax::UnsupportedBuiltinMember { .. }
+            | CallArgumentSyntax::AnonymousCustom
             | CallArgumentSyntax::AnonymousConstRecord => None,
         }
     }
@@ -1922,12 +1538,13 @@ fn current_token_starts_named_entry(token_stream: &AstCursor) -> bool {
 fn reject_simple_generic_argument_type_ascription(
     token_stream: &AstCursor,
     syntax_context: CallArgumentSyntaxContext,
+    string_table: &mut StringTable,
 ) -> Result<(), ExpressionParseError> {
     let CallArgumentSyntaxContext::GenericFunction { function_name } = syntax_context else {
         return Ok(());
     };
 
-    if !starts_simple_value_with_attached_type(token_stream) {
+    if !starts_simple_value_with_attached_type(token_stream, string_table)? {
         return Ok(());
     }
 
@@ -1943,34 +1560,46 @@ fn reject_simple_generic_argument_type_ascription(
     )
     .into())
 }
-/// True when the argument is one simple literal value followed by an attached builtin type keyword.
+/// True for a simple literal followed by a predefined type spelling.
 ///
 /// This deliberately stays small: broader type-looking symbol recovery would be speculative in
 /// the shared call parser and could change ordinary call errors.
-fn starts_simple_value_with_attached_type(token_stream: &AstCursor) -> bool {
+fn starts_simple_value_with_attached_type(
+    token_stream: &AstCursor,
+    string_table: &mut StringTable,
+) -> Result<bool, InfrastructureFailure> {
     let base = token_stream.position();
     let Some(value_tag) = lookahead_tag_at(token_stream, base) else {
-        return false;
+        return Ok(false);
     };
-    let Some(type_tag) = lookahead_tag_at(token_stream, base.saturating_add(1)) else {
-        return false;
+    let type_position = base.saturating_add(1);
+    let Some(type_tag) = lookahead_tag_at(token_stream, type_position) else {
+        return Ok(false);
     };
     let Some(boundary_tag) = lookahead_tag_at(token_stream, base.saturating_add(2)) else {
-        return false;
+        return Ok(false);
     };
 
-    matches!(
+    if !matches!(
         value_tag,
         TokenTag::NUMERIC_LITERAL
             | TokenTag::STRING_SLICE_LITERAL
             | TokenTag::BOOL_LITERAL
             | TokenTag::CHAR_LITERAL
             | TokenTag::NONE_LITERAL
-    ) && (type_tag.is_builtin_scalar_type_name() || type_tag == TokenTag::DATATYPE_NONE)
-        && matches!(
-            boundary_tag,
-            TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS | TokenTag::NEWLINE
-        )
+    ) || !matches!(
+        boundary_tag,
+        TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS | TokenTag::NEWLINE
+    ) {
+        return Ok(false);
+    }
+
+    Ok(type_tag.is_builtin_scalar_type_name()
+        || type_tag == TokenTag::DATATYPE_NONE
+        || (type_tag == TokenTag::SYMBOL
+            && token_stream
+                .token_string_id_at_in(type_position, string_table)?
+                .is_some_and(|name| string_table.resolve(name) == STRING_TYPE_SPELLING)))
 }
 
 #[cfg(test)]

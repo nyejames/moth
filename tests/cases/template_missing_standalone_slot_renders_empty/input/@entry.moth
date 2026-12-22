@@ -1,4 +1,4 @@
-card #= [:before[$slot]after]
-rendered #= [card]
+card #= [:before[from]after]
+rendered #= [card:]
 
 io.line(rendered)

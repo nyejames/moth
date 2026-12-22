@@ -1,3 +1,4 @@
 @sub PublicData
 
-~[:facade_export_private_struct_field_rejected]
+$runtime
+[:facade_export_private_struct_field_rejected]

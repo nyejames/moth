@@ -5,33 +5,28 @@
 //! WHY: match lowering generates complex multi-way branching; regressions here produce wrong
 //!      control flow or missing pattern coverage silently.
 
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::ast::ast_nodes::{MatchExhaustiveness, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue, RelationalPatternOp,
 };
-use crate::compiler_frontend::compiler_errors::{CompilationOutcome, InfrastructureFailureKind};
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidMatchGuardReason;
-use crate::compiler_frontend::compiler_messages::PreparedFailure;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::compiler_bug::CompilerBugReport;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidMatchGuardView;
-use crate::compiler_frontend::compiler_messages::diagnostics::test_support::finish_prepared_batch;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
-use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
-};
+use crate::compiler_frontend::hir::expression_store::HirProjection;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::ids::ChoiceId;
 use crate::compiler_frontend::hir::patterns::HirPattern;
-use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::hir::utils::collect_structural_blocks;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -42,6 +37,7 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
 };
 
 use crate::compiler_frontend::hir::hir_builder::validate_module_for_tests;
+use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     HirTestChoiceDefinition, assert_no_placeholder_terminators, build_ast_with_choices,
     build_ast_with_registered_types, choice_type_id, lower_ast,
@@ -231,9 +227,8 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
                 ),
                 arms: vec![
                     MatchArm {
-                        pattern: MatchPattern::ChoiceVariant {
-                            nominal_path: status_path,
-                            tag: 0,
+                        pattern: MatchPattern::Custom {
+                            tag: Some(0),
                             captures: vec![],
                             span: None,
                         },
@@ -244,9 +239,8 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
                         )],
                     },
                     MatchArm {
-                        pattern: MatchPattern::ChoiceVariant {
-                            nominal_path: status_path,
-                            tag: 1,
+                        pattern: MatchPattern::Custom {
+                            tag: Some(1),
                             captures: vec![],
                             span: None,
                         },
@@ -299,12 +293,20 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
         HirTerminator::Match { arms, .. } => arms,
         other => panic!("expected match terminator, got {other:?}"),
     };
-    assert_eq!(arms.len(), 2);
-    assert!(
-        arms.iter()
-            .all(|arm| !matches!(arm.pattern, HirPattern::Wildcard)),
-        "exhaustive choice match should not include a wildcard fallback arm"
-    );
+    assert!(matches!(
+        arms[0].pattern,
+        HirPattern::ChoiceVariant {
+            variant_index: 0,
+            ..
+        }
+    ));
+    assert!(matches!(
+        arms[1].pattern,
+        HirPattern::ChoiceVariant {
+            variant_index: 1,
+            ..
+        }
+    ));
     assert_no_placeholder_terminators(&module);
 }
 
@@ -409,7 +411,6 @@ fn lowers_match_with_literal_arms_and_explicit_default_wildcard() {
         _ => panic!("expected match terminator"),
     };
 
-    assert_eq!(arms.len(), 3);
     assert!(matches!(arms[0].pattern, HirPattern::Literal(_)));
     assert!(matches!(arms[1].pattern, HirPattern::Literal(_)));
     assert!(matches!(arms[2].pattern, HirPattern::Wildcard));
@@ -496,7 +497,6 @@ fn lowers_and_validates_fixed_scalar_match_pattern() {
         HirTerminator::Match { arms, .. } => arms,
         _ => panic!("expected match terminator"),
     };
-    assert_eq!(arms.len(), 3);
     let HirPattern::Literal(value) = &arms[0].pattern else {
         panic!("fixed scalar literal should lower to HirPattern::Literal");
     };
@@ -620,7 +620,7 @@ fn lowers_and_validates_fixed_scalar_option_literal_pattern() {
 }
 
 #[test]
-fn lowers_match_with_guarded_arm_into_hir_guard_expression() {
+fn lowers_match_with_guarded_arm_into_cfg() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let x = super::symbol("x", &mut path_fork, &mut string_table);
@@ -694,109 +694,144 @@ fn lowers_match_with_guarded_arm_into_hir_guard_expression() {
         _ => panic!("expected match terminator"),
     };
 
-    assert!(
-        arms[0].guard.is_some(),
-        "first arm should preserve the lowered guard expression"
-    );
-    assert!(
-        arms[1].guard.is_none(),
-        "default wildcard arm should not carry a guard"
-    );
+    assert!(matches!(module.block(arms[0].body).unwrap().terminator,
+        HirTerminator::If { else_block, .. } if else_block == arms[1].body));
 }
 
+const GRAPH_GUARD_EFFECT_SOURCE: &str = include_str!(
+    "../../../../tests/cases/const_runtime_graph_guard_effect_success/input/@entry.moth"
+);
+const GRAPH_GUARD_CHOICE_SOURCE: &str = include_str!(
+    "../../../../tests/cases/const_runtime_graph_guard_choice_success/input/@entry.moth"
+);
+
 #[test]
-fn match_guard_rejects_lowering_when_guard_emits_prelude_statements() {
-    let mut path_fork = super::PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let x = super::symbol("x", &mut path_fork, &mut string_table);
-    let mut builder = AstExpressionBuilder::new().unwrap();
-    let mut constants = ConstValueStore::default();
-    let true_arg = builder
-        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
-        .expect("guard argument fits expression store")
-        .id();
-    let io_line = builder
-        .host_function_call_with_typed_arguments(
-            crate::compiler_frontend::external_packages::ExternalFunctionId::IoLine,
-            vec![CallArgument::positional(
-                builder.own(true_arg),
-                CallAccessMode::Shared,
-                None,
-            )],
-            vec![builtin_type_ids::NONE],
-            false,
-            None,
-        )
-        .expect("guard host call fits expression store")
-        .id();
-    let guarded_arm = MatchArm {
-        pattern: MatchPattern::Literal(int_pattern(&mut builder, &mut constants, 1, None)),
-        guard: Some(io_line),
-        body: vec![],
-    };
-
-    let start_fn = super::entry_start_node(
-        FunctionSignature {
-            parameters: vec![param_with_type_id(
-                x,
-                builtin_type_ids::fixed_scalar(FixedScalar::I32),
-                false,
-                None,
-            )],
-            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
-                [],
-                None,
-            )),
-        },
-        vec![node(
-            NodeKind::Match {
-                scrutinee: reference_expr_with_type_id(
-                    &mut builder,
-                    x,
-                    builtin_type_ids::fixed_scalar(FixedScalar::I32),
-                    None,
-                    ValueMode::ImmutableReference,
-                ),
-                arms: vec![guarded_arm],
-                default: Some(vec![]),
-                exhaustiveness: MatchExhaustiveness::HasDefault,
-            },
-            None,
-        )],
-    );
-
-    let ast =
-        build_ast_with_registered_types(vec![start_fn], builder, constants, TypeEnvironment::new());
-    let err = lower_ast(
+fn effectful_guard_executes_after_pattern_and_before_false_edge() {
+    let (ast, mut path_fork, mut string_table) = parse_single_file_ast(GRAPH_GUARD_EFFECT_SOURCE);
+    let (module, _) = lower_ast(
         ast,
         &mut string_table,
         &mut path_fork,
-        &super::ExternalPackageRegistry::new(),
+        &ExternalPackageRegistry::new(),
     )
-    .expect_err("guard expressions with preludes should fail HIR lowering");
-
-    let batch = match err {
-        PreparedFailure::Diagnosed(batch) => batch,
-        PreparedFailure::Infrastructure(errors) => {
-            panic!("match guard failure should be a typed diagnostic: {errors:?}")
-        }
-    };
-    let failure = finish_prepared_batch(batch, string_table);
-    let Ok(CompilationOutcome::Diagnosed(reports)) = &failure else {
-        panic!("match guard failure should retain one diagnosed report");
-    };
-    let (_report, view) = reports
+    .expect("effectful guard should lower");
+    let judge = module
+        .functions
         .iter()
-        .next()
-        .expect("match guard failure should retain one typed report");
-    let facts = view
-        .family_view::<InvalidMatchGuardView>()
-        .expect("match guard failure should use its typed diagnostic family");
-    assert_eq!(facts.reason, InvalidMatchGuardReason::SideEffectingPrelude);
-    assert_eq!(
-        view.reason_key(),
-        Some("invalid_match_guard.side_effecting_prelude")
+        .find(|function| {
+            module
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| path_fork.component(path))
+                .is_some_and(|component| string_table.resolve(component) == "judge")
+        })
+        .expect("guard fixture should lower judge");
+    let dispatch = module.block(judge.entry).unwrap();
+    let HirTerminator::Match { arms, .. } = &dispatch.terminator else {
+        panic!("pattern must dispatch before guard effects");
+    };
+    let [hit, miss] = arms.as_slice() else {
+        panic!("expected pattern and fallback");
+    };
+    let guard = module.block(hit.body).unwrap();
+    let selections = |block| module.side_table.guard_selections_for_block(block).count();
+    let HirTerminator::If {
+        then_block,
+        else_block,
+        ..
+    } = guard.terminator
+    else {
+        panic!("a guard must have both outcome edges");
+    };
+    assert_eq!(selections(guard.id), 1);
+    assert_eq!(selections(then_block), 0);
+    assert_eq!(selections(else_block), 0);
+    assert!(
+        guard
+            .statements
+            .iter()
+            .any(|statement| matches!(statement.kind, HirStatementKind::Call { .. }))
     );
+    assert!(
+        matches!(guard.terminator, HirTerminator::If { else_block, .. } if else_block == miss.body)
+    );
+    assert!(!collect_structural_blocks(&module, miss.body).contains(&hit.body));
+}
+
+#[test]
+fn graph_only_guard_defines_its_folded_value_once_on_the_pattern_hit_edge() {
+    let (ast, mut path_fork, mut string_table) = parse_single_file_ast(GRAPH_GUARD_CHOICE_SOURCE);
+    let (module, _) = lower_ast(
+        ast,
+        &mut string_table,
+        &mut path_fork,
+        &ExternalPackageRegistry::new(),
+    )
+    .expect("structural choice equality is a pure guard");
+    let judge = module
+        .functions
+        .iter()
+        .find(|function| {
+            module
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| path_fork.component(path))
+                .is_some_and(|component| string_table.resolve(component) == "judge")
+        })
+        .expect("guard fixture should lower judge");
+    let dispatch = module.block(judge.entry).unwrap();
+    let HirTerminator::Match { arms, .. } = &dispatch.terminator else {
+        panic!("judge must dispatch on the pattern before evaluating its guard");
+    };
+    let [hit, miss] = arms.as_slice() else {
+        panic!("expected one pattern and its fallback");
+    };
+    assert!(matches!(
+        hit.pattern,
+        HirPattern::ChoiceVariant {
+            variant_index: 1,
+            ..
+        }
+    ));
+    assert!(matches!(miss.pattern, HirPattern::Wildcard));
+
+    let guard_block = module.block(hit.body).unwrap();
+    assert!(matches!(
+        guard_block.terminator,
+        HirTerminator::If { else_block, .. } if else_block == miss.body
+    ));
+    assert!(!collect_structural_blocks(&module, miss.body).contains(&hit.body));
+
+    let mut definition_blocks = Vec::new();
+    for block in &module.blocks {
+        for statement in &block.statements {
+            let HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(_),
+                value,
+            } = statement.kind
+            else {
+                continue;
+            };
+            let HirExpressionKind::VariantConstruct { fields, .. } =
+                module.expressions.expression(value).kind
+            else {
+                continue;
+            };
+            if module
+                .expressions
+                .variant_fields(fields)
+                .iter()
+                .any(|field| {
+                    field
+                        .name
+                        .is_some_and(|name| string_table.resolve(name) == "stamp")
+                })
+            {
+                definition_blocks.push(block.id);
+            }
+        }
+    }
+    assert_eq!(definition_blocks, [hit.body]);
 }
 
 #[test]
@@ -1257,13 +1292,11 @@ fn lowers_guarded_relational_pattern_preserving_guard_separation() {
         matches!(arms[0].pattern, HirPattern::Relational { .. }),
         "pattern should be relational"
     );
-    assert!(
-        arms[0].guard.is_some(),
-        "guard should remain separate from relational pattern"
-    );
+    assert!(matches!(module.block(arms[0].body).unwrap().terminator,
+        HirTerminator::If { else_block, .. } if else_block == arms[1].body));
 }
 
-/// Verifies that `MatchPattern::ChoiceVariant` lowers to `HirPattern::ChoiceVariant`
+/// Verifies that a tagged `MatchPattern::Custom` lowers to `HirPattern::ChoiceVariant`
 /// with correct tag indices and a shared `ChoiceId`.
 ///
 /// WHY: choice match arms must not become `HirPattern::Literal(HirExpressionKind::FixedScalar)`
@@ -1307,9 +1340,8 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
             ),
             arms: vec![
                 MatchArm {
-                    pattern: MatchPattern::ChoiceVariant {
-                        nominal_path: status_path,
-                        tag: 0,
+                    pattern: MatchPattern::Custom {
+                        tag: Some(0),
                         captures: vec![],
                         span: None,
                     },
@@ -1317,9 +1349,8 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
                     body: vec![node(NodeKind::ExpressionStatement(one), None)],
                 },
                 MatchArm {
-                    pattern: MatchPattern::ChoiceVariant {
-                        nominal_path: status_path,
-                        tag: 1,
+                    pattern: MatchPattern::Custom {
+                        tag: Some(1),
                         captures: vec![],
                         span: None,
                     },
@@ -1406,23 +1437,27 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
 
     assert!(
         arms.iter()
-            .all(|arm| !matches!(arm.pattern, HirPattern::Wildcard)),
-        "exhaustive choice matches should not synthesize wildcard fallback arms"
+            .all(|arm| !matches!(arm.pattern, HirPattern::Wildcard))
     );
 }
 
 #[test]
-fn lowers_option_present_capture_to_payload_assignment() {
+fn lowers_guarded_mutable_option_capture_to_projected_aliases() {
+    use crate::compiler_frontend::hir::hir_side_table::{HirLocalOriginKind, HirLocation};
+    let binding_span = SourceSpan::new(SourceId::from_index(1), LocalSpan::source_start());
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let maybe_name = super::symbol("maybe", &mut path_fork, &mut string_table);
-    let capture_name = string_table.intern("value");
     let capture_path = super::symbol("value", &mut path_fork, &mut string_table);
     let mut builder = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let mut type_environment = TypeEnvironment::new();
     let option_i32_type_id =
         type_environment.intern_option(builtin_type_ids::fixed_scalar(FixedScalar::I32));
+    let guard = builder
+        .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
+        .expect("guard literal fits expression store")
+        .id();
 
     let match_node = node(
         NodeKind::Match {
@@ -1435,13 +1470,13 @@ fn lowers_option_present_capture_to_payload_assignment() {
             ),
             arms: vec![MatchArm {
                 pattern: MatchPattern::OptionPresentCapture {
-                    name: capture_name,
                     binding_path: capture_path,
                     inner_type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                    mutable: true,
                     span: None,
-                    binding_span: None,
+                    binding_span: Some(binding_span),
                 },
-                guard: None,
+                guard: Some(guard),
                 body: vec![node(
                     NodeKind::ExpressionStatement(reference_expr_with_type_id(
                         &mut builder,
@@ -1467,7 +1502,7 @@ fn lowers_option_present_capture_to_payload_assignment() {
             parameters: vec![param_with_type_id(
                 maybe_name,
                 option_i32_type_id,
-                false,
+                true,
                 None,
             )],
             return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
@@ -1520,7 +1555,55 @@ fn lowers_option_present_capture_to_payload_assignment() {
         "default arm should remain a wildcard"
     );
 
-    let capture_block = &module.blocks[arms[0].body.0 as usize];
+    let guard_block = &module.blocks[arms[0].body.0 as usize];
+    let HirTerminator::If {
+        then_block,
+        else_block,
+        ..
+    } = guard_block.terminator
+    else {
+        panic!("capture guard must branch after the pattern hit");
+    };
+    assert_eq!(else_block, arms[1].body);
+    assert_eq!(guard_block.locals.len(), 1);
+    assert!(!guard_block.locals[0].mutable);
+    let selection = module
+        .side_table
+        .guard_selections_for_block(guard_block.id)
+        .next()
+        .expect("guard must retain its selection");
+    assert!(selection.protects_tag);
+    let capture_block = &module.blocks[then_block.0 as usize];
+    assert_eq!(capture_block.locals.len(), 1);
+    assert!(capture_block.locals[0].mutable);
+    for local in [&guard_block.locals[0], &capture_block.locals[0]] {
+        let location = HirLocation::Local(local.id);
+        assert_eq!(
+            module.side_table.local_origin_kind(local.id),
+            Some(HirLocalOriginKind::User)
+        );
+        assert_eq!(
+            module.side_table.hir_source_span_for_hir(location),
+            Some(binding_span)
+        );
+        assert!(
+            module
+                .side_table
+                .hir_locations_for_ast(binding_span)
+                .contains(&location)
+        );
+    }
+    let guard_subject = module
+        .side_table
+        .pattern_capture_subject(guard_block.locals[0].id)
+        .expect("guard capture must retain its selection subject");
+    assert_eq!(
+        module
+            .side_table
+            .pattern_capture_subject(capture_block.locals[0].id),
+        Some(guard_subject),
+        "body capture must retain the same selection subject"
+    );
     let payload_assignment = capture_block
         .statements
         .iter()
@@ -1536,27 +1619,18 @@ fn lowers_option_present_capture_to_payload_assignment() {
                 return None;
             }
             match &value.kind {
-                HirExpressionKind::VariantPayloadGet {
-                    carrier,
-                    variant_index,
-                    field_index,
-                    ..
-                } => Some((carrier.clone(), *variant_index, *field_index)),
+                HirExpressionKind::Load(place) => Some((place, value.value_kind)),
                 _ => None,
             }
         })
         .expect("option-present arm should assign the some payload to the capture local");
 
-    assert!(
-        matches!(payload_assignment.0, HirVariantCarrier::Option),
-        "capture assignment should extract from the option carrier"
-    );
-    assert_eq!(
-        payload_assignment.1, OPTION_SOME_VARIANT_INDEX,
-        "capture assignment should extract from the option some variant"
-    );
-    assert_eq!(
-        payload_assignment.2, 0,
-        "capture assignment should extract the some payload field"
-    );
+    assert_eq!(payload_assignment.1, ValueKind::Place);
+    assert_eq!(payload_assignment.0.root, guard_subject.root);
+    assert!(matches!(
+        module
+            .expressions
+            .projections(payload_assignment.0.projections),
+        [HirProjection::OptionInner]
+    ));
 }

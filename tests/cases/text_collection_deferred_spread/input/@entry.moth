@@ -1,0 +1,25 @@
+@donor asset
+
+count #{texts [String] -> I32:
+    return texts.length()
+}
+
+sources #[String] = [asset, [..asset]]
+spread #[String] = [..sources]
+length #I32 = count(spread)
+output #String = [..asset:/root/[length]]
+[:[output]]
+
+edit_prefix #{source String -> String:
+    first = source.get(0) catch then '?'
+    edited ~= copy source
+    ~edited.set(0, 'Z') catch {
+    }
+    return [:[first]/[edited]]
+}
+prefix #String = ['Q', ..asset]
+result #String = edit_prefix(prefix)
+[:[result]]
+
+$runtime
+[loop @value.svg |ch|:[ch]]

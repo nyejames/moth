@@ -3,6 +3,7 @@
 //! WHAT: exposes extra builder utilities needed only by HIR unit tests.
 //! WHY: tests need direct access to internal builder state without widening the production API.
 
+use crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
@@ -15,11 +16,9 @@ use crate::compiler_frontend::ast::templates::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, TypeId as FrontendTypeId};
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayload;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, owned_folded_string_from_const_string,
@@ -155,7 +154,7 @@ impl<'a> HirBuilder<'a> {
             ERROR_FIELD_CODE, ERROR_FIELD_MESSAGE,
         };
         use crate::compiler_frontend::datatypes::definitions::{
-            FieldDefinition, StructTypeDefinition,
+            CustomTypeDefinition, FieldDefinition,
         };
         use crate::compiler_frontend::datatypes::ids::NominalTypeId;
         use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -177,7 +176,7 @@ impl<'a> HirBuilder<'a> {
             .try_intern_child(error_path, self.string_table.intern(ERROR_FIELD_CODE))
             .expect("test path fits");
 
-        let definition = StructTypeDefinition {
+        let definition = CustomTypeDefinition {
             id: NominalTypeId(0),
             path: error_path,
             fields: vec![
@@ -197,10 +196,10 @@ impl<'a> HirBuilder<'a> {
             ]
             .into_boxed_slice(),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         };
 
-        let (_, error_type_id) = self.type_environment.register_nominal_struct(definition);
+        let (_, error_type_id) = self.type_environment.register_nominal_custom(definition);
         error_type_id
     }
 
@@ -272,7 +271,10 @@ impl<'a> HirBuilder<'a> {
             crate::compiler_frontend::datatypes::ids::TypeId,
         )>,
     ) {
-        self.structs_by_name.insert(name, struct_id);
+        self.nominals_by_type.insert(
+            frontend_type_id,
+            crate::compiler_frontend::hir::hir_expression::types::HirNominalId::Struct(struct_id),
+        );
         self.side_table.bind_struct_name(struct_id, name);
 
         let mut hir_fields = Vec::with_capacity(fields.len());
@@ -300,7 +302,6 @@ impl<'a> HirBuilder<'a> {
         self.module_const_values
             .bind_module_constant(name, value)
             .expect("fixture module constant must have a unique binding");
-        self.module_constants_by_name.insert(name, value);
     }
 
     pub(crate) fn test_register_nominal_struct_type(
@@ -311,7 +312,6 @@ impl<'a> HirBuilder<'a> {
             FrontendTypeId,
             Option<crate::compiler_frontend::source::SourceSpan>,
         )>,
-        const_record: bool,
     ) -> FrontendTypeId {
         let field_definitions = fields
             .into_iter()
@@ -322,31 +322,31 @@ impl<'a> HirBuilder<'a> {
             })
             .collect::<Vec<_>>();
 
-        let definition = StructTypeDefinition {
+        let definition = CustomTypeDefinition {
             id: NominalTypeId(0),
             path,
             fields: field_definitions.into_boxed_slice(),
             generic_parameters: None,
-            const_record,
+            variants: Box::new([]),
         };
 
-        let (_, type_id) = self.type_environment.register_nominal_struct(definition);
+        let (_, type_id) = self.type_environment.register_nominal_custom(definition);
         type_id
     }
 
     pub(crate) fn test_register_nominal_choice_type(
         &mut self,
         path: PathId,
-        variants: &[crate::compiler_frontend::declaration_syntax::choice::ChoiceVariant],
+        variants: &[crate::compiler_frontend::ast::ast_nodes::ChoiceVariant],
     ) -> FrontendTypeId {
         let variant_definitions = variants
             .iter()
             .enumerate()
-            .map(|(tag, variant)| ChoiceVariantDefinition {
+            .map(|(tag, variant)| CustomVariantDefinition {
                 name: variant.id,
                 tag,
                 payload: match &variant.payload {
-                    ChoiceVariantPayload::Unit => ChoiceVariantPayloadDefinition::Unit,
+                    ChoiceVariantPayload::Unit => Box::new([]),
                     ChoiceVariantPayload::Record { fields } => {
                         let field_definitions = fields
                             .iter()
@@ -356,23 +356,22 @@ impl<'a> HirBuilder<'a> {
                                 span: field.binding_span,
                             })
                             .collect::<Vec<_>>();
-                        ChoiceVariantPayloadDefinition::Record {
-                            fields: field_definitions.into_boxed_slice(),
-                        }
+                        field_definitions.into_boxed_slice()
                     }
                 },
                 span: variant.span,
             })
             .collect::<Vec<_>>();
 
-        let definition = ChoiceTypeDefinition {
+        let definition = CustomTypeDefinition {
             id: NominalTypeId(0),
             path,
+            fields: Box::new([]),
             variants: variant_definitions.into_boxed_slice(),
             generic_parameters: None,
         };
 
-        let (_, type_id) = self.type_environment.register_nominal_choice(definition);
+        let (_, type_id) = self.type_environment.register_nominal_custom(definition);
         type_id
     }
 }
@@ -410,7 +409,10 @@ pub(crate) fn setup_builder<'a>(
     };
 
     builder.module.start_function = Some(function_id);
-    builder.push_region(HirRegion::lexical(region, None));
+    builder
+        .module
+        .regions
+        .push(HirRegion::lexical(region, None));
     builder.test_push_block(block);
     builder.test_set_current_region(region);
     builder.test_set_current_block(BlockId(0));

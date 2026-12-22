@@ -4,10 +4,8 @@ Status: design awareness only
 
 This note is not an implementation plan and does not accept source syntax. It records one future proposal that every remaining Boracle research package should preserve.
 
-Canonical proposal docs:
-
-- `docs/docs/design-scope/checked-proof-budget-blocks-proposal.mtf`
-- `docs/developer-docs/memory-management/checked-proof-budget-research/checked-proof-budget-research.mtf`
+See the [proof-budget research guide](../../../developer-docs/memory-management/checked-proof-budget-research/checked-proof-budget-research.mtf)
+for the proposal, safety conditions and outstanding research questions.
 
 ## Proposal boundary
 
@@ -33,6 +31,11 @@ It must not mean:
 - a runtime checked-block operation
 
 The name and syntax remain open.
+
+The accepted plain `{ ... }` scope supplies ordinary lexical visibility and
+control targets only. It grants no deeper proof budget and does not activate
+this proposal. The coordinated syntax cutover's removal of the bare `checked`
+reservation leaves the proposed `$checked` directive's design gates intact.
 
 ## Shared requirements for every package
 

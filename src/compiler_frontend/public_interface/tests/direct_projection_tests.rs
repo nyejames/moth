@@ -25,7 +25,7 @@ use super::test_support::{
 };
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::const_eval::{
-    ConstantFoldOutcome, FoldRequirement, FoldServices,
+    ConstantValueFold, FoldRequirement, FoldServices, fold_value_with_constants,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
@@ -52,7 +52,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -93,10 +93,6 @@ fn alias_origin(name: &str) -> OriginTypeId {
     )
 }
 
-fn empty_variant_box() -> Box<[ChoiceVariantDefinition]> {
-    Box::new([])
-}
-
 fn register_choice(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
@@ -106,10 +102,16 @@ fn register_choice(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: empty_variant_box(),
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
+            name: string_table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
         generic_parameters: None,
     })
 }
@@ -138,7 +140,7 @@ fn choice_root(
 ) -> ResolvedPublicTypeRoot {
     ResolvedPublicTypeRoot {
         path: path(name, string_table, path_fork),
-        kind: ResolvedPublicTypeRootKind::Choice { type_id },
+        kind: ResolvedPublicTypeRootKind::Custom { type_id },
     }
 }
 
@@ -229,9 +231,9 @@ impl FixtureConstants {
             view.operation(),
             crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView::Constant(_)
         ) {
-            let folded = crate::compiler_frontend::ast::const_eval::fold_expression_with_constants(
+            let fold = fold_value_with_constants(
                 root.id(),
-                &mut self.builder,
+                &self.builder,
                 &mut self.constants,
                 FoldServices::new(
                     &mut crate::compiler_frontend::symbols::string_interning::StringTable::new(),
@@ -243,21 +245,15 @@ impl FixtureConstants {
                 |_| None,
             )
             .expect("fixture default folds as content");
-            let folded = match folded {
-                ConstantFoldOutcome::Folded(root) => root,
-                ConstantFoldOutcome::NotConstant(_) => {
+            return match fold {
+                ConstantValueFold::Value(id) => id,
+                ConstantValueFold::NotConstant => {
                     panic!("fixture default should fold into a constant")
                 }
-                ConstantFoldOutcome::Refused { reason, .. } => {
+                ConstantValueFold::Refused(reason) => {
                     panic!("fixture default refused constant folding: {reason:?}")
                 }
             };
-            let crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView::Constant(id) =
-                self.builder.view(folded).expect("folded default belongs to builder").operation()
-            else {
-                panic!("fixture default fold must produce a bound constant occurrence");
-            };
-            return id;
         }
         let crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView::Constant(id) =
             view.operation()
@@ -307,7 +303,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         &mut string_table,
         &mut path_fork,
     );
-    let struct_root = struct_root(
+    let (struct_root, struct_fields) = struct_root(
         "Counter",
         struct_type_id,
         vec![],
@@ -319,6 +315,21 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
     let constant_root = constant_root("MaxSize", int_id, &mut string_table, &mut path_fork);
 
     let root_table = ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(struct_root.path, struct_fields)].into_iter().collect(),
+        ),
+        choice_variant_shells_by_path: std::rc::Rc::new(
+            [(
+                choice_root.path,
+                vec![crate::compiler_frontend::ast::ast_nodes::ChoiceVariant {
+                    id: string_table.intern("Ready"),
+                    payload: crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload::Unit,
+                    span: None,
+                }],
+            )]
+            .into_iter()
+            .collect(),
+        ),
         roots: vec![
             function_root,
             struct_root,
@@ -390,6 +401,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         trait_roots: vec![trait_root],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let mut const_values = ConstValueStore::default();
@@ -442,8 +454,8 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         .iter()
         .map(|record| match &record.semantics {
             PublicDeclarationSemantics::Function(_) => "function",
-            PublicDeclarationSemantics::Struct(_) => "struct",
-            PublicDeclarationSemantics::Choice(_) => "choice",
+            PublicDeclarationSemantics::Custom(custom) if custom.variants.is_empty() => "struct",
+            PublicDeclarationSemantics::Custom(_) => "choice",
             PublicDeclarationSemantics::TransparentAlias(_) => "alias",
             PublicDeclarationSemantics::Constant(_) => "constant",
             PublicDeclarationSemantics::Trait(_) => "trait",
@@ -503,7 +515,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
 }
 
 #[test]
-fn builder_attaches_receiver_methods_to_struct_record() {
+fn builder_attaches_const_receiver_without_a_runtime_origin() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
@@ -520,16 +532,27 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     let receiver_path = path("Counter", &mut string_table, &mut path_fork);
     let method_fn_path = path("render", &mut string_table, &mut path_fork);
     let signature = FunctionSignature {
-        parameters: vec![],
-        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
+        parameters: vec![FunctionParameter {
+            id: path("this", &mut string_table, &mut path_fork),
+            type_id: struct_type_id,
+            value_mode: ValueMode::ImmutableOwned,
+            default: None,
+            binding_span: None,
+        }],
+        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+            [struct_type_id],
+            None,
+        )),
     };
-    let entry = receiver_entry(
+    let mut entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature,
     );
 
-    let root = struct_root(
+    entry.evaluation = CallableEvaluation::Const;
+
+    let (root, fields) = struct_root(
         "Counter",
         struct_type_id,
         vec![],
@@ -537,9 +560,13 @@ fn builder_attaches_receiver_methods_to_struct_record() {
         &mut path_fork,
     );
     let root_table = ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(root.path, fields)].into_iter().collect(),
+        ),
         roots: vec![root],
-        receiver_methods: vec![entry.clone()],
+        receiver_methods: vec![entry],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let binding = ExportBinding::new(
@@ -564,18 +591,16 @@ fn builder_attaches_receiver_methods_to_struct_record() {
     let export_seed =
         DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
 
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog.by_function_path.insert(method_fn_path, entry);
-
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
-    let draft = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
+    let built = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
         path_fork: &path_fork,
         export_seed,
         public_interface_projection_input: projection_input,
@@ -589,18 +614,23 @@ fn builder_attaches_receiver_methods_to_struct_record() {
         module_resources: None,
     })
     .build()
-    .expect("draft with receiver method builds")
-    .draft;
+    .expect("draft with receiver method builds");
+    assert!(built.function_origin_seeds.is_empty());
+    let draft = built.draft;
 
     assert_eq!(draft.declarations.len(), 1);
     let record = &draft.declarations[0];
     assert!(matches!(
         record.semantics,
-        PublicDeclarationSemantics::Struct(_)
+        PublicDeclarationSemantics::Custom(_)
     ));
-    if let PublicDeclarationSemantics::Struct(semantics) = &record.semantics {
+    if let PublicDeclarationSemantics::Custom(semantics) = &record.semantics {
         assert_eq!(semantics.receiver_methods.len(), 1);
         assert_eq!(semantics.receiver_methods[0].method_origin, method_origin);
+        assert_eq!(
+            semantics.receiver_methods[0].evaluation,
+            CallableEvaluation::Const
+        );
     }
 }
 
@@ -629,10 +659,10 @@ fn projects_never_function_and_receiver_method_contracts() {
     let method_fn_path = path("halt", &mut string_table, &mut path_fork);
     let entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         never_signature(),
     );
-    let struct_root = struct_root(
+    let (struct_root, struct_fields) = struct_root(
         "Counter",
         struct_type_id,
         vec![],
@@ -641,9 +671,13 @@ fn projects_never_function_and_receiver_method_contracts() {
     );
 
     let root_table = ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(struct_root.path, struct_fields)].into_iter().collect(),
+        ),
         roots: vec![function_root, struct_root],
         receiver_methods: vec![entry.clone()],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let bindings = vec![
@@ -675,6 +709,7 @@ fn projects_never_function_and_receiver_method_contracts() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -711,9 +746,9 @@ fn projects_never_function_and_receiver_method_contracts() {
     let struct_record = draft
         .declarations
         .iter()
-        .find(|record| matches!(record.semantics, PublicDeclarationSemantics::Struct(_)))
+        .find(|record| matches!(record.semantics, PublicDeclarationSemantics::Custom(_)))
         .expect("struct declaration exists");
-    let PublicDeclarationSemantics::Struct(semantics) = &struct_record.semantics else {
+    let PublicDeclarationSemantics::Custom(semantics) = &struct_record.semantics else {
         panic!("struct projects struct semantics");
     };
     assert_eq!(semantics.receiver_methods.len(), 1);
@@ -803,7 +838,6 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         value_mode: ValueMode::MutableReference,
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     };
     let method_signature = FunctionSignature {
         parameters: vec![receiver],
@@ -811,21 +845,26 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
     };
     let mut entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         method_signature.clone(),
     );
     entry.receiver_mutable = true;
 
+    let (root, fields) = struct_root(
+        "Box",
+        struct_type_id,
+        vec![],
+        &mut string_table,
+        &mut path_fork,
+    );
     let root_table = ResolvedPublicTypeRootTable {
-        roots: vec![struct_root(
-            "Box",
-            struct_type_id,
-            vec![],
-            &mut string_table,
-            &mut path_fork,
-        )],
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(root.path, fields)].into_iter().collect(),
+        ),
+        roots: vec![root],
         receiver_methods: vec![entry.clone()],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let binding = ExportBinding::new(
@@ -854,6 +893,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     // Build a generic function template for the receiver method, using the same generic
@@ -918,7 +958,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         .draft
         .finalize_after_borrow_validation(&BorrowAnalysis::default(), &HirModule::new())
         .expect("generic receiver category should survive direct-draft finalization");
-    let PublicDeclarationSemantics::Struct(receiver) = &draft.draft.declarations[0].semantics
+    let PublicDeclarationSemantics::Custom(receiver) = &draft.draft.declarations[0].semantics
     else {
         panic!("expected a struct declaration record");
     };
@@ -950,6 +990,7 @@ fn module_origin_survives_empty_public_surface() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1115,25 +1156,28 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         field_declaration_no_default("subject", string_id, &mut string_table, &mut path_fork),
     ];
 
-    let signature = FunctionSignature { parameters: parameters
-        .into_iter()
-        .map(|declaration| {
-            crate::compiler_frontend::ast::statements::functions::FunctionParameter {
-                id: declaration.id,
-                type_id: declaration.type_id,
-                value_mode: declaration.value_mode,
-                default: declaration.value.default(),
-                binding_span: declaration.binding_span,
-                contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
-            }
-        })
-        .collect(), return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  };
+    let signature = FunctionSignature {
+        parameters: parameters
+            .into_iter()
+            .map(|declaration| {
+                crate::compiler_frontend::ast::statements::functions::FunctionParameter {
+                    id: declaration.id,
+                    type_id: declaration.type_id,
+                    value_mode: declaration.value_mode,
+                    default: declaration.value.default(),
+                    binding_span: declaration.binding_span,
+                }
+            })
+            .collect(),
+        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
+    };
 
     let root = function_root("render", signature, &mut string_table, &mut path_fork);
     let root_table = ResolvedPublicTypeRootTable {
         roots: vec![root],
         receiver_methods: vec![],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let binding = ExportBinding::new(
@@ -1150,6 +1194,7 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1261,7 +1306,7 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
         field_declaration_no_default("label", string_id, &mut string_table, &mut path_fork),
     ];
 
-    let root = struct_root(
+    let (root, fields) = struct_root(
         "Point",
         struct_type_id,
         fields,
@@ -1269,9 +1314,13 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
         &mut path_fork,
     );
     let root_table = ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(root.path, fields)].into_iter().collect(),
+        ),
         roots: vec![root],
         receiver_methods: vec![],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let binding = ExportBinding::new(
@@ -1295,6 +1344,7 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1317,7 +1367,7 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
 
     assert_eq!(draft.declarations.len(), 1);
     let record = &draft.declarations[0];
-    let PublicDeclarationSemantics::Struct(semantics) = &record.semantics else {
+    let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
         panic!("expected a struct record");
     };
 
@@ -1340,29 +1390,29 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
 }
 
 #[test]
-fn choice_payload_fields_remain_default_free() {
+fn custom_common_and_payload_defaults_are_published() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
     let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
-    let variant = ChoiceVariantDefinition {
+    let variant = CustomVariantDefinition {
         name: string_table.intern("Some"),
         tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Record {
-            fields: Box::new([FieldDefinition {
-                name: path("value", &mut string_table, &mut path_fork),
-                type_id: int_id,
-                span: None,
-            }]),
-        },
+        payload: Box::new([FieldDefinition {
+            name: path("value", &mut string_table, &mut path_fork),
+            type_id: int_id,
+            span: None,
+        }]),
         span: None,
     };
 
     let choice_path = path("Option", &mut string_table, &mut path_fork);
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    let common = field_def("count", int_id, &mut string_table, &mut path_fork);
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: choice_path,
+        fields: Box::new([common]),
         variants: Box::new([variant]),
         generic_parameters: None,
     });
@@ -1371,8 +1421,65 @@ fn choice_payload_fields_remain_default_free() {
         .type_id_for_nominal_id(NominalTypeId(0))
         .expect("choice must have a TypeId");
 
+    let mut fixtures = FixtureConstants {
+        builder: AstExpressionBuilder::new().unwrap(),
+        constants: ConstValueStore::default(),
+    };
+    let common_value = fixtures
+        .builder
+        .fixed_scalar(
+            &mut fixtures.constants,
+            i32_value(7),
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("common default fits builder");
+    let common_default = fixtures.literal(|_, _| common_value);
+    let payload_value = fixtures
+        .builder
+        .fixed_scalar(
+            &mut fixtures.constants,
+            i32_value(9),
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("payload default fits builder");
+    let payload_default = fixtures.literal(|_, _| payload_value);
+
     let root = choice_root("Option", choice_type_id, &mut string_table, &mut path_fork);
+    let common_field = field_declaration_with_default(
+        "count",
+        int_id,
+        common_default,
+        &mut string_table,
+        &mut path_fork,
+    );
+    let payload_field = field_declaration_with_default(
+        "value",
+        int_id,
+        payload_default,
+        &mut string_table,
+        &mut path_fork,
+    );
     let root_table = ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(root.path, vec![common_field])].into_iter().collect(),
+        ),
+        choice_variant_shells_by_path: std::rc::Rc::new(
+            [(
+                root.path,
+                vec![crate::compiler_frontend::ast::ast_nodes::ChoiceVariant {
+                    id: string_table.intern("Some"),
+                    payload:
+                        crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload::Record {
+                            fields: vec![payload_field],
+                        },
+                    span: None,
+                }],
+            )]
+            .into_iter()
+            .collect(),
+        ),
         roots: vec![root],
         receiver_methods: vec![],
         trait_source_facts: FxHashMap::default(),
@@ -1399,6 +1506,7 @@ fn choice_payload_fields_remain_default_free() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1412,7 +1520,7 @@ fn choice_payload_fields_remain_default_free() {
         external_registry: &registry,
         string_table: &string_table,
         generic_function_templates: &FxHashMap::default(),
-        const_values: &ConstValueStore::default(),
+        const_values: &fixtures.constants,
         module_resources: None,
     })
     .build()
@@ -1420,7 +1528,7 @@ fn choice_payload_fields_remain_default_free() {
     .draft;
 
     let record = &draft.declarations[0];
-    let PublicDeclarationSemantics::Choice(semantics) = &record.semantics else {
+    let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
         panic!("expected a choice record");
     };
 
@@ -1428,7 +1536,15 @@ fn choice_payload_fields_remain_default_free() {
     let variant = &semantics.variants[0];
     assert_eq!(variant.payload_fields.len(), 1);
     assert_eq!(variant.payload_fields[0].name.as_str(), "value");
-    assert_eq!(&variant.payload_fields[0].folded_default, &None);
+    assert_eq!(
+        variant.payload_fields[0].folded_default,
+        Some(PublicFoldedValue::FixedScalar(i32_value(9))),
+    );
+    assert_eq!(semantics.fields[0].name, "count");
+    assert_eq!(
+        semantics.fields[0].folded_default,
+        Some(PublicFoldedValue::FixedScalar(i32_value(7))),
+    );
 }
 
 #[test]
@@ -1475,8 +1591,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
                 value_mode: ValueMode::ImmutableOwned,
                 default: None,
                 binding_span: None,
-                contract:
-                    crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
             },
             FunctionParameter {
                 id: path("label", &mut string_table, &mut path_fork),
@@ -1484,8 +1598,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
                 value_mode: ValueMode::ImmutableOwned,
                 default: Some(fallback_default),
                 binding_span: None,
-                contract:
-                    crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
             },
         ],
         return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),
@@ -1493,11 +1605,11 @@ fn receiver_method_retains_folded_parameter_defaults() {
 
     let entry = receiver_entry(
         method_fn_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature,
     );
 
-    let root = struct_root(
+    let (root, fields) = struct_root(
         "Counter",
         struct_type_id,
         vec![],
@@ -1505,9 +1617,13 @@ fn receiver_method_retains_folded_parameter_defaults() {
         &mut path_fork,
     );
     let root_table = ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: std::rc::Rc::new(
+            [(root.path, fields)].into_iter().collect(),
+        ),
         roots: vec![root],
         receiver_methods: vec![entry.clone()],
         trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let binding = ExportBinding::new(
@@ -1536,6 +1652,7 @@ fn receiver_method_retains_folded_parameter_defaults() {
         trait_roots: vec![],
         trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
 
     let registry = ExternalPackageRegistry::new();
@@ -1557,7 +1674,7 @@ fn receiver_method_retains_folded_parameter_defaults() {
     .draft;
 
     let record = &draft.declarations[0];
-    let PublicDeclarationSemantics::Struct(semantics) = &record.semantics else {
+    let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
         panic!("expected a struct record");
     };
 

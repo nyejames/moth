@@ -1,7 +1,8 @@
 //! Statement and terminator instructions for Wasm LIR.
 //!
 //! The instruction set keeps target-local computation facts explicit for validation and binary
-//! emission. Unsupported semantic families remain gated before HIR lowering.
+//! emission. Unsupported semantic families are rejected by target-contract and shape validation
+//! before Wasm HIR-to-LIR lowering.
 
 use crate::backends::wasm::lir::types::{
     WasmAbiType, WasmImportId, WasmLirBlockId, WasmLirFunctionId, WasmLirLocalId, WasmStaticDataId,
@@ -277,12 +278,8 @@ pub(crate) enum WasmLirStmt {
         dst: WasmLirLocalId,
         value: u32,
     },
-    /// Explicit copy/move separation keeps ownership-optimization intent visible.
+    /// Transfer a value between Wasm locals.
     Copy {
-        dst: WasmLirLocalId,
-        src: WasmLirLocalId,
-    },
-    Move {
         dst: WasmLirLocalId,
         src: WasmLirLocalId,
     },
@@ -303,6 +300,27 @@ pub(crate) enum WasmLirStmt {
     StringPushHandle {
         buffer: WasmLirLocalId,
         handle: WasmLirLocalId,
+    },
+    /// Convert an I32 Unicode scalar into a finalised UTF-8 handle.
+    StringFromChar {
+        dst: WasmLirLocalId,
+        scalar: WasmLirLocalId,
+    },
+    /// Count Unicode scalars, not UTF-8 bytes.
+    StringScalarLength {
+        dst: WasmLirLocalId,
+        handle: WasmLirLocalId,
+    },
+    /// Decode a scalar at an index already bounded by the compiler-owned iteration guard.
+    /// A violated guard is an invariant failure, not a recoverable collection error.
+    /// Updates the per-capture scalar index and byte offset to the selected scalar. The
+    /// capture's length snapshot initialises both to zero before the first selection.
+    StringScalarAt {
+        dst: WasmLirLocalId,
+        handle: WasmLirLocalId,
+        index: WasmLirLocalId,
+        cursor_index: WasmLirLocalId,
+        cursor_offset: WasmLirLocalId,
     },
     /// Convert a signed integer carrier to a finalized decimal string handle.
     /// The emitter sign-extends I32 carriers; I64 carriers pass directly.
@@ -342,6 +360,7 @@ pub(crate) enum WasmLirStmt {
     RetainHandle {
         value: WasmLirLocalId,
     },
+    // IntEq/IntNe compare non-numeric carriers; numeric and `Byte` values use `ScalarCompare`.
     IntEq {
         dst: WasmLirLocalId,
         lhs: WasmLirLocalId,
@@ -469,6 +488,8 @@ pub(crate) enum WasmLirStmt {
         lhs: WasmLirLocalId,
         rhs: WasmLirLocalId,
     },
+    // Ordered* integer opcodes are signed (valid for `Char`); numeric and `Byte` use
+    // `ScalarCompare` to preserve semantic width and signedness.
     OrderedLt {
         dst: WasmLirLocalId,
         lhs: WasmLirLocalId,

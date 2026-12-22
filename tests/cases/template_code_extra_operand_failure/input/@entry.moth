@@ -1,1 +1,2 @@
-~[$code "moth" "js": body text]
+$runtime
+[$code "moth" "js": body text]

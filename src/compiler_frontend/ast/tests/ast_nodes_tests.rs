@@ -12,7 +12,6 @@ use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, PlaceId,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::expressions::parse_expression_places::place_expression_from_expression;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchArm, MatchPattern, PatternValue,
@@ -43,13 +42,7 @@ fn bool_expression(
 
 fn reference_expression(builder: &mut AstExpressionBuilder, mode: ValueMode) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            builtin_type_ids::BOOL,
-            None,
-            mode,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, builtin_type_ids::BOOL, None, mode)
         .expect("visitor fixture reference is valid")
         .id()
 }

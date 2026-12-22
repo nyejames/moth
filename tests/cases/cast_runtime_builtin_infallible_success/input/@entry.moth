@@ -1,41 +1,41 @@
-as_float |source I32| -> F64:
+as_float {source I32  -> F64:
     return cast source
-;
+}
 
-as_string_int |source I32| -> String:
+as_string_int {source I32  -> String:
     return cast source
-;
+}
 
-as_string_float |source F64| -> String:
+as_string_float {source F64  -> String:
     return cast source
-;
+}
 
-as_string_bool |source Bool| -> String:
+as_string_bool {source Bool  -> String:
     return cast source
-;
+}
 
-as_string_char |source Char| -> String:
+as_string_char {source Char  -> String:
     return cast source
-;
+}
 
-as_int_char |source Char| -> I32:
+as_int_char {source Char  -> I32:
     return cast source
-;
+}
 
-as_error |source String| -> Error:
+as_error {source String  -> Error:
     return cast source
-;
+}
 
-as_string_error |source Error| -> String:
+as_string_error {source Error  -> String:
     return cast source
-;
+}
 octet U8 = 7
 handler_ran ~= false
-caught_wide U16 = cast octet catch |catch_error|:
+caught_wide U16 = cast octet catch |catch_error| {
     error_code U32 = catch_error.code
     ~handler_ran = true
     then 0
-;
+}
 assert(caught_wide is 7)
 assert(not handler_ran)
 
@@ -48,4 +48,12 @@ code = as_int_char('Z')
 err = as_error("boom")
 msg = as_string_error(err)
 
-~[: runtime infallible casts: [ratio_text]|[count]|[pi]|[flag]|[letter]|[code]|[err.message]|[msg]]
+$runtime
+[: runtime infallible casts: [ratio_text]|[count]|[pi]|[flag]|[letter]|[code]|[err.message]|[msg]]
+
+ErrorTextPair = (left String, right String)
+pair = ErrorTextPair(err.message, err.message)
+cloned ~= copy pair
+~cloned.left.push('!')
+$runtime
+[: copied error text: [cloned.left]/[cloned.right]/[err.message]]

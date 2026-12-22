@@ -36,8 +36,9 @@ fn save_schema() -> PreparedSchema {
         Field::required("title", SchemaType::String),
         Field::with_default(
             "window",
-            SchemaType::Struct {
-                name: "Window".to_owned(),
+            SchemaType::Custom {
+                name: Some("Window".to_owned()),
+                variants: vec![],
                 fields: vec![
                     Field::required("width", SchemaType::I64),
                     Field::with_default("height", SchemaType::I64, Value::I64(720)),
@@ -54,8 +55,9 @@ fn save_schema() -> PreparedSchema {
         ),
         Field::required(
             "theme",
-            SchemaType::Choice {
-                name: "Theme".to_owned(),
+            SchemaType::Custom {
+                name: Some("Theme".to_owned()),
+                fields: vec![],
                 variants: vec![
                     Variant::unit("Light"),
                     Variant::payload("Custom", vec![Field::required("name", SchemaType::String)]),
@@ -190,8 +192,9 @@ fn consumer_save_round_trip_drops_source_and_converts_to_native() {
         "encoding emits completed defaults"
     );
 
-    let window_schema = Schema::value(SchemaType::Struct {
-        name: "Window".into(),
+    let window_schema = Schema::value(SchemaType::Custom {
+        name: Some("Window".into()),
+        variants: vec![],
         fields: vec![
             Field::required("width", SchemaType::I64),
             Field::with_default("height", SchemaType::I64, Value::I64(720)),
@@ -262,17 +265,17 @@ fn consumer_save_round_trip_drops_source_and_converts_to_native() {
 fn prepared_schema_is_reusable_across_decodes() {
     let schema = save_schema();
     let first = decode_document(
-        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = {=}, theme = ::Light, note = none, exact_total = 1"#,
+        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = [=], theme = ::Light, note = none, exact_total = 1"#,
         &schema,
     )
     .expect("first decode succeeds");
     let second = decode_document(
-        r#"format_version = 2, title = "B", scores = {"K" = 3}, theme = ::Custom(name = "X"), note = "hi", exact_total = 42"#,
+        r#"format_version = 2, title = "B", scores = ["K" = 3], theme = ::Custom(name = "X"), note = "hi", exact_total = 42"#,
         &schema,
     )
     .expect("second decode reuses the prepared schema");
     let again = decode_document(
-        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = {=}, theme = ::Light, note = none, exact_total = 1"#,
+        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = [=], theme = ::Light, note = none, exact_total = 1"#,
         &schema,
     )
     .expect("schema remains reusable after success");
@@ -306,8 +309,9 @@ fn record_name_lookup_preserves_unicode_order_and_diagnostics() {
         Field::required("alpha", SchemaType::I64),
         Field::required(
             "panel",
-            SchemaType::Struct {
-                name: "Panel".into(),
+            SchemaType::Custom {
+                name: Some("Panel".into()),
+                variants: vec![],
                 fields: vec![
                     Field::required("left", SchemaType::I64),
                     Field::required("right", SchemaType::I64),
@@ -415,11 +419,37 @@ fn record_name_lookup_preserves_unicode_order_and_diagnostics() {
 }
 
 #[test]
+fn text_alias_spellings_are_ordinary_names_in_mon() {
+    for name in ["String", "string", "_string"] {
+        let schema = Schema::record(vec![Field::required(
+            name,
+            SchemaType::Custom {
+                name: Some(name.into()),
+                variants: vec![],
+                fields: vec![Field::required(name, SchemaType::I64)],
+            },
+        )])
+        .prepare()
+        .expect("a Moth alias is not reserved in a MON schema");
+        let input = format!("{name} = {name}({name} = 42)");
+        let expected = Value::Record(vec![(
+            name.into(),
+            Value::Record(vec![(name.into(), Value::I64(42))]),
+        )]);
+        assert_eq!(decode_document(&input, &schema).unwrap(), expected);
+
+        let encoded = encode_document(&expected, &schema).unwrap();
+        assert_eq!(decode_document(&encoded, &schema).unwrap(), expected);
+    }
+}
+
+#[test]
 fn choice_name_lookup_preserves_unicode_order_and_diagnostics() {
     let schema = Schema::record(vec![Field::required(
         "choice",
-        SchemaType::Choice {
-            name: "Palette".into(),
+        SchemaType::Custom {
+            name: Some("Palette".into()),
+            fields: vec![],
             variants: vec![
                 Variant::payload(
                     "Zebra",
@@ -561,8 +591,9 @@ fn choice_name_lookup_preserves_unicode_order_and_diagnostics() {
 
     let duplicate_variant = Schema::record(vec![Field::required(
         "choice",
-        SchemaType::Choice {
-            name: "Palette".into(),
+        SchemaType::Custom {
+            name: Some("Palette".into()),
+            fields: vec![],
             variants: vec![
                 Variant::unit("Zebra"),
                 Variant::unit("Amber"),
@@ -642,8 +673,9 @@ fn duplicate_declarations_keep_the_earliest_error() {
 
     let variant_error_first = Schema::record(vec![Field::required(
         "choice",
-        SchemaType::Choice {
-            name: "Palette".into(),
+        SchemaType::Custom {
+            name: Some("Palette".into()),
+            fields: vec![],
             variants: vec![
                 Variant::unit("Zebra"),
                 Variant::unit("9bad"),
@@ -664,8 +696,9 @@ fn duplicate_declarations_keep_the_earliest_error() {
 
     let duplicate_variant_first = Schema::record(vec![Field::required(
         "choice",
-        SchemaType::Choice {
-            name: "Palette".into(),
+        SchemaType::Custom {
+            name: Some("Palette".into()),
+            fields: vec![],
             variants: vec![
                 Variant::unit("Zebra"),
                 Variant::payload("Zebra", vec![Field::required("9bad", SchemaType::I64)]),
@@ -711,8 +744,9 @@ fn duplicate_declarations_respect_the_node_budget_prefix() {
     let variant_repeat = |max_nodes: usize| {
         Schema::record(vec![Field::required(
             "choice",
-            SchemaType::Choice {
-                name: "Palette".into(),
+            SchemaType::Custom {
+                name: Some("Palette".into()),
+                fields: vec![],
                 variants: vec![Variant::unit("Zebra"), Variant::unit("Zebra")],
             },
         )])
@@ -741,7 +775,7 @@ fn duplicate_declarations_respect_the_node_budget_prefix() {
 #[test]
 fn first_error_is_deterministic() {
     let schema = save_schema();
-    let input = r#"format_version = 1 title = "x", scores = {=}, theme = ::Light, note = none, exact_total = 1"#;
+    let input = r#"format_version = 1 title = "x", scores = [=], theme = ::Light, note = none, exact_total = 1"#;
     let first = decode_document(input, &schema).expect_err("missing comma fails");
     let second = decode_document(input, &schema).expect_err("same input fails identically");
     assert_eq!(first.code, MonErrorCode::MissingComma);
@@ -794,7 +828,7 @@ fn default_expansion_budget_is_distinct_from_syntax() {
 fn optional_and_default_rules_are_exact() {
     let schema = save_schema();
     let missing = decode_document(
-        r#"format_version = 1, title = "T", scores = {=}, theme = ::Light, exact_total = 1"#,
+        r#"format_version = 1, title = "T", scores = [=], theme = ::Light, exact_total = 1"#,
         &schema,
     )
     .expect_err("omitted optional without a default fails");
@@ -802,7 +836,7 @@ fn optional_and_default_rules_are_exact() {
     assert_eq!(missing.path, vec![PathSegment::Field("note".into())]);
 
     let with_none = decode_document(
-        r#"format_version = 1, title = "T", scores = {=}, theme = ::Light, note = none, exact_total = 1"#,
+        r#"format_version = 1, title = "T", scores = [=], theme = ::Light, note = none, exact_total = 1"#,
         &schema,
     )
     .expect("explicit none succeeds and window uses its default");
@@ -863,7 +897,7 @@ fn wide_input_hits_node_budget() {
     })
     .prepare()
     .expect("wide schema prepares");
-    let error = decode_document("values = {1, 2, 3, 4, 5, 6, 7, 8}", &schema)
+    let error = decode_document("values = [1, 2, 3, 4, 5, 6, 7, 8]", &schema)
         .expect_err("wide input exceeds node budget");
     assert_eq!(error.code, MonErrorCode::NodeBudget);
 }
@@ -951,7 +985,7 @@ fn encoder_preserves_decoded_node_budget() {
     })
     .prepare()
     .expect("schema types fit the node budget");
-    let decoded = decode_document("items = {(value = 1), (value = 2)}", &schema)
+    let decoded = decode_document("items = [(value = 1), (value = 2)]", &schema)
         .expect("collection records fit the node budget");
 
     let encoded = encode_document(&decoded, &schema)
@@ -992,9 +1026,9 @@ fn default_maps_use_the_same_node_cost_as_authored_maps() {
         .expect("schema preparation fits the selected budget")
     }
 
-    let omitted = "items = {(), (), (), ()}";
-    let explicit = "items = {(m = {1 = 2}), (m = {1 = 2}), \
-                    (m = {1 = 2}), (m = {1 = 2})}";
+    let omitted = "items = [(), (), (), ()]";
+    let explicit = "items = [(m = [1 = 2]), (m = [1 = 2]), \
+                    (m = [1 = 2]), (m = [1 = 2])]";
 
     let tight = prepared(18);
     for input in [omitted, explicit] {
@@ -1029,8 +1063,9 @@ fn default_maps_inside_choice_payload_share_the_same_node_cost() {
         Schema::record(vec![Field::required(
             "items",
             SchemaType::Collection {
-                element: Box::new(SchemaType::Choice {
-                    name: "Pick".to_owned(),
+                element: Box::new(SchemaType::Custom {
+                    name: Some("Pick".to_owned()),
+                    fields: vec![],
                     variants: vec![Variant::payload(
                         "With",
                         vec![Field::required(
@@ -1061,10 +1096,10 @@ fn default_maps_inside_choice_payload_share_the_same_node_cost() {
         .expect("schema preparation fits the selected budget")
     }
 
-    let omitted = "items = {::With(settings = ()), ::With(settings = ()), ::With(settings = ())}";
-    let explicit = "items = {::With(settings = (m = {1 = 2, 3 = 4})), \
-                    ::With(settings = (m = {1 = 2, 3 = 4})), \
-                    ::With(settings = (m = {1 = 2, 3 = 4}))}";
+    let omitted = "items = [::With(settings = ()), ::With(settings = ()), ::With(settings = ())]";
+    let explicit = "items = [::With(settings = (m = [1 = 2, 3 = 4])), \
+                    ::With(settings = (m = [1 = 2, 3 = 4])), \
+                    ::With(settings = (m = [1 = 2, 3 = 4]))]";
 
     let tight = prepared(26);
     for input in [omitted, explicit] {
@@ -1188,6 +1223,456 @@ fn encoded_duplicate_key_path_respects_decoded_byte_budget() {
     .expect_err("duplicate diagnostic path bytes are budgeted before allocation");
 
     assert_eq!(error.code, MonErrorCode::DecodedBudget);
+}
+
+#[test]
+fn custom_type_common_and_payload_defaults_round_trip_through_public_api() {
+    let size = SchemaType::Custom {
+        name: None,
+        fields: vec![
+            Field::required("width", SchemaType::I32),
+            Field::with_default("height", SchemaType::I32, Value::I32(720)),
+        ],
+        variants: vec![],
+    };
+    let schema = Schema::record(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: Some("event_type".into()),
+            fields: vec![
+                Field::with_default("serial", SchemaType::U64, Value::U64(u64::MAX)),
+                Field::with_default(
+                    "note",
+                    SchemaType::Optional(Box::new(SchemaType::String)),
+                    Value::String("default".into()),
+                ),
+            ],
+            variants: vec![
+                Variant::unit("ready"),
+                Variant::payload(
+                    "resized",
+                    vec![
+                        Field::required("size", size),
+                        Field::with_default(
+                            "empty",
+                            SchemaType::Custom {
+                                name: None,
+                                fields: vec![],
+                                variants: vec![],
+                            },
+                            Value::Record(vec![]),
+                        ),
+                    ],
+                ),
+            ],
+        },
+    )])
+    .prepare()
+    .expect("common and payload defaults prepare");
+    let expected = |qualifier| {
+        Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier,
+                variant: "resized".into(),
+                fields: vec![
+                    ("serial".into(), Value::U64(u64::MAX)),
+                    ("note".into(), Value::None),
+                    (
+                        "size".into(),
+                        Value::Record(vec![
+                            ("width".into(), Value::I32(1280)),
+                            ("height".into(), Value::I32(720)),
+                        ]),
+                    ),
+                    ("empty".into(), Value::Record(vec![])),
+                ],
+            },
+        )])
+    };
+    let input = "event = event_type::resized(note = none, size = (width = 1280), empty = ())";
+    let decoded = decode_document(input, &schema).expect("mixed defaults complete");
+    assert_eq!(decoded, expected(Some("event_type".into())));
+    let encoded = encode_document(&decoded, &schema).expect("completed event encodes");
+    assert_eq!(decode_document(&encoded, &schema).unwrap(), expected(None));
+
+    let ready = decode_document("event = ::ready()", &schema)
+        .expect("a bare declared variant with common fields requires parentheses");
+    assert_eq!(
+        ready,
+        Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: "ready".into(),
+                fields: vec![
+                    ("serial".into(), Value::U64(u64::MAX)),
+                    ("note".into(), Value::String("default".into())),
+                ],
+            },
+        )])
+    );
+    let tight_schema = Schema::record(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::with_default(
+                "serial",
+                SchemaType::I32,
+                Value::I32(1),
+            )],
+            variants: vec![
+                Variant::unit("ready"),
+                Variant::payload(
+                    "changed",
+                    vec![Field::with_default("count", SchemaType::I32, Value::I32(3))],
+                ),
+            ],
+        },
+    )])
+    .with_limits(Limits {
+        max_default_expansions: 0,
+        ..Limits::default()
+    })
+    .prepare()
+    .unwrap();
+    let error = decode_document("event = ::ready()", &tight_schema).unwrap_err();
+    assert_eq!(error.code, MonErrorCode::DefaultBudget);
+    assert_eq!(
+        error.path,
+        [
+            PathSegment::Field("event".into()),
+            PathSegment::Variant("ready".into()),
+            PathSegment::Field("serial".into())
+        ]
+    );
+    assert_eq!(error.span, Some(moth_mon::Span { start: 8, end: 17 }));
+    for (variant, omitted, mut fields) in [
+        ("ready", "serial", vec![]),
+        ("changed", "count", vec![("serial".into(), Value::I32(1))]),
+    ] {
+        let document = |fields| {
+            Value::Record(vec![(
+                "event".into(),
+                Value::Choice {
+                    qualifier: None,
+                    variant: variant.into(),
+                    fields,
+                },
+            )])
+        };
+        let error = encode_document(&document(fields.clone()), &tight_schema).unwrap_err();
+        assert_eq!(error.code, MonErrorCode::DefaultBudget);
+        assert_eq!(
+            error.path,
+            [
+                PathSegment::Field("event".into()),
+                PathSegment::Variant(variant.into()),
+                PathSegment::Field(omitted.into())
+            ]
+        );
+        assert_eq!(error.span, None);
+        fields.push((omitted.into(), Value::I32(2)));
+        let explicit = document(fields);
+        let text = encode_document(&explicit, &tight_schema).unwrap();
+        assert_eq!(decode_document(&text, &tight_schema).unwrap(), explicit);
+    }
+    decode_document("event = ::ready(serial = 2)", &tight_schema)
+        .expect("an explicitly supplied common field needs no default budget");
+    assert!(decode_document("event = ::ready", &schema).is_err());
+    assert_eq!(
+        decode_document("event = Other::ready()", &schema)
+            .unwrap_err()
+            .code,
+        MonErrorCode::QualifierMismatch,
+    );
+    assert!(decode_document("event = ::resized(size = (height = 3))", &schema).is_err());
+    assert!(decode_document("event = ::resized(size = (width = 1 + 2))", &schema).is_err());
+    assert_eq!(
+        decode_document("event = ::ready(serial = 1, serial = 2)", &schema)
+            .unwrap_err()
+            .code,
+        MonErrorCode::DuplicateArgument,
+    );
+    assert_eq!(
+        decode_document("event = ::ready(extra = 1)", &schema)
+            .unwrap_err()
+            .code,
+        MonErrorCode::UnknownArgument,
+    );
+    assert!(decode_document("::ready()", &schema).is_err());
+}
+
+#[test]
+fn variant_name_fits_once_across_omitted_common_and_payload_fields() {
+    let name = "V".repeat(256);
+    let schema = Schema::record(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::with_default("id", SchemaType::I32, Value::I32(7))],
+            variants: vec![Variant::payload(
+                &name,
+                vec![Field::with_default(
+                    "ok",
+                    SchemaType::Bool,
+                    Value::Bool(true),
+                )],
+            )],
+        },
+    )])
+    .with_limits(Limits {
+        // The parser and the completed value each own the name, not each default.
+        max_decoded_bytes: 600,
+        ..Limits::default()
+    })
+    .prepare()
+    .unwrap();
+    let data = decode_document(&format!("event = ::{name}()"), &schema).unwrap();
+    assert_eq!(
+        data,
+        Value::Record(vec![(
+            "event".into(),
+            Value::Choice {
+                qualifier: None,
+                variant: name,
+                fields: vec![
+                    ("id".into(), Value::I32(7)),
+                    ("ok".into(), Value::Bool(true))
+                ],
+            }
+        )])
+    );
+}
+
+#[test]
+fn supplied_output_label_budget_failure_stays_on_the_parent() {
+    let schema = Schema::record(vec![Field::required(
+        "event",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::required("enabled", SchemaType::Bool)],
+            variants: vec![Variant::unit("Ready")],
+        },
+    )])
+    .with_limits(Limits {
+        max_decoded_bytes: 32,
+        ..Limits::default()
+    })
+    .prepare()
+    .unwrap();
+    let error = decode_document("event = ::Ready(true)", &schema).unwrap_err();
+    assert_eq!(error.code, MonErrorCode::DecodedBudget);
+    assert_eq!(error.path, [PathSegment::Field("event".into())]);
+    assert_eq!(error.span, Some(moth_mon::Span { start: 8, end: 21 }));
+}
+
+#[test]
+fn required_parent_does_not_inherit_child_defaults() {
+    let schema = Schema::record(vec![Field::required(
+        "layout",
+        SchemaType::Custom {
+            name: None,
+            fields: vec![Field::with_default(
+                "height",
+                SchemaType::I32,
+                Value::I32(720),
+            )],
+            variants: vec![],
+        },
+    )])
+    .prepare()
+    .unwrap();
+    for error in [
+        decode_document("()", &schema).unwrap_err(),
+        encode_document(&Value::Record(vec![]), &schema).unwrap_err(),
+    ] {
+        assert_eq!(error.code, MonErrorCode::MissingField);
+        assert_eq!(error.path, [PathSegment::Field("layout".into())]);
+    }
+    let value = decode_document("layout = ()", &schema).unwrap();
+    assert_eq!(
+        value,
+        Value::Record(vec![(
+            "layout".into(),
+            Value::Record(vec![("height".into(), Value::I32(720))])
+        )])
+    );
+    let encoded = encode_document(&value, &schema).unwrap();
+    assert_eq!(decode_document(&encoded, &schema).unwrap(), value);
+}
+
+#[test]
+fn anonymous_variants_require_context_and_schema_fields_stay_required() {
+    let anonymous = SchemaType::Custom {
+        name: None,
+        fields: vec![Field::required("host", SchemaType::I32)],
+        variants: vec![Variant::payload(
+            "selected",
+            vec![Field::with_default(
+                "amount",
+                SchemaType::I32,
+                Value::I32(4),
+            )],
+        )],
+    };
+    let schema = Schema::record(vec![Field::required("item", anonymous)])
+        .prepare()
+        .unwrap();
+    let expected = Value::Record(vec![(
+        "item".into(),
+        Value::Choice {
+            qualifier: None,
+            variant: "selected".into(),
+            fields: vec![
+                ("host".into(), Value::I32(9)),
+                ("amount".into(), Value::I32(4)),
+            ],
+        },
+    )]);
+    assert_eq!(
+        decode_document("item = ::selected(9)", &schema).unwrap(),
+        expected
+    );
+    let encoded = encode_document(&expected, &schema).unwrap();
+    assert_eq!(decode_document(&encoded, &schema).unwrap(), expected);
+    assert!(decode_document("item = ::selected()", &schema).is_err());
+    assert_eq!(
+        decode_document("item = Named::selected(9)", &schema)
+            .unwrap_err()
+            .code,
+        MonErrorCode::QualifierMismatch,
+    );
+
+    let collision = Schema::value(SchemaType::Custom {
+        name: None,
+        fields: vec![Field::required("host", SchemaType::I32)],
+        variants: vec![Variant::payload(
+            "selected",
+            vec![Field::required("host", SchemaType::I32)],
+        )],
+    });
+    assert!(collision.prepare().is_err());
+}
+
+#[test]
+fn quoted_text_and_standalone_character_sequences_remain_distinct() {
+    let schema = Schema::record(vec![
+        Field::required("text", SchemaType::String),
+        Field::required(
+            "chars",
+            SchemaType::Collection {
+                element: Box::new(SchemaType::Char),
+            },
+        ),
+    ])
+    .prepare()
+    .unwrap();
+    let expected = Value::Record(vec![
+        ("text".into(), Value::String("é".into())),
+        ("chars".into(), Value::Collection(vec![Value::Char('é')])),
+    ]);
+    assert_eq!(
+        decode_document("text = \"é\", chars = ['é']", &schema).unwrap(),
+        expected
+    );
+    let encoded = encode_document(&expected, &schema).unwrap();
+    assert_eq!(decode_document(&encoded, &schema).unwrap(), expected);
+    assert!(decode_document("text = ['é'], chars = ['é']", &schema).is_err());
+    assert!(decode_document("text = \"é\", chars = \"é\"", &schema).is_err());
+    assert!(decode_document("text = [], chars = []", &schema).is_err());
+    for chars in [vec![], vec![Value::Char('é')]] {
+        let error = Schema::record(vec![Field::with_default(
+            "text",
+            SchemaType::String,
+            Value::Collection(chars),
+        )])
+        .prepare()
+        .unwrap_err();
+        assert_eq!(error.code, MonErrorCode::InvalidDefault);
+        assert_eq!(error.path, [PathSegment::Field("text".into())]);
+        assert_eq!(error.span, None);
+    }
+}
+
+#[test]
+fn nested_variant_and_field_errors_restore_paths_and_enforce_exact_byte_budget() {
+    let schema = |max_decoded_bytes| {
+        Schema::record(vec![Field::required(
+            "outer",
+            SchemaType::Custom {
+                name: None,
+                fields: Vec::new(),
+                variants: vec![Variant::payload(
+                    "Full",
+                    vec![Field::required("item", SchemaType::I64)],
+                )],
+            },
+        )])
+        .with_limits(Limits {
+            max_decoded_bytes,
+            ..Limits::default()
+        })
+        .prepare()
+        .expect("schema prepares")
+    };
+
+    // Exact decoded bytes for `outer = ::Full(item = 1)`: parser + validation + owned header.
+    let exact_ok = (13..=128)
+        .find(|&limit| decode_document("outer = ::Full(item = 1)", &schema(limit)).is_ok())
+        .unwrap_or_else(|| {
+            panic!(
+                "expected decode to succeed: {:?}",
+                decode_document("outer = ::Full(item = 1)", &schema(1024))
+            )
+        });
+    assert!(matches!(
+        decode_document("outer = ::Full(item = 1)", &schema(exact_ok)).expect("exact budget fits"),
+        Value::Record(_)
+    ));
+    assert_eq!(
+        decode_document("outer = ::Full(item = 1)", &schema(exact_ok - 1))
+            .unwrap_err()
+            .code,
+        MonErrorCode::DecodedBudget
+    );
+
+    // One byte short of each error's own exact budget reports DecodedBudget; exact reports the
+    // distinct choice error with its complete nested variant/field path.
+    for (input, expected_code, expected_field) in [
+        (
+            "outer = ::Full(nope = 1)",
+            MonErrorCode::UnknownArgument,
+            "nope",
+        ),
+        (
+            "outer = ::Full(item = 1, item = 2)",
+            MonErrorCode::DuplicateArgument,
+            "item",
+        ),
+    ] {
+        let exact = (13..=128)
+            .find(|&limit| {
+                decode_document(input, &schema(limit)).unwrap_err().code == expected_code
+            })
+            .expect("exact error budget exists");
+        assert_eq!(
+            decode_document(input, &schema(exact - 1)).unwrap_err().code,
+            MonErrorCode::DecodedBudget,
+            "{input}"
+        );
+        let error = decode_document(input, &schema(exact)).unwrap_err();
+        assert_eq!(error.code, expected_code, "{input}");
+        assert_eq!(
+            error.path,
+            [
+                PathSegment::Field("outer".into()),
+                PathSegment::Variant("Full".into()),
+                PathSegment::Field(expected_field.into()),
+            ],
+            "{input}"
+        );
+    }
 }
 
 #[path = "public_api/numeric.rs"]

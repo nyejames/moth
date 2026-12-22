@@ -1,19 +1,20 @@
--- Inline closers are valid when a scope's opening site and its `;` share a physical line.
-Status :: Ready, Busy;
+-- A closing brace can follow the last statement or another closing brace on its line.
+Status = (: Ready, Busy)
 
-MARKER must:
-;
+MARKER = {
+}
 
-wrap |value I32| -> I32: return value + 1;
+wrap {value I32  -> I32: return value + 1}
 
-label |ready Bool| -> String:
-    if ready: return "ready" else return "waiting";
-;
+label {ready Bool  -> String:
+    if ready { return "ready"
+    else: return "waiting" }
+}
 
-pick |status Status| -> String:
-    if status is:
-        Ready => return "ready"
-        else => return "busy";
-;
+pick {status Status  -> String:
+    if status {
+        case Ready: return "ready"
+        else: return "busy" }}
 
-~[:scope_closing inline=[wrap(4)] branch=[label(true)]/[label(false)] match=[pick(Status::Ready)]/[pick(Status::Busy)]]
+$runtime
+[:scope_closing inline=[wrap(4)] branch=[label(true)]/[label(false)] match=[pick(Status::Ready)]/[pick(Status::Busy)]]

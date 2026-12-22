@@ -46,7 +46,7 @@ impl CollectionBuiltinOp {
         let (arguments, success, fallible) = match self {
             Self::Get | Self::Remove => (One(index), Some(element), true),
             Self::Set => (Two(index, element), None, true),
-            Self::PushGrowable => (One(element), None, false),
+            Self::PushGrowable | Self::AppendProven => (One(element), None, false),
             Self::PushFixed => (One(element), None, true),
             Self::Length => (Zero, Some(index), false),
         };

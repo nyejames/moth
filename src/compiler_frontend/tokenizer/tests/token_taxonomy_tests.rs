@@ -127,39 +127,27 @@ fn schema_has_all_explicit_tags_once() {
             }
         }
     }
-    assert!(
-        !raw_tags.contains(&5),
-        "retired token tag code 5 must not be reused"
-    );
-    assert!(
-        !raw_tags.contains(&38),
-        "retired token tag code 38 must not be reused"
-    );
-    assert!(
-        !raw_tags.contains(&39),
-        "retired token tag code 39 must not be reused"
-    );
-    assert!(
-        !raw_tags.contains(&107),
-        "retired token tag code 107 must not be reused"
-    );
+    for raw in [5, 38, 39, 76, 77, 87, 107] {
+        assert!(
+            !raw_tags.contains(&raw),
+            "retired token tag code {raw} must not be reused"
+        );
+    }
     // Flag bits stay confined to tags whose meaning depends on authored spelling: numeric
-    // literal kind, double-colon attachment, directive-call attachment of `(`, source-directive
-    // adjacency, whether a line-break run contains a blank physical line, and whether a literal
-    // or discarded template body spans a physical line.
+    // literal kind, binding-marker and double-colon attachment, directive-call attachment of `(`, source-directive
+    // adjacency and whether a line-break run contains a blank physical line.
     assert_eq!(
         tags.iter()
             .filter(|tag| {
                 !matches!(
                     **tag,
                     TokenTag::NUMERIC_LITERAL
+                        | TokenTag::MUTABLE
+                        | TokenTag::HASH
                         | TokenTag::DOUBLE_COLON
                         | TokenTag::OPEN_PARENTHESIS
                         | TokenTag::STYLE_DIRECTIVE
                         | TokenTag::NEWLINE
-                        | TokenTag::STRING_SLICE_LITERAL
-                        | TokenTag::RAW_STRING_LITERAL
-                        | TokenTag::TEMPLATE_CLOSE
                 )
             })
             .filter(|tag| tag.allowed_flags() != 0)
@@ -196,6 +184,8 @@ fn unknown_tags_and_reserved_flags_are_rejected() {
         None,
         "retired token tag code 39 must not decode"
     );
+    assert_eq!(TokenTag::from_raw(94), None, "retired token tag code 94");
+    assert_eq!(TokenShape::from_raw_parts(94, 0, 0), None);
     assert_eq!(TokenTag::from_raw(107), None, "retired token tag code 107");
     assert_eq!(
         TokenShape::from_raw_parts(107, 0, 0),
@@ -213,14 +203,14 @@ fn unknown_tags_and_reserved_flags_are_rejected() {
     assert_eq!(TokenTag::DOUBLE_COLON.allowed_flags(), 0b11);
     assert!(TokenTag::DOUBLE_COLON.flags_are_valid(0b11));
     assert!(!TokenTag::DOUBLE_COLON.flags_are_valid(0b100));
-    assert_eq!(TokenTag::STRING_SLICE_LITERAL.allowed_flags(), 1);
-    assert_eq!(TokenTag::RAW_STRING_LITERAL.allowed_flags(), 1);
-    assert!(TokenTag::STRING_SLICE_LITERAL.flags_are_valid(1));
-    assert!(!TokenTag::STRING_SLICE_LITERAL.flags_are_valid(0b10));
-    assert_eq!(
-        TokenShape::from_raw_parts(TokenTag::STRING_SLICE_LITERAL.raw(), 0b10, 0),
-        None
-    );
+    for tag in [
+        TokenTag::STRING_SLICE_LITERAL,
+        TokenTag::RAW_STRING_LITERAL,
+        TokenTag::TEMPLATE_CLOSE,
+    ] {
+        assert_eq!(tag.allowed_flags(), 0);
+        assert_eq!(TokenShape::from_raw_parts(tag.raw(), 1, 0), None);
+    }
     assert_eq!(TokenTag::SYMBOL.allowed_flags(), 0);
     assert!(!TokenTag::SYMBOL.flags_are_valid(1));
     assert_eq!(
@@ -342,44 +332,6 @@ fn schema_classifications_match_frontend_semantics() {
         assert!(tag.continues_expression());
     }
     assert!(!TokenTag::SYMBOL.continues_expression());
-    // Operators, member access, `copy`, `not` and `cast` need input after them even when they
-    // are not newline continuations. Scope-closer layout uses this to leave a missing operand to
-    // the expression parser instead of reporting the closer first.
-    for tag in [
-        TokenTag::ASSIGN,
-        TokenTag::ADD,
-        TokenTag::SUBTRACT,
-        TokenTag::MULTIPLY,
-        TokenTag::DIVIDE,
-        TokenTag::MODULUS,
-        TokenTag::INT_DIVIDE,
-        TokenTag::EXPONENT,
-        TokenTag::IS,
-        TokenTag::LESS_THAN,
-        TokenTag::LESS_THAN_OR_EQUAL,
-        TokenTag::GREATER_THAN,
-        TokenTag::GREATER_THAN_OR_EQUAL,
-        TokenTag::AND,
-        TokenTag::OR,
-        TokenTag::NEGATIVE,
-        TokenTag::DOT,
-        TokenTag::COPY,
-        TokenTag::NOT,
-        TokenTag::CAST,
-    ] {
-        assert!(tag.requires_following_operand());
-    }
-    for tag in [
-        TokenTag::SYMBOL,
-        TokenTag::END,
-        TokenTag::COLON,
-        TokenTag::COMMA,
-        TokenTag::OPEN_PARENTHESIS,
-        TokenTag::TYPE_PARAMETER_BRACKET,
-        TokenTag::ARROW,
-    ] {
-        assert!(!tag.requires_following_operand());
-    }
     for tag in [
         TokenTag::SYMBOL,
         TokenTag::THIS,
@@ -409,15 +361,24 @@ fn schema_classifications_match_frontend_semantics() {
         TokenTag::THIS,
         TokenTag::MUTABLE,
         TokenTag::OPEN_PARENTHESIS,
-        TokenTag::OPEN_CURLY,
+        TokenTag::TEMPLATE_HEAD,
         TokenTag::COPY,
     ] {
         assert!(tag.is_operand_start());
     }
     assert!(!TokenTag::RAW_STRING_LITERAL.is_operand_start());
+    assert!(!TokenTag::OPEN_CURLY.is_operand_start());
 
-    assert!(TokenTag::RETURN_BANG.is_keyword());
-    assert!(TokenTag::CAST.is_keyword());
+    for tag in [
+        TokenTag::RETURN_BANG,
+        TokenTag::CAST,
+        TokenTag::CASE,
+        TokenTag::WHEN,
+        TokenTag::INTO,
+        TokenTag::THROUGH,
+    ] {
+        assert!(tag.is_keyword(), "{tag:?}");
+    }
     assert!(TokenTag::NOT.is_word_operator());
     assert!(!TokenTag::NOT.is_keyword());
     assert!(TokenTag::NONE_LITERAL.is_literal());
@@ -445,12 +406,12 @@ fn schema_classifications_match_frontend_semantics() {
         );
     }
     assert!(TokenTag::OPEN_PARENTHESIS.is_delimiter());
-    assert!(TokenTag::FAT_ARROW.is_delimiter());
     assert!(!TokenTag::ADD.is_delimiter());
 
     assert_eq!(TokenTag::NEGATIVE.precedence(), Some(6));
     assert_eq!(TokenTag::NOT.precedence(), Some(6));
     assert_eq!(TokenTag::EXCLUSIVE_RANGE.precedence(), Some(6));
+    assert!(!TokenTag::THROUGH.is_binary_expression_operator());
     assert_eq!(TokenTag::EXPONENT.precedence(), Some(5));
     assert_eq!(TokenTag::MULTIPLY.precedence(), Some(4));
     assert_eq!(TokenTag::ADD.precedence(), Some(3));
@@ -509,9 +470,7 @@ fn stats_classification_uses_schema_authority() {
         TokenTag::COPY,
         TokenTag::CHANNEL_SEND,
         TokenTag::CHANNEL_RECEIVE,
-        TokenTag::AMPERSAND,
         TokenTag::ARROW,
-        TokenTag::FAT_ARROW,
     ] {
         assert!(tag.is_stats_operator(), "{tag:?} stays an operator");
         let mut stats = TokenStats::default();
@@ -535,11 +494,12 @@ fn stats_classification_uses_schema_authority() {
     let mut raw_stats = TokenStats::default();
     raw_stats.accumulate_tag(TokenTag::RAW_STRING_LITERAL);
     assert_eq!(raw_stats.literals, 1);
-    // Delimiter-adjacent `FatArrow` counts as an operator (not a delimiter bucket), while the
-    // collection delimiters keep their own bucket.
-    assert!(TokenTag::FAT_ARROW.is_stats_operator());
-    assert!(TokenTag::FAT_ARROW.is_delimiter());
-    for tag in [TokenTag::OPEN_CURLY, TokenTag::CLOSE_CURLY, TokenTag::COMMA] {
+    assert!(!TokenTag::AMPERSAND.is_stats_operator());
+    for tag in [
+        TokenTag::TEMPLATE_HEAD,
+        TokenTag::TEMPLATE_CLOSE,
+        TokenTag::COMMA,
+    ] {
         assert!(!tag.is_stats_operator());
         let mut stats = TokenStats::default();
         stats.accumulate_tag(tag);

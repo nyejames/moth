@@ -1,0 +1,194 @@
+==================
+Annotations do not turn bracket values into types
+==================
+text String = [42]
+codes [Byte] = [42]
+scores [String = I32] = ["Priya" = 10]
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction head: (construction_head (number))))
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type))))
+    value: (construction head: (construction_head (number))))
+  (binding name: (identifier)
+    type: (type_annotation
+      (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type))))
+    value: (construction
+      head: (map_entries (map_entry key: (string) operator: (map_separator) value: (number))))))
+
+==================
+Fixed capacity tokens do not resolve constants or check widths
+==================
+capacity #I32 = 4
+rows ~[capacity [0_2 I32?]] = []
+wide ~[2147483648 Byte] = []
+sample = [8]
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (number))
+  (binding name: (identifier)
+    type: (type_annotation
+      (fixed_collection_type capacity: (identifier)
+        element: (fixed_collection_type capacity: (number)
+          element: (optional_type type: (type_name (builtin_type))))))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (fixed_collection_type capacity: (number) element: (type_name (builtin_type))))
+    value: (construction))
+  (binding name: (identifier) value: (construction head: (construction_head (number)))))
+
+==================
+Options and applications have distinct type nodes
+==================
+entry Pair of String, I32 = (name = "count", value = 3)
+boxes [String = [Box of I32]] = [=]
+maybe Box of I32? = none
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation
+      (generic_type constructor: (type_name (identifier))
+        argument: (type_name (builtin_type)) argument: (type_name (builtin_type))))
+    value: (record
+      (record_fields
+        (record_field name: (identifier) operator: (field_separator) value: (string))
+        (record_field name: (identifier) operator: (field_separator) value: (number)))))
+  (binding name: (identifier)
+    type: (type_annotation
+      (map_type key: (type_name (builtin_type)) operator: (map_separator)
+        value: (collection_type
+          element: (generic_type constructor: (type_name (identifier)) argument: (type_name (builtin_type))))))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation
+      (optional_type type: (generic_type constructor: (type_name (identifier)) argument: (type_name (builtin_type)))))
+    value: (none)))
+
+==================
+Return contracts distinguish success, a final error, and Never
+==================
+load || -> String?, I32, Error! {}
+read || -> [Pair of String, I32], Error! {}
+flush || -> Error! {}
+abort || -> ! {}
+---
+
+(source_file
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract
+        success: (optional_type type: (type_name (builtin_type)))
+        success: (type_name (builtin_type))
+        error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract
+        success: (collection_type
+          element: (generic_type constructor: (type_name (identifier))
+            argument: (type_name (builtin_type)) argument: (type_name (builtin_type))))
+        error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    body: (statement_block))
+  (function_definition
+    signature: (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract never: (never_return)))
+    body: (statement_block)))
+
+==================
+Fixed capacities reject nonpositive numbers, exponents and expressions
+==================
+zero [0 I32] = []
+negative [-2 I32] = []
+exponent [1e2] = []
+computed [size() I32] = []
+next = true
+---
+
+(source_file
+  (binding name: (identifier)
+    (ERROR (number) (identifier))
+    value: (construction))
+  (binding name: (identifier)
+    (ERROR (number) (identifier))
+    value: (construction))
+  (binding name: (identifier)
+    (ERROR (number) (identifier))
+    value: (construction))
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (identifier)) (ERROR (identifier))))
+    value: (construction))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Inline nested of cannot consume a second application
+==================
+bad [Box of Pair of String, I32] = []
+next = true
+---
+
+(source_file
+  (ERROR (identifier) (generic_type constructor: (type_name (identifier)) argument: (type_name (identifier))))
+  (multi_binding target: (binding_target name: (identifier) type: (type_annotation (type_name (builtin_type))))
+    target: (binding_target name: (identifier))
+    (ERROR)
+    value: (construction))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Error must be last and Never cannot be combined with other slots
+==================
+first || -> Error!, I32 {}
+second || -> !, I32 {}
+next = true
+---
+
+(source_file
+  (ERROR
+    (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type))))))
+  (region_statement name: (identifier) body: (statement_block))
+  (ERROR
+    (function_signature name: (identifier) parameters: (parameters)
+      returns: (return_contract never: (never_return))))
+  (region_statement name: (identifier) body: (statement_block))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Binding qualifiers must be attached and do not belong on return slots
+==================
+detached # I32 = 1
+bad || -> #I32 {}
+next = true
+---
+
+(source_file
+  (binding name: (identifier) (ERROR (UNEXPECTED '#') (identifier)) value: (number))
+  (ERROR (identifier) (parameters) (UNEXPECTED '#'))
+  (region_statement name: (identifier) body: (statement_block))
+  (binding name: (identifier) value: (boolean)))
+
+==================
+Binding separators keep their adjacent markers and outer whitespace
+==================
+plain= 1
+fixed#= 1
+mutable ~=1
+valid = true
+---
+
+(source_file
+  (ERROR (identifier) (number))
+  (ERROR (identifier) (UNEXPECTED '#') (number))
+  (ERROR (identifier) (number))
+  (binding (identifier) (boolean)))

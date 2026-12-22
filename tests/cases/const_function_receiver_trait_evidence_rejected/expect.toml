@@ -1,0 +1,5 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0073"]
+message_contains = ["same-file runtime receiver method 'display'"]

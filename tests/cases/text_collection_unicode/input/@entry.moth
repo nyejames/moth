@@ -1,0 +1,56 @@
+render {scalar Char -> String:
+    literal [Char] = ['A', scalar, 'e', '́']
+    alias String = literal
+    text ~String = [..alias:!]
+    ~text.push('λ')
+    out ~= ""
+    loop text |ch| {
+        ~out.push(ch)
+    }
+    if text is "A🙂é!λ" and out is text and text.length() is 6 {
+        return out
+    }
+    return "unexpected"
+}
+$runtime
+[:[render('🙂')]]
+
+fold_text #{scalar Char -> String:
+    return ['A', scalar]
+}
+folded #String = fold_text('🙂')
+make {scalar Char -> String:
+    return ['A', scalar]
+}
+from_temporary {scalar Char -> String:
+    result ~= ""
+    loop make(scalar) |ch| {
+        ~result.push(ch)
+    }
+    loop "é" |ch| {
+        ~result.push(ch)
+    }
+    loop ['λ', scalar] |ch| {
+        ~result.push(ch)
+    }
+    return result
+}
+$runtime
+[:[folded]|[from_temporary('🙂')]]
+
+render_linear {c Char, enabled Bool -> String:
+    return [:x[if enabled:[c]]]
+}
+$runtime
+[:[render_linear('🙂', true)]|[render_linear('🙂', false)]]
+
+empty_text {-> String:
+    empty [Char] = []
+    blank String = ""
+    if empty is blank {
+        return [:equal/[empty.length()]]
+    }
+    return "different"
+}
+$runtime
+[:[empty_text()]]

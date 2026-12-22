@@ -45,6 +45,7 @@ fn empty_body_for_test(frozen_identity_handle: &FrozenIdentityHandle) -> StableB
         token_sequence: None,
         source_path_table: None,
         source_string_table: None,
+        construction_facts: None,
         resolved_file_references: Box::new([]),
         qualified_references: Box::new([]),
     }
@@ -77,6 +78,7 @@ impl ModuleMaterialisationContext {
                 visibility: StableFileVisibility::default(),
                 declarations: Box::new([]),
                 local_declarations: Box::new([]),
+                const_callable_rows: Box::new([]),
                 callables: Box::new([]),
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),
@@ -86,9 +88,10 @@ impl ModuleMaterialisationContext {
             declaration_closure: Box::new([]),
             evidence: Box::new([]),
             concrete_call_summaries: Box::new([]),
+            ordered_call_descriptors: FxHashMap::default(),
             semantic_closure: StableSemanticClosure::default(),
             artefacts,
-            const_functions: Box::new([]),
+            const_functions: Arc::from([]),
             module_origin: None,
             frozen_identity_handle,
             path_table: None,
@@ -109,6 +112,8 @@ impl ModuleMaterialisationContext {
             .map(|origin| ConstFunctionArtefact {
                 origin,
                 function_path: PathId::ROOT,
+                preparation_order: 0,
+                has_receiver: false,
                 body: empty_body_for_test(&frozen_identity_handle),
                 signature: StableFunctionSignature {
                     parameters: Box::new([]),
@@ -118,15 +123,13 @@ impl ModuleMaterialisationContext {
                     }),
                 },
                 visibility: StableFileVisibility::default(),
-                declarations: Box::new([]),
                 constants: Box::new([]),
                 aliases: Box::new([]),
-                closure: Box::new([]),
-                callables: Box::new([]),
+                callees: Box::new([]),
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),
             })
-            .collect::<Box<[_]>>();
+            .collect();
         context
     }
 

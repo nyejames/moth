@@ -7,10 +7,15 @@
 //! which only reads the bound content afterwards.
 
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
-use crate::compiler_frontend::ast::const_eval::FoldServices;
+use crate::compiler_frontend::ast::const_eval::{ConstantFoldError, FoldServices};
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    ConstBodyRejection, ConstExpressionSafety, classify_const_expression,
+    const_body_rejection_diagnostic, publish_eager_ordered, reserve_ordered_members,
+    standalone_template_budget,
+};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValueStore,
-    ConstValueStoreError,
+    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValueMetadata,
+    ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionConstructionFailure, ExpressionOperationView,
@@ -18,26 +23,35 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, Template, TemplateConstValueKind, TemplateType,
+    Template, TemplateConstValueKind, TemplateType,
 };
+use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateEmission, TirFoldContext,
+    FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    FoldedConstTemplatePiece, SlotOccurrenceId, TemplatePreparation, TemplatePreparationMode,
-    TemplatePreparationOutcome, TemplateTirPhase, TirView, TirViewIdentity,
-    fold_prepared_const_template_pattern, prepare_tir_view,
+    CapacityProofMode, ConstructionOutput, FoldedConstTemplatePiece, TemplateIrNodeKind,
+    TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome, TemplateSite,
+    TemplateTirPhase, TirSlotPlaceholder, TirSlotSchema, TirView, collect_tir_slot_schema,
+    fold_prepared_const_template_pattern, fold_prepared_template, prepare_tir_view,
+    prove_fixed_template_capacity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, PublicConstTemplate, PublicConstTemplateKind, PublicConstTemplatePiece,
-    PublicConstTemplateSlot, PublicTemplateSlotKey, project_const_template_default,
+use crate::compiler_frontend::compiler_messages::{
+    CompileTimeEvaluationErrorReason, DiagnosticDraft,
 };
-use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotDefault, SlotReceiver,
+    TemplateLoopBindings, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
+    TemplateSlot,
+};
+use crate::compiler_frontend::folded_value::resolve_const_value;
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -51,44 +65,82 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone)]
 pub(crate) struct ProjectedConstTemplateValue {
     pub(crate) kind: TemplateConstValueKind,
-    pub(crate) public: Option<PublicConstTemplate>,
+    pub(crate) pattern: Option<ConstTemplatePattern<LocalLeaves>>,
+    /// Present with `pattern`.
+    pub(crate) sites: Option<Box<LocalTemplateSites>>,
+    pub(crate) local: Option<(ConstructionOutput, std::rc::Rc<TirSlotSchema>)>,
     pub(crate) folded: Option<ConstStringValue>,
+    /// Occurrence-only emission fact, never part of the stored value.
+    skipped_inline: bool,
     pub(crate) provenance: SyntheticInterfaceProvenance,
 }
 
-fn collect_expression_templates(
+/// Collect templates in authored order and return the first authored operation that content
+/// ingestion must refuse.
+///
+/// WHY: ingestion replaces the authored composite with stored content, so a later body walk sees
+///      only the constant. A body-local constant or record field in a const body would otherwise
+///      construct a value, such as a map, that the body cannot construct directly. Ingestion
+///      never executes a builtin call, which a const-call argument classifier can still admit.
+pub(in crate::compiler_frontend::ast) fn visit_ingestion_operands(
     root: ExprId,
     builder: &AstExpressionBuilder,
-    visited: &mut FxHashSet<ExprId>,
-    templates: &mut Vec<Template>,
-) -> Result<(), InfrastructureFailure> {
+    const_body: bool,
+    mut template_found: impl FnMut(&Template),
+    strings: &mut StringTable,
+) -> Result<Option<DiagnosticDraft>, InfrastructureFailure> {
+    let mut visited = FxHashSet::default();
     let mut pending = vec![root];
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
         }
         let view = builder.view(id)?;
-        if let ExpressionOperationView::Template(template) = view.operation() {
-            templates.push(template.clone());
+        if const_body
+            && let ConstExpressionSafety::Unsupported(operation) =
+                classify_const_expression(view.operation())
+        {
+            let rejection = ConstBodyRejection {
+                operation,
+                span: view.span(),
+            };
+            return Ok(Some(const_body_rejection_diagnostic(
+                &rejection, None, strings,
+            )));
         }
+        if matches!(
+            view.operation(),
+            ExpressionOperationView::CollectionBuiltin { .. }
+                | ExpressionOperationView::MapBuiltin { .. }
+        ) {
+            return Ok(Some(choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
+                None,
+                view.span(),
+            )));
+        }
+        if let ExpressionOperationView::Template(template) = view.operation() {
+            template_found(template);
+        }
+        let children = pending.len();
         view.visit_child_ids(&mut |child| pending.push(child))?;
+        pending[children..].reverse();
     }
-    Ok(())
+    Ok(None)
 }
 
-fn template_projection_identity(
+fn const_template_view<'a>(
     template: &Template,
-    store: &crate::compiler_frontend::ast::templates::tir::TemplateIrStore,
-) -> Result<TirViewIdentity, InfrastructureFailure> {
+    store: &'a crate::compiler_frontend::ast::templates::tir::TemplateIrStore,
+) -> Result<TirView<'a>, InfrastructureFailure> {
     let reference = template.tir_reference;
-    Ok(TirView::with_minimum_phase(
+    TirView::with_minimum_phase(
         store,
         reference.root,
         reference.phase,
         TemplateTirPhase::Composed,
         reference.context,
-    )?
-    .identity())
+    )
 }
 
 /// Capture template projections before ingestion mutably borrows the constant owner.
@@ -101,15 +153,19 @@ pub(crate) fn resolve_const_expression_content(
     strings: &mut StringTable,
 ) -> Result<ConstValueId, ConstValueStoreError> {
     let mut templates = Vec::new();
-    collect_expression_templates(root, builder, &mut FxHashSet::default(), &mut templates)?;
+    if let Some(refusal) = visit_ingestion_operands(
+        root,
+        builder,
+        scope.is_const_body(),
+        |template| templates.push(template.clone()),
+        strings,
+    )? {
+        return Err(refusal.into());
+    }
     let store = scope.template_ir_store.borrow();
-    let resources = scope
-        .file_value_resolution
-        .as_ref()
-        .map(|services| services.module_resources.borrow());
     let mut projections = FxHashMap::default();
     for template in templates {
-        let identity = template_projection_identity(&template, &store)?;
+        let identity = const_template_view(&template, &store)?.identity();
         if projections.contains_key(&identity) {
             continue;
         }
@@ -124,46 +180,49 @@ pub(crate) fn resolve_const_expression_content(
                 Some(scope.external_package_registry.as_ref()),
             ),
             scope.template_const_loop_iteration_limit,
-            resources.as_deref(),
+            Some(type_environment),
         )?;
         projections.insert(identity, projected);
     }
-    constants.ingest_view(builder.view(root)?, type_environment, &mut |template| {
-        let identity = template_projection_identity(template, &store)?;
-        let projected = projections
-            .get(&identity)
-            .ok_or_else(|| {
+    constants.ingest_view(
+        builder.view(root)?,
+        type_environment,
+        strings,
+        &mut |template| {
+            let identity = const_template_view(template, &store)?.identity();
+            let projected = projections.get(&identity).ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::ConstantEvaluation,
                     "Constant ingestion has no exact-view template projection.",
                 )
-            })?
-            .clone();
-        const_template_value_from_projection(projected, template)
-    })
+            })?;
+            const_template_value_from_projection(projected.clone(), template)
+        },
+    )
 }
 
-/// Choose the initializer finalization reads for a compile-time declaration once its content is bound.
-///
-/// WHAT: an authored template initializer is kept so finalization normalises it. Any other
-/// initializer is replaced by the folded constant that carries the bound content.
-/// WHY: finalization inlines same-module templates and composes their slots from the authored
-/// expression. A folded constant there turns a later reference such as `[inner]` into a runtime
-/// reference. Module and body-local constants share this rule so they cannot diverge.
+/// Named completed values read the folded binding. Structural templates retain authored TIR
+/// for composition, including its independent emission and slot state.
 pub(crate) fn bound_constant_initializer(
     declaration: &Declaration,
     authored: ExprId,
-    authored_is_template: bool,
+    constants: &ConstValueStore,
     content: ConstValueId,
     builder: &mut AstExpressionBuilder,
 ) -> Result<ExprId, ExpressionConstructionFailure> {
-    if authored_is_template {
+    let view = builder.view(authored)?;
+    if matches!(view.operation(), ExpressionOperationView::Template(_))
+        && matches!(
+            constants.payload(content),
+            Some(ConstValuePayload::Template { .. })
+        )
+    {
         return Ok(authored);
     }
     let constant = builder.constant(
         content,
         declaration.type_id,
-        builder.view(authored)?.span(),
+        view.span(),
         declaration.value_mode,
     )?;
     Ok(builder
@@ -182,11 +241,39 @@ pub(crate) fn const_template_value_from_projection(
     projected: ProjectedConstTemplateValue,
     template: &Template,
 ) -> Result<ConstTemplateValue, ConstValueStoreError> {
+    if let Some((output, schema)) = projected.local {
+        let (Some(pattern), Some(sites)) = (projected.pattern, projected.sites) else {
+            crate::compiler_bug!(
+                CompilerStage::ConstantEvaluation,
+                "A local template wrapper lost its published pattern",
+            )
+        };
+        return Ok(ConstTemplateValue::Local {
+            output,
+            schema,
+            kind: if projected.kind == TemplateConstValueKind::SlotInsertHelper {
+                ConstValueKind::SlotInsertTemplate
+            } else {
+                ConstValueKind::TemplateWrapper
+            },
+            pattern: Box::new(pattern),
+            sites,
+        });
+    }
+    if projected.kind == TemplateConstValueKind::RenderableString
+        && let Some(value) = projected.folded
+    {
+        return Ok(ConstTemplateValue::Folded {
+            value,
+            provenance: projected.provenance,
+        });
+    }
+
     // A template only projects when preparation classified it foldable or as a slot-insert
     // helper. Anything else is runtime-dependent: still a valid executable template value, but
     // never a compile-time constant one. `final_value_kind` alone cannot answer this, because a
     // renderable or wrapper template can carry a runtime outcome.
-    let Some(public) = projected.public else {
+    let (Some(pattern), Some(sites)) = (projected.pattern, projected.sites) else {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::NonFoldableConstTemplate,
             template.span,
@@ -195,18 +282,10 @@ pub(crate) fn const_template_value_from_projection(
     };
 
     match projected.kind {
-        TemplateConstValueKind::RenderableString => {
-            let string = projected.folded.unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::ConstantEvaluation,
-                    "Renderable module constant template did not produce a folded string.",
-                )
-            });
-            Ok(ConstTemplateValue::Folded {
-                value: string,
-                provenance: projected.provenance,
-            })
-        }
+        TemplateConstValueKind::RenderableString => crate::compiler_bug!(
+            CompilerStage::ConstantEvaluation,
+            "Completed text reached structural template publication.",
+        ),
 
         // A wrapper keeps its folded string while its structured pieces remain available to the
         // public interface.
@@ -217,18 +296,20 @@ pub(crate) fn const_template_value_from_projection(
                     "Wrapper module constant did not complete exact TIR finalization.",
                 )
             });
-            Ok(ConstTemplateValue::Public {
-                template: public,
+            Ok(ConstTemplateValue::Portable {
+                template: Box::new(pattern),
+                sites,
                 kind: ConstValueKind::TemplateWrapper,
                 folded: Some(folded),
                 provenance: projected.provenance,
             })
         }
 
-        // INVARIANT: `$in name: ...` helpers are composition inputs, not values. They keep their
+        // INVARIANT: `in name: ...` helpers are composition inputs, not values. They keep their
         // public projection without a folded string.
-        TemplateConstValueKind::SlotInsertHelper => Ok(ConstTemplateValue::Public {
-            template: public,
+        TemplateConstValueKind::SlotInsertHelper => Ok(ConstTemplateValue::Portable {
+            template: Box::new(pattern),
+            sites,
             kind: ConstValueKind::SlotInsertTemplate,
             folded: None,
             provenance: projected.provenance,
@@ -237,7 +318,7 @@ pub(crate) fn const_template_value_from_projection(
         // Preparation never publishes non-const values, so the guard above already rejected them.
         TemplateConstValueKind::NonConst => crate::compiler_bug!(
             CompilerStage::ConstantEvaluation,
-            "A non-const template classification reached module-constant store construction with a public projection.",
+            "A non-const template classification reached module-constant store construction with a pattern.",
         ),
     }
 }
@@ -255,21 +336,14 @@ pub(crate) fn project_const_template_value(
     const_values: &mut ConstValueStore,
     fold_services: FoldServices<'_>,
     template_const_loop_iteration_limit: usize,
-    module_resources: Option<&ModuleResourceTable>,
+    publication_types: Option<&TypeEnvironment>,
 ) -> Result<ProjectedConstTemplateValue, ConstValueStoreError> {
     let FoldServices {
         string_table,
-        scope: _,
         registry,
+        ..
     } = fold_services;
-    let reference = template.tir_reference;
-    let view = TirView::with_minimum_phase(
-        store,
-        reference.root,
-        reference.phase,
-        TemplateTirPhase::Composed,
-        reference.context,
-    )?;
+    let view = const_template_view(template, store)?;
     let prepared = prepare_tir_view(
         &view,
         &*expression_builder,
@@ -277,6 +351,267 @@ pub(crate) fn project_const_template_value(
         TemplatePreparationMode::ConstRequired,
         registry,
     )?;
+    let mut fold_context = TirFoldContext::new(
+        string_table,
+        expression_builder,
+        const_values,
+        registry,
+        template_const_loop_iteration_limit,
+    );
+    project_prepared_const_template(view, prepared, &mut fold_context, publication_types)
+}
+
+/// Finish one retained declaration or argument template through ordinary AST
+/// projection. Only calls reached at selected sites enter const execution.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "an initializer uses its caller’s captures while preparing and folding nested templates"
+)]
+pub(crate) fn complete_initializer_template(
+    expression: ExprId,
+    captures: &[TemplateFoldBinding],
+    builder: &mut AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    scope: &ScopeContext,
+    strings: &mut StringTable,
+    types: &TypeEnvironment,
+    paths: &PathInternerFork,
+) -> Result<(ExprId, bool), ConstantFoldError> {
+    let original = builder.view(expression)?;
+    let ExpressionOperationView::Template(template) = original.operation() else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "staged template completion requires a typed template",
+        )
+        .into());
+    };
+    let reference = template.tir_reference;
+    let store = scope.template_ir_store.borrow();
+    let view = TirView::new(&store, reference.root, reference.phase, reference.context)?;
+    let paths_in_scope: Vec<_> = captures.iter().map(|binding| binding.path).collect();
+    let preparation = super::resolver::prepare_required_template(
+        &view,
+        builder,
+        constants,
+        scope,
+        TemplatePreparationMode::ConstRequired,
+        &paths_in_scope,
+    )?;
+    let output = view.root_template()?.output;
+    let open_schema = if preparation.facts.has_open_slots
+        && preparation.outcome == TemplatePreparationOutcome::Foldable
+    {
+        Some(
+            store
+                .completed_slot_schema(reference.root, reference.context)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Open initializer lost its completed slot schema.",
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
+    if let Some(schema) = open_schema.filter(|schema| schema.needs_local_pattern(output)) {
+        // Select declaration work once. The binder must see the completed
+        // local pattern, not the source with its executable sites still live.
+        let mut template = template.clone();
+        let schema = std::rc::Rc::clone(schema);
+        let mode = original.value_mode();
+        let (limits, work) = standalone_template_budget(constants, template.span);
+        let mut context = scope
+            .new_tir_fold_context(strings, builder, constants)
+            .for_initializer(types, paths);
+        context.bindings.extend_from_slice(captures);
+        context.template_output_limits = Some(limits);
+        context.template_work = Some(work);
+        let mut pattern =
+            fold_prepared_const_template_pattern(preparation, view.clone(), &mut context)?;
+        // Publication records each selected ordered run's constant in authored order.
+        // Rebuild must follow so local TIR reuses those ids instead of publishing the same
+        // run again.
+        let mut published_runs = Vec::new();
+        let (published, sites) = assemble_const_template_pattern(
+            &view,
+            &mut pattern.pieces,
+            &mut context,
+            None,
+            Some(&mut published_runs),
+        )?;
+        drop(context);
+        drop(store);
+        let mut store = scope.template_ir_store.borrow_mut();
+        template.tir_reference = crate::compiler_frontend::ast::templates::tir::public_const_rebuild::rebuild_local_pattern(
+            &mut store,
+            builder,
+            constants,
+            strings,
+            &template,
+            crate::compiler_frontend::ast::templates::tir::public_const_rebuild::LocalPatternRebuild {
+                pieces: pattern.pieces,
+                receivers: &published.receivers,
+                published_runs,
+            },
+        )?;
+        // The rebuilt root keeps the authored receiving contract, including guard ancestry
+        // whose only occurrence the fold selected away.
+        store.remember_completed_slot_schema(template.tir_reference, std::rc::Rc::clone(&schema));
+        // The selected pattern, including its defaults, owns the declaration
+        // proof. Applications prove their own routed output after composition.
+        {
+            let reference = template.tir_reference;
+            let completed =
+                TirView::new(&store, reference.root, reference.phase, reference.context)?;
+            if let Some(bound) = prove_fixed_template_capacity(
+                &completed,
+                types,
+                builder,
+                constants,
+                strings,
+                CapacityProofMode::Complete,
+            )?
+            .root_bound
+            {
+                store.set_capacity_bound(reference.root, bound)?;
+            }
+        }
+        // A zero-trip body can contain the only occurrence of a declared
+        // key. The authored schema still consumes its argument, even when
+        // the selected pattern contains no copy of that occurrence.
+        let span = template.span;
+        let completed = builder.typed_template(template, output.result_type(), mode)?;
+        let completed =
+            builder.with_synthetic_interface_provenance(completed, pattern.provenance)?;
+        let completed = builder.preserve_authored_metadata(completed, builder.own(expression))?;
+        let value = constants.insert_template_value(
+            builder.view_owned(completed)?,
+            ConstTemplateValue::Local {
+                output,
+                schema,
+                kind: ConstValueKind::TemplateWrapper,
+                pattern: Box::new(published),
+                sites,
+            },
+        )?;
+        let replacement = builder.constant(value, output.result_type(), span, mode)?;
+        return Ok((
+            builder
+                .preserve_authored_metadata(replacement, completed)?
+                .id(),
+            false,
+        ));
+    }
+    let span = original.span();
+    let mode = original.value_mode();
+    let type_id = original.value_type_id()?;
+    let mut fold_context = scope
+        .new_tir_fold_context(strings, builder, constants)
+        .for_initializer(types, paths);
+    fold_context.bindings.extend_from_slice(captures);
+    let (value, provenance, skipped) = if output.constructs_collection() {
+        publish_ordered_initializer(expression, view, &preparation, &mut fold_context)?
+    } else {
+        let projected =
+            project_prepared_const_template(view, preparation, &mut fold_context, None)?;
+        let skipped = projected.skipped_inline;
+        let original = builder.view(expression)?;
+        let ExpressionOperationView::Template(template) = original.operation() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "projection changed the original template row"
+            )
+        };
+        let content = const_template_value_from_projection(projected, template)?;
+        let value = constants.insert_template_value(original, content)?;
+        let provenance = constants
+            .metadata(value)
+            .unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "inserted template lost its metadata"
+                )
+            })
+            .synthetic_interface_provenance
+            .clone();
+        (value, provenance, skipped)
+    };
+    let replacement = builder.constant(value, type_id, span, mode)?;
+    let replacement = builder
+        .with_synthetic_interface_provenance(replacement, provenance)?
+        .id();
+    Ok((replacement, skipped))
+}
+
+/// Publish a completed ordered initializer in the same constant store used by both lanes.
+fn publish_ordered_initializer(
+    expression: ExprId,
+    view: TirView<'_>,
+    prepared: &TemplatePreparation,
+    fold_context: &mut TirFoldContext<'_>,
+) -> Result<(ConstValueId, SyntheticInterfaceProvenance, bool), ConstValueStoreError> {
+    if prepared.outcome != TemplatePreparationOutcome::Foldable {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::NonFoldableConstTemplate,
+            fold_context.expression_builder.view(expression)?.span(),
+        )
+        .into());
+    }
+    let mut result = fold_prepared_template(prepared, view, fold_context)?;
+    if let Some(diagnostic) = result.take_required_diagnostic() {
+        return Err(diagnostic.into());
+    }
+    let TemplateEmission::Collection {
+        items: OrderedTemplateItems::Folded(items),
+        emitted_output,
+        ..
+    } = result.emission
+    else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "Ordered initializer lost its folded membership.",
+        )
+        .into());
+    };
+    let original = fold_context.expression_builder.view(expression)?;
+    let mut metadata = ConstValueStore::metadata_from_view(original, ConstValueKind::Composite)?;
+    metadata.synthetic_interface_provenance = metadata
+        .synthetic_interface_provenance
+        .union(&result.provenance);
+    let value = publish_eager_ordered(
+        fold_context.const_values,
+        fold_context.string_table,
+        metadata,
+        items,
+    )?;
+    Ok((value, result.provenance, !emitted_output))
+}
+
+/// Project the exact prepared view with the caller's fold services. A scheduled header may
+/// supply its executing TIR site rewriter so wrapper slots and structural strings survive.
+///
+/// A published pattern may hold ordered sites, such as a typed wrapper's literal contributions
+/// or a slot-loop source with aggregate elements. They complete under `publication_types` when
+/// the caller's fold has no eager ordered lane of its own.
+fn project_prepared_const_template<'c>(
+    view: TirView<'_>,
+    prepared: TemplatePreparation,
+    fold_context: &mut TirFoldContext<'c>,
+    publication_types: Option<&'c TypeEnvironment>,
+) -> Result<ProjectedConstTemplateValue, ConstValueStoreError> {
+    let outer_types = fold_context.eager_ordered_types;
+    fold_context.eager_ordered_types = outer_types.or(publication_types);
+    let projected = project_prepared_const_template_with_types(view, prepared, fold_context);
+    fold_context.eager_ordered_types = outer_types;
+    projected
+}
+
+fn project_prepared_const_template_with_types(
+    view: TirView<'_>,
+    prepared: TemplatePreparation,
+    fold_context: &mut TirFoldContext<'_>,
+) -> Result<ProjectedConstTemplateValue, ConstValueStoreError> {
     let kind = prepared.facts.final_value_kind;
     let publish = matches!(prepared.outcome, TemplatePreparationOutcome::Foldable)
         || matches!(
@@ -286,44 +621,111 @@ pub(crate) fn project_const_template_value(
     if !publish {
         return Ok(ProjectedConstTemplateValue {
             kind,
-            public: None,
+            pattern: None,
+            sites: None,
+            local: None,
             folded: None,
+            skipped_inline: false,
             provenance: SyntheticInterfaceProvenance::empty(),
         });
     }
-    let (public, emission, provenance) = {
-        let mut fold_context = TirFoldContext::new(
-            &mut *string_table,
-            expression_builder,
-            const_values,
-            registry,
-            template_const_loop_iteration_limit,
-        );
-        let mut visiting = FxHashSet::default();
-        let projected = project_const_template_view(
-            view,
-            prepared,
-            &mut fold_context,
-            &mut visiting,
-            module_resources,
-        )?;
-        (projected.template, projected.emission, projected.provenance)
-    };
-    let folded = match kind {
-        TemplateConstValueKind::RenderableString | TemplateConstValueKind::WrapperTemplate => {
-            Some(match emission {
-                TemplateEmission::NoOutput => ConstStringValue::Text(string_table.intern("")),
-                TemplateEmission::Output(value) => value,
-            })
+    let root = view.root_template()?;
+    if matches!(
+        kind,
+        TemplateConstValueKind::WrapperTemplate | TemplateConstValueKind::SlotInsertHelper
+    ) && let Some(schema) = view
+        .store()
+        .completed_slot_schema(view.root_ref(), view.context())
+        && (schema.needs_local_pattern(root.output)
+            || kind == TemplateConstValueKind::SlotInsertHelper
+                && prepared.facts.has_escaped_insert_helpers)
+    {
+        // Same-module application keeps the authored construction. Publication reads the
+        // pattern, whose selected runs publish under one standalone template budget.
+        let local = (root.output, std::rc::Rc::clone(schema));
+        let (limits, work) = standalone_template_budget(fold_context.const_values, root.span);
+        let outer_limits = fold_context.template_output_limits.replace(limits);
+        let outer_work = fold_context.template_work.replace(work);
+        let projected = project_const_template_view(view.clone(), prepared, fold_context, false);
+        fold_context.template_output_limits = outer_limits;
+        fold_context.template_work = outer_work;
+        let projected = projected?;
+        return Ok(ProjectedConstTemplateValue {
+            kind,
+            sites: Some(projected.sites),
+            pattern: Some(projected.template),
+            local: Some(local),
+            folded: None,
+            skipped_inline: false,
+            provenance: SyntheticInterfaceProvenance::empty(),
+        });
+    }
+    if root.output.constructs_collection() {
+        // Ordered constructions complete in the canonical membership lane, not the
+        // portable string-pattern format. Typed structural publication is separate.
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: crate::compiler_frontend::compiler_messages::OrderedConstructionRestriction::Wrapper,
+            },
+            root.span,
+        )
+        .into());
+    }
+    // The ordered output guard above leaves only text emissions in this projection.
+    if kind == TemplateConstValueKind::RenderableString {
+        let mut result = fold_prepared_template(&prepared, view, fold_context)?;
+        if let Some(diagnostic) = result.take_required_diagnostic() {
+            return Err(diagnostic.into());
         }
-        TemplateConstValueKind::SlotInsertHelper | TemplateConstValueKind::NonConst => None,
+        let skipped_inline = !result.emission.emitted_output();
+        let folded = match result.emission {
+            TemplateEmission::NoOutput => {
+                ConstStringValue::Text(fold_context.string_table.intern(""))
+            }
+            TemplateEmission::Output(value) => value,
+            TemplateEmission::Collection { .. } => {
+                unreachable!("text view cannot emit ordered membership")
+            }
+        };
+        return Ok(ProjectedConstTemplateValue {
+            kind,
+            pattern: None,
+            sites: None,
+            local: None,
+            folded: Some(folded),
+            skipped_inline,
+            provenance: result.provenance,
+        });
+    }
+
+    let projected = project_const_template_view(
+        view.clone(),
+        prepared,
+        fold_context,
+        kind == TemplateConstValueKind::WrapperTemplate,
+    )?;
+    let folded = match kind {
+        TemplateConstValueKind::WrapperTemplate => Some(match projected.emission {
+            TemplateEmission::NoOutput => {
+                ConstStringValue::Text(fold_context.string_table.intern(""))
+            }
+            TemplateEmission::Output(value) => value,
+            TemplateEmission::Collection { .. } => {
+                unreachable!("text pattern cannot emit ordered membership")
+            }
+        }),
+        TemplateConstValueKind::SlotInsertHelper => None,
+        _ => unreachable!("only structural text reaches template publication"),
     };
 
     Ok(ProjectedConstTemplateValue {
         kind,
-        public: Some(public),
+        pattern: Some(projected.template),
+        sites: Some(projected.sites),
+        local: None,
         folded,
-        provenance,
+        skipped_inline: false,
+        provenance: projected.provenance,
     })
 }
 
@@ -331,341 +733,374 @@ fn project_const_template_view(
     view: TirView<'_>,
     prepared: TemplatePreparation,
     fold_context: &mut TirFoldContext<'_>,
-    visiting: &mut FxHashSet<TirViewIdentity>,
-    module_resources: Option<&ModuleResourceTable>,
+    keeps_folded_string: bool,
 ) -> Result<ProjectedTemplateView, ConstValueStoreError> {
-    if !visiting.insert(view.identity()) {
-        return Err(InfrastructureFailure::internal(CompilerStage::ConstantEvaluation,
-            "Public const-template projection encountered a recursive wrapper view after preparation.",
-        )
-        .into());
-    }
-
-    let template = view.root_template()?;
-    let kind = project_template_kind(&template.kind, fold_context.string_table)?;
-    let pattern = fold_prepared_const_template_pattern(prepared, view.clone(), fold_context)?;
-    let emission = pattern.emission;
-    let provenance = pattern.provenance.clone();
-    let pieces = project_folded_pieces(
-        pattern.pieces,
+    let mut pattern = fold_prepared_const_template_pattern(prepared, view.clone(), fold_context)?;
+    let mut folded_provenance = SyntheticInterfaceProvenance::empty();
+    let (template, sites) = assemble_const_template_pattern(
         &view,
+        &mut pattern.pieces,
         fold_context,
-        visiting,
-        module_resources,
+        keeps_folded_string.then_some(&mut folded_provenance),
+        None,
     )?;
-
-    let conditional_child_wrappers = project_wrapper_set(
-        &view,
-        template.conditional_child_wrapper_set,
-        fold_context,
-        visiting,
-        module_resources,
-    )?;
-    visiting.remove(&view.identity());
 
     Ok(ProjectedTemplateView {
-        template: PublicConstTemplate {
-            kind,
-            pieces,
-            conditional_child_wrappers,
+        template: ConstTemplatePattern {
+            folded_provenance,
+            ..template
         },
-        emission,
-        provenance,
+        sites,
+        emission: pattern.emission,
+        provenance: pattern.provenance,
     })
 }
 
-/// Projects one pre-coalesced fold piece list into the public composition vocabulary.
+/// Assemble one stored pattern from the selected pieces of its exact view.
 ///
-/// WHAT: groups text and structural runs into [`OwnedFoldedString`] values, projects each slot
-///       occurrence and recursively projects a guard body with its own run boundaries.
-/// WHY: a guard body is authored composition, not rendered text, so it must keep the same piece
-///      boundaries an application needs in order to resolve the guard again. Recursing here keeps
-///      slot and wrapper projection on one implementation for the outer template and every body.
-fn project_folded_pieces(
-    pieces: Vec<FoldedConstTemplatePiece>,
+/// WHAT: names the view's kind and output, records one receiver per authored key from its
+///       schema, and projects pieces. Returns the declaration sites read from the same schema.
+/// WHY: the module-constant projection and the open-initializer path select pieces differently,
+///      but both publish the same pattern for the same view. Diagnostics at a later application
+///      label the sites, including in another module.
+///      The open-initializer caller also records each published ordered run in authored order
+///      so its local TIR rebuild can reuse the id instead of publishing the run again.
+fn assemble_const_template_pattern(
     view: &TirView<'_>,
+    pieces: &mut [FoldedConstTemplatePiece],
     fold_context: &mut TirFoldContext<'_>,
-    visiting: &mut FxHashSet<TirViewIdentity>,
-    module_resources: Option<&ModuleResourceTable>,
-) -> Result<Vec<PublicConstTemplatePiece>, ConstValueStoreError> {
-    let mut projected = Vec::with_capacity(pieces.len());
-    let mut string_run = Vec::new();
-    let mut run_has_structural = false;
-
-    for piece in pieces {
-        match piece {
-            FoldedConstTemplatePiece::Text(text) => {
-                string_run.push(ConstStringPiece::Text(
-                    fold_context.string_table.intern(&text),
-                ));
-            }
-            FoldedConstTemplatePiece::Resource(resource) => {
-                string_run.push(ConstStringPiece::Resource(resource));
-                run_has_structural = true;
-            }
-            FoldedConstTemplatePiece::SiteRoot => {
-                string_run.push(ConstStringPiece::SiteRoot);
-                run_has_structural = true;
-            }
-            FoldedConstTemplatePiece::Slot(occurrence) => {
-                flush_projected_string_run(
-                    &mut string_run,
-                    run_has_structural,
-                    &mut projected,
-                    module_resources,
-                    fold_context.string_table,
-                )?;
-                run_has_structural = false;
-                projected.push(PublicConstTemplatePiece::Slot(project_slot(
-                    view,
-                    occurrence,
-                    fold_context,
-                    visiting,
-                    module_resources,
-                )?));
-            }
-            FoldedConstTemplatePiece::SuppliedGuard { key, body, .. } => {
-                flush_projected_string_run(
-                    &mut string_run,
-                    run_has_structural,
-                    &mut projected,
-                    module_resources,
-                    fold_context.string_table,
-                )?;
-                run_has_structural = false;
-                projected.push(PublicConstTemplatePiece::SuppliedGuard {
-                    key: project_slot_key(&key, fold_context.string_table),
-                    body: project_folded_pieces(
-                        body,
-                        view,
-                        fold_context,
-                        visiting,
-                        module_resources,
-                    )?,
-                });
-            }
+    folded_provenance: Option<&mut SyntheticInterfaceProvenance>,
+    published_runs: Option<&mut Vec<ConstValueId>>,
+) -> Result<(ConstTemplatePattern<LocalLeaves>, Box<LocalTemplateSites>), ConstValueStoreError> {
+    let template = view.root_template()?;
+    let output = template.output;
+    let kind = match &template.kind {
+        TemplateType::String | TemplateType::StringFunction => TemplatePatternKind::Wrapper,
+        TemplateType::SlotInsert(key) => TemplatePatternKind::SlotInsert(*key),
+        _ => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Const-template projection received a non-wrapper template kind.",
+            )
+            .into());
         }
+    };
+    let schema = match view
+        .store()
+        .completed_slot_schema(view.root_ref(), view.context())
+    {
+        Some(schema) => std::rc::Rc::clone(schema),
+        None => std::rc::Rc::new(collect_tir_slot_schema(view.store(), view.root_ref())?),
+    };
+    let receivers = schema.ordered_receivers(fold_context.string_table);
+    let mut declaration = template.declaration_site.unwrap_or(TemplateSite {
+        span: template.span,
+        owner: None,
+    });
+    // A stored insert's useful declaration is its authored keyword, not the opening bracket.
+    // Rebuilt imports have no local keyword site and retain their original donor instead.
+    if matches!(kind, TemplatePatternKind::SlotInsert(_))
+        && let Some(span) = view.store().slot_insert_directive_span(view.root_ref())
+    {
+        declaration.span = Some(span);
     }
-
-    flush_projected_string_run(
-        &mut string_run,
-        run_has_structural,
-        &mut projected,
-        module_resources,
-        fold_context.string_table,
-    )?;
-    Ok(projected)
+    let site_owners = view.store().site_owners();
+    // Each receiver keeps its own owner, so composing a local declaration with an imported
+    // wrapper still labels the imported slot in downstream diagnostics.
+    let sites = Box::new(TemplateSites {
+        declaration: declaration.span,
+        receivers: receivers
+            .iter()
+            .map(|(_, receiving)| {
+                let site = receiving.site();
+                TemplateReceiverSite {
+                    span: site.span,
+                    owner: site.owner.map(|owner| site_owners.handle(owner)),
+                }
+            })
+            .collect(),
+        owner: declaration.owner.map(|owner| site_owners.handle(owner)),
+    });
+    let mut projection = PatternProjection {
+        view,
+        fold_context,
+        published_runs,
+    };
+    let pieces = projection.pieces(pieces, output, folded_provenance)?;
+    let pattern = ConstTemplatePattern {
+        kind,
+        output: output.pattern_output(),
+        receivers: receivers
+            .into_iter()
+            .map(|(key, receiving)| SlotReceiver {
+                replay_condition: schema.receiver_replay_condition(&key),
+                key,
+                output: receiving.output.pattern_output(),
+                consumes_value: receiving.consumes_value(),
+            })
+            .collect(),
+        pieces,
+        folded_provenance: SyntheticInterfaceProvenance::empty(),
+    };
+    Ok((pattern, sites))
 }
 
-/// Emits the pending text and structural run as one owned string piece.
-fn flush_projected_string_run(
-    string_run: &mut Vec<ConstStringPiece>,
-    run_has_structural: bool,
-    projected: &mut Vec<PublicConstTemplatePiece>,
-    module_resources: Option<&ModuleResourceTable>,
-    string_table: &StringTable,
-) -> Result<(), ConstValueStoreError> {
-    if let Some(text) = project_owned_string_run(
-        string_run,
-        run_has_structural,
-        module_resources,
-        string_table,
-    )? {
-        projected.push(PublicConstTemplatePiece::Text(text));
-    }
-    Ok(())
-}
-
-/// Intermediate owned projection of one exact template view.
+/// Intermediate projection of one exact template view.
 ///
-/// WHAT: keeps the public composition tree, folded structural emission and provenance together
-///       until the caller stores the final module-constant projection.
+/// WHAT: keeps the pattern, folded structural emission and provenance together until the caller
+///       stores the final module-constant projection.
 /// WHY: all three results come from one prepared/folded view and must not be recomputed through
 ///      separate TIR traversals.
 struct ProjectedTemplateView {
-    template: PublicConstTemplate,
+    template: ConstTemplatePattern<LocalLeaves>,
+    sites: Box<LocalTemplateSites>,
     emission: TemplateEmission,
     provenance: SyntheticInterfaceProvenance,
 }
 
-/// Converts one contiguous non-slot projection run to the shared owned string vocabulary.
+/// Borrowed services for projecting one folded piece list into the stored pattern.
 ///
-/// WHAT: resolves module-local text IDs and, for structural runs, delegates resource-origin
-///       conversion to [`crate::compiler_frontend::folded_value::owned_folded_string_from_const_string`].
-/// WHY: const-template projections outlive the donor TIR store, so only stable resource origins may
-///      cross the public boundary and text coalescing must stop at each structural anchor.
-fn project_owned_string_run(
-    string_run: &mut Vec<ConstStringPiece>,
-    has_structural: bool,
-    module_resources: Option<&ModuleResourceTable>,
-    string_table: &StringTable,
-) -> Result<Option<OwnedFoldedString>, ConstValueStoreError> {
-    if string_run.is_empty() {
-        return Ok(None);
-    }
-
-    if has_structural {
-        let resources = module_resources.ok_or_else(|| {
-            InfrastructureFailure::internal(CompilerStage::ConstantEvaluation,
-                "Const-template projection reached a structural string without the issuing module resource table.",
-            )
-        })?;
-        let value = ConstStringValue::Pieces(std::mem::take(string_run));
-        return Ok(Some(
-            crate::compiler_frontend::folded_value::owned_folded_string_from_const_string(
-                &value,
-                resources,
-                string_table,
-            )?,
-        ));
-    }
-
-    let mut text = String::new();
-    for piece in string_run.drain(..) {
-        match piece {
-            ConstStringPiece::Text(text_id) => {
-                text.push_str(string_table.resolve(text_id));
-            }
-            ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
-                return Err(InfrastructureFailure::internal(CompilerStage::ConstantEvaluation,
-                    "Const-template projection string-run invariant violated: a structural piece reached text-only conversion.",
-                )
-                .into());
-            }
-        }
-    }
-    Ok(Some(OwnedFoldedString::Text(text)))
+/// WHAT: groups text and structural runs into one string value, publishes each selected ordered
+///       run, projects slot occurrences and recursively projects nested bodies.
+/// WHY: a body is authored composition, not rendered text, so it keeps the piece boundaries an
+///      application needs to resolve guards and route members again. One recursion owns the outer
+///      template and every body.
+struct PatternProjection<'p, 'v, 'f, 'c> {
+    view: &'p TirView<'v>,
+    fold_context: &'f mut TirFoldContext<'c>,
+    /// Ordered run ids recorded in traversal order for local TIR rebuild.
+    published_runs: Option<&'p mut Vec<ConstValueId>>,
 }
 
-/// Projects one slot occurrence and its nested wrapper contexts.
-///
-/// WHAT: converts the module-local slot key and recursively projects both wrapper sets while
-///       retaining the slot's authored occurrence identity.
-/// WHY: public const-template consumers need composition structure after the donor TIR store is
-///      released, but no local TIR ID may cross the boundary.
-fn project_slot(
-    view: &TirView<'_>,
-    occurrence: SlotOccurrenceId,
-    fold_context: &mut TirFoldContext<'_>,
-    visiting: &mut FxHashSet<TirViewIdentity>,
-    module_resources: Option<&ModuleResourceTable>,
-) -> Result<PublicConstTemplateSlot, ConstValueStoreError> {
-    let placeholder = view.slot_placeholder(occurrence).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "Public const-template fold returned a slot occurrence absent from its TIR store.",
-        )
-    })?;
+impl PatternProjection<'_, '_, '_, '_> {
+    fn pieces(
+        &mut self,
+        pieces: &mut [FoldedConstTemplatePiece],
+        output: ConstructionOutput,
+        mut folded_provenance: Option<&mut SyntheticInterfaceProvenance>,
+    ) -> Result<Vec<TemplatePiece<LocalLeaves>>, ConstValueStoreError> {
+        use FoldedConstTemplatePiece as Piece;
+        let mut projected = Vec::with_capacity(pieces.len());
+        let mut string_run = Vec::new();
+        let mut run_has_structural = false;
 
-    let (default, default_provenance) = match placeholder.default {
-        Some(value) => {
-            let (value, provenance) = project_const_template_default(
-                &*fold_context.const_values,
-                value,
-                module_resources,
-                &*fold_context.string_table,
-            )?;
-            (Some(value), provenance)
+        for piece in pieces {
+            if !string_run.is_empty()
+                && !matches!(piece, Piece::Text(_) | Piece::Resource(_) | Piece::SiteRoot)
+            {
+                projected.push(TemplatePiece::Text(
+                    self.string_run(&mut string_run, run_has_structural),
+                ));
+                run_has_structural = false;
+            }
+            match piece {
+                Piece::Text(text) => {
+                    string_run.push(ConstStringPiece::Text(
+                        self.fold_context.string_table.intern(text.as_str()),
+                    ));
+                }
+                Piece::Resource(resource) => {
+                    string_run.push(ConstStringPiece::Resource(*resource));
+                    run_has_structural = true;
+                }
+                Piece::SiteRoot => {
+                    string_run.push(ConstStringPiece::SiteRoot);
+                    run_has_structural = true;
+                }
+                Piece::Provenance(provenance) => {
+                    if let Some(folded_provenance) = folded_provenance.as_deref_mut() {
+                        folded_provenance.merge(provenance);
+                    }
+                    projected.push(TemplatePiece::Provenance(provenance.clone()));
+                }
+                Piece::Slot {
+                    source,
+                    selected_default,
+                } => {
+                    let TemplateIrNodeKind::Slot { placeholder } =
+                        &self.view.effective_node(*source)?.kind
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "A projected slot did not retain its slot node.",
+                        )
+                        .into());
+                    };
+                    let slot = self.slot(placeholder)?;
+                    if *selected_default
+                        && let Some(folded_provenance) = folded_provenance.as_deref_mut()
+                        && let Some(default) = &slot.default
+                    {
+                        folded_provenance.merge(&default.provenance);
+                    }
+                    projected.push(TemplatePiece::Slot(slot));
+                }
+                Piece::InsertChild { body } => projected.push(TemplatePiece::InsertChild {
+                    body: self.pieces(body, output, None)?,
+                }),
+                Piece::SuppliedGuard { key, body, .. } => {
+                    projected.push(TemplatePiece::SuppliedGuard {
+                        key: *key,
+                        body: self.pieces(body, output, None)?,
+                    });
+                }
+                Piece::Members(run) => {
+                    projected.push(TemplatePiece::Splice(self.splice(run, output)?))
+                }
+                Piece::Member {
+                    output,
+                    inline,
+                    body,
+                    ..
+                } => {
+                    let output = *output;
+                    projected.push(TemplatePiece::Member {
+                        output: output.pattern_output(),
+                        inline: *inline,
+                        body: self.pieces(body, output, None)?,
+                    });
+                }
+                Piece::Group { output, body, .. } => {
+                    let output = *output;
+                    projected.push(TemplatePiece::Group {
+                        output: output.pattern_output(),
+                        body: self.pieces(body, output, None)?,
+                    });
+                }
+                Piece::SlotLoop {
+                    key,
+                    output: loop_output,
+                    source,
+                    item_path,
+                    index_path,
+                    body,
+                    ..
+                } => {
+                    let source = self.pieces(source, *loop_output, None)?;
+                    let body = self.pieces(body, output, None)?;
+                    projected.push(TemplatePiece::SlotLoop {
+                        key: *key,
+                        output: loop_output.pattern_output(),
+                        source,
+                        bindings: TemplateLoopBindings {
+                            item: item_path.is_some(),
+                            index: index_path.is_some(),
+                        },
+                        body,
+                    });
+                }
+                Piece::LoopItem { role, level } => projected.push(TemplatePiece::LoopItem {
+                    role: *role,
+                    level: *level,
+                }),
+                Piece::LoopIndex { role, level } => projected.push(TemplatePiece::LoopIndex {
+                    role: *role,
+                    level: *level,
+                }),
+            }
         }
-        None => (None, SyntheticInterfaceProvenance::empty()),
-    };
 
-    Ok(PublicConstTemplateSlot {
-        key: project_slot_key(&placeholder.key, fold_context.string_table),
-        default,
-        default_provenance,
-        applied_child_wrappers: project_wrapper_set(
-            view,
-            placeholder.applied_child_wrapper_set,
-            fold_context,
-            visiting,
-            module_resources,
-        )?,
-        child_wrappers: project_wrapper_set(
-            view,
-            placeholder.child_wrapper_set,
-            fold_context,
-            visiting,
-            module_resources,
-        )?,
-        skip_parent_child_wrappers: placeholder.skip_parent_child_wrappers,
-    })
-}
-/// Projects one wrapper-set reference list recursively.
-///
-/// WHAT: follows each module-local wrapper view and reuses the same structural string conversion
-///       and cycle guard as its parent template.
-/// WHY: nested wrappers are authored composition, not rendered text, and must remain portable.
-fn project_wrapper_set(
-    parent_view: &TirView<'_>,
-    wrapper_set_id: Option<crate::compiler_frontend::ast::templates::tir::TemplateWrapperSetId>,
-    fold_context: &mut TirFoldContext<'_>,
-    visiting: &mut FxHashSet<TirViewIdentity>,
-    module_resources: Option<&ModuleResourceTable>,
-) -> Result<Vec<PublicConstTemplate>, ConstValueStoreError> {
-    let Some(wrapper_set_id) = wrapper_set_id else {
-        return Ok(Vec::new());
-    };
-    let wrapper_set = parent_view
-        .store()
-        .get_wrapper_set(wrapper_set_id)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::ConstantEvaluation,
-                "Public const-template wrapper set is missing.",
-            )
-        })?;
-    let references = &wrapper_set.wrappers;
-    let mut wrappers = Vec::with_capacity(references.len());
+        if !string_run.is_empty() {
+            projected.push(TemplatePiece::Text(
+                self.string_run(&mut string_run, run_has_structural),
+            ));
+        }
+        Ok(projected)
+    }
 
-    for reference in references {
-        let wrapper_view = parent_view.wrapper(*reference)?;
-        let prepared = prepare_tir_view(
-            &wrapper_view,
-            &*fold_context.expression_builder,
-            &*fold_context.const_values,
-            TemplatePreparationMode::ConstRequired,
-            fold_context.external_package_registry,
+    /// Emits the pending text and structural run as one string value. Text-only runs coalesce
+    /// into one interned text so plain wrappers keep their fast path.
+    fn string_run(
+        &mut self,
+        string_run: &mut Vec<ConstStringPiece>,
+        has_structural: bool,
+    ) -> ConstStringValue {
+        let strings = &mut *self.fold_context.string_table;
+        if has_structural {
+            // The anchors already establish presence for this run. A zero-byte text event
+            // matters only in an otherwise empty run, never beside an anchor.
+            string_run.retain(|piece| {
+                !matches!(piece, ConstStringPiece::Text(text) if strings.resolve(*text).is_empty())
+            });
+            return ConstStringValue::Pieces(std::mem::take(string_run));
+        }
+        let mut text = String::new();
+        for piece in string_run.drain(..) {
+            if let ConstStringPiece::Text(text_id) = piece {
+                text.push_str(strings.resolve(text_id));
+            }
+        }
+        ConstStringValue::Text(strings.intern(&text))
+    }
+
+    /// A selected run becomes one completed collection of the enclosing construction's type.
+    /// A replay-shared run still copies its members; an authored unique run moves them into
+    /// publication without duplicating the membership.
+    fn splice(
+        &mut self,
+        run: &mut std::rc::Rc<FoldedOrderedMembers>,
+        output: ConstructionOutput,
+    ) -> Result<ConstValueId, ConstValueStoreError> {
+        let members = if let Some(members) = std::rc::Rc::get_mut(run) {
+            std::mem::take(members)
+        } else {
+            let shared: &FoldedOrderedMembers = run;
+            let mut members = FoldedOrderedMembers {
+                work: shared.work.clone(),
+                ..Default::default()
+            };
+            reserve_ordered_members(&mut members, shared.values.len())?;
+            members.values.extend_from_slice(&shared.values);
+            members
+        };
+        let type_id = output.result_type();
+        let value = publish_eager_ordered(
+            self.fold_context.const_values,
+            self.fold_context.string_table,
+            ConstValueMetadata::resolved(
+                type_id,
+                self.view.root_template()?.span,
+                crate::compiler_frontend::value_mode::ValueMode::ImmutableOwned,
+            ),
+            members,
         )?;
-        wrappers.push(
-            project_const_template_view(
-                wrapper_view,
-                prepared,
-                fold_context,
-                visiting,
-                module_resources,
-            )?
-            .template,
-        );
-    }
-
-    Ok(wrappers)
-}
-
-fn project_template_kind(
-    kind: &TemplateType,
-    string_table: &StringTable,
-) -> Result<PublicConstTemplateKind, ConstValueStoreError> {
-    match kind {
-        TemplateType::String | TemplateType::StringFunction => Ok(PublicConstTemplateKind::Wrapper),
-        TemplateType::SlotInsert(key) => Ok(PublicConstTemplateKind::SlotInsert(project_slot_key(
-            key,
-            string_table,
-        ))),
-        _ => Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "Public const-template projection received a non-wrapper template kind.",
-        )
-        .into()),
-    }
-}
-
-fn project_slot_key(key: &SlotKey, string_table: &StringTable) -> PublicTemplateSlotKey {
-    match key {
-        SlotKey::Default => PublicTemplateSlotKey::Default,
-        SlotKey::Named(name) => {
-            PublicTemplateSlotKey::Named(string_table.resolve(*name).to_owned())
+        if let Some(published_runs) = self.published_runs.as_deref_mut() {
+            published_runs.push(value);
         }
-        SlotKey::Positional(position) => PublicTemplateSlotKey::Positional(*position),
+        Ok(value)
+    }
+
+    /// Projects the occurrence's own default with its structural provenance.
+    fn slot(
+        &mut self,
+        placeholder: &TirSlotPlaceholder,
+    ) -> Result<TemplateSlot<LocalLeaves>, ConstValueStoreError> {
+        let default = match placeholder.default {
+            Some(value) => {
+                let (_, _, provenance) =
+                    resolve_const_value(&*self.fold_context.const_values, value)?;
+                let type_id = self
+                    .fold_context
+                    .const_values
+                    .metadata(value)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "A slot fallback lost its constant metadata.",
+                        )
+                    })?
+                    .type_id;
+                Some(SlotDefault {
+                    type_id,
+                    value,
+                    provenance,
+                })
+            }
+            None => None,
+        };
+        Ok(TemplateSlot {
+            key: placeholder.key,
+            default,
+        })
     }
 }

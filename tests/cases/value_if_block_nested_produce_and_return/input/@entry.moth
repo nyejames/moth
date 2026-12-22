@@ -1,16 +1,16 @@
-choose_label |ready Bool, use_fallback Bool| -> String:
-    label = if ready:
-        if use_fallback:
+choose_label {ready Bool, use_fallback Bool  -> String:
+    label = if ready {
+        if use_fallback {
             then "fallback"
-        else
+        else:
             return "returned"
-        ;
-    else
+        }
+    else:
         then "waiting"
-    ;
+    }
 
     return label
-;
+}
 
 io.line("value_if_block_nested_produce_and_return")
 io.line(choose_label(true, false))

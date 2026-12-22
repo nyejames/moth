@@ -1,20 +1,20 @@
 $export
-STOPPABLE must:
-    stop |This| -> !
-;
+STOPPABLE = {
+    stop {This -> !}
+}
 
 $export
-abort type T is STOPPABLE |value T| -> !:
+abort type T is STOPPABLE {value T  -> !:
     value.stop()
-;
+}
 
 $export
-Box type T is STOPPABLE = |
+Box type T is STOPPABLE = (
     value T,
-|
+)
 
-stop type T is STOPPABLE |this Box of T| -> !:
+stop type T is STOPPABLE {this Box of T  -> !:
     this.value.stop()
-;
+}
 
 Box must STOPPABLE

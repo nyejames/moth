@@ -1,0 +1,12 @@
+@lib imp_cells
+cells #String = [loop from [String] |s|:<[s]>]
+root_out #String = [cells, loop 0 to 2 |i|:[:x[i]]]
+nested_out #String = [cells:[loop 0 to 2 |i|:[:x[i]]]]
+imported_out #String = [imp_cells, loop 0 to 2 |i|:[:m[i]]]
+sibling_out #String = [:[cells, loop 0 to 2 |i|:[:y[i]]][cells, loop 0 to 2 |i|:[:z[i]]]]
+zero_out #String = [cells, loop 0 to 0 |i|:[:never[i]]]
+empty_out #String = [cells, loop 0 to 2 |i|:[if false:[:nope[i]]]]
+pair #= (n = 2)
+bound_out #String = [cells, loop 0 to pair.n |i|:[:p[i]]]
+$runtime
+[:[root_out]|[nested_out]|[imported_out]|[sibling_out]|[zero_out]|[empty_out]|[bound_out]]

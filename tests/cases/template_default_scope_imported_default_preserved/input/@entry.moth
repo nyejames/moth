@@ -1,2 +1,3 @@
 @helpers/cards applied, applied_image
-~[:[applied][applied_image]]
+$runtime
+[:[applied][applied_image]]

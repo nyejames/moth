@@ -61,9 +61,9 @@ fn builtin_alias_field_uses_i32_identity() {
     let source = r#"
 TaskId as I32
 
-Task = |
+Task = (
     id TaskId,
-|
+)
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let task_type_id = nominal_type_id(&ast, &mut string_table, "Task", &mut path_fork);
@@ -78,17 +78,17 @@ fn local_nominal_option_and_collection_aliases_keep_nominal_identity() {
     let source = r#"
 TaskId as I32
 
-Task = |
+Task = (
     id TaskId,
-|
+)
 
-TaskList as {Task}
+TaskList as [Task]
 MaybeTask as Task?
 
-Holder = |
+Holder = (
     items TaskList,
     maybe MaybeTask,
-|
+)
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let task_type_id = nominal_type_id(&ast, &mut string_table, "Task", &mut path_fork);
@@ -120,16 +120,16 @@ Holder = |
 #[test]
 fn local_choice_alias_keeps_choice_identity() {
     let source = r#"
-Priority ::
+Priority = (:
     Low,
     High,
-;
+)
 
 P as Priority
 
-Holder = |
+Holder = (
     level P,
-|
+)
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let priority_type_id = nominal_type_id(&ast, &mut string_table, "Priority", &mut path_fork);
@@ -137,7 +137,7 @@ Holder = |
 
     assert!(
         ast.type_environment
-            .choice_definition_for(priority_type_id)
+            .custom_type_for(priority_type_id)
             .is_some(),
         "Priority should be registered as a choice"
     );
@@ -151,16 +151,16 @@ Holder = |
 #[test]
 fn alias_chain_resolves_to_the_final_local_nominal() {
     let source = r#"
-Item = |
+Item = (
     n I32,
-|
+)
 
 Alias as Item
 Chain as Alias
 
-Holder = |
+Holder = (
     item Chain,
-|
+)
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let item_type_id = nominal_type_id(&ast, &mut string_table, "Item", &mut path_fork);
@@ -178,12 +178,12 @@ fn alias_chain_through_a_capacity_constant_resolves_to_the_folded_capacity() {
     let source = r#"
 capacity #I32 = 2
 
-Names as {capacity String}
+Names as [capacity String]
 MoreNames as Names
 
-Holder = |
+Holder = (
     names MoreNames,
-|
+)
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let holder_type_id = nominal_type_id(&ast, &mut string_table, "Holder", &mut path_fork);

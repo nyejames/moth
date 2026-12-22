@@ -1,8 +1,8 @@
 $export
-Label = |
+Label = (
     text String,
-|
+)
 
-render |this Label| -> String:
+render {this Label  -> String:
     return this.text
-;
+}

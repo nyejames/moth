@@ -18,12 +18,15 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirValueRange};
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId};
 use crate::compiler_frontend::hir::places::HirPlace;
-use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
+use crate::compiler_frontend::hir::statements::{
+    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+};
 use crate::compiler_frontend::hir::terminators::{
     HirTerminator, classify_assertion_message_evaluation,
 };
@@ -35,11 +38,23 @@ use crate::hir_log;
 mod control_flow;
 mod declarations;
 mod entry_start;
-mod loop_lowering;
+pub(super) mod loop_lowering;
 mod match_captures;
 mod never_call;
 mod returns;
 mod value_blocks;
+
+#[derive(Clone, Copy)]
+pub(super) enum CapturePhase {
+    Guard,
+    Body,
+}
+
+impl CapturePhase {
+    fn allows_mutation(self, requested: bool) -> bool {
+        requested && matches!(self, Self::Body)
+    }
+}
 
 impl<'a> HirBuilder<'a> {
     // -------------------------
@@ -565,13 +580,12 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
-    /// Reads a statement condition's folded `Bool` value from the pre-fold selection fact.
+    /// Reads a statement condition's folded `Bool` value from the shared constant store.
     ///
-    /// WHY: HIR lowering must classify assertion, `if` and loop conditions exactly as AST selection
-    /// did, before optional release folding. Reading the post-fold constant store would let a
-    /// release-only fold skip a body, a divergence proof or a trap that a debug build keeps.
-    pub(super) fn pre_fold_bool_condition(&self, condition: ExprId) -> Option<bool> {
-        self.pre_fold_bool_conditions.get(&condition).copied()
+    /// WHY: HIR lowering must classify assertion, `if` and loop conditions exactly as AST
+    /// selection and exit analysis did, through the same folded-Bool authority.
+    pub(super) fn folded_bool_condition(&self, condition: ExpressionView<'_>) -> Option<bool> {
+        self.module_const_values.folded_bool_value(condition)
     }
 
     // -------------------------
@@ -591,7 +605,7 @@ impl<'a> HirBuilder<'a> {
         statement_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         // Statically known false → immediate assertion failure, no pass block needed.
-        if self.pre_fold_bool_condition(condition.id()) == Some(false) {
+        if self.folded_bool_condition(condition) == Some(false) {
             let message_value = self.lower_expression_value_to_current_block(message)?;
             let failure_block = self.current_block_id_or_error()?;
             return self.emit_terminator_with_span(
@@ -609,7 +623,7 @@ impl<'a> HirBuilder<'a> {
         }
 
         // Statically known true → no runtime effect.
-        if self.pre_fold_bool_condition(condition.id()) == Some(true) {
+        if self.folded_bool_condition(condition) == Some(true) {
             return Ok(());
         }
 
@@ -719,6 +733,38 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
         authored_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
+        let statement = self.make_statement_with_span(kind, *span, authored_span);
+        self.emit_statement_to_current_block(statement)
+    }
+
+    pub(super) fn emit_generated_collection_call(
+        &mut self,
+        operation: ExternalFunctionId,
+        args: HirValueRange,
+        results: Vec<HirLocalDestination>,
+        span: Option<SourceSpan>,
+        authored_span: Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let statement = self.make_statement_with_span(
+            HirStatementKind::Call {
+                target: CallTarget::External(operation),
+                args,
+                results,
+            },
+            span,
+            authored_span,
+        );
+        self.side_table
+            .record_generated_collection_call(statement.id);
+        self.emit_statement_to_current_block(statement)
+    }
+
+    fn make_statement_with_span(
+        &mut self,
+        kind: HirStatementKind,
+        span: Option<SourceSpan>,
+        authored_span: Option<SourceSpan>,
+    ) -> HirStatement {
         let statement = HirStatement {
             id: self.allocate_node_id(),
             kind,
@@ -729,8 +775,8 @@ impl<'a> HirBuilder<'a> {
         // position, so that position is also its reversible AST origin. Authored statements keep
         // their AST node span as the origin and carry the exact diagnostic span separately.
         self.side_table
-            .map_statement((*span).or(authored_span), &statement);
-        self.emit_statement_to_current_block(statement)
+            .map_statement(span.or(authored_span), &statement);
+        statement
     }
 
     // -------------------------

@@ -1,0 +1,8 @@
+@project name
+Record = (value I32)
+number #{this Record -> I32: return this.value}
+echo #{value String -> String: return value}
+hidden #[String] = [:["x"][if from show:[from 1]]]
+frame #[String] = [:[hidden, echo(name):][from tail]]
+$export
+heading #[String] = [frame:]

@@ -1,0 +1,34 @@
+@provider imported_count
+
+changed_sibling_length #{pairs [[I32]] -> I32:
+    owned ~= copy pairs
+    child ~= ~owned.remove(0) catch then []
+    ~child.push(9)
+    sibling = owned.get(0) catch then []
+    return sibling.length()
+}
+
+local_count #{-> I32:
+    row #[I32] = [4]
+    pairs #[[I32]] = [:[row][row]]
+    return changed_sibling_length(pairs)
+}
+
+template_count #{-> I32:
+    row #[I32] = [:[4]]
+    pairs #[[I32]] = [:[row][row]]
+    return changed_sibling_length(pairs)
+}
+
+distinct_count #{-> I32:
+    pairs #[[I32]] = [:[:[4]][:[4]]]
+    return changed_sibling_length(pairs)
+}
+
+local_length #= local_count()
+template_length #= template_count()
+imported_length #= imported_count()
+distinct_length #= distinct_count()
+
+$runtime
+[:[local_length]/[template_length]/[imported_length]/[distinct_length]]

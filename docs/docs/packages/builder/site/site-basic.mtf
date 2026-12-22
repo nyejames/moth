@@ -15,3 +15,7 @@ origin is `/moth`.
 
 Unlike `site.url`, @../page (@builder/web/page)'s `page.url()` reads the live
 browser address at runtime. For the package contract see @#site (@builder/web/site advanced).
+
+To publish a page or file, import `Route` from this package. Write
+`@::hello` to link to a generated child named `hello`. See
+@../../../project-structure/#html-routing-and-artifacts (HTML routes).

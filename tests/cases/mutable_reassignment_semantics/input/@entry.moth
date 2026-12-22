@@ -18,11 +18,12 @@ flag ~= false
 
 Amount as I32
 
-update_amount |amount ~Amount|:
+update_amount {amount ~Amount :
     ~amount = amount + 1
-;
+}
 
 unchanged Amount = 7
 update_amount(~value)
 
-~[: counter=[counter];value=[value];message=[message];flag=[flag];unchanged=[unchanged]]
+$runtime
+[: counter=[counter];value=[value];message=[message];flag=[flag];unchanged=[unchanged]]

@@ -156,7 +156,6 @@ pub(crate) fn add_reachable_external_import(
                 numeric_contract: ExternalNumericContract::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::InlineExpression("undefined".to_owned())),
-                    wasm: None,
                 },
             },
         )

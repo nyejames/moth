@@ -26,7 +26,7 @@ pub struct ConfigSchemaFieldId(pub(crate) usize);
 /// Whether a schema node accepts field names it does not itself declare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnknownFieldPolicy {
-    /// Undeclared field names are accepted and retained (grouped-but-open record, e.g. the grouped `project`).
+    /// Retain undeclared fields in the authored record after validating their folded shape.
     Preserve,
     /// Undeclared field names are rejected (closed record, e.g. active builder sections).
     Reject,
@@ -41,40 +41,6 @@ pub enum UnknownFieldPolicy {
 pub enum ProjectFieldConfigPolicy {
     FixedOnly,
     Configurable,
-}
-
-/// Schema-derived grouped-project input policy passed to compiler config folding.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectFieldConfigPolicies {
-    by_name: std::collections::BTreeMap<Cow<'static, str>, ProjectFieldConfigPolicy>,
-    /// Policy applied to project record fields that are not declared by the schema.
-    unknown_policy: ProjectFieldConfigPolicy,
-}
-
-impl Default for ProjectFieldConfigPolicies {
-    fn default() -> Self {
-        Self {
-            by_name: std::collections::BTreeMap::new(),
-            unknown_policy: ProjectFieldConfigPolicy::FixedOnly,
-        }
-    }
-}
-
-impl ProjectFieldConfigPolicies {
-    pub(crate) fn policy_for(&self, field_name: &str) -> ProjectFieldConfigPolicy {
-        self.by_name
-            .get(field_name)
-            .copied()
-            .unwrap_or(self.unknown_policy)
-    }
-
-    pub(crate) fn insert(
-        &mut self,
-        field_name: Cow<'static, str>,
-        policy: ProjectFieldConfigPolicy,
-    ) {
-        self.by_name.insert(field_name, policy);
-    }
 }
 
 /// The value shape one schema field accepts.
@@ -335,21 +301,6 @@ impl ConfigSchema {
 
     pub fn field(&self, id: ConfigSchemaFieldId) -> &ConfigSchemaField {
         &self.fields[id.0]
-    }
-
-    /// Snapshot the root field policy for compiler-owned grouped-project dependency checks.
-    /// Unknown grouped-project metadata remains configurable; the standalone default stays
-    /// conservative for callers that do not have the open builtin project schema.
-    pub(crate) fn project_field_config_policies(&self) -> ProjectFieldConfigPolicies {
-        let mut policies = ProjectFieldConfigPolicies {
-            unknown_policy: ProjectFieldConfigPolicy::Configurable,
-            ..ProjectFieldConfigPolicies::default()
-        };
-        for field_id in self.node(self.root).field_ids() {
-            let field = self.field(*field_id);
-            policies.insert(field.name.clone(), field.config_policy);
-        }
-        policies
     }
 
     fn validate_construction(&self) -> Result<(), InfrastructureFailure> {

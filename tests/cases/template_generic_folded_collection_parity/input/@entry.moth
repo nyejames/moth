@@ -1,0 +1,25 @@
+Duo = (left [I32], right [I32])
+
+literal type T {ignored T -> [[I32]]:
+    row #[I32] = [4]
+    pairs #[[I32]] = [row, row]
+    return pairs
+}
+
+ordered type T {ignored T -> [[I32]]:
+    row #[I32] = [4]
+    pairs #[[I32]] = [:[row][row]]
+    return pairs
+}
+
+observe {pairs [[I32]] -> I32:
+    left = pairs.get(0) catch then []
+    right = pairs.get(1) catch then []
+    graph = Duo(left, right)
+    owned ~= copy graph
+    ~owned.left.push(9)
+    return owned.right.length() * 10 + left.length()
+}
+
+$runtime
+[:[observe(literal(123))]/[observe(ordered(123))]]

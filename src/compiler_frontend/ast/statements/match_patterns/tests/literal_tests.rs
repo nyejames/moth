@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::numeric_construction::DeferredArmPattern;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, MatchSubject, PatternValue, PatternValueKind, RelationalPatternOp,
     literal::{parse_literal_pattern, parse_non_choice_pattern},
-    option::parse_option_pattern,
+    option::parse_option_value_pattern,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     InvalidNumberLiteralView, NumberLiteralCode,
@@ -67,29 +67,16 @@ fn folded_pattern_retains_occurrence_metadata_without_an_expression_edge() {
 
 #[test]
 fn runtime_pattern_value_keeps_a_remappable_expression_edge() {
-    use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
     use crate::compiler_frontend::symbols::path_interner::PathId;
     use crate::compiler_frontend::value_mode::ValueMode;
 
     let mut builder = AstExpressionBuilder::new().unwrap();
     let type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let original = builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            type_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, type_id, None, ValueMode::ImmutableOwned)
         .unwrap();
     let replacement = builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            type_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, type_id, None, ValueMode::ImmutableOwned)
         .unwrap();
     let value = PatternValue::from_expression(builder.view_owned(original).unwrap()).unwrap();
     assert!(matches!(value.kind, PatternValueKind::Runtime(id) if id == original.id()));
@@ -421,8 +408,12 @@ fn assert_invalid_number_literal_reason(
         ExpressionParseError::Infrastructure(error) => {
             panic!("literal pattern infrastructure failure is not a source diagnostic: {error:?}")
         }
-        ExpressionParseError::NumericDeferral(deferral) => {
-            panic!("literal pattern numeric deferral is not a source diagnostic: {deferral:?}")
+        ExpressionParseError::Diagnostics(batch) => {
+            panic!("expected one authored diagnostic, got {batch:?}")
+        }
+        error @ (ExpressionParseError::NumericDeferral(_)
+        | ExpressionParseError::DirectiveOperand(_)) => {
+            panic!("literal pattern deferral is not a source diagnostic: {error:?}")
         }
     };
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
@@ -446,8 +437,12 @@ fn assert_match_pattern_type_mismatch(error: ExpressionParseError) {
         ExpressionParseError::Infrastructure(error) => {
             panic!("literal pattern mismatch must be a source diagnostic: {error:?}")
         }
-        ExpressionParseError::NumericDeferral(deferral) => {
-            panic!("literal pattern mismatch must be a source diagnostic: {deferral:?}")
+        ExpressionParseError::Diagnostics(batch) => {
+            panic!("expected one authored diagnostic, got {batch:?}")
+        }
+        error @ (ExpressionParseError::NumericDeferral(_)
+        | ExpressionParseError::DirectiveOperand(_)) => {
+            panic!("literal pattern mismatch must be a source diagnostic: {error:?}")
         }
     };
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
@@ -742,7 +737,7 @@ fn parse_optional_numeric_pattern(
 
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
-    let pattern = parse_option_pattern(
+    let pattern = parse_option_value_pattern(
         &mut token_stream,
         inner_type_id,
         &mut string_table,

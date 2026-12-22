@@ -13,15 +13,15 @@ then reports a missing-input error, while an optional input resolves to absence.
 [codeblock, $code "moth":
     site_name #= "Moth"
     major_version #I32 = 1
-    names #{String} = {"Priya", "Rob"}
+    names #[String] = ["Priya", "Rob"]
     maybe_name #String? = none
 ]
 
 ### Declaration forms
 
 [codeblock, $code "moth":
-    name #= value
-    name #Type = value
+    width #= 80
+    height #I32 = 24
 ]
 
 Every ordinary constant must have an initializer.
@@ -36,7 +36,15 @@ Every ordinary constant must have an initializer.
 - The initializer must fully fold.
 - A constant may reference only compile-time values.
 
+Ordinary constants use `snake_case`, including top-level and exported constants,
+with no uppercase-name exception. Naming is checked after the declaration's
+category has been resolved. See
+@../language-overview/#comments-and-naming (Comments and naming).
+
 `#` controls compile-time evaluation. It does not control visibility.
+A generic declaration such as `Item = {}` describes a limit and has no
+value to fold. It always uses `=`. See @../generics/#generic-declarations
+(Generic declarations).
 
 Top-level constants follow ordinary module and public-surface visibility rules.
 

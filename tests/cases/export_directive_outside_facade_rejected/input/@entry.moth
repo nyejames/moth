@@ -1,3 +1,4 @@
 @impl
 
-~[:export_directive_outside_facade_rejected]
+$runtime
+[:export_directive_outside_facade_rejected]

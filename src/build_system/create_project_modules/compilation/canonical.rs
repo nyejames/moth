@@ -8,8 +8,9 @@ use crate::timing_scope_attributed;
 
 use crate::builder_surface::BuilderSurface;
 use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
-use crate::compiler_frontend::FrontendBuildProfile;
+use crate::builder_surface::external_import_providers::resolution_table::{
+    ExternalImportResolutionTable, ExternalImportSourceOwner,
+};
 use crate::compiler_frontend::build_config::{
     BuildConfigContractFact, BuildConfigInputSet, BuildConfigResolutionIndex,
     BuilderConfigGlobalSet, ResolvedBuildConfigMap,
@@ -108,12 +109,12 @@ enum CheckOnlyProviderClassification {
 ///      coordinator instead of relying on a long positional argument list whose order can drift.
 pub(super) struct BoundaryCompilationContext<'a> {
     config: &'a Config,
-    build_profile: FrontendBuildProfile,
     project_path_resolver: &'a ProjectPathResolver,
     source_files: Arc<SourceDatabase>,
     style_directives: &'a StyleDirectiveRegistry,
     external_packages: &'a Arc<ExternalPackageRegistry>,
     builder_surface: &'a BuilderSurface,
+    external_import_source_owner: ExternalImportSourceOwner<'a>,
     completed_packages: &'a CompletedSourcePackageRegistry,
     /// One immutable resolved configuration namespace for this project/package boundary.
     build_config_values: Arc<ResolvedBuildConfigMap>,
@@ -135,16 +136,16 @@ pub(super) struct BoundaryCompilationContext<'a> {
 impl<'a> BoundaryCompilationContext<'a> {
     #[allow(
         clippy::too_many_arguments,
-        reason = "boundary construction keeps configuration, profile, resolver, source owner, directives, external packages, builder and completed-package services, resolved build-config values, canonical/fixed/direct facts, build-config inputs, builder globals and optional project globals separate"
+        reason = "boundary construction keeps configuration, resolver, source owner, directives, external packages, builder and completed-package services, resolved build-config values, canonical/fixed/direct facts, build-config inputs, builder globals and optional project globals separate"
     )]
     pub(super) fn new(
         config: &'a Config,
-        build_profile: FrontendBuildProfile,
         project_path_resolver: &'a ProjectPathResolver,
         source_files: Arc<SourceDatabase>,
         style_directives: &'a StyleDirectiveRegistry,
         external_packages: &'a Arc<ExternalPackageRegistry>,
         builder_surface: &'a BuilderSurface,
+        external_import_source_owner: ExternalImportSourceOwner<'a>,
         completed_packages: &'a CompletedSourcePackageRegistry,
         build_config_values: ResolvedBuildConfigMap,
         canonical_source_facts: Vec<BuildConfigContractFact>,
@@ -155,12 +156,12 @@ impl<'a> BoundaryCompilationContext<'a> {
     ) -> Self {
         Self {
             config,
-            build_profile,
             project_path_resolver,
             source_files,
             style_directives,
             external_packages,
             builder_surface,
+            external_import_source_owner,
             completed_packages,
             build_config_values: Arc::new(build_config_values),
             canonical_source_facts,
@@ -659,7 +660,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
             string_table_base_len: base_len,
             path_base_len,
             prepared,
-            preparation_warnings,
             #[cfg(feature = "timers")]
             timing_module_key,
             ..
@@ -678,7 +678,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
                 path_base_len,
                 global_path_table,
                 prepared,
-                preparation_warnings,
                 known_generated,
                 None,
                 None,
@@ -697,7 +696,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
                 path_base_len,
                 global_path_table,
                 prepared,
-                preparation_warnings,
                 known_generated,
                 None,
                 None,
@@ -719,7 +717,6 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
         path_base_len: usize,
         global_path_table: &PathTable,
         prepared: PreparedModule,
-        preparation_warnings: Vec<DiagnosticDraft>,
         known_generated: KnownGeneratedFunctions<'_>,
         build_config_values_override: Option<&ResolvedBuildConfigMap>,
         check_only_provider_bindings: Option<&[module_inventory::CheckOnlyProviderBinding]>,
@@ -813,13 +810,13 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
             );
         let compile_context = ModuleCompilationContext {
             options: frontend_options,
-            build_profile: self.boundary.build_profile,
             source_files: &self.boundary.source_files,
             project_path_resolver: Some(self.boundary.project_path_resolver),
             style_directives: self.boundary.style_directives,
             external_packages: effective_external_packages,
             build_config_values: effective_build_config_values,
             external_dependency_resolution_table: effective_external_dependency_resolution_table,
+            external_import_source_owner: self.boundary.external_import_source_owner,
             source_provider_dependencies: &source_provider_dependencies,
             provider_materialisations: self.provider_materialisations,
             global_string_table: Some(self.global_string_table),
@@ -839,17 +836,11 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
         let semantic_result = compile_module(
             &compile_context,
             prepared.semantic,
-            preparation_warnings,
             known_generated,
             module_context,
         );
         #[cfg(not(feature = "timers"))]
-        let semantic_result = compile_module(
-            &compile_context,
-            prepared.semantic,
-            preparation_warnings,
-            known_generated,
-        );
+        let semantic_result = compile_module(&compile_context, prepared.semantic, known_generated);
         #[cfg(feature = "timers")]
         timing_guard_frontend_module_semantic_total_2.finish();
         let outcome = match semantic_result {
@@ -888,7 +879,6 @@ fn compile_check_only_job(
         external_packages,
         external_dependency_resolution_table,
         mut prepared,
-        preparation_warnings,
     } = job;
     // The caller proves the unit is not blocked before admitting it, so admission accounting never
     // charges a dependant that contributes no diagnostics of its own.
@@ -943,7 +933,6 @@ fn compile_check_only_job(
             path_base_len,
             global_path_table,
             prepared,
-            preparation_warnings,
             known_generated,
             Some(&check_only_build_config_values),
             Some(&provider_bindings),
@@ -962,7 +951,6 @@ fn compile_check_only_job(
             path_base_len,
             global_path_table,
             prepared,
-            preparation_warnings,
             known_generated,
             Some(&check_only_build_config_values),
             Some(&provider_bindings),

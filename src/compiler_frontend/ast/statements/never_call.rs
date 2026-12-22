@@ -10,17 +10,21 @@
 //! validated them. Receiver methods retain the receiver separately from declared arguments.
 //! HIR lowers this payload into the terminating call statement.
 
-use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::ConstValueStore;
+use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::complete_required_const_calls;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
 use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::InvalidCallShapeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// The resolved callee identity of one Never call.
 ///
@@ -40,12 +44,12 @@ pub(crate) enum NeverCallTarget {
 pub(crate) struct NeverCall {
     /// Stable function or receiver-method path the call dispatches to, or the external binding.
     pub(crate) target: NeverCallTarget,
-    /// The resolved receiver of a receiver-method call, absent for a free call.
+    /// The resolved receiver and callee access of a receiver-method call, absent for a free call.
     ///
     /// WHAT: keeps the receiver separate from the routed declared-parameter arguments.
     /// WHY: the hidden receiver is not an authored argument slot, and HIR owns the ordinary
     ///      receiver-to-slot-zero projection when it lowers the call.
-    pub(crate) receiver: Option<ExprId>,
+    pub(crate) receiver: Option<(ExprId, CallAccessMode)>,
     /// Declared-parameter arguments in declaration order.
     pub(crate) arguments: Vec<CallArgument<ExprId>>,
     /// Visible callee name for placement diagnostics.
@@ -55,6 +59,59 @@ pub(crate) struct NeverCall {
 }
 
 impl NeverCall {
+    /// Both AST visitors and terminating statement completion must visit the
+    /// same slots in the same order. Defaults follow all authored arguments.
+    pub(crate) fn authored_slots(&self) -> impl Iterator<Item = usize> + use<> {
+        let order = |i: usize| {
+            self.arguments[i]
+                .authored_ordinal
+                .map_or(u32::MAX, |n| n.get())
+        };
+        let slots = 0..self.arguments.len();
+        let permutation = (!slots.clone().map(order).is_sorted()).then(|| {
+            let mut indices: Vec<_> = slots.clone().collect();
+            indices.sort_by_key(|&i| order(i));
+            indices
+        });
+        slots.map(move |i| permutation.as_ref().map_or(i, |slots| slots[i]))
+    }
+    /// A terminating call has no expression row for the ordinary rewriter.
+    /// Complete the receiver first and visit named arguments in source order,
+    /// without disturbing their parameter slots.
+    pub(crate) fn complete_operand_calls(
+        &mut self,
+        context: &ScopeContext,
+        types: &TypeEnvironment,
+        builder: &mut AstExpressionBuilder,
+        constants: &mut ConstValueStore,
+        strings: &mut StringTable,
+        paths: &PathInternerFork,
+    ) -> Result<(), ExpressionParseError> {
+        if !context.completes_calls_eagerly() || context.stages_expression_calls() {
+            return Ok(());
+        }
+        let mut complete = |id: &mut ExprId| -> Result<(), ExpressionParseError> {
+            *id = complete_required_const_calls(
+                context,
+                builder.own(*id),
+                types,
+                builder,
+                constants,
+                strings,
+                paths,
+            )?
+            .id();
+            Ok(())
+        };
+        if let Some((receiver, _)) = &mut self.receiver {
+            complete(receiver)?;
+        }
+        for slot in self.authored_slots() {
+            complete(&mut self.arguments[slot].value)?;
+        }
+        Ok(())
+    }
+
     /// Builds the shared "Never call used as a value" diagnostic.
     ///
     /// WHAT: one owner for every value-position rejection, whether the call was built at its
@@ -94,7 +151,7 @@ impl NeverCall {
         &self,
         expression_builder: &AstExpressionBuilder,
     ) -> Result<(), ExpressionParseError> {
-        if let Some(receiver) = self.receiver {
+        if let Some((receiver, _)) = self.receiver {
             validate_completed_typed_errors(expression_builder.view(receiver)?)?;
         }
         for argument in &self.arguments {

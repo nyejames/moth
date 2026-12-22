@@ -13,7 +13,9 @@ use super::{
 use crate::compiler_frontend::headers::binding_environment::diagnostics;
 use crate::compiler_frontend::headers::dependency_clause_syntax::DependencyAlias;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -153,12 +155,16 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         let local_name_span = local_alias.map_or(source_span, |alias| Some(alias.span));
         ensure_not_keyword_shadow_identifier(local_name, local_name_span, self.string_table)?;
 
-        if let Some(symbol_name) = self.path_fork.component(*symbol_path) {
-            self.emit_alias_case_warning_if_needed(local_alias, symbol_name);
-        }
-
         let is_type_alias = self.module_symbols.type_alias_paths.contains(symbol_path);
         let is_trait = self.module_symbols.trait_paths.contains(symbol_path);
+        let naming_kind = if is_trait {
+            IdentifierNamingKind::Trait
+        } else if is_type_alias || self.module_symbols.nominal_type_paths.contains(symbol_path) {
+            IdentifierNamingKind::TypeLike
+        } else {
+            IdentifierNamingKind::ValueLike
+        };
+        validate_identifier_naming(local_name, local_name_span, naming_kind, self.string_table)?;
 
         // Check export requirement after the shared selected-target resolution has already
         // rejected a source receiver method, so explicit method dependencies report the

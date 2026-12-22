@@ -1,64 +1,64 @@
-add_zero |left Dec0, right Dec0| -> Dec0:
+add_zero {left Dec0, right Dec0  -> Dec0:
     return left + right
-;
-subtract_zero |left Dec0, right Dec0| -> Dec0:
+}
+subtract_zero {left Dec0, right Dec0  -> Dec0:
     return left - right
-;
-multiply_zero |left Dec0, right Dec0| -> Dec0:
+}
+multiply_zero {left Dec0, right Dec0  -> Dec0:
     return left * right
-;
-floor_zero |left Dec0, right Dec0| -> Dec0:
+}
+floor_zero {left Dec0, right Dec0  -> Dec0:
     return left // right
-;
-remainder_zero |left Dec0, right Dec0| -> Dec0:
+}
+remainder_zero {left Dec0, right Dec0  -> Dec0:
     return left % right
-;
-negate_zero |value Dec0| -> Dec0:
+}
+negate_zero {value Dec0  -> Dec0:
     return -value
-;
+}
 
-multiply_tenths |left Dec1, right Dec1| -> Dec1:
+multiply_tenths {left Dec1, right Dec1  -> Dec1:
     return left * right
-;
-divide_hundredths |left Dec2, right Dec2| -> Dec2:
+}
+divide_hundredths {left Dec2, right Dec2  -> Dec2:
     return left / right
-;
-remainder_hundredths |left Dec2, right Dec2| -> Dec2:
+}
+remainder_hundredths {left Dec2, right Dec2  -> Dec2:
     return left % right
-;
+}
 
-double_tiny |value Dec256| -> Dec256:
+double_tiny {value Dec256  -> Dec256:
     return value + value
-;
+}
 
-increment_large |value Dec0| -> Dec0:
+increment_large {value Dec0  -> Dec0:
     return value + 1
-;
-multiply_then_add |value Dec1, factor Dec1, addend Dec1| -> Dec1:
+}
+multiply_then_add {value Dec1, factor Dec1, addend Dec1  -> Dec1:
     return value * factor + addend
-;
-power_tenths |value Dec1, exponent I32| -> Dec1:
+}
+power_tenths {value Dec1, exponent I32  -> Dec1:
     return value ^ exponent
-;
-power_chain |value Dec1| -> Dec1:
+}
+power_chain {value Dec1  -> Dec1:
     return (value * value) * value
-;
+}
 
-add_float |value F64, increment F64| -> F64:
+add_float {value F64, increment F64  -> F64:
     return value + increment
-;
+}
 
-negate_float |value F64| -> F64:
+negate_float {value F64  -> F64:
     return -value
-;
+}
 
-add_then_divide |left Dec2, right Dec2, divisor Dec2| -> Dec2, Error!:
+add_then_divide {left Dec2, right Dec2, divisor Dec2  -> Dec2, Error!:
     return (left + right) / divisor
-;
+}
 
-number_to_int |value Dec0| -> I32, Error!:
+number_to_int {value Dec0  -> I32, Error!:
     return cast value
-;
+}
 
 zero_sum = add_zero(100, 25)
 zero_difference = subtract_zero(100, 25)
@@ -91,22 +91,23 @@ power_negative_zero = power_tenths(-2.0, 0)
 power_integral_large = power_tenths(2.0, 10)
 float_profile = add_float(16777216.0, 1.0)
 float_negation = negate_float(1.25)
-mixed_chain = add_then_divide(0.25, 0.35, 0.20) catch:
+mixed_chain = add_then_divide(0.25, 0.35, 0.20) catch {
     then -1
-;
+}
 mixed_chain_code ~U32 = 0
-mixed_chain_failure = add_then_divide(0.25, 0.35, 0) catch |mixed_error|:
-    ~mixed_chain_code = mixed_error.code
+mixed_chain_failure = add_then_divide(0.25, 0.35, 0) catch |mixed_error| {
+    ~mixed_chain_code = copy mixed_error.code
     then -1
-;
+}
 
-int32_maximum = number_to_int(2147483647) catch:
+int32_maximum = number_to_int(2147483647) catch {
     then 0
-;
+}
 int32_overflow_code ~U32 = 0
-int32_overflow = number_to_int(2147483648) catch |int32_error|:
-    ~int32_overflow_code = int32_error.code
+int32_overflow = number_to_int(2147483648) catch |int32_error| {
+    ~int32_overflow_code = copy int32_error.code
     then 0
-;
+}
 
-~[:number arithmetic zero=[zero_sum]/[zero_difference]/[zero_product]/[zero_floor]/[zero_remainder]/[zero_negation] scale1=[positive_half]/[negative_half]/[tie_even_half] tiny-ties=[positive_tiny_tie]/[negative_tiny_tie] scale2=[third]/[negative_remainder] scale256=[tiny_is_exact] large=[large_increment] operation-rounding=[rounded_each_operation] power=[power_once]/[power_signed]/[power_chain_result]/[power_zero] integral-power=[power_negative_cube]/[power_negative_one]/[power_negative_zero]/[power_integral_large] float64=[float_profile] float-negation=[float_negation] mixed=[mixed_chain]/[mixed_chain_code]/[mixed_chain_failure] int32=[int32_maximum]/[int32_overflow_code]]
+$runtime
+[:number arithmetic zero=[zero_sum]/[zero_difference]/[zero_product]/[zero_floor]/[zero_remainder]/[zero_negation] scale1=[positive_half]/[negative_half]/[tie_even_half] tiny-ties=[positive_tiny_tie]/[negative_tiny_tie] scale2=[third]/[negative_remainder] scale256=[tiny_is_exact] large=[large_increment] operation-rounding=[rounded_each_operation] power=[power_once]/[power_signed]/[power_chain_result]/[power_zero] integral-power=[power_negative_cube]/[power_negative_one]/[power_negative_zero]/[power_integral_large] float64=[float_profile] float-negation=[float_negation] mixed=[mixed_chain]/[mixed_chain_code]/[mixed_chain_failure] int32=[int32_maximum]/[int32_overflow_code]]

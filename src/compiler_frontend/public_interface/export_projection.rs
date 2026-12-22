@@ -2,9 +2,9 @@
 //!
 //! WHAT: owns the one construction path that turns already-bound, sorted declaration shells and
 //!       the header-built public export metadata into the transient [`DirectExportSeed`] at the
-//!       semantic compilation boundary. The seed carries only the validated module origin, the
-//!       separate free-namespace [`ExportBinding`] values and the transient public nominal-type
-//!       origin lookup the post-AST callable seed table needs to resolve receiver paths. It is
+//!       semantic compilation boundary. The seed carries the validated module origin, free-namespace
+//!       [`ExportBinding`] values, binding exports, diagnostic provenance and the transient public
+//!       nominal-type origin lookup needed to resolve receiver paths. It is
 //!       the immediate consumer of `StableModuleOriginIdentity`: the module origin becomes the
 //!       exporting-module and declaration-origin component of every recorded binding.
 //! WHY: the compiler design overview requires public-interface facts to be built once from
@@ -68,8 +68,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Pre-AST seed of the directly-defined public export identity facts.
 ///
-/// WHAT: carries the free-namespace export bindings, the public nominal-type origin index and the
-///       validated module origin projected from bound, sorted header shells. The module origin is
+/// WHAT: carries free-namespace and binding exports, diagnostic provenance, the public nominal-type
+///       origin index and the validated module origin projected from bound, sorted header shells. The module origin is
 ///       the table-resolved active root origin, not a loose argument.
 /// WHY: free bindings and nominal-type origins depend only on header shells and are safe to
 ///      project before AST construction. The seed keeps the pre-AST projection and the module
@@ -434,22 +434,20 @@ fn index_public_nominal_type_origins(
     let active_module_root = resolve_optional_active_module_root_membership(module_symbols)?;
 
     for header in sorted_headers {
-        // A directly-defined public declaration always has a defining name: the header parser
-        // records one for every authored declaration shell. A missing name here is an impossible
-        // metadata gap, not an intentional exclusion, so it must surface as an internal failure
+        // Every authored declaration shell has a defining name. Check before filtering for
+        // nominal headers so a missing name surfaces as an internal metadata failure.
         let Some(name) = path_name(header.declaration_path, path_fork, string_table) else {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "defined public export-origin construction: a directly-defined public nominal type header has no resolvable defining name (path: {:?})",
+                    "defined public export-origin construction: a declaration header has no resolvable defining name (path: {:?})",
                     header.declaration_path
                 ),
             ));
         };
 
         let category = match &header.kind {
-            HeaderKind::Struct { .. } => OriginTypeCategory::Struct,
-            HeaderKind::Choice { .. } => OriginTypeCategory::Choice,
+            HeaderKind::Custom { .. } => OriginTypeCategory::Custom,
             _ => continue,
         };
         let Some(header_origin) = source_module_origins.origin_for(header.tokens.source())? else {
@@ -530,7 +528,7 @@ pub(in crate::compiler_frontend) fn build_public_source_nominal_origin_index(
         }
 
         // A public export-targeted declaration always carries a defining name recorded by the
-        // header parser. A missing name is an impossible metadata gap that must not silently
+        // header parser. A missing name is an impossible metadata gap, not a silent exclusion.
         let Some(name) = path_name(header.declaration_path, path_fork, string_table) else {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -542,8 +540,7 @@ pub(in crate::compiler_frontend) fn build_public_source_nominal_origin_index(
         };
 
         let category = match &header.kind {
-            HeaderKind::Struct { .. } => OriginTypeCategory::Struct,
-            HeaderKind::Choice { .. } => OriginTypeCategory::Choice,
+            HeaderKind::Custom { .. } => OriginTypeCategory::Custom,
             _ => continue,
         };
 
@@ -650,10 +647,8 @@ fn is_public_export_targeted_nominal_declaration(
     header: &Header,
     module_symbols: &ModuleSymbols,
 ) -> bool {
-    matches!(
-        &header.kind,
-        HeaderKind::Struct { .. } | HeaderKind::Choice { .. }
-    ) && any_retained_public_export_targets_source_path(module_symbols, header.declaration_path)
+    matches!(&header.kind, HeaderKind::Custom { .. })
+        && any_retained_public_export_targets_source_path(module_symbols, header.declaration_path)
 }
 
 /// Whether a header is a trait declaration whose canonical source path is targeted by a
@@ -828,18 +823,18 @@ fn collect_free_export_bindings(
     Ok((export_bindings, export_diagnostic_provenance))
 }
 
-/// Collect re-export bindings from `module_root_public_exports` and
-/// `source_package_public_exports` entries that target same-module source declarations.
+/// Collect source and provider re-export bindings from `module_root_public_exports`.
 ///
-/// WHAT: iterates the header-built public export maps for the active module root and source
-///       packages. Each `PublicExportTarget::SourceDeclaration` entry whose target declaration path belongs
+/// WHAT: iterates the header-built public export map for the active module root, including
+///       entries from `@package.moth`. Each `PublicExportTarget::SourceDeclaration` whose target path belongs
 ///       to the active module is resolved to an `ExportBinding` with the export name and the
 ///       declaration's stable origin. `External` targets are deferred to the binding-backed
-///       re-export owner.
+///       re-export owner. Provider selections preserve donor origins; interface closure later
+///       imports the referenced facts.
 /// WHY: the public export surface may re-export declarations from private files within the same module.
 /// Those declarations are not in the active root file, so `is_directly_defined_public_export`
-/// excludes them. The header-built public export maps already resolved the re-export target, so
-/// this function joins them into the export seed without a second source scan.
+/// excludes them. The header-built public export map already resolved the re-export target, so
+/// this function joins it into the export seed without a second source scan.
 #[allow(
     clippy::too_many_arguments,
     reason = "re-export projection keeps origins, module identity, active root, headers, symbols, provider context and identity tables separate"
@@ -870,7 +865,7 @@ fn collect_reexport_bindings(
     else {
         return Ok(Vec::new());
     };
-    // declaration header without iterating the full header list for each entry.
+    // Index declaration headers once for re-export target lookup.
     let mut header_by_path: FxHashMap<&PathId, &Header> = FxHashMap::default();
     for header in sorted_headers {
         header_by_path.insert(&header.declaration_path, header);
@@ -888,9 +883,8 @@ fn collect_reexport_bindings(
         path_fork,
     };
 
-    // Collect re-exports from module root public exports. Only entries targeting declarations
-    // that belong to the active module are included. Cross-module re-exports from provider
-    // interfaces are handled by the recursive closure step during publication.
+    // Source declarations must belong to the active module. Provider selections retain their
+    // donor origins for closure to import; external targets use the binding export lane.
     if let Some(entries) = module_symbols
         .module_root_public_exports
         .get(active_root_source)
@@ -946,8 +940,9 @@ fn resolve_optional_active_module_root_membership(
     Ok(active_module_root)
 }
 
-/// Resolve one re-export entry to an `ExportBinding` if it targets a same-module source
-/// declaration.
+/// Resolve a same-module source declaration or provider selection to an `ExportBinding`.
+/// Provider selections retain the donor origin for closure; external targets use the separate
+/// binding export lane.
 fn collect_one_reexport_binding<'a>(
     bindings: &mut Vec<ReexportBinding>,
     entry: &PublicExportEntry,
@@ -1094,15 +1089,10 @@ fn reexport_declaration_origin(
         HeaderKind::Function { .. } => Ok(OriginDeclarationId::Function(
             OriginFunctionId::new_free(module_origin.clone(), defining_name.to_owned()),
         )),
-        HeaderKind::Struct { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
+        HeaderKind::Custom { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
             defining_name.to_owned(),
-            OriginTypeCategory::Struct,
-        ))),
-        HeaderKind::Choice { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
-            module_origin.clone(),
-            defining_name.to_owned(),
-            OriginTypeCategory::Choice,
+            OriginTypeCategory::Custom,
         ))),
         HeaderKind::TypeAlias { .. } => Ok(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
@@ -1118,7 +1108,7 @@ fn reexport_declaration_origin(
             defining_name.to_owned(),
         ))),
         // Non-declaration headers are not valid re-export targets.
-        HeaderKind::StartFunction
+        HeaderKind::StartFunction { .. }
         | HeaderKind::ConstTemplate { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => Err(InfrastructureFailure::internal(
@@ -1164,15 +1154,10 @@ fn free_export_declaration_origin(
                 )))
             }
         }
-        HeaderKind::Struct { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
+        HeaderKind::Custom { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
             defining_name.to_owned(),
-            OriginTypeCategory::Struct,
-        ))),
-        HeaderKind::Choice { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
-            module_origin.clone(),
-            defining_name.to_owned(),
-            OriginTypeCategory::Choice,
+            OriginTypeCategory::Custom,
         ))),
         HeaderKind::TypeAlias { .. } => Some(OriginDeclarationId::Type(OriginTypeId::new(
             module_origin.clone(),
@@ -1187,7 +1172,7 @@ fn free_export_declaration_origin(
             module_origin.clone(),
             defining_name.to_owned(),
         ))),
-        HeaderKind::StartFunction
+        HeaderKind::StartFunction { .. }
         | HeaderKind::ConstTemplate { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => None,

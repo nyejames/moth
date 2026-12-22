@@ -7,7 +7,9 @@
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     ValueAccessClassification, ValueBorrowFact,
 };
-use crate::compiler_frontend::analysis::borrow_checker::{LocalMode, OptionalTransferStatus};
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckError, LocalMode, OptionalTransferStatus,
+};
 use crate::compiler_frontend::ast::ast_nodes::{MultiBindTargetKind, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
@@ -17,8 +19,12 @@ use crate::compiler_frontend::ast::expressions::expression::{
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    SharedMutableConflictView, UseOfUninitializedLocalView,
+    InvalidMutableAccessView, MultipleMutableBorrowsView, SharedMutableConflictView,
+    UseOfUninitializedLocalView,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
@@ -52,10 +58,10 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
 };
 use crate::compiler_frontend::tests::borrow_fixture_support::{
     assert_borrow_error_view, assert_invalid_mutable_access_reason, run_borrow_checker,
-    run_borrow_checker_with_types,
+    run_borrow_checker_with_types, run_prepared_borrow_checker,
 };
 use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
-use crate::compiler_frontend::tests::hir_fixture_support::lower_hir;
+use crate::compiler_frontend::tests::hir_fixture_support::{PreparedHirFixture, lower_hir};
 use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     build_ast_with_registered_types, lower_ast, multi_bind_target,
@@ -104,13 +110,13 @@ fn shared_value_fact_merge_is_conservative_and_deterministic() {
 
 #[test]
 fn shared_expression_row_merges_branch_roots_in_either_successor_order() {
-    let source = r#"wrapper |left String, right String, flag Bool|:
-    chosen = if flag:
+    let source = r#"wrapper {left String, right String, flag Bool :
+    chosen = if flag {
         then left
-    else
+    else:
         then right
-    ;
-;"#;
+    }
+}"#;
 
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -575,33 +581,76 @@ fn statement_entry_state_reflects_last_use_reborrow_window() {
     let sink = symbol("sink", &mut path_fork, &mut string_table);
     let second_ref = symbol("second_ref", &mut path_fork, &mut string_table);
 
-    let start_fn = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(data, i32_expression(&mut expression_builder, &mut const_values, 7, test_source_location(1), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(1),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(first_ref, expression_builder.reference_with_type_id(data, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(2), ValueMode::MutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(2),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(
-                sink,
-                immutable_reference_expr(
-                    &mut expression_builder,
-                    first_ref,
-                    builtin_type_ids::fixed_scalar(FixedScalar::I32),
-                    test_source_location(3),
-                ),
-                &expression_builder,
+    let start_fn = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
             )),
-            test_source_location(3),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(second_ref, expression_builder.reference_with_type_id(data, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(4), ValueMode::MutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(4),
-        ),
-    ]);
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    data,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        7,
+                        test_source_location(1),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(1),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    first_ref,
+                    expression_builder
+                        .reference_with_type_id(
+                            data,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(2),
+                            ValueMode::MutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(2),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sink,
+                    immutable_reference_expr(
+                        &mut expression_builder,
+                        first_ref,
+                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                        test_source_location(3),
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(3),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    second_ref,
+                    expression_builder
+                        .reference_with_type_id(
+                            data,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(4),
+                            ValueMode::MutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(4),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(vec![start_fn], expression_builder, const_values, types),
@@ -647,20 +696,61 @@ fn optional_assignment_transfer_keeps_source_state_and_records_advisory_fact() {
     let target = symbol("target", &mut path_fork, &mut string_table);
     let sentinel = symbol("sentinel", &mut path_fork, &mut string_table);
 
-    let start_fn = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(source, i32_expression(&mut expression_builder, &mut const_values, 7, test_source_location(10), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(target, expression_builder.reference_with_type_id(source, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(11), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(11),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(sentinel, i32_expression(&mut expression_builder, &mut const_values, 0, test_source_location(12), ValueMode::ImmutableOwned), &expression_builder)),
-            test_source_location(12),
-        ),
-    ]);
+    let start_fn = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
+            )),
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    source,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        7,
+                        test_source_location(10),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    target,
+                    expression_builder
+                        .reference_with_type_id(
+                            source,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(11),
+                            ValueMode::MutableOwned,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(11),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sentinel,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        0,
+                        test_source_location(12),
+                        ValueMode::ImmutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(12),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(vec![start_fn], expression_builder, const_values, types),
@@ -740,6 +830,307 @@ fn optional_assignment_transfer_keeps_source_state_and_records_advisory_fact() {
     );
 }
 
+pub(super) fn check_place_access_source(source: &str) -> Result<(), BorrowCheckError> {
+    run_prepared_borrow_checker(&PreparedHirFixture::new(source)).map(|_| ())
+}
+
+pub(super) fn assert_lookup_conflict(source: &str, operation: &str) {
+    let draft = check_place_access_source(source)
+        .expect_err("the receiver edit must be rejected")
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    let view = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("invalid mutable access");
+    assert_eq!(
+        view.reason,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
+    );
+    let start = source.find(operation).expect("authored operation");
+    let end = source[start..]
+        .find('\n')
+        .map_or(source.len(), |offset| start + offset);
+    assert!(
+        matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span.local().inline_range()
+                .is_some_and(|range| (start..end).contains(&(range.start() as usize)))
+        ),
+        "expected rejection at {operation}, got {:?}",
+        diagnostic.primary_site()
+    );
+}
+
+#[test]
+fn scalar_map_lookup_protects_its_receiver_but_not_an_independent_map() {
+    let fixture = |receiver, capture| {
+        format!(
+            r#"
+scores ~[String = I32] = ["k" = 7]
+other ~[String = I32] = ["k" = 9]
+score = scores.get("k")!
+observed = {capture}
+~{receiver}.set("different", 11) catch {{
+}}
+$runtime
+[:[observed]]
+"#
+        )
+    };
+    assert_lookup_conflict(&fixture("scores", "score"), "~scores.set");
+    check_place_access_source(&fixture("other", "score")).expect("independent receiver");
+    check_place_access_source(&fixture("scores", "copy score")).expect("independent copy");
+}
+
+#[test]
+fn collection_lookup_value_keeps_receiver_live_until_its_last_use() {
+    let lookup = "items ~= [1, 2]\nitem = items.get(0)!\n";
+    let write = "~items.push(3)\n";
+    let read = "seen = item + 0\n";
+    let render = "$runtime\n[:[seen]]\n";
+    assert_lookup_conflict(&format!("{lookup}{write}{read}{render}"), "~items.push");
+    check_place_access_source(&format!("{lookup}{read}{write}{render}"))
+        .expect("the last lookup use precedes the edit");
+}
+
+#[test]
+fn map_get_and_collection_get_failure_do_not_acquire_lookup_dependencies() {
+    for (declaration, get, change) in [
+        (
+            r#"receiver ~[String = I32] = ["k" = 7]"#,
+            r#"get("missing")"#,
+            "~receiver.clear()",
+        ),
+        ("receiver ~= [1, 2]", "get(99)", "~receiver.push(3)"),
+    ] {
+        let source = format!(
+            "{declaration}\n\
+             value = receiver.{get} catch {{\n\
+                 {change}\n\
+                 then 0\n\
+             }}\n\
+             $runtime\n[:[value]]\n"
+        );
+        check_place_access_source(&source).expect("only the success edge acquires a dependency");
+    }
+}
+
+#[test]
+fn clear_refill_kills_only_definitely_erased_lookup_members() {
+    let fixture = |clear: &str, refill: &str| {
+        format!(
+            r#"
+probe {{flag Bool  -> I32, Error!:
+    src ~[String = I32] = ["k" = 7]
+    score = src.get("k")!
+    dst ~[String = I32] = ["k" = score]
+    {clear}
+    ~src.clear()
+    {refill}
+    return dst.get("k")!
+}}
+$runtime
+[:[probe(true)!],[probe(false)!]]
+"#
+        )
+    };
+    check_place_access_source(&fixture("~dst.clear()", "~dst.set(\"k\", 11) catch {\n}"))
+        .expect("definite erase kills the old member before refill");
+    assert_lookup_conflict(&fixture("if flag {\n~dst.clear()\n}", ""), "~src.clear()");
+}
+
+#[test]
+fn member_forward_remove_live() {
+    for member in [r#"~dst.remove("k")!"#, r#"dst.get("k")!"#] {
+        let fixture = |before, after| {
+            format!(
+                r#"
+src ~[String = I32] = ["k" = 7]
+score = src.get("k")!
+dst ~[String = I32] = ["k" = score]
+{before}
+forwarded = {member}
+seen = forwarded + 0
+{after}
+$runtime
+[:[seen]]
+"#
+            )
+        };
+        assert_lookup_conflict(&fixture("~src.clear()", ""), "~src.clear()");
+        check_place_access_source(&fixture("", "~src.clear()"))
+            .expect("the member was last observed before the source edit");
+    }
+}
+
+#[test]
+fn remove_transports_existing_dependencies_without_acquiring_its_own() {
+    let fixture = |receiver| {
+        format!(
+            r#"
+src ~[String = I32] = ["k" = 7]
+score = src.get("k")!
+dst ~[String = I32] = ["k" = score]
+removed = ~dst.remove("k")!
+~{receiver}.clear()
+$runtime
+[:[removed]]
+"#
+        )
+    };
+    assert_lookup_conflict(&fixture("src"), "~src.clear()");
+    check_place_access_source(&fixture("dst"))
+        .expect("a removed value does not depend on the receiver it left");
+}
+
+#[test]
+fn invoke_remove_checks_live_lookup_dependencies_only_on_success() {
+    for source in [
+        include_str!(
+            "../../../../../tests/cases/map_remove_blocks_live_lookup_on_success/input/@entry.moth"
+        ),
+        include_str!(
+            "../../../../../tests/cases/collection_remove_blocks_live_lookup_on_success/input/@entry.moth"
+        ),
+    ] {
+        assert_lookup_conflict(source, "~receiver.remove");
+    }
+
+    check_place_access_source(include_str!(
+        "../../../../../tests/cases/remove_allows_lookup_last_use_before_mutation/input/@entry.moth"
+    ))
+    .expect("the last lookup use precedes removal");
+    check_place_access_source(include_str!(
+        "../../../../../tests/cases/remove_allows_lookup_use_only_on_failure/input/@entry.moth"
+    ))
+    .expect("the lookup is read only on the edge where removal did not happen");
+}
+
+#[test]
+fn same_call_projected_arguments_reserve_cells_not_holder_names() {
+    let fixture = |parameter, first, second| {
+        format!(
+            "Pair = (left I32, right I32)\n\
+             combine {{first {parameter}, second ~I32  -> I32:\n\
+                 ~second = 7\n\
+                 return first + second\n\
+             }}\n\
+             pair ~= Pair(1, 2)\n\
+             result = combine({first}, {second})\n\
+             $runtime\n[:[result]]\n"
+        )
+    };
+
+    for (parameter, first) in [("I32", "pair.left"), ("~I32", "~pair.left")] {
+        check_place_access_source(&fixture(parameter, first, "~pair.right"))
+            .expect("sibling cells can be reserved together");
+    }
+    let shared = check_place_access_source(&fixture("I32", "pair.left", "~pair.left"))
+        .expect_err("a mutable argument cannot reserve the shared argument's cell");
+    assert_borrow_error_view::<SharedMutableConflictView>(shared);
+    let exclusive = check_place_access_source(&fixture("~I32", "~pair.left", "~pair.left"))
+        .expect_err("two mutable arguments cannot reserve the same cell");
+    assert_borrow_error_view::<MultipleMutableBorrowsView>(exclusive);
+}
+
+#[test]
+fn same_call_lazy_sibling_overlap_matches_staged_and_immediate_reservations() {
+    use super::borrow_checker_call_summary_tests::assert_borrow_code_at;
+
+    for tag in ["marker()", "0"] {
+        for (parameter, setup, entry, rejects) in [
+            (
+                "pair ~Pair",
+                "",
+                "leaf ~= Leaf(1)\npair ~= Pair(leaf, leaf)\nprobe(~pair)",
+                true,
+            ),
+            ("", "    pair ~= Pair(Leaf(1), Leaf(2))\n", "probe()", true),
+            (
+                "",
+                "    left ~= Leaf(1)\n    right ~= Leaf(2)\n    pair ~= Pair(left, right)\n",
+                "probe()",
+                false,
+            ),
+        ] {
+            let source = format!(
+                r#"Leaf = (value I32)
+Pair = (left Leaf, right Leaf)
+
+marker {{  -> I32:
+    return 0
+}}
+
+set_both {{left ~I32, right ~I32, tag I32 :
+    ~left = 7
+    ~right = 9
+}}
+
+probe {{{parameter}:
+{setup}    set_both(~pair.left.value, ~pair.right.value, {tag})
+}}
+
+{entry}
+"#
+            );
+            let result = check_place_access_source(&source);
+            if rejects {
+                let error = result.expect_err("both operands may reserve the same scalar cell");
+                assert_borrow_code_at(error, &source, "~pair.right.value", "MOTH-BORROW-0002");
+            } else {
+                result.expect("distinct leaf allocations can be reserved together");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_must_derived_child_can_use_a_live_parent_loan() {
+    let source = |body| {
+        format!(
+            "probe {{  -> I32:\n\
+                 data ~= 1\n\
+                 parent ~= data\n\
+                 child ~= parent\n\
+                 {body}\n\
+             }}\n\
+             $runtime\n[:[probe()]]\n"
+        )
+    };
+    check_place_access_source(&source("~child = 2\nreturn parent"))
+        .expect("the child can exercise its live parent loan");
+    let parent = check_place_access_source(&source("~parent = 2\nreturn child"))
+        .expect_err("the parent cannot ignore its live child");
+    assert_invalid_mutable_access_reason(
+        parent,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+
+    let joined = check_place_access_source(
+        "probe {flag Bool  -> I32:\n\
+             first ~= 1\n\
+             second ~= 2\n\
+             parent ~= first\n\
+             child ~= 0\n\
+             if flag {\n\
+                 ~child = parent\n\
+             else:\n\
+                 ~child = second\n\
+             }\n\
+             ~child = 4\n\
+             return parent\n\
+         }\n\
+         $runtime\n[:[probe(true)]]\n",
+    )
+    .expect_err("derivation on only one incoming path does not authorise the joined child");
+    assert_invalid_mutable_access_reason(
+        joined,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+}
+
 #[test]
 fn mutable_alias_final_read_in_same_statement_blocks_source_read() {
     for comparison in ["data is writer", "writer is data"] {
@@ -761,11 +1152,11 @@ fn mutable_alias_final_read_in_same_statement_blocks_source_read() {
 #[test]
 fn mutable_alias_reachable_write_keeps_loan_active() {
     for body in [
-        "snapshot = copy data\nif flag:\n~writer = 2\n;\n",
-        "observed = writer\nsnapshot = copy data\nif flag:\n~writer = 2\n;\n",
-        "loop flag:\n~writer = 2\nsnapshot = copy data\n;\n",
+        "snapshot = copy data\nif flag {\n~writer = 2\n}\n",
+        "observed = writer\nsnapshot = copy data\nif flag {\n~writer = 2\n}\n",
+        "loop flag {\n~writer = 2\nsnapshot = copy data\n}\n",
     ] {
-        let source = format!("probe |flag Bool|:\ndata ~= 1\nwriter ~= data\n{body};\n");
+        let source = format!("probe {{flag Bool :\ndata ~= 1\nwriter ~= data\n{body}}}\n");
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let external_package_registry = default_external_package_registry(&mut string_table);
         let hir = lower_hir(
@@ -782,9 +1173,9 @@ fn mutable_alias_reachable_write_keeps_loan_active() {
 
 #[test]
 fn slot_self_update_preserves_value_backed_role_and_provenance() {
-    let source = r#"identity |input String| -> String:
+    let source = r#"identity {input String  -> String:
 return input
-;
+}
 source ~= "source"
 target ~= identity(source)
 ~target = target
@@ -857,17 +1248,17 @@ observed = copy target
 
 #[test]
 fn fresh_update_preserves_possible_alias_write_through_after_join() {
-    let source = "probe |flag Bool|:\n\
+    let source = "probe {flag Bool :\n\
 source ~= \"source\"\n\
 target ~= \"old\"\n\
-if flag:\n\
+if flag {\n\
     ~target = source\n\
-else\n\
+else:\n\
     ~target = \"branch\"\n\
-;\n\
+}\n\
 ~target = \"replacement\"\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -931,21 +1322,21 @@ sentinel = 0\n\
 
 #[test]
 fn dedicated_alias_call_update_preserves_mixed_destination_roots() {
-    let source = "identity |input String| -> String:\n\
+    let source = "identity {input String  -> String:\n\
 return input\n\
-;\n\
-probe |flag Bool|:\n\
+}\n\
+probe {flag Bool :\n\
 argument ~= \"argument\"\n\
 source ~= \"source\"\n\
 target ~= \"old\"\n\
-if flag:\n\
+if flag {\n\
     ~target = source\n\
-else\n\
+else:\n\
     ~target = \"branch\"\n\
-;\n\
+}\n\
 unused = identity(argument)\n\
 sentinel = 0\n\
-;";
+}";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let (mut hir, type_environment) = lower_ast(
@@ -1065,9 +1456,9 @@ sentinel = 0\n\
 
 #[test]
 fn loop_local_alias_next_declaration_does_not_prolong_previous_loan() {
-    let source = "probe |flag Bool|:\n\
-                  data ~= 1\nloop flag:\nwriter ~= data\n\
-                  observed = copy writer\nsnapshot = copy data\n;\n;\n";
+    let source = "probe {flag Bool :\n\
+                  data ~= 1\nloop flag {\nwriter ~= data\n\
+                  observed = copy writer\nsnapshot = copy data\n}\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -1108,7 +1499,7 @@ fn check_unequal_path_alias_activity(
         bool_expression, expression, statement,
     };
 
-    let source = "scores ~{String = I32} = {\"Priya\" = 10}\nresult = scores\n";
+    let source = "scores ~[String = I32] = [\"Priya\" = 10]\nresult = scores\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
     let mut hir = lower_hir(
@@ -1297,10 +1688,10 @@ fn map_get_operation_result_alias_retains_receiver_root() {
     //      handling transfers the success value.
     // WHY: later conflict analysis reads this alias state; integration only sees the
     //      resulting conflict, not which root the get binding aliases.
-    let source = r#"scores ~{String = I32} = {"Priya" = 10}
-score = scores.get("Priya") catch:
+    let source = r#"scores ~[String = I32] = ["Priya" = 10]
+score = scores.get("Priya") catch {
 then 0
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1352,10 +1743,10 @@ fn map_remove_result_is_fresh_owned() {
     //      receiver alias root, unlike `get`.
     // WHY: the Fresh result-alias decision is a hidden transfer fact; if remove aliased
     //      the receiver, a later mutation would falsely conflict with the removed value.
-    let source = r#"scores ~{String = String} = {"Priya" = "ten"}
-removed = ~scores.remove("Priya") catch:
+    let source = r#"scores ~[String = String] = ["Priya" = "ten"]
+removed = ~scores.remove("Priya") catch {
 then ""
-;
+}
 sentinel = 0"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1412,11 +1803,11 @@ sentinel = 0"#;
 fn map_set_final_use_records_advisory_transfer_without_invalidating_roots() {
     // WHAT: `set` MayConsumeShared on final-use non-copy key and value inputs records transfer advice.
     // WHY: optional destruction responsibility must not rewrite mandatory source state.
-    let source = r#"scores ~{String = String} = {}
+    let source = r#"scores ~[String = String] = [=]
 key ~= "key"
 value ~= "hello"
-~scores.set(key, value) catch:
-;
+~scores.set(key, value) catch {
+}
 sentinel = 0"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1503,11 +1894,11 @@ sentinel = 0"#;
 
 #[test]
 fn earlier_nonconsuming_read_of_a_shared_row_downgrades_later_transfer() {
-    let source = r#"scores ~{String = String} = {}
+    let source = r#"scores ~[String = String] = [=]
 key ~= "key"
 value ~= "hello"
-~scores.set(key, value) catch:
-;
+~scores.set(key, value) catch {
+}
 sentinel = 0"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
@@ -1574,11 +1965,11 @@ fn map_set_later_use_keeps_mutable_inputs_borrowed() {
     // WHAT: `set` MayConsumeShared on later-use key and value inputs borrows rather than moving.
     // WHY: last-use classification must not unconditionally move; the root stays live so
     //      the binding remains usable, which a regression to always-move would break.
-    let source = r#"scores ~{String = String} = {}
+    let source = r#"scores ~[String = String] = [=]
 key ~= "key"
 value ~= "hello"
-~scores.set(key, value) catch:
-;
+~scores.set(key, value) catch {
+}
 key_label = key
 label = value
 "#;
@@ -1635,7 +2026,7 @@ label = value
 #[test]
 fn later_use_nested_map_literal_records_borrow_without_invalidating_root() {
     let source = r#"value ~= "hello"
-scores ~{String = {String = String}} = {"outer" = {"inner" = value}}
+scores ~[String = [String = String]] = ["outer" = ["inner" = value]]
 label = value
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -1684,7 +2075,7 @@ fn nested_map_literal_records_inner_transfer_without_invalidating_root() {
     // WHAT: a nested map literal records transfer advice for its inner value.
     // WHY: the work-stack traversal must leave mandatory source state intact.
     let source = r#"value ~= "hello"
-scores ~{String = {String = String}} = {"outer" = {"inner" = value}}
+scores ~[String = [String = String]] = ["outer" = ["inner" = value]]
 sentinel = 0"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1734,7 +2125,7 @@ fn struct_direct_load_keeps_optional_transfer_not_attempted() {
     // WHY: traversing struct fields must not apply map and collection ownership semantics.
     for later_use in ["sentinel = 0", "label = value"] {
         let source = format!(
-            "Point = |\nf String,\n|\nvalue ~= \"hello\"\npoint = Point(value)\n{later_use}\n"
+            "Point = (\nf String,\n)\nvalue ~= \"hello\"\npoint = Point(value)\n{later_use}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1770,7 +2161,7 @@ fn variant_direct_load_keeps_optional_transfer_not_attempted() {
     // WHY: traversing variants must preserve the same no-transfer behaviour as struct fields.
     for later_use in ["sentinel = 0", "label = value"] {
         let source = format!(
-            "Opt ::\nEmpty,\nSome | item String |,\n;\nvalue ~= \"hello\"\nopt = Opt::Some(value)\n{later_use}\n"
+            "Opt = (:\nEmpty,\nSome = ( item String ),\n)\nvalue ~= \"hello\"\nopt = Opt::Some(value)\n{later_use}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1805,9 +2196,9 @@ fn variant_direct_load_keeps_optional_transfer_not_attempted() {
 
 #[test]
 fn retained_alias_result_borrows_named_final_use_argument() {
-    let source = r#"alias |input String| -> String:
+    let source = r#"alias {input String  -> String:
 return input
-;
+}
 value ~= "hello"
 result = alias(value)
 sentinel = 0
@@ -1900,8 +2291,8 @@ fn retained_result_and_transfer_calls_share_one_actual_row_in_either_statement_o
             "inspect(value)\nretained = retain(value)\n"
         };
         let source = format!(
-            "retain |input String| -> String:\nreturn input\n;\n\
-             inspect |input String|:\n;\n\
+            "retain {{input String  -> String:\nreturn input\n}}\n\
+             inspect {{input String :\n}}\n\
              value ~= \"hello\"\n{calls}sentinel = 0\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
@@ -1979,8 +2370,8 @@ fn sibling_root_and_transfer_calls_share_one_actual_row_in_both_argument_positio
                 "inspect(value)\npair(value, value)\n"
             };
             let source = format!(
-                "pair |first String, second String|:\n;\n\
-                 inspect |input String|:\n;\n\
+                "pair {{first String, second String :\n}}\n\
+                 inspect {{input String :\n}}\n\
                  value ~= \"hello\"\n{calls}sentinel = 0\n"
             );
             let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
@@ -2055,20 +2446,20 @@ fn sibling_root_and_transfer_calls_share_one_actual_row_in_both_argument_positio
 
 #[test]
 fn retained_result_and_transfer_observations_merge_across_final_cfg_contexts() {
-    let source = r#"retain |input String| -> String:
+    let source = r#"retain {input String  -> String:
 return input
-;
-inspect |input String|:
-;
-caller |flag Bool|:
+}
+inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
-if flag:
+if flag {
     retained = retain(value)
-else
+else:
     inspect(value)
-;
+}
 sentinel = 0
-;"#;
+}"#;
 
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -2110,17 +2501,17 @@ sentinel = 0
 
 #[test]
 fn actual_cfg_rows_preserve_all_transfer_and_ignore_absent_contexts() {
-    let both_branches_transfer = r#"inspect |input String|:
-;
-caller |flag Bool|:
+    let both_branches_transfer = r#"inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
-if flag:
+if flag {
     inspect(value)
-else
+else:
     inspect(value)
-;
+}
 sentinel = 0
-;"#;
+}"#;
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(both_branches_transfer);
         let registry = default_external_package_registry(&mut string_table);
@@ -2151,17 +2542,17 @@ sentinel = 0
         );
     }
 
-    let one_branch_transfer = r#"inspect |input String|:
-;
-caller |flag Bool|:
+    let one_branch_transfer = r#"inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
-if flag:
+if flag {
     inspect(value)
-else
+else:
     unused ~= "unused"
-;
+}
 sentinel = 0
-;"#;
+}"#;
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(one_branch_transfer);
         let registry = default_external_package_registry(&mut string_table);
@@ -2192,17 +2583,17 @@ sentinel = 0
 
 #[test]
 fn actual_cfg_transfer_and_ordinary_definition_merge_conservatively() {
-    let source = r#"inspect |input String|:
-;
-caller |flag Bool|:
+    let source = r#"inspect {input String :
+}
+caller {flag Bool :
 value ~= "hello"
-if flag:
+if flag {
     inspect(value)
-else
+else:
     ordinary = value
-;
+}
 sentinel = 0
-;"#;
+}"#;
 
     for reverse_successor_visit in [false, true] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
@@ -2410,21 +2801,24 @@ fn transparent_fallible_success_projection_preserves_retained_alias_root() {
     //      borrows or receives optional transfer responsibility; treating the unwrap as an aggregate
     //      creates a self-conflict and
     //      can lose the root needed by the retained-result state.
-    let source = r#"User = |
+    let source = r#"User = (
 score I32,
-|
+)
 
-identity |value User| -> User:
+identity {value User  -> User:
 return value
-;
+}
 
-load_user || -> User, Error!:
+load_user {available Bool  -> User, Error!:
+if available {
+return User(1)
+}
 return! Error("missing user")
-;
+}
 
-compute || -> User, Error!:
-return identity(load_user()!)
-;
+compute {available Bool  -> User, Error!:
+return identity(load_user(available)!)
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -2531,7 +2925,7 @@ return identity(load_user()!)
 }
 
 #[test]
-fn retained_unknown_result_borrows_possible_final_use_argument() {
+fn a_retained_native_slot_borrows_the_argument_without_aliasing_the_fresh_slot() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let types = TypeEnvironment::new();
@@ -2548,7 +2942,7 @@ fn retained_unknown_result_borrows_possible_final_use_argument() {
             }],
             return_contract: external_returns(
                 vec![
-                    ExternalReturnSlot::fresh(ExternalAbiType::Utf8Str),
+                    ExternalReturnSlot::alias_args(ExternalAbiType::Utf8Str, vec![0]),
                     ExternalReturnSlot::fresh(ExternalAbiType::Utf8Str),
                 ],
                 Some(ExternalSignatureType::Abi(ExternalAbiType::Utf8Str)),
@@ -2758,14 +3152,19 @@ fn retained_unknown_result_borrows_possible_final_use_argument() {
         })
         .expect("should locate the unknown-return function")
         .id;
-    assert_eq!(
-        report
-            .analysis
-            .public_call_summaries
-            .get(&unknown_function_id)
-            .expect("unknown-return function should have a call summary")
-            .return_alias,
-        FunctionReturnAliasSummary::Unknown
+    let FunctionReturnAliasSummary::Known(facts) =
+        &report.analysis.public_call_summaries[&unknown_function_id].return_alias
+    else {
+        panic!("the native forwarder should publish the ordered success slots");
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{EntryPort, ObjectRef, ValueSource};
+    assert!(
+        super::borrow_checker_call_summary_tests::result_sources(&facts.success, 0)
+            .iter()
+            .any(|source| {
+                let ValueSource::Allocation(ObjectRef::Entry(port)) = source else { return false };
+                matches!(&facts.ports[port.0 as usize], EntryPort::Value { parameter: 0, path } if path.is_empty())
+            })
     );
 
     let argument_local = find_local_by_name(&hir, &path_fork, &string_table, "argument")
@@ -2809,7 +3208,7 @@ fn retained_unknown_result_borrows_possible_final_use_argument() {
         "a retained unknown result must not move a possible source root, got mode {:?}",
         argument_snapshot.mode
     );
-    for call_result_local in success_results {
+    for (slot, call_result_local) in success_results.iter().enumerate() {
         let result_snapshot = entry_state
             .locals
             .iter()
@@ -2826,9 +3225,10 @@ fn retained_unknown_result_borrows_possible_final_use_argument() {
             "retained unknown result should not be a write-through alias binding, got mode {:?}",
             result_snapshot.mode
         );
-        assert!(
+        assert_eq!(
             result_snapshot.alias_roots.contains(&argument_local),
-            "retained unknown result should retain the possible argument root, got {:?}",
+            slot == 0,
+            "only the first native slot retains the argument, got {:?}",
             result_snapshot.alias_roots
         );
     }
@@ -2976,6 +3376,7 @@ fn collect_statement_values(
             }
             collect_expression_values(expressions, *value, out);
         }
+        HirStatementKind::ReserveCallOperand { .. } => {}
         HirStatementKind::Call { args, .. } => {
             for argument in expressions.values(*args) {
                 collect_expression_values(expressions, *argument, out);
@@ -3038,9 +3439,6 @@ fn collect_terminator_values(
                 if let Some(value) = arm.pattern.value() {
                     collect_expression_values(expressions, value, out);
                 }
-                if let Some(guard) = arm.guard {
-                    collect_expression_values(expressions, guard, out);
-                }
             }
         }
         HirTerminator::Return(values) => {
@@ -3088,14 +3486,14 @@ fn catch_failed_argument_releases_earlier_shared_and_mutable_call_borrows() {
     for parameter in ["String", "~String"] {
         let access = if parameter == "~String" { "~" } else { "" };
         let source = format!(
-            "identity |input {parameter}| -> String:\nreturn input\n;\n\
-             combine |text String, count I32| -> String:\nreturn text\n;\n\
-             probe |trigger I32| -> String:\n\
+            "identity {{input {parameter}  -> String:\nreturn input\n}}\n\
+             combine {{text String, count I32  -> String:\nreturn text\n}}\n\
+             probe {{trigger I32  -> String:\n\
              data ~= \"before\"\n\
-             return combine(identity({access}data), trigger + 2147483647) catch:\n\
+             return combine(identity({access}data), trigger + 2147483647) catch {{\n\
                  ~data = \"handler\"\n\
                  then data\n\
-             ;\n;\n"
+             }}\n}}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut string_table);
@@ -3159,10 +3557,10 @@ fn catch_failed_argument_keeps_optional_transfer_consistent_with_handler_use() {
         ("\"fallback\"", OptionalTransferStatus::Transfer),
     ] {
         let source = format!(
-            "produce |input String| -> String:\nreturn \"fresh\"\n;\n\
-             combine |text String, count I32| -> String:\nreturn text\n;\n\
-             probe |data ~String, trigger I32| -> String:\n\
-             return combine(produce(data), trigger + 2147483647) catch then {handler_value}\n;\n"
+            "produce {{input String  -> String:\nreturn \"fresh\"\n}}\n\
+             combine {{text String, count I32  -> String:\nreturn text\n}}\n\
+             probe {{data ~String, trigger I32  -> String:\n\
+             return combine(produce(data), trigger + 2147483647) catch then {handler_value}\n}}\n"
         );
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
         let registry = default_external_package_registry(&mut string_table);
@@ -3224,14 +3622,14 @@ fn catch_failed_argument_keeps_optional_transfer_consistent_with_handler_use() {
 
 #[test]
 fn catch_handler_numeric_failure_returns_outward_without_success_local() {
-    let source = "identity |input String| -> String:\nreturn input\n;\n\
-                  combine |text String, count I32| -> String:\nreturn text\n;\n\
-                  probe |input String, trigger I32| -> String, Error!:\n\
-                  return combine(identity(input), trigger + 2147483647) catch:\n\
+    let source = "identity {input String  -> String:\nreturn input\n}\n\
+                  combine {text String, count I32  -> String:\nreturn text\n}\n\
+                  probe {input String, trigger I32  -> String, Error!:\n\
+                  return combine(identity(input), trigger + 2147483647) catch {\n\
                       handler_local = \"handler\"\n\
                       count = trigger + 2147483647\n\
                       then handler_local\n\
-                  ;\n;\n";
+                  }\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
@@ -3287,10 +3685,10 @@ fn catch_handler_numeric_failure_returns_outward_without_success_local() {
 
 #[test]
 fn catch_handler_cannot_load_never_initialised_success_call_result() {
-    let source = "identity |input String| -> String:\nreturn input\n;\n\
-                  combine |text String, count I32| -> String:\nreturn text\n;\n\
-                  probe |input String, trigger I32| -> String:\n\
-                  return combine(identity(input), trigger + 2147483647) catch then \"fallback\"\n;\n";
+    let source = "identity {input String  -> String:\nreturn input\n}\n\
+                  combine {text String, count I32  -> String:\nreturn text\n}\n\
+                  probe {input String, trigger I32  -> String:\n\
+                  return combine(identity(input), trigger + 2147483647) catch then \"fallback\"\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let mut hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
@@ -3356,13 +3754,13 @@ fn catch_handler_cannot_load_never_initialised_success_call_result() {
 }
 
 #[test]
-fn equal_depth_diamond_merges_both_roots_in_one_merge_visit() {
+fn unequal_depth_diamond_merges_both_roots_in_one_merge_visit() {
     use crate::compiler_frontend::tests::hir_fixture_support::{
         bool_expression, expression, statement,
     };
 
-    let source = "left ~{String = I32} = {\"Priya\" = 10}\n\
-                  right ~{String = I32} = {\"Rob\" = 20}\n\
+    let source = "left ~[String = I32] = [\"Priya\" = 10]\n\
+                  right ~[String = I32] = [\"Rob\" = 20]\n\
                   view = left\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -3423,12 +3821,12 @@ fn equal_depth_diamond_merges_both_roots_in_one_merge_visit() {
     assert_eq!(*target, view);
     *value = right_value;
 
-    // Both arms sit one edge from the entry, so breadth-first scheduling reaches the merge from
-    // the left arm and grows its input from the right arm before the merge is popped.
+    // Add an extra hop on the right so a FIFO worklist visits the merge before that arm arrives.
     let base = hir.blocks.len() as u32;
     let left_arm = BlockId(base);
     let right_arm = BlockId(base + 1);
-    let merge = BlockId(base + 2);
+    let right_relay = BlockId(base + 2);
+    let merge = BlockId(base + 3);
     let exit_terminator = hir.blocks[entry_id.0 as usize].terminator.clone();
     let condition = bool_expression(true, builtin_type_ids::BOOL, region, &mut hir.expressions);
     hir.blocks[entry_id.0 as usize].terminator = HirTerminator::If {
@@ -3460,6 +3858,16 @@ fn equal_depth_diamond_merges_both_roots_in_one_merge_visit() {
             region,
             locals: vec![],
             statements: vec![right_definition],
+            terminator: HirTerminator::Jump {
+                target: right_relay,
+                args: vec![],
+            },
+        },
+        HirBlock {
+            id: right_relay,
+            region,
+            locals: vec![],
+            statements: vec![],
             terminator: jump_to_merge,
         },
         HirBlock {
@@ -3482,8 +3890,391 @@ fn equal_depth_diamond_merges_both_roots_in_one_merge_visit() {
     assert!(merge_view.alias_roots.contains(&left));
     assert!(merge_view.alias_roots.contains(&right));
 
-    // Entry, both arms and the merge: the grown merge input is visited once, not once per arm.
+    // The merge runs once even though the two arms need different numbers of visits.
     let summary = &report.analysis.function_summaries[&start];
-    assert_eq!(summary.reachable_blocks, 4);
-    assert_eq!(summary.worklist_iterations, 4);
+    assert_eq!(summary.reachable_blocks, 5);
+    assert_eq!(summary.worklist_iterations, 5);
+}
+
+#[test]
+fn cold_and_stabilized_facts_match_with_an_abandoning_exit() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        check_borrows, seed_call_summaries, stabilize_call_metadata,
+    };
+    use crate::compiler_frontend::hir::hir_side_table::{CallOperandEdge, CallOperandSuccessor};
+
+    let fixture = PreparedHirFixture::new(
+        r#"
+observe {target ~I32, number I32  -> I32:
+    return target + number
+}
+later {number I32  -> I32, Error!:
+    if number is 0 {
+        return! Error("later")
+    }
+    return number
+}
+probe {slot ~I32, number I32  -> I32:
+    result = observe(~slot, later(number)) catch then 0
+    return result
+}
+"#,
+    );
+    let module = &fixture.hir;
+    let schedule = module.side_table.call_operands();
+    let (error_adapter, site) = module
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator {
+            HirTerminator::Invoke { failure, .. } => Some(*failure),
+            _ => None,
+        })
+        .find_map(|error_adapter| {
+            // The Invoke feeds an edge-local error slot. The adapter leaves the outer call
+            // scope when it forwards that slot to the catch handler.
+            let exits = schedule.exits(CallOperandEdge {
+                source: error_adapter,
+                successor: CallOperandSuccessor::Jump,
+            });
+            exits.first().map(|&site| (error_adapter, site))
+        })
+        .expect("the nested invoke's error adapter abandons the outer operands");
+    let reservation = schedule
+        .site(site)
+        .unwrap()
+        .stages()
+        .next()
+        .expect("the abandoning edge closes a staged operand")
+        .statement;
+
+    let cold = run_prepared_borrow_checker(&fixture).expect("cold validation");
+    assert!(cold.analysis.statement_facts.contains_key(&reservation));
+    assert!(cold.analysis.terminator_facts.contains_key(&error_adapter));
+
+    let projection = fixture.type_projection();
+    let mut stabilized = seed_call_summaries(module, &fixture.paths, &fixture.strings)
+        .expect("declaration contracts");
+    stabilize_call_metadata(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+        &projection,
+        &mut stabilized,
+        None,
+    )
+    .expect("call metadata stabilizes");
+    let refreshed = check_borrows(
+        module,
+        &module.type_environment,
+        &fixture.packages,
+        &fixture.paths,
+        &fixture.strings,
+        (stabilized.analysis.public_call_summaries, &projection),
+    )
+    .expect("validation against stabilized contracts");
+    assert_eq!(
+        cold.analysis.statement_facts,
+        refreshed.analysis.statement_facts
+    );
+    assert_eq!(
+        cold.analysis.terminator_facts,
+        refreshed.analysis.terminator_facts
+    );
+    assert_eq!(cold.analysis.value_facts, refreshed.analysis.value_facts);
+}
+
+#[test]
+fn recovering_handler_preserves_an_enclosing_call_reservation() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        check_borrows, seed_call_summaries, stabilize_call_metadata,
+    };
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandCallee, CallOperandDispatch, CallOperandEdge, CallOperandStage,
+        CallOperandStageKind, CallOperandSuccessor,
+    };
+    use crate::compiler_frontend::hir::statements::CallOperandKey;
+    use crate::compiler_frontend::hir::validate_hir_module;
+
+    for (writes, abandons) in [(true, false), (false, false), (true, true)] {
+        // Lower a legal standalone catch for the typed error adapter, result join and handler
+        // regions. Move the outer operand start ahead of it to model recovery inside an operand.
+        let mut fixture = PreparedHirFixture::new(
+            r#"
+observe {target ~I32, number I32  -> I32:
+    return target + number
+}
+later {number I32  -> I32, Error!:
+    if number is 0 {
+        return! Error("later")
+    }
+    return number
+}
+probe {slot ~I32, number I32  -> I32:
+    value = later(number) catch {
+        ~slot = 3
+        then 0
+    }
+    return observe(~slot, value)
+}
+"#,
+        );
+        let module = &mut fixture.hir;
+        let function = |name| {
+            module
+                .functions
+                .iter()
+                .find(|function| {
+                    module.side_table.resolve_function_name(
+                        function.id,
+                        &fixture.paths,
+                        &fixture.strings,
+                    ) == Some(name)
+                })
+                .expect("fixture function")
+        };
+        let observe = CallTarget::Local(function("observe").id);
+        let later = CallTarget::Local(function("later").id);
+        let probe = function("probe");
+        let (owner, slot) = (probe.id, probe.params[0]);
+        let (producer, failure, success) = module
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { target, .. },
+                    failure,
+                    success,
+                    ..
+                } if *target == later => Some((block.id, *failure, *success)),
+                _ => None,
+            })
+            .expect("fallible later operand");
+        let (dispatch, operand) = module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                HirStatementKind::Call { target, args, .. } if *target == observe => {
+                    Some((statement.id, module.expressions.values(*args)[0]))
+                }
+                _ => None,
+            })
+            .expect("outer dispatch");
+        let (handler, write, return_value, write_span) = collect_reachable_blocks(module, failure)
+            .into_iter()
+            .find_map(|block| {
+                module.blocks[block.0 as usize]
+                    .statements
+                    .iter()
+                    .find_map(|statement| match &statement.kind {
+                        HirStatementKind::Write {
+                            target: HirWriteTarget::AssignPlace(place),
+                            value,
+                        } if place.root == slot => {
+                            Some((block, statement.id, *value, statement.span))
+                        }
+                        _ => None,
+                    })
+            })
+            .expect("failure path reaches the handler write");
+        let reaches_dispatch = |entry| {
+            collect_reachable_blocks(module, entry)
+                .into_iter()
+                .any(|block| {
+                    module.blocks[block.0 as usize]
+                        .statements
+                        .iter()
+                        .any(|stmt| stmt.id == dispatch)
+                })
+        };
+        assert!(reaches_dispatch(handler) && reaches_dispatch(success));
+
+        let reserve = HirNodeId(u32::MAX - 1);
+        let operand_span = module
+            .expressions
+            .expression(operand)
+            .span
+            .or_else(|| module.side_table.value_ast_span(operand));
+        let schedule = module.side_table.call_operands_mut();
+        let site = schedule
+            .insert_site(owner, CallOperandCallee::Callable(observe), 2, None)
+            .expect("outer operand site");
+        let key = CallOperandKey { site, abi_slot: 0 };
+        schedule
+            .insert_stage(CallOperandStage {
+                key,
+                statement: reserve,
+                kind: CallOperandStageKind::Whole,
+                presentation: operand,
+            })
+            .expect("whole reservation");
+        schedule
+            .set_dispatch(site, CallOperandDispatch::Statement(dispatch))
+            .expect("dispatch");
+        if abandons {
+            schedule
+                .set_exits(
+                    CallOperandEdge {
+                        source: producer,
+                        successor: CallOperandSuccessor::InvokeFailure,
+                    },
+                    &[site],
+                )
+                .expect("abandon on failure before the write");
+        }
+        let reservation = HirStatement {
+            id: reserve,
+            span: operand_span,
+            kind: HirStatementKind::ReserveCallOperand { key, operand },
+        };
+        module.side_table.map_statement(operand_span, &reservation);
+        module.blocks[producer.0 as usize]
+            .statements
+            .push(reservation);
+        if !writes {
+            module.blocks[handler.0 as usize]
+                .statements
+                .retain(|statement| statement.id != write);
+        }
+        if abandons {
+            // The abandoning arm returns without joining the path that owns the dispatch.
+            let returned = module
+                .expressions
+                .append_values(&[return_value], write_span)
+                .expect("handler result");
+            module.blocks[handler.0 as usize].terminator = HirTerminator::Return(returned);
+        }
+        validate_hir_module(module, &module.type_environment, &fixture.packages)
+            .expect("synthetic inner recovery HIR validates");
+
+        let cold = run_prepared_borrow_checker(&fixture);
+        let module = &fixture.hir;
+        let projection = fixture.type_projection();
+        let mut stabilized =
+            seed_call_summaries(module, &fixture.paths, &fixture.strings).expect("seed contracts");
+        stabilize_call_metadata(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            &projection,
+            &mut stabilized,
+            None,
+        )
+        .expect("stabilize allocation summaries without diagnosing access");
+        let refreshed = check_borrows(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            (stabilized.analysis.public_call_summaries, &projection),
+        );
+        for result in [cold, refreshed] {
+            if writes && !abandons {
+                let error = result.expect_err("a recovering handler still has the outer hold");
+                let draft = error
+                    .into_draft_or_infrastructure()
+                    .expect("a borrow diagnostic");
+                let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+                let diagnostic = bag.first().expect("the handler write conflicts");
+                let view = diagnostic
+                    .family_view::<InvalidMutableAccessView>()
+                    .expect("invalid mutable access");
+                assert_eq!(
+                    view.reason,
+                    InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess
+                );
+                assert!(view.read_only_access.is_none());
+                assert!(view.related_place.is_some(), "the held slot is named");
+                assert!(
+                    matches!(diagnostic.primary_site(), SiteRef::Local(span) if Some(span) == write_span)
+                );
+                assert!(
+                    diagnostic.durable_labels().any(|label| {
+                        matches!(label.site, SiteRef::Local(span) if Some(span) == operand_span)
+                    }),
+                    "the original reservation is labelled"
+                );
+            } else {
+                let report = result.expect("a non-writing recovery or a true abandonment is legal");
+                assert!(report.analysis.statement_facts.contains_key(&reserve));
+                assert!(report.analysis.statement_facts.contains_key(&dispatch));
+                assert!(report.analysis.terminator_facts.contains_key(&handler));
+                assert_eq!(report.analysis.statement_facts.contains_key(&write), writes);
+            }
+        }
+    }
+}
+
+fn assert_alias_read_conflict(source: &str, operation: &str) {
+    let draft = check_place_access_source(source)
+        .expect_err("an admitted alias entry must reject the later read")
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    let view = diagnostic
+        .family_view::<SharedMutableConflictView>()
+        .expect("shared mutable conflict");
+    assert_eq!(
+        view.existing_access,
+        crate::compiler_frontend::compiler_messages::BorrowAccessKind::Mutable
+    );
+    assert_eq!(
+        view.requested_access,
+        crate::compiler_frontend::compiler_messages::BorrowAccessKind::Shared
+    );
+    let start = source.find(operation).expect("authored operation");
+    assert!(
+        matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span.local().inline_range()
+                .is_some_and(|range| range.start() as usize == start)
+        ),
+        "expected rejection at {operation}, got {:?}",
+        diagnostic.primary_site()
+    );
+}
+
+#[test]
+fn root_and_projected_alias_entries_reject_the_read_after_retarget() {
+    for source in [
+        include_str!(
+            "../../../../../tests/cases/borrow_root_alias_entry_retarget_rejected/input/@entry.moth"
+        ),
+        include_str!(
+            "../../../../../tests/cases/borrow_projected_alias_entry_retarget_rejected/input/@entry.moth"
+        ),
+    ] {
+        assert_alias_read_conflict(source, "dest.length()");
+    }
+}
+
+#[test]
+fn forwarded_alias_entry_rejects_the_caller_read() {
+    assert_alias_read_conflict(
+        "set {dest ~[I32], source ~[I32] :\n    \
+         ~dest = source\n}\n\
+         f {dest ~[I32] :\n    \
+         root ~= [1]\n    \
+         source ~= root\n    \
+         set(~dest, ~source)\n    \
+         first = dest.length()\n    \
+         second = source.length()\n}\n\
+         f([0])\n",
+        "dest.length()",
+    );
+}
+
+#[test]
+fn field_update_accepts_slot_and_alias_entries() {
+    let source = include_str!(
+        "../../../../../tests/cases/borrow_field_update_alias_entry_accepted/input/@entry.moth"
+    );
+    check_place_access_source(&format!("{source}\nf(Leaf(0))\n"))
+        .expect("a field update does not depend on the outer entry role");
 }

@@ -1,0 +1,6 @@
+holder #[I32] = [:[0][from]]
+
+$export
+put type T {value T -> [T]: return [value]}
+$export
+make_imported type T {unused T -> [I32]: return [holder, 3:]}

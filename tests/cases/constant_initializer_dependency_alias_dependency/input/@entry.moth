@@ -2,4 +2,5 @@
 
 total #I32 = value + 1
 
-~[:[total]]
+$runtime
+[:[total]]

@@ -1,45 +1,23 @@
-A trait forms an explicit nominal method contract. A type satisfies a trait only when source declares conformance.
-
-### Trait declaration syntax
-
-[codeblock, $code "moth":
-    DISPLAY_TEXT must:
-        display |This| -> String
-    ;
-]
-
-### Exact trait declaration contract
-
-- A trait is an explicit nominal method contract.
-- Trait names use all-caps identifiers.
-- Trait declarations are top-level.
-- `TRAIT must:` opens a trait declaration.
-- One final semicolon closes the declaration.
-- An inline trait closes on the line containing its `must:`. A multiline trait closes with `;` alone on its own line.
-- Only whitespace or a `--` comment may follow the declaration's closer on its line.
-- Requirements are method signatures only.
-- Marker traits with no requirements are valid.
-- Traits are compile-time static contracts.
-- Traits are not runtime values.
-- Static non-method requirements are deferred.
-- Generic traits and generic trait methods are outside scope.
-
-Declaration placement follows @../language-overview/#blocks-and-statements (Blocks and statements).
-
-### Marker traits
+Give the trait an `UPPER_CASE` name at the top level. Write `=` and one or
+more requirements in braces. Separate them with commas. A trailing comma
+is optional. Newlines alone do not separate members.
 
 [codeblock, $code "moth":
-    SERIALIZABLE must:
-    ;
+    CAPTIONED = {
+        caption String,
+        display {This -> String},
+    }
 ]
 
-A marker trait carries no requirements but still represents a deliberate contract that a type may declare.
+The first requirement describes a common field. The second describes a
+receiver method. Each name can occur only once across both kinds. Traits
+and their requirements have no type parameters or implementations.
 
-### Traits are not value types
+`Item = {}` declares an unrestricted reusable generic. Whitespace and
+comments inside the braces do not add a requirement. Moth classifies the
+declaration before checking its name. Capitalisation cannot turn an empty
+list into a marker trait. `ANY` has no special meaning.
 
-A trait name may appear in trait declarations, conformance declarations and generic bounds. It is invalid as an ordinary variable, parameter, field, return, collection element, choice payload or alias target type.
-
-### Concepts related to trait declarations
-
-- For requirement syntax see @#trait-requirements (Trait requirements).
-- For conformance see @#conformance (Conformance).
+Use a trait as a @#generic-trait-bounds (generic limit) or directly on a
+required input of an ordinary free function. See @#trait-design-scope
+(Trait design scope) for the exact boundary.

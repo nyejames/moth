@@ -1,0 +1,16 @@
+card #= [:[from 1]|[from]|[from 1]]
+
+head {text String -> String:
+    return [:<[text]>]
+}
+
+render {text String, n I32 -> String:
+    return [card, head(text), loop 0 to n |i|:[i]]
+}
+
+decorated {text String, n I32 -> String:
+    return [..text, card, head(text), loop 0 to n |i|:[i]]
+}
+
+$runtime
+[:[render("pos", 2)]#[render("skip", 0)]#[decorated("pre", 2)]#[decorated("skip", 0)]]

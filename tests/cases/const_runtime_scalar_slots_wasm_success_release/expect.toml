@@ -1,0 +1,5 @@
+[backends.html_wasm]
+mode = "success"
+flags = ["release"]
+warnings = "forbid"
+rendered_output_exact = "7/3"

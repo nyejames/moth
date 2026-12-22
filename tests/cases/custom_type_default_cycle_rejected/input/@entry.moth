@@ -1,0 +1,2 @@
+Box = (width I32 = observed)
+observed #I32 = Box().width

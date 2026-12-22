@@ -1,3 +1,4 @@
 @requirements DESCRIBE
 
-~[:trait_requirement_unimported_type_rejected [1]]
+$runtime
+[:trait_requirement_unimported_type_rejected [1]]

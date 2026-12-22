@@ -28,15 +28,15 @@ Moth template files escape HTML characters in Markdown text. Raw HTML tags such 
 In `$md`, backticks delimit inline code, not raw strings. Empty spans, repeated backtick runs, unmatched backticks, multiline spans, variable-length delimiters and fenced code blocks are not part of the `$md` flavour.
 
 Backticks do not escape Moth template brackets. To display literal template
-syntax in inline code, insert a quoted String. For example,
-`["~[...]"]` displays the runtime-fragment syntax. See
+syntax in inline code, insert a quoted string. For example,
+`["[...]"]` displays the fragment syntax. See
 @../templates/#markdown-formatting (Markdown formatting) for the full example.
 
 ### Links use Moth-aware syntax
 
 Use `@/docs/packages (Packages)` for internal routes or `@https://example.com (Example)` for external links. Ordinary ["[label](path)"] Markdown links belong to Plain Markdown and aren't parsed as links by a moth template's `$md` formatter.
 
-A target beginning with a single `/` is a site route and renders through the site root, so the configured `origin` is applied for you. Relative, fragment, protocol-relative and absolute targets render literally. See @../templates/#markdown-formatting (Markdown formatting).
+A target beginning with a single `/` is a site route and renders through the site root, so the configured `origin` is applied for you. Use `@::hello (Read)` to check a generated child link. Ordinary relative, fragment, protocol-relative and absolute targets render literally. See @../templates/#markdown-formatting (Markdown formatting).
 
 ### `--` is content
 

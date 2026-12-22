@@ -53,7 +53,7 @@ pub struct BuilderSurface {
     /// Statically known named destinations for direct top-level const contributions.
     ///
     /// WHAT: read-only builder input to frontend root-fragment routing.
-    /// WHY: the compiler validates `[$in name: ...]` targets and assigns the destination without
+    /// WHY: the compiler validates `[in name: ...]` targets and assigns the destination without
     ///      knowing any builder's slot names.
     builder_root_slots: BuilderRootSlotSchema,
 }
@@ -156,7 +156,7 @@ impl BuilderSurface {
     /// overlapping source-backed and binding-backed package paths.
     /// WHY: definition errors must fail before authored config or project source is compiled.
     pub(crate) fn validate(&self) -> Result<(), BuilderSurfaceValidationError> {
-        // `_` is a wildcard token. `$in` accepts symbols even when declaration naming policy
+        // `_` is a wildcard token. `in` accepts symbols even when declaration naming policy
         // reserves their spelling, so use exact source-word classification rather than that policy.
         for name in self.builder_root_slots.names() {
             if name == "_" || !is_identifier(name) || classify_source_word(name).is_some() {
@@ -283,12 +283,10 @@ impl BuilderSurface {
 /// The grouped `project #= (...)` record schema with compiler-owned fields only.
 ///
 /// WHAT: `name` and the remaining compiler-owned project fields are optional. An omitted name
-///       defaults to the selected directory name; version absence stays optional. Additional
-///       authored metadata is preserved.
-/// WHY: compiler-owned project fields must stay off builder section schemas, and open
-///      metadata must survive for `@project`.
+///       defaults to the selected directory name. Version absence stays optional.
+/// WHY: project settings and their publication through `@project` are compiler-owned.
 fn compiler_project_record_schema() -> ConfigSchema {
-    let mut schema = ConfigSchema::new("project record", UnknownFieldPolicy::Preserve);
+    let mut schema = ConfigSchema::new("project record", UnknownFieldPolicy::Reject);
     let root = schema.root();
 
     schema
@@ -298,6 +296,12 @@ fn compiler_project_record_schema() -> ConfigSchema {
         .register_field(
             root,
             ConfigSchemaField::optional("version", ConfigFieldShape::String).configurable(),
+        )
+        .expect("project schema is under construction");
+    schema
+        .register_field(
+            root,
+            ConfigSchemaField::string_collection("package_libraries"),
         )
         .expect("project schema is under construction");
     schema

@@ -1,0 +1,9 @@
+local ~= 2
+first ~= 0
+second ~= 1
+~first = local
+~second = first
+observed = second
+~first = 9
+$runtime
+[:seen=[observed] first=[first]]

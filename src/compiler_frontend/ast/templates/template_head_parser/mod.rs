@@ -12,7 +12,6 @@
 //  Submodules
 // -------------------------
 
-mod child_decorators;
 mod control_flow_suffix;
 pub(crate) mod core_directives;
 pub(crate) mod directive_args;
@@ -24,6 +23,13 @@ mod head_parser;
 //  Public API
 // -------------------------
 
-pub(crate) use child_decorators::finish_child_decorators;
-pub(crate) use head_expressions::validate_template_head_value_type;
-pub(crate) use head_parser::{ParsedTemplateHead, TemplateHeadParseRequest, parse_template_head};
+pub(super) use head_expressions::install_receiver;
+pub(crate) use head_expressions::{
+    validate_head_spread, validate_text_head_element, with_spread_witness,
+};
+pub(super) use head_parser::complete_receiver_operand;
+pub(crate) use head_parser::{
+    HeadFrame, ParsedTemplateHead, PrescannedHeadRole, TemplateHeadLookup,
+    TemplateHeadParseRequest, complete_head_operand, parse_template_head,
+    resolve_eager_ordered_constant_reference,
+};

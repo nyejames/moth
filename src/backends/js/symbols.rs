@@ -1,10 +1,10 @@
 //! Symbol map construction for the JavaScript backend.
 //!
 //! Builds deterministic JS identifier names for selected HIR functions, locals and fields before
-//! code emission begins, and indexes the published local mutability that definitions consume.
+//! code emission begins.
 
 use crate::backends::js::JsEmitter;
-use crate::backends::js::identifiers::{is_js_reserved, sanitize_identifier};
+use crate::backends::js::identifiers::sanitize_identifier;
 use crate::compiler_frontend::builtins::error_type::{ERROR_FIELD_CODE, ERROR_FIELD_MESSAGE};
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
@@ -122,24 +122,35 @@ impl<'hir> JsEmitter<'hir> {
         let mut field_specs = Vec::new();
         let release_symbol_names = self.use_release_symbol_names();
 
-        for hir_struct in &self.hir.structs {
-            for field in &hir_struct.fields {
-                let leaf_name = self
-                    .hir
-                    .side_table
-                    .field_name_path(field.id)
-                    .and_then(|path| self.path_table.component(path))
-                    .map(|component| self.string_table.resolve(component))
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::BackendLowering, format!(
+        let field_ids = self
+            .hir
+            .structs
+            .iter()
+            .flat_map(|item| item.fields.iter().map(|field| field.id))
+            .chain(
+                self.hir
+                    .choices
+                    .iter()
+                    .flat_map(|item| item.common_fields.iter().map(|field| field.id)),
+            );
+        for field_id in field_ids {
+            let leaf_name = self
+                .hir
+                .side_table
+                .field_name_path(field_id)
+                .and_then(|path| self.path_table.component(path))
+                .map(|component| self.string_table.resolve(component))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::BackendLowering,
+                        format!(
                             "JavaScript field symbol generation has no source name for FieldId({})",
-                            field.id.0
-                        ))
-                    })?;
-                let raw_name = build_field_symbol_raw(leaf_name, release_symbol_names);
-
-                field_specs.push((field.id, raw_name));
-            }
+                            field_id.0
+                        ),
+                    )
+                })?;
+            let raw_name = build_field_symbol_raw(leaf_name, release_symbol_names);
+            field_specs.push((field_id, raw_name));
         }
 
         field_specs.sort_by_key(|(field_id, _)| field_id.0);
@@ -152,15 +163,7 @@ impl<'hir> JsEmitter<'hir> {
     }
 
     fn assign_unique_identifier(&mut self, raw: &str) -> String {
-        let mut identifier = sanitize_identifier(raw);
-
-        if is_js_reserved(&identifier) {
-            identifier = format!("_{identifier}");
-        }
-
-        if identifier.is_empty() {
-            identifier = "_value".to_owned();
-        }
+        let identifier = sanitize_identifier(raw);
 
         let mut candidate = identifier.clone();
         let mut suffix = 1usize;
@@ -205,6 +208,7 @@ pub(super) fn build_field_symbol_raw(leaf_name: &str, release_build: bool) -> St
     }
 }
 
+/// The fixed prefixes keep locally assigned symbols outside the JavaScript keyword set.
 fn build_symbol_raw(
     kind_tag: &str,
     id: u32,

@@ -14,7 +14,10 @@ use super::{
     ParsedMarkdownMarker, ParsedMarkdownReference, atom_char,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::formatter_contract::FormatterOutputPiece;
+use crate::compiler_frontend::ast::templates::formatter_contract::{
+    FormatterAnchorId, FormatterOpaqueKind, FormatterOutputPiece,
+};
+use rustc_hash::FxHashSet;
 
 /// Inline-rendered content plus the section markers found in this block.
 pub(super) struct RenderedInline {
@@ -35,15 +38,17 @@ pub(super) struct RenderedInline {
 ///   and child-template lines own a wrapper, so the inline walk only renders content.
 pub(super) fn render_inline_atoms(
     atoms: MarkdownAtomsRef<'_>,
+    inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<RenderedInline, TemplateError> {
-    let mut renderer = InlineRenderer::new();
+    let mut renderer = InlineRenderer::new(inline_code_anchors);
     renderer.render_atoms(atoms)?;
     Ok(renderer.finish())
 }
 
 /// Output and emphasis state shared by every inline construct in one block.
-struct InlineRenderer {
+struct InlineRenderer<'a> {
     output: MarkdownOutputBuilder,
+    inline_code_anchors: Option<&'a mut FxHashSet<FormatterAnchorId>>,
     emphasis_strength: Option<usize>,
     pending_open_strength: usize,
     markers: Vec<ParsedMarkdownMarker>,
@@ -54,10 +59,11 @@ struct InlineRenderer {
     last_was_separator: bool,
 }
 
-impl InlineRenderer {
-    fn new() -> Self {
-        Self {
-            output: MarkdownOutputBuilder::default(),
+impl InlineRenderer<'_> {
+    fn new(inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>) -> InlineRenderer<'_> {
+        InlineRenderer {
+            output: MarkdownOutputBuilder::new(inline_code_anchors.is_some()),
+            inline_code_anchors,
             emphasis_strength: None,
             pending_open_strength: 0,
             markers: Vec::new(),
@@ -69,17 +75,34 @@ impl InlineRenderer {
     fn render_atoms(&mut self, atoms: MarkdownAtomsRef<'_>) -> Result<(), TemplateError> {
         let mut prev_whitespace = true;
         let mut atom_index = 0usize;
-
         while atom_index < atoms.len() {
             // A star run opens emphasis only once visible content follows it. A marker is
             // zero-width, so it never forces the pending run open.
             if self.pending_open_strength > 0
+                && !matches!(
+                    atoms[atom_index],
+                    MarkdownInlineAtom::Opaque(anchor)
+                        if anchor.kind == FormatterOpaqueKind::SlotBoundary
+                )
                 && !matches!(atom_char(&atoms, atom_index), Some(' ' | '\t' | '*' | '@'))
             {
                 self.open_pending_emphasis();
             }
 
             match atoms[atom_index] {
+                MarkdownInlineAtom::Opaque(anchor)
+                    if anchor.kind == FormatterOpaqueKind::SlotBoundary =>
+                {
+                    // A slot not consumed by a code span starts a new formatter run.
+                    self.emphasis_strength = None;
+                    self.pending_open_strength = 0;
+                    self.markers.clear();
+                    self.has_visible_content = false;
+                    self.last_was_separator = true;
+                    prev_whitespace = true;
+                    atom_index += 1;
+                }
+
                 MarkdownInlineAtom::Opaque(anchor) => {
                     self.has_visible_content = true;
                     self.last_was_separator = false;
@@ -141,7 +164,9 @@ impl InlineRenderer {
                             self.emphasis_strength = None;
                             atom_index += active_strength;
                         } else {
-                            self.output.push_raw(&"*".repeat(star_run));
+                            if !self.output.is_discarding() {
+                                self.output.push_raw(&"*".repeat(star_run));
+                            }
                             self.has_visible_content = true;
                             self.last_was_separator = false;
                             atom_index += star_run;
@@ -157,7 +182,9 @@ impl InlineRenderer {
                     }
 
                     self.literalize_pending_stars();
-                    self.output.push_raw(&"*".repeat(star_run));
+                    if !self.output.is_discarding() {
+                        self.output.push_raw(&"*".repeat(star_run));
+                    }
                     self.has_visible_content = true;
                     self.last_was_separator = false;
                     prev_whitespace = false;
@@ -197,7 +224,12 @@ impl InlineRenderer {
                         }
 
                         ParsedMarkdownReference::InvalidMarker { span } => {
-                            return Err(super::invalid_section_marker(span));
+                            if self.inline_code_anchors.is_none() {
+                                return Err(super::invalid_section_marker(span));
+                            }
+                            self.push_visible_char('@');
+                            prev_whitespace = false;
+                            atom_index += 1;
                         }
 
                         // A malformed candidate stays literal text. Only its `@` is consumed so
@@ -284,8 +316,10 @@ impl InlineRenderer {
             return;
         }
 
-        self.output
-            .push_raw(&"*".repeat(self.pending_open_strength));
+        if !self.output.is_discarding() {
+            self.output
+                .push_raw(&"*".repeat(self.pending_open_strength));
+        }
         self.pending_open_strength = 0;
         self.has_visible_content = true;
         self.last_was_separator = false;
@@ -324,9 +358,19 @@ impl InlineRenderer {
     fn push_inline_code_span(&mut self, span: &ParsedInlineCodeSpan) {
         self.has_visible_content = true;
         self.last_was_separator = false;
+        if let Some(anchors) = &mut self.inline_code_anchors {
+            for atom in span.content {
+                if let MarkdownInlineAtom::Opaque(anchor) = atom
+                    && anchor.kind == FormatterOpaqueKind::SlotBoundary
+                {
+                    anchors.insert(anchor.id);
+                }
+            }
+            return;
+        }
         self.output.push_raw("<code>");
 
-        for content_atom in &span.content {
+        for content_atom in span.content {
             match content_atom {
                 MarkdownInlineAtom::Char(ch) => {
                     self.output.push_escaped_char(*ch);

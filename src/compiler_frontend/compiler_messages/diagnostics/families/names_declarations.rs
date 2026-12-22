@@ -14,14 +14,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
 use crate::compiler_frontend::compiler_messages::render::{
-    render_const_record_used_as_value, render_deferred_feature, render_duplicate_declaration,
-    render_identifier_naming_convention, render_invalid_assignment_target,
-    render_invalid_declaration, render_invalid_signature_member,
+    render_deferred_feature, render_duplicate_declaration, render_identifier_naming_convention,
+    render_invalid_assignment_target, render_invalid_declaration, render_invalid_signature_member,
     render_invalid_struct_default_value, render_invalid_type_annotation,
     render_missing_declaration_initializer, render_reserved_builtin_name,
     render_reserved_name_collision, render_title_only, render_type_used_as_value,
     render_unknown_name, render_unknown_namespace_member, render_unknown_type_name,
-    render_unknown_value_name, render_value_used_as_type,
+    render_unknown_value_name, render_unsupported_runtime_member, render_value_used_as_type,
 };
 use crate::compiler_frontend::compiler_messages::{
     DeferredFeatureReason, DiagnosticCompoundAssignmentOperator, DiagnosticSeverity,
@@ -78,7 +77,7 @@ unit_code! {
         BuiltinType = 1,
         Keyword = 2,
         CoreTrait = 3,
-        ParameterContract = 5,
+        PredefinedTypeAlias = 4,
     }
 }
 /// Assignment reasons, including the authored write operator, fit one word.
@@ -173,19 +172,16 @@ unit_code! {
         RecursiveGenericType = 7,
         RecursiveRuntimeStruct = 8,
         ExternalTypeAlias = 9,
-        InvalidGenericParameterName = 10,
         DuplicateGenericParameter = 11,
         GenericParameterNameCollision = 12,
         ReservedGenericParameterName = 13,
         GenericTraitsUnsupported = 14,
-        InvalidTraitName = 15,
         TraitConformanceMissingTrait = 16,
         TraitConformanceSemicolon = 17,
         TraitIncompatibilityMissingTrait = 18,
         TraitIncompatibilitySemicolon = 19,
         MissingInitializerExpression = 20,
         ConstFunctionCannotBeGeneric = 21,
-        ConstFunctionCannotBeReceiverMethod = 22,
         ConstFunctionUnsupportedParameter = 23,
         ConstFunctionCannotReturnError = 24,
         ConstFunctionCannotReturnNever = 25,
@@ -222,9 +218,6 @@ impl InvalidDeclarationCode {
             InvalidDeclarationReason::ExternalTypeAlias { type_name } => {
                 (Self::ExternalTypeAlias, Some(*type_name))
             }
-            InvalidDeclarationReason::InvalidGenericParameterName { parameter_name } => {
-                (Self::InvalidGenericParameterName, Some(*parameter_name))
-            }
             InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
                 (Self::DuplicateGenericParameter, Some(*parameter_name))
             }
@@ -237,7 +230,6 @@ impl InvalidDeclarationCode {
             InvalidDeclarationReason::GenericTraitsUnsupported => {
                 (Self::GenericTraitsUnsupported, None)
             }
-            InvalidDeclarationReason::InvalidTraitName => (Self::InvalidTraitName, None),
             InvalidDeclarationReason::TraitConformanceMissingTrait => {
                 (Self::TraitConformanceMissingTrait, None)
             }
@@ -255,9 +247,6 @@ impl InvalidDeclarationCode {
             }
             InvalidDeclarationReason::ConstFunctionCannotBeGeneric => {
                 (Self::ConstFunctionCannotBeGeneric, None)
-            }
-            InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod => {
-                (Self::ConstFunctionCannotBeReceiverMethod, None)
             }
             InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => (
                 Self::ConstFunctionUnsupportedParameter,
@@ -296,11 +285,6 @@ impl InvalidDeclarationCode {
             Self::ExternalTypeAlias => {
                 InvalidDeclarationReason::ExternalTypeAlias { type_name: detail? }
             }
-            Self::InvalidGenericParameterName => {
-                InvalidDeclarationReason::InvalidGenericParameterName {
-                    parameter_name: detail?,
-                }
-            }
             Self::DuplicateGenericParameter => {
                 InvalidDeclarationReason::DuplicateGenericParameter {
                     parameter_name: detail?,
@@ -317,7 +301,6 @@ impl InvalidDeclarationCode {
                 }
             }
             Self::GenericTraitsUnsupported => InvalidDeclarationReason::GenericTraitsUnsupported,
-            Self::InvalidTraitName => InvalidDeclarationReason::InvalidTraitName,
             Self::TraitConformanceMissingTrait => {
                 InvalidDeclarationReason::TraitConformanceMissingTrait
             }
@@ -333,9 +316,6 @@ impl InvalidDeclarationCode {
             }
             Self::ConstFunctionCannotBeGeneric => {
                 InvalidDeclarationReason::ConstFunctionCannotBeGeneric
-            }
-            Self::ConstFunctionCannotBeReceiverMethod => {
-                InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod
             }
             Self::ConstFunctionUnsupportedParameter => {
                 InvalidDeclarationReason::ConstFunctionUnsupportedParameter {
@@ -364,14 +344,11 @@ unit_code! {
         NamedFeature = 1,
         CaptureTaggedPattern = 2,
         NegatedMatchPattern = 3,
-        NamedPayloadPatternAssignment = 4,
         NestedPayloadPattern = 5,
-        ChoiceVariantDefaultValue = 6,
         GenericReceiverMethod = 7,
         DeclaredRegion = 8,
-        CheckedBlock = 9,
-        AsyncBlock = 10,
-        RuntimeAnonymousRecord = 11,
+        CallbackSlot = 12,
+        Channels = 13,
     }
 }
 
@@ -385,18 +362,11 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::NamedFeature { feature } => (Self::NamedFeature, Some(*feature)),
             DeferredFeatureReason::CaptureTaggedPattern => (Self::CaptureTaggedPattern, None),
             DeferredFeatureReason::NegatedMatchPattern => (Self::NegatedMatchPattern, None),
-            DeferredFeatureReason::NamedPayloadPatternAssignment => {
-                (Self::NamedPayloadPatternAssignment, None)
-            }
             DeferredFeatureReason::NestedPayloadPattern => (Self::NestedPayloadPattern, None),
-            DeferredFeatureReason::ChoiceVariantDefaultValue => {
-                (Self::ChoiceVariantDefaultValue, None)
-            }
             DeferredFeatureReason::GenericReceiverMethod => (Self::GenericReceiverMethod, None),
             DeferredFeatureReason::DeclaredRegion => (Self::DeclaredRegion, None),
-            DeferredFeatureReason::CheckedBlock => (Self::CheckedBlock, None),
-            DeferredFeatureReason::AsyncBlock => (Self::AsyncBlock, None),
-            DeferredFeatureReason::RuntimeAnonymousRecord => (Self::RuntimeAnonymousRecord, None),
+            DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
+            DeferredFeatureReason::Channels => (Self::Channels, None),
         }
     }
 
@@ -405,16 +375,11 @@ impl DeferredFeatureCode {
             Self::NamedFeature => DeferredFeatureReason::NamedFeature { feature: feature? },
             Self::CaptureTaggedPattern => DeferredFeatureReason::CaptureTaggedPattern,
             Self::NegatedMatchPattern => DeferredFeatureReason::NegatedMatchPattern,
-            Self::NamedPayloadPatternAssignment => {
-                DeferredFeatureReason::NamedPayloadPatternAssignment
-            }
             Self::NestedPayloadPattern => DeferredFeatureReason::NestedPayloadPattern,
-            Self::ChoiceVariantDefaultValue => DeferredFeatureReason::ChoiceVariantDefaultValue,
             Self::GenericReceiverMethod => DeferredFeatureReason::GenericReceiverMethod,
             Self::DeclaredRegion => DeferredFeatureReason::DeclaredRegion,
-            Self::CheckedBlock => DeferredFeatureReason::CheckedBlock,
-            Self::AsyncBlock => DeferredFeatureReason::AsyncBlock,
-            Self::RuntimeAnonymousRecord => DeferredFeatureReason::RuntimeAnonymousRecord,
+            Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
+            Self::Channels => DeferredFeatureReason::Channels,
         })
     }
 }
@@ -423,22 +388,22 @@ unit_code! {
         CamelCase = 1,
         LowercaseWithUnderscores = 2,
         UppercaseWithUnderscores = 3,
-        LowercaseOrUppercaseWithUnderscores = 4,
     }
 }
 
 unit_code! {
     impl InvalidSignatureMemberReason {
-        ChoicePayloadMutable = 1,
-        ChoicePayloadDefaultValue = 2,
+        MutableField = 1,
         CompileTimeParameterDeferred = 3,
         ThisNotAllowed = 4,
-        TrailingComma = 5,
         TraitReceiverMustBeThis = 6,
         TraitMutableThisOnlyFirstParameter = 7,
         TraitBareThisOnlyReceiver = 8,
         TraitRequirementDefaultValue = 9,
         MissingDefaultValue = 10,
+        ExpectedParameter = 11,
+        CallbackNestingLimit = 12,
+        ExpectedHeadMemberBoundary = 13,
     }
 }
 
@@ -799,13 +764,13 @@ diagnostic_family! {
         internal: 3021,
         stable: "MOTH-RULE-0021",
         category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Warning,
+        severity: DiagnosticSeverity::Error,
         title: "Identifier naming convention",
         facts: [
             name: StringFact,
             expected_style: UnitFact<NamingConvention>,
         ],
-        labels: [],
+        labels: [LabelMessageCode::EXTERNAL_IMPORT_SITE],
         extra: None,
         ctor: generated identifier_naming_convention,
         view: IdentifierNamingConventionView,
@@ -947,7 +912,7 @@ diagnostic_family! {
             name: StringFact,
             reserved_by: UnitFact<ReservedNameOwner>,
         ],
-        labels: [],
+        labels: [LabelMessageCode::EXTERNAL_IMPORT_SITE],
         extra: None,
         ctor: generated reserved_name_collision,
         view: ReservedNameCollisionView,
@@ -1001,18 +966,50 @@ diagnostic_family! {
 }
 
 diagnostic_family! {
-    CONST_RECORD_USED_AS_VALUE {
-        internal: 3068,
-        stable: "MOTH-RULE-0068",
-        category: DiagnosticCategory::Rule,
+    ANONYMOUS_TYPE_BOUNDARY {
+        internal: 2008,
+        stable: "MOTH-TYPE-0008",
+        category: DiagnosticCategory::Type,
         severity: DiagnosticSeverity::Error,
-        title: "Const record used as value",
-        facts: [record_name: StringFact],
+        title: "An anonymous type cannot be inferred as a collection element, map entry or generic argument. Use a named Custom Type instead.",
+        facts: [],
         labels: [],
         extra: None,
-        ctor: generated const_record_used_as_value,
-        view: ConstRecordUsedAsValueView,
-        render: render_const_record_used_as_value,
+        ctor: generated anonymous_type_boundary,
+        view: AnonymousTypeBoundaryView,
+        render: render_title_only,
+    }
+}
+
+diagnostic_family! {
+    UNSUPPORTED_RUNTIME_MEMBER {
+        internal: 2007,
+        stable: "MOTH-TYPE-0007",
+        category: DiagnosticCategory::Type,
+        severity: DiagnosticSeverity::Error,
+        title: "Constant member cannot be materialised at runtime",
+        facts: [path: StringFact],
+        labels: [],
+        extra: None,
+        ctor: generated unsupported_runtime_member,
+        view: UnsupportedRuntimeMemberView,
+        render: render_unsupported_runtime_member,
+    }
+}
+
+diagnostic_family! {
+    MISSING_ANONYMOUS_RECEIVER {
+        internal: 2006,
+        stable: "MOTH-TYPE-0006",
+        category: DiagnosticCategory::Type,
+        severity: DiagnosticSeverity::Error,
+        title: "Runtime anonymous literal requires an established receiving type",
+        facts: [],
+        labels: [],
+        extra: None,
+        ctor: generated missing_anonymous_receiver,
+        view: MissingAnonymousReceiverView,
+        render: render_title_only,
     }
 }
 
@@ -1054,6 +1051,8 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     RESERVED_NAME_COLLISION,
     INVALID_DECLARATION,
     INVALID_ASSIGNMENT_TARGET,
-    CONST_RECORD_USED_AS_VALUE,
+    MISSING_ANONYMOUS_RECEIVER,
+    UNSUPPORTED_RUNTIME_MEMBER,
+    ANONYMOUS_TYPE_BOUNDARY,
     DEFERRED_FEATURE,
 ];

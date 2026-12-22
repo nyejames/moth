@@ -1,0 +1,12 @@
+Graph = (text String, table [String = I32])
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    ~owned.table.set(seed, 2) catch {
+    }
+    return [:done]
+}
+$runtime
+[:[run("Hi")]]

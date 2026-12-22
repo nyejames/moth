@@ -29,6 +29,7 @@ fn collection_capacity_bare_constant_remap() {
         fixed_capacity: Some(ParsedCollectionCapacity::BareConstant {
             name: cap_name,
             span: None,
+            local_binding: None,
         }),
     };
 
@@ -100,6 +101,7 @@ fn declaration_syntax_remaps_all_fields() {
         type_annotation: ParsedTypeRef::Named {
             name: type_name,
             span: None,
+            local_binding: None,
         },
         config_contract: None,
         initializer_range: None,

@@ -1,9 +1,9 @@
 $export
-PUBLIC_DISPLAY must:
-    display |This| -> String
-;
+PUBLIC_DISPLAY = {
+    display {This -> String}
+}
 
 $export
-identity type T is PUBLIC_DISPLAY |value T| -> T:
+identity type T is PUBLIC_DISPLAY {value T  -> T:
     return value
-;
+}

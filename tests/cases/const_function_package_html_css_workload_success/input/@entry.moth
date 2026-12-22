@@ -1,0 +1,16 @@
+@core/html span
+@core/css center
+@ui Tone, build_panel, page_shell
+
+members #= ["Priya", "Rob", "Emmy", "Huw"]
+
+render_page #{
+    -> String
+:
+    accent_html, accent_summary = build_panel("Team", Tone::Accent, @assets/badge.svg, members, 2)
+    muted_html, muted_summary = build_panel("Archive", Tone::Muted, @assets/badge.svg, members, -2)
+    return [page_shell:[in first:[accent_summary]][in second:[muted_summary]][in body:[accent_html][muted_html]]]
+}
+
+page #String = render_page()
+[span, center:[page]]

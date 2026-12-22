@@ -1,5 +1,6 @@
-hidden ||:
+hidden { :
     x = (5).to_string()
-;
+}
 
-~[:unreachable]
+$runtime
+[:unreachable]

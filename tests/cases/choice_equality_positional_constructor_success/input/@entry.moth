@@ -1,11 +1,11 @@
-Response :: Success, Err | message String |;
+Response = (: Success, Err = ( message String ))
 
-if Response::Err("bad") is Response::Err("bad"):
+if Response::Err("bad") is Response::Err("bad") {
     io.line("equal")
-;
+}
 
-if Response::Err("bad") is Response::Err("good"):
+if Response::Err("bad") is Response::Err("good") {
     io.line("different")
-else
+else:
     io.line("not equal")
-;
+}

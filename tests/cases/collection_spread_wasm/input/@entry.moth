@@ -1,0 +1,7 @@
+make {values [Bool] -> [Bool]:
+    return [..values]
+}
+
+items = make([true])
+$runtime
+[:spread reachable]

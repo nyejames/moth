@@ -1,10 +1,10 @@
-wrap type T |value T| -> T?:
+wrap type T {value T  -> T?:
     return value
-;
+}
 origin = wrap(1)
 label String = if origin is
-    none:
+    none {
     then "none"
-else
+else:
     then "present"
-;
+}

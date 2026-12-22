@@ -1,0 +1,5 @@
+cells #String = [loop from [[width
+    I32]] |row|:<i>x</i>]
+width #= 2
+$runtime
+[:[cells:]]

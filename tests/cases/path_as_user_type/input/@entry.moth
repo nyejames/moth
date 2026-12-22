@@ -1,6 +1,6 @@
-Path = |
+Path = (
     text String,
-|
+)
 
 p #= Path(text = "ok")
 

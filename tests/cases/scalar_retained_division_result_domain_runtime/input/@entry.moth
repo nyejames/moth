@@ -15,19 +15,19 @@
 -- The F16/F32 receivers widen their received value to F64 for deterministic
 -- canonical text; the widening is exact and does not re-round the completion.
 
-receive_f64 |value F64| -> String:
+receive_f64 {value F64  -> String:
     return cast value
-;
+}
 
-receive_f32 |value F32| -> String:
+receive_f32 {value F32  -> String:
     widened F64 = cast value
     return cast widened
-;
+}
 
-receive_f16 |value F16| -> String:
+receive_f16 {value F16  -> String:
     widened F64 = cast value
     return cast widened
-;
+}
 
 grouped = (1 / 2)
 chained = 1 / 2 / 3
@@ -37,4 +37,5 @@ halves = 1.0 / 2.0
 thirds_f32 = 1.0 / 3.0
 thirds_f16 = 1.0 / 3.0
 
-~[:scalar retained division grouped=[receive_f64(grouped)] chained=[receive_f64(chained)] added=[receive_f64(added)] halves=[receive_f32(halves)] f32=[receive_f32(thirds_f32)] f16=[receive_f16(thirds_f16)]]
+$runtime
+[:scalar retained division grouped=[receive_f64(grouped)] chained=[receive_f64(chained)] added=[receive_f64(added)] halves=[receive_f32(halves)] f32=[receive_f32(thirds_f32)] f16=[receive_f16(thirds_f16)]]

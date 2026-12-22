@@ -1,7 +1,7 @@
-Resettable = |
+Resettable = (
     value I32,
-|
+)
 
-reset |this ~Resettable|:
+reset {this ~Resettable :
     ~this.value = 0
-;
+}

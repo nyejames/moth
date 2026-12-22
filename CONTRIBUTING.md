@@ -41,6 +41,39 @@ continues to launch it from the repository root. Install the CLI from source
 with `cargo install --path crates/moth-cli --locked`. Use explicit package
 selectors for compiler tests and checks.
 
+## Versioning and releases
+
+Moth uses [Obvious Versioning (ObVer)](https://nyejames.com/pages/obver) for
+public releases of the compiler, official tooling and Moth-native packages.
+Bundled packages share the compiler's release identity. Rust crates retain
+independent SemVer versions.
+
+The linked specification is the authority. Moth adopts compatible updates to
+ObVer and reviews any breaking change to the standard separately. Update the
+[official Rust parser](https://github.com/nyejames/obver_parser) revision in
+`xtask/Cargo.toml` and regenerate `Cargo.lock` when adopting compatible updates.
+Validation uses the pinned parser and never fetches the specification.
+
+The root `VERSION` file holds one canonical ObVer identifier. The compiler
+embeds it for `moth --version`, help and compiler bug reports. Source builds
+report the pinned release target, not proof that they were publicly released.
+
+During prerelease development, Moth uses year-only versions with labels
+`alpha`, `beta`, `rc` or `pre_release`. Start at minor zero and increment it
+for each tagged release in that year. Reset it to zero when moving to a later
+year. Labelled prereleases carry no stable compatibility guarantee.
+Unlabelled releases are blocked until Moth adopts a stable release policy.
+These are Moth's release conventions, not restrictions on ObVer generally or
+on ordinary user project metadata.
+
+Commit the updated `VERSION` and run `just release-check` to check the
+candidate against the release tags on origin without modifying them. Run
+`just release` from the clean worktree to validate and tag that exact
+revision, then push the tag to start release CI. The command takes no version
+argument. CI checks the tag against the pinned version before building packages.
+Published tags and release assets must remain immutable. Release tags reserve
+identifiers even if publication fails. Prepare one release at a time.
+
 ## Testing
 
 The complete testing policy is in [testing.mtf](docs/developer-docs/style-guide/testing.mtf).
@@ -60,7 +93,7 @@ The independent codec suite lives in `crates/moth-mon/tests/`. Shared lexical
 and numeric tests live with `moth-lexical`. The real-source cross-parser suite
 at `src/compiler_tests/mon_syntax_parity/` compares expected exact-width typed
 values under equivalent receiving contexts. Its `gaps.rs` records
-intentional data/source differences and the undelivered source `{=}`, Unicode
+intentional data/source differences and the undelivered source `[=]`, Unicode
 escape and contextual `::Variant` cases. These gaps do not claim delivered
 Moth-native `$mon`, automatic schema extraction or static builder support.
 
@@ -94,6 +127,8 @@ exact evidence rules.
 - `just validate-perf` - non-recording benchmark and scaling evidence when the change needs it
 - `just validate-full` - full merge-readiness validation with performance and timer-erasure checks, without the executing feature matrix
 - `just test-feature-matrix` - complete package-scoped feature matrix, blocking on tagged releases or available explicitly
+- `just release-check` - check the pinned ObVer candidate and origin tag history
+- `just release` - validate, tag and push the pinned prerelease version from clean HEAD
 - `just cache-maintain` - conservative timing-report retention and a soft target size warning
 - `just cache-evict-preview` - preview explicit workspace dev/test eviction before `just cache-evict`
 - `just bench-check` - non-recording performance evidence

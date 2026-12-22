@@ -9,7 +9,6 @@ use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId};
 #[derive(Debug, Clone)]
 pub struct HirMatchArm {
     pub pattern: HirPattern,
-    pub guard: Option<HirValueId>,
     pub body: crate::compiler_frontend::hir::ids::BlockId,
 }
 

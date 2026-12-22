@@ -18,13 +18,13 @@ Integer-to-`Dec2` preserves the integer exactly at that scale.
 [codeblock, $code "moth":
     value Target = cast expression
 
-    value Target = cast expression catch:
+    value Target = cast expression catch {
         then fallback
-    ;
+    }
 
-    value Target = cast expression catch |err|:
+    value Target = cast expression catch |err| {
         then fallback
-    ;
+    }
 ]
 
 There is no cast-specific propagation spelling. A fallible conversion uses
@@ -32,9 +32,6 @@ ordinary failure delivery: an eligible `catch`, a private function's existing
 inferred failure route or a compatible builtin `Error!` slot. A custom `E!`
 does not automatically receive implicit built-in failure. Postfix `!` remains
 available for ordinary fallible calls, not casts.
-
-The removed `cast!` spelling diagnoses. Use plain `cast` and the ordinary
-failure route instead.
 
 `catch` protects operand evaluation and the conversion. It can handle a
 fallible cast and other actual compatible failures in the selected expression.
@@ -49,7 +46,7 @@ The cast target must come from its immediate concrete receiver, such as:
 - an annotated declaration or assignment
 - an explicit return slot
 - a concrete function parameter
-- a struct or choice field
+- a named Custom Type field
 - a default value
 - a typed collection or map entry
 - a compiler-owned typed assertion argument
@@ -89,7 +86,6 @@ Type names do not act as conversion functions:
     I32(value)
     U8(value)
     F16(value)
-    String(value)
 ]
 
 `Error(...)` remains a constructor:
@@ -105,5 +101,4 @@ Use `cast` when converting to `Error` rather than constructing one:
 ]
 
 See @./#cast-targets (Cast targets) and @./#fallible-casts (Fallible casts)
-for conversion policy and failure delivery. The Progress matrix owns current
-compiler and backend support: @../progress (Progress).
+for conversion policy and failure delivery.

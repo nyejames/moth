@@ -35,9 +35,12 @@ pub(super) enum PreparedType {
     Record {
         fields: PreparedFields,
     },
-    Struct {
-        name: String,
+    /// Common declarations precede the selected payload. Without variants this receives
+    /// record data. An absent name disallows explicit qualification.
+    Custom {
+        name: Option<String>,
         fields: PreparedFields,
+        variants: PreparedVariants,
     },
     Collection {
         element: Box<PreparedType>,
@@ -45,10 +48,6 @@ pub(super) enum PreparedType {
     Map {
         key: Box<PreparedType>,
         value: Box<PreparedType>,
-    },
-    Choice {
-        name: String,
-        variants: PreparedVariants,
     },
 }
 
@@ -68,6 +67,20 @@ pub(super) struct PreparedFields {
 }
 
 impl PreparedFields {
+    pub(super) fn view(&self) -> FieldView<'_> {
+        FieldView {
+            common: self,
+            payload: None,
+        }
+    }
+
+    pub(super) fn with_payload<'a>(&'a self, payload: &'a Self) -> FieldView<'a> {
+        FieldView {
+            common: self,
+            payload: Some(payload),
+        }
+    }
+
     /// Build from declaration-ordered fields plus their sorted slot index.
     ///
     /// WHY: preparation only reaches this point once every declaration has paid its own
@@ -98,21 +111,63 @@ impl PreparedFields {
     }
 }
 
-impl std::ops::Deref for PreparedFields {
-    type Target = [PreparedField];
-    fn deref(&self) -> &[PreparedField] {
-        &self.fields
+impl PreparedType {
+    pub(super) fn record_fields(&self) -> Option<&PreparedFields> {
+        match self {
+            Self::Record { fields } => Some(fields),
+            Self::Custom {
+                fields, variants, ..
+            } if variants.is_empty() => Some(fields),
+            _ => None,
+        }
     }
 }
 
-impl std::ops::Index<usize> for PreparedFields {
+/// Borrow both declaration groups without copying common fields into each alternative.
+#[derive(Clone, Copy)]
+pub(super) struct FieldView<'a> {
+    common: &'a PreparedFields,
+    // Some(empty) still selects variant argument diagnostics for common fields.
+    payload: Option<&'a PreparedFields>,
+}
+
+impl<'a> FieldView<'a> {
+    pub(super) fn len(self) -> usize {
+        self.common.fields.len() + self.payload.map_or(0, |p| p.fields.len())
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn find(self, name: &str) -> Option<usize> {
+        self.common.find(name).or_else(|| {
+            self.payload?
+                .find(name)
+                .map(|slot| self.common.fields.len() + slot)
+        })
+    }
+
+    pub(super) fn iter(self) -> impl Iterator<Item = &'a PreparedField> {
+        self.common
+            .fields
+            .iter()
+            .chain(self.payload.into_iter().flat_map(|p| p.fields.iter()))
+    }
+}
+
+impl std::ops::Index<usize> for FieldView<'_> {
     type Output = PreparedField;
     fn index(&self, index: usize) -> &PreparedField {
-        &self.fields[index]
+        self.common.fields.get(index).unwrap_or_else(|| {
+            &self
+                .payload
+                .expect("payload slot in selected fields")
+                .fields[index - self.common.fields.len()]
+        })
     }
 }
 
-/// A prepared nominal choice variant. Payload fields are always required.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PreparedVariant {
     pub(super) name: String,
@@ -226,12 +281,6 @@ enum CompletionContext {
     Input,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RecordContext {
-    Record,
-    Choice,
-}
-
 fn prepare_type(
     schema_type: SchemaType,
     budget: &mut BudgetState<'_>,
@@ -297,23 +346,8 @@ fn prepare_type(
         }
 
         SchemaType::Record { fields } => Ok(PreparedType::Record {
-            fields: prepare_fields(fields, budget, path, true, depth)?,
+            fields: prepare_fields(fields, budget, path, None, depth)?,
         }),
-
-        SchemaType::Struct { name, fields } => {
-            if let Err(error) = charge_decoded_bytes(budget, name.len(), path) {
-                drop_fields_tree(fields);
-                return Err(error);
-            }
-            if let Err(error) = validate_identifier(&name, path, "struct name") {
-                drop_fields_tree(fields);
-                return Err(error);
-            }
-            Ok(PreparedType::Struct {
-                name,
-                fields: prepare_fields(fields, budget, path, true, depth)?,
-            })
-        }
 
         SchemaType::Collection { element } => Ok(PreparedType::Collection {
             element: Box::new(prepare_type(*element, budget, path, depth + 1)?),
@@ -343,15 +377,26 @@ fn prepare_type(
             })
         }
 
-        SchemaType::Choice { name, variants } => {
-            if let Err(error) = charge_decoded_bytes(budget, name.len(), path) {
+        SchemaType::Custom {
+            name,
+            fields,
+            variants,
+        } => {
+            if let Some(name) = &name
+                && let Err(error) = charge_decoded_bytes(budget, name.len(), path)
+                    .and_then(|()| validate_identifier(name, path, "Custom Type name"))
+            {
+                drop_fields_tree(fields);
                 drop_variants_tree(variants);
                 return Err(error);
             }
-            if let Err(error) = validate_identifier(&name, path, "choice name") {
-                drop_variants_tree(variants);
-                return Err(error);
-            }
+            let fields = match prepare_fields(fields, budget, path, None, depth) {
+                Ok(fields) => fields,
+                Err(error) => {
+                    drop_variants_tree(variants);
+                    return Err(error);
+                }
+            };
             let mut prepared_variants = Vec::new();
             // Deterministic first-duplicate diagnostic in declaration order, from a
             // name-sorted index of declaration slots: no prior-prefix rescan and no
@@ -404,7 +449,7 @@ fn prepare_type(
                     drop_fields_tree(variant_fields);
                     Err(error)
                 } else {
-                    prepare_fields(variant_fields, budget, path, false, depth)
+                    prepare_fields(variant_fields, budget, path, Some(&fields), depth)
                 };
                 path.pop();
                 match prepared_fields {
@@ -421,7 +466,8 @@ fn prepare_type(
                 }
             }
 
-            Ok(PreparedType::Choice {
+            Ok(PreparedType::Custom {
+                fields,
                 name,
                 variants: PreparedVariants::new(prepared_variants, duplicate_slots),
             })
@@ -483,7 +529,7 @@ fn prepare_fields(
     fields: Vec<Field>,
     budget: &mut BudgetState<'_>,
     path: &mut Vec<PathSegment>,
-    allow_defaults: bool,
+    common: Option<&PreparedFields>,
     depth: usize,
 ) -> Result<PreparedFields, MonError> {
     let mut prepared_fields = Vec::new();
@@ -495,7 +541,7 @@ fn prepare_fields(
 
     while let Some((slot, field)) = fields.next() {
         // One charge per field name covers its prepared copy and any diagnostic that copies it,
-        // so it precedes validation as it does for struct, choice and variant names.
+        // so it precedes validation as it does for type and variant names.
         if let Err(error) = charge_nodes(budget, 1, path)
             .and_then(|()| charge_decoded_bytes(budget, field.name.len(), path))
         {
@@ -512,7 +558,9 @@ fn prepare_fields(
             }
             return Err(error);
         }
-        if duplicate_slot == Some(slot) {
+        if duplicate_slot == Some(slot)
+            || common.is_some_and(|fields| fields.find(&field.name).is_some())
+        {
             let mut field_path = path.clone();
             field_path.push(PathSegment::Field(field.name.clone()));
             let duplicate_name = field.name.clone();
@@ -524,20 +572,6 @@ fn prepare_fields(
                 MonErrorCode::DuplicateField,
                 &field_path,
                 format!("duplicate field '{duplicate_name}'; names must be unique"),
-            ));
-        }
-
-        if !allow_defaults && field.default.is_some() {
-            let mut field_path = path.clone();
-            field_path.push(PathSegment::Field(field.name.clone()));
-            drop_field_into_stack(field);
-            for (_, remaining) in fields {
-                drop_field_into_stack(remaining);
-            }
-            return Err(schema_error(
-                MonErrorCode::InvalidSchema,
-                &field_path,
-                "choice payload fields cannot have defaults",
             ));
         }
 
@@ -742,17 +776,8 @@ fn complete_value(
             Ok(Value::Decimal(value.clone()))
         }
 
-        (Value::Record(values), PreparedType::Record { fields })
-        | (Value::Record(values), PreparedType::Struct { fields, .. }) => {
-            let values = complete_record(
-                values,
-                fields,
-                budget,
-                path,
-                depth,
-                context,
-                RecordContext::Record,
-            )?;
+        (Value::Record(values), ty) if let Some(fields) = ty.record_fields() => {
+            let values = complete_record(values, fields.view(), budget, path, depth, context)?;
             Ok(Value::Record(values))
         }
 
@@ -815,8 +840,12 @@ fn complete_value(
                 variant,
                 fields: values,
             },
-            PreparedType::Choice { name, variants },
-        ) => {
+            PreparedType::Custom {
+                name,
+                fields,
+                variants,
+            },
+        ) if !variants.is_empty() => {
             if let Some(qualifier) = qualifier {
                 if !is_identifier(qualifier) || is_reserved_user_name(qualifier) {
                     return Err(value_error(
@@ -826,13 +855,20 @@ fn complete_value(
                         "choice qualifier is not a valid non-reserved identifier",
                     ));
                 }
-                if qualifier != name {
+                if name.as_ref() != Some(qualifier) {
                     charge_decoded_bytes(budget, qualifier.len(), path)?;
                     return Err(value_error(
                         context,
                         MonErrorCode::QualifierMismatch,
                         path,
-                        format!("choice qualifier '{qualifier}' does not match '{name}'"),
+                        match name {
+                            Some(expected) => {
+                                format!("qualifier '{qualifier}' must be '{expected}'")
+                            }
+                            None => format!(
+                                "anonymous Custom Type requires a contextual variant without qualifier '{qualifier}'"
+                            ),
+                        },
                     ));
                 }
             }
@@ -859,23 +895,23 @@ fn complete_value(
                 ));
             };
 
-            let qualifier = qualifier.clone();
-            let variant_name = variant.clone();
-            path.push(PathSegment::Variant(variant_name.clone()));
+            path.push(PathSegment::Variant(variant.clone()));
             let expected_variant = &variants[expected_index];
             let fields = complete_record(
                 values,
-                &expected_variant.fields,
+                fields.with_payload(&expected_variant.fields),
                 budget,
                 path,
                 depth,
                 context,
-                RecordContext::Choice,
             )?;
-            path.pop();
+            // Successful completion leaves the segment pushed above on top of the path.
+            let Some(PathSegment::Variant(variant_name)) = path.pop() else {
+                unreachable!("choice completion preserves its path segment");
+            };
 
             Ok(Value::Choice {
-                qualifier,
+                qualifier: qualifier.clone(),
                 variant: variant_name,
                 fields,
             })
@@ -898,12 +934,11 @@ fn complete_value(
 }
 fn complete_record(
     values: &[(String, Value)],
-    fields: &PreparedFields,
+    fields: FieldView<'_>,
     budget: &mut BudgetState<'_>,
     path: &mut Vec<PathSegment>,
     depth: usize,
     context: CompletionContext,
-    record_context: RecordContext,
 ) -> Result<Vec<(String, Value)>, MonError> {
     // Schema preparation already bounded this per-record routing table. Charging its
     // field slots for every value would double-count repeated records during encoding.
@@ -924,9 +959,7 @@ fn complete_record(
                     "record field name is not a valid non-reserved identifier",
                 ));
             }
-            let code = if matches!(context, CompletionContext::Input)
-                && matches!(record_context, RecordContext::Choice)
-            {
+            let code = if matches!(context, CompletionContext::Input) && fields.payload.is_some() {
                 MonErrorCode::UnknownArgument
             } else {
                 MonErrorCode::UnknownField
@@ -943,9 +976,7 @@ fn complete_record(
             charge_decoded_bytes(budget, name.len(), path)?;
             let mut field_path = path.clone();
             field_path.push(PathSegment::Field(name.clone()));
-            let code = if matches!(context, CompletionContext::Input)
-                && matches!(record_context, RecordContext::Choice)
-            {
+            let code = if matches!(context, CompletionContext::Input) && fields.payload.is_some() {
                 MonErrorCode::DuplicateArgument
             } else {
                 MonErrorCode::DuplicateField
@@ -972,7 +1003,7 @@ fn complete_record(
                     clone_default(default, budget, path, depth + 1, None)?
                 }
                 None => {
-                    let code = if matches!(record_context, RecordContext::Choice) {
+                    let code = if fields.payload.is_some() {
                         MonErrorCode::Arity
                     } else {
                         MonErrorCode::MissingField
@@ -986,8 +1017,11 @@ fn complete_record(
                 }
             },
         };
-        path.pop();
-        completed.push((field.name.clone(), value));
+        // Successful completion leaves the segment pushed above on top of the path.
+        let Some(PathSegment::Field(name)) = path.pop() else {
+            unreachable!("record completion preserves its path segment");
+        };
+        completed.push((name, value));
     }
 
     Ok(completed)
@@ -1277,15 +1311,16 @@ fn drop_schema_type_tree(root: SchemaType) {
     while let Some(node) = stack.pop() {
         match node {
             SchemaType::Optional(inner) => stack.push(*inner),
-            SchemaType::Record { fields } | SchemaType::Struct { fields, .. } => {
-                drop_fields_into_stack(fields, &mut stack)
-            }
+            SchemaType::Record { fields } => drop_fields_into_stack(fields, &mut stack),
             SchemaType::Collection { element } => stack.push(*element),
             SchemaType::Map { key, value } => {
                 stack.push(*key);
                 stack.push(*value);
             }
-            SchemaType::Choice { variants, .. } => {
+            SchemaType::Custom {
+                fields, variants, ..
+            } => {
+                drop_fields_into_stack(fields, &mut stack);
                 for variant in variants {
                     drop_variant_into_stack(variant, &mut stack);
                 }

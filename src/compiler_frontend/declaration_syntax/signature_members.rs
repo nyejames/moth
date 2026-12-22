@@ -1,43 +1,46 @@
-//! Neutral `| ... |` signature and record member shell parsing.
+//! Retained callable heads and shared record and trait member parsing.
 //!
-//! WHAT: parses function parameters, function returns, struct fields, and choice payload fields
-//! into syntax shells that preserve parsed type references and default-expression tokens.
+//! WHAT: parses function parameters, function returns, common fields and variant payload fields
+//! into syntax shells that preserve declared types, nested callbacks and default token ranges.
 //! WHY: header parsing owns declaration-shell discovery, but AST owns type resolution and
 //! expression parsing. Keeping this module AST-free preserves that stage boundary.
 
 use super::DeclarationCursor;
+use super::custom_type::{CustomTypeSyntax, parse_custom_type_nested};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, CommonSyntaxMistakeReason, DiagnosticBag, DiagnosticToken,
-    InvalidFunctionSignatureReason, InvalidParameterContractReason, InvalidSignatureMemberReason,
-    ParameterContractKind,
+    CapacityResource, CommonSyntaxMistakeReason, DiagnosticToken, InvalidFunctionSignatureReason,
+    InvalidSignatureMemberReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    ParsedParameterContractSyntax, TypeAnnotationContext,
-    parse_parameter_contract_or_type_annotation_cursor, parse_type_annotation_cursor,
+    TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, naming_warning_for_identifier,
-    reject_reserved_word_token,
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::separator_equality_mistake;
-use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenTag};
+use crate::compiler_frontend::tokenizer::tokens::{
+    SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenSequenceId, TokenSequenceView, TokenTag,
+};
 use crate::compiler_frontend::utilities::token_scan::{
-    NestingDepth, innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
+    NestingDepth, TokenFactView, UnclosedDelimiter, innermost_unclosed_delimiter,
+    scanned_symbol_is_qualified_selection, unclosed_delimiter_eof_diagnostic,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
@@ -66,27 +69,143 @@ fn current_diagnostic_token(
         })
 }
 
-/// Distinguishes the two syntactic contexts that share `| ... |` member parsing.
+/// Declaration forms that share member parsing.
 ///
 /// WHAT: `this` is valid only in function parameter lists, not in struct fields.
 /// WHY: the shell parser is shared, but legal names and defaults differ by context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignatureMemberContext {
     FunctionParameter,
+    CallbackParameter,
+    TraitCallbackParameter,
     StructField,
     ChoicePayloadField,
     TraitRequirement,
 }
+
+impl SignatureMemberContext {
+    fn ends_members(self, tag: TokenTag) -> bool {
+        match self {
+            Self::FunctionParameter => matches!(tag, TokenTag::ARROW | TokenTag::COLON),
+            Self::CallbackParameter | Self::TraitCallbackParameter | Self::TraitRequirement => {
+                matches!(tag, TokenTag::ARROW | TokenTag::CLOSE_CURLY)
+            }
+            Self::StructField | Self::ChoicePayloadField => {
+                matches!(
+                    tag,
+                    TokenTag::CLOSE_PARENTHESIS | TokenTag::COLON | TokenTag::EOF
+                )
+            }
+        }
+    }
+
+    fn ends_default(self, tag: TokenTag) -> bool {
+        self.ends_members(tag)
+            || (self.braced() && matches!(tag, TokenTag::COLON | TokenTag::CLOSE_CURLY))
+    }
+
+    fn braced(self) -> bool {
+        matches!(self, Self::FunctionParameter | Self::TraitRequirement) || self.is_callback()
+    }
+
+    fn is_callback(self) -> bool {
+        matches!(self, Self::CallbackParameter | Self::TraitCallbackParameter)
+    }
+
+    fn hands_back_callback_interruption(self, tag: TokenTag) -> bool {
+        (self.is_callback() || self == Self::TraitRequirement) && callback_head_interrupted(tag)
+    }
+}
+
 /// One parsed parameter/field shell before AST type resolution.
 #[derive(Clone, Debug)]
 pub struct SignatureMemberSyntax {
     pub id: PathId,
     pub value_mode: ValueMode,
-    pub type_annotation: ParsedTypeRef,
-    pub contract: ParsedParameterContractSyntax,
-    /// Canonical source-owned default range. `None` means no authored default expression.
-    pub default_range: Option<TokenRange>,
+    pub kind: SignatureMemberKind,
+    pub default: Option<SignatureDefaultTokens>,
     pub span: Option<SourceSpan>,
+}
+
+#[derive(Clone, Debug)]
+pub enum SignatureMemberKind {
+    DeclaredType(ParsedTypeRef),
+    Callback(Box<CallbackSlotSyntax>),
+    Inline(Box<CustomTypeSyntax>),
+}
+
+/// A head-only contract and its receiving slot's authored retention permission.
+#[derive(Clone, Debug)]
+pub struct CallbackSlotSyntax {
+    pub opening: SourceSpan,
+    pub parameters: Vec<SignatureMemberSyntax>,
+    pub return_contract: FunctionReturnContractSyntax,
+    pub closing: SourceSpan,
+    pub retention: Option<CallbackRetentionSyntax>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CallbackRetentionSyntax {
+    pub destination: CallbackRetentionDestination,
+    pub keyword_span: SourceSpan,
+    pub destination_span: SourceSpan,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallbackRetentionDestination {
+    This,
+    Parameter(StringId),
+    Return,
+}
+
+pub(crate) enum SignatureDependency<'a> {
+    Type(&'a ParsedTypeRef),
+    Default(SignatureDefaultTokens),
+}
+
+/// A default retains one source-owned token window, with no duplicate authored range.
+#[derive(Clone, Copy, Debug)]
+pub enum SignatureDefaultTokens {
+    Range(TokenRange),
+    Sequence(TokenSequenceId),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SignatureDefaultView<'a> {
+    Range(TokenRange),
+    Sequence(TokenSequenceView<'a>),
+}
+
+impl SignatureDefaultTokens {
+    pub(crate) fn view(
+        self,
+        tokens: &SourceTokens,
+    ) -> Result<SignatureDefaultView<'_>, InfrastructureFailure> {
+        match self {
+            Self::Range(range) => Ok(SignatureDefaultView::Range(range)),
+            Self::Sequence(sequence) => tokens.token_sequence(sequence).map(SignatureDefaultView::Sequence)
+                .map_err(|error| InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    format!("signature default token sequence is invalid for its source owner: {error:?}"),
+                )),
+        }
+    }
+}
+
+impl SignatureDefaultView<'_> {
+    pub(crate) fn source_extent(self) -> TokenRange {
+        match self {
+            Self::Range(range) => range,
+            Self::Sequence(sequence) => sequence.source_extent(),
+        }
+    }
+}
+
+/// Transient work for the per-file publisher, which can mutate the source sequence store.
+pub(crate) struct PendingSignatureDefault {
+    // A token index identifies the default even when identical member names recur at another depth.
+    pub(crate) start: TokenIndex,
+    pub(crate) runs: Vec<TokenRange>,
 }
 
 /// Authored function return-channel syntax, retained until signature resolution.
@@ -133,20 +252,149 @@ pub struct FunctionSignatureSyntax {
     pub return_contract: FunctionReturnContractSyntax,
     /// Whether this callable runs only during compilation.
     pub evaluation: CallableEvaluation,
+    /// Whether any parameter or nested callback default was authored.
+    ///
+    /// WHAT: retained at parse time so declaration preparation can skip parameter walks for
+    ///       callables with no defaults.
+    /// WHY: dependency and scheduler passes run for every function in a module; rescanning
+    ///      zero-default parameter lists there is pure overhead.
+    pub(crate) has_defaults: bool,
 }
 
 impl SignatureMemberSyntax {
+    pub(crate) fn visit_dependencies<E>(
+        &self,
+        visit: &mut impl FnMut(SignatureDependency<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match &self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                for field in custom
+                    .fields
+                    .iter()
+                    .chain(custom.variants.iter().flat_map(|variant| &variant.fields))
+                {
+                    field.visit_dependencies(visit)?;
+                }
+            }
+            SignatureMemberKind::DeclaredType(annotation) => {
+                visit(SignatureDependency::Type(annotation))?;
+                if let Some(default) = self.default {
+                    visit(SignatureDependency::Default(default))?;
+                }
+            }
+            SignatureMemberKind::Callback(callback) => {
+                for parameter in &callback.parameters {
+                    parameter.visit_dependencies(visit)?;
+                }
+                if let FunctionReturnContractSyntax::Returns(slots) = &callback.return_contract {
+                    for slot in slots {
+                        visit(SignatureDependency::Type(&slot.value.type_annotation))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn visit_type_annotations_mut<'a>(
+        &'a mut self,
+        visit: &mut impl FnMut(&'a mut ParsedTypeRef),
+    ) {
+        match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                for field in custom.fields.iter_mut().chain(
+                    custom
+                        .variants
+                        .iter_mut()
+                        .flat_map(|variant| &mut variant.fields),
+                ) {
+                    field.visit_type_annotations_mut(visit);
+                }
+            }
+            SignatureMemberKind::DeclaredType(annotation) => visit(annotation),
+            SignatureMemberKind::Callback(callback) => {
+                for parameter in &mut callback.parameters {
+                    parameter.visit_type_annotations_mut(visit);
+                }
+                if let FunctionReturnContractSyntax::Returns(slots) = &mut callback.return_contract
+                {
+                    for slot in slots {
+                        visit(&mut slot.value.type_annotation);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn visit_defaults_mut<E>(
+        &mut self,
+        visit: &mut impl FnMut(&mut SignatureDefaultTokens) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                for field in custom.fields.iter_mut().chain(
+                    custom
+                        .variants
+                        .iter_mut()
+                        .flat_map(|variant| &mut variant.fields),
+                ) {
+                    field.visit_defaults_mut(visit)?;
+                }
+            }
+            SignatureMemberKind::DeclaredType(_) => {
+                if let Some(default) = &mut self.default {
+                    visit(default)?;
+                }
+            }
+            SignatureMemberKind::Callback(callback) => {
+                for parameter in &mut callback.parameters {
+                    parameter.visit_defaults_mut(visit)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Remap member names and type references into a merged string table.
     ///
     /// Source-owned default ranges are identity-qualified and need no remap.
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
-        self.type_annotation.remap_string_ids(remap);
-        self.contract.remap_string_ids(remap);
+        match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => custom.remap_string_ids(remap),
+            SignatureMemberKind::DeclaredType(annotation) => annotation.remap_string_ids(remap),
+            SignatureMemberKind::Callback(callback) => {
+                for parameter in &mut callback.parameters {
+                    parameter.remap_string_ids(remap);
+                }
+                if let FunctionReturnContractSyntax::Returns(slots) = &mut callback.return_contract
+                {
+                    for slot in slots {
+                        slot.value.remap_string_ids(remap);
+                    }
+                }
+                if let Some(CallbackRetentionSyntax {
+                    destination: CallbackRetentionDestination::Parameter(name),
+                    ..
+                }) = &mut callback.retention
+                {
+                    *name = remap.get(*name);
+                }
+            }
+        }
     }
 
     /// Remap the member path identity after its path fork merges.
     pub fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.id = remap.get(self.id);
+        match &mut self.kind {
+            SignatureMemberKind::Inline(custom) => custom.remap_path_ids(remap),
+            SignatureMemberKind::DeclaredType(_) => {}
+            SignatureMemberKind::Callback(callback) => {
+                for parameter in &mut callback.parameters {
+                    parameter.remap_path_ids(remap);
+                }
+            }
+        }
     }
 
     pub fn validate_required_source_prefix(
@@ -159,6 +407,18 @@ impl SignatureMemberSyntax {
                 CompilerStage::HeaderParsing,
                 "source-owned retained path is missing its provisional source prefix",
             ));
+        }
+        match &self.kind {
+            SignatureMemberKind::Inline(custom) => {
+                custom.validate_required_source_prefixes(provisional_source_file, path_fork)?;
+            }
+            SignatureMemberKind::DeclaredType(_) => {}
+            SignatureMemberKind::Callback(callback) => {
+                for parameter in &callback.parameters {
+                    parameter
+                        .validate_required_source_prefix(provisional_source_file, path_fork)?;
+                }
+            }
         }
         Ok(())
     }
@@ -218,114 +478,66 @@ impl FunctionSignatureSyntax {
     }
 }
 
-/// Parse a full function signature shell from `| params | -> returns:`.
+/// Parse a named callable head from `{parameters -> returns:`.
 ///
-/// ENTRY INVARIANT: the stream is positioned on the opening `|`.
-/// EXIT INVARIANT: the stream is positioned immediately after the terminating `:`.
-///
-/// WHY: the `#|` const declaration shares the ordinary parameter and return grammar, so only the
-///      resulting callable fact differs.
-pub fn parse_function_signature_syntax_with_evaluation(
+/// ENTRY INVARIANT: the stream is positioned on the opening `{`.
+/// EXIT INVARIANT: the stream is positioned immediately after the body separator `:`.
+pub(crate) fn parse_function_signature_syntax_with_evaluation(
     token_stream: &mut DeclarationCursor<'_>,
-    warnings: &mut DiagnosticBag,
     string_table: &mut StringTable,
     function_path: PathId,
     path_fork: &mut PathInternerFork,
     evaluation: CallableEvaluation,
+    pending_defaults: &mut Vec<PendingSignatureDefault>,
 ) -> SignatureMemberParseResult<FunctionSignatureSyntax> {
     token_stream.advance();
 
+    let mut outputs = SignatureMemberParseOutputs {
+        path_fork,
+        pending_defaults,
+        has_defaults: false,
+    };
     let parameters = parse_signature_members_syntax(
         token_stream,
         string_table,
-        warnings,
+        &mut outputs,
         SignatureMemberContext::FunctionParameter,
         function_path,
-        path_fork,
+        0,
     )?;
-    token_stream.advance();
-
-    match token_stream.current_tag() {
-        TokenTag::ARROW => {}
-
-        TokenTag::COLON => {
-            token_stream.advance();
-            return Ok(FunctionSignatureSyntax {
-                parameters,
-                return_contract: FunctionReturnContractSyntax::Returns(Vec::new()),
-                evaluation,
-            });
-        }
-
-        tag if tag.is_builtin_scalar_type_name()
-            || matches!(
-                tag,
-                TokenTag::DATATYPE_NONE | TokenTag::OPEN_CURLY | TokenTag::SYMBOL
-            ) =>
-        {
-            let found = current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HeaderParsing,
-                    "signature diagnostic requested without a current token",
-                )
-            })?;
-            return Err(generics_traits_api::invalid_function_signature(
-                InvalidFunctionSignatureReason::MissingArrowOrColon { found },
-                current_source_span(token_stream),
-            )
-            .into());
-        }
-
-        TokenTag::NEWLINE | TokenTag::EOF | TokenTag::END => {
-            return Err(generics_traits_api::invalid_function_signature(
-                InvalidFunctionSignatureReason::UnexpectedEndAfterParameters,
-                current_source_span(token_stream),
-            )
-            .into());
-        }
-
-        _ => {
-            let found = current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::HeaderParsing,
-                    "signature diagnostic requested without a current token",
-                )
-            })?;
-            return Err(generics_traits_api::invalid_function_signature(
-                InvalidFunctionSignatureReason::MissingArrowOrColon { found },
-                current_source_span(token_stream),
-            )
-            .into());
-        }
-    }
-
-    let return_contract = parse_return_contract_syntax(
-        token_stream,
-        &parameters,
-        string_table,
-        ReturnContractEnd::FunctionBody,
-    )?;
-
+    let has_defaults = outputs.has_defaults;
+    let return_contract = if token_stream.current_tag() == TokenTag::ARROW {
+        parse_return_contract_syntax(token_stream, string_table, ReturnContractEnd::FunctionBody)?
+    } else {
+        token_stream.advance(); // past the head/body colon
+        FunctionReturnContractSyntax::Returns(Vec::new())
+    };
     Ok(FunctionSignatureSyntax {
         parameters,
         return_contract,
         evaluation,
+        has_defaults,
     })
 }
 
-/// Parses a `| name [~]Type [= default], ... |` member list into neutral shells.
-///
-pub fn parse_signature_members_syntax(
+/// Side outputs shared by a declaration's whole member tree, including nested callbacks.
+pub(super) struct SignatureMemberParseOutputs<'a> {
+    pub(super) path_fork: &'a mut PathInternerFork,
+    pub(super) pending_defaults: &'a mut Vec<PendingSignatureDefault>,
+    pub(super) has_defaults: bool,
+}
+
+/// Parses callable and trait head members or parenthesised fields, leaving their terminator in place.
+pub(super) fn parse_signature_members_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
-    warnings: &mut DiagnosticBag,
+    outputs: &mut SignatureMemberParseOutputs<'_>,
     member_context: SignatureMemberContext,
     owner_path: PathId,
-    path_fork: &mut PathInternerFork,
+    callback_depth: u8,
 ) -> SignatureMemberParseResult<Vec<SignatureMemberSyntax>> {
     let mut members = Vec::with_capacity(1);
     let mut expecting_member = true;
-    let mut member_index = 0;
     let mut seen_member_names: FxHashMap<StringId, SourceSpan> = FxHashMap::default();
 
     fn ensure_member_slot(
@@ -350,8 +562,29 @@ pub fn parse_signature_members_syntax(
 
     while token_stream.index < token_stream.length {
         match token_stream.current_tag() {
-            TokenTag::TYPE_PARAMETER_BRACKET => {
+            // The slot owns the missing-closer diagnostic because it knows its opening brace.
+            tag if member_context.ends_members(tag)
+                || member_context.hands_back_callback_interruption(tag) =>
+            {
                 return Ok(members);
+            }
+
+            TokenTag::COLON if member_context == SignatureMemberContext::TraitRequirement => {
+                return Err(
+                    token_lexical::unexpected_token_in_declaration(current_source_span(
+                        token_stream,
+                    ))
+                    .into(),
+                );
+            }
+            TokenTag::CLOSE_CURLY | TokenTag::EOF | TokenTag::END
+                if member_context == SignatureMemberContext::FunctionParameter =>
+            {
+                return Err(generics_traits_api::invalid_function_signature(
+                    InvalidFunctionSignatureReason::UnexpectedEndAfterParameters,
+                    current_source_span(token_stream),
+                )
+                .into());
             }
 
             TokenTag::END => {
@@ -377,6 +610,40 @@ pub fn parse_signature_members_syntax(
                 .into());
             }
 
+            tag if member_context.braced()
+                && !expecting_member
+                && (tag.is_builtin_scalar_type_name() || tag == TokenTag::DATATYPE_NONE
+                    // A lone name before the body colon cannot start another typed parameter.
+                    || (tag == TokenTag::SYMBOL && member_context == SignatureMemberContext::FunctionParameter
+                        && {
+                            let mut cursor = token_stream.canonical_cursor();
+                            cursor.advance();
+                            advance_to_non_newline(&mut cursor) == Some(TokenTag::COLON)
+                        })) =>
+            {
+                if member_context.is_callback()
+                    || member_context == SignatureMemberContext::TraitRequirement
+                {
+                    return Err(names_declarations::invalid_signature_member(
+                        InvalidSignatureMemberReason::ExpectedHeadMemberBoundary,
+                        current_source_span(token_stream),
+                    )
+                    .into());
+                }
+                let found =
+                    current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "signature diagnostic requested without a current token",
+                        )
+                    })?;
+                return Err(generics_traits_api::invalid_function_signature(
+                    InvalidFunctionSignatureReason::MissingArrowOrColon { found },
+                    current_source_span(token_stream),
+                )
+                .into());
+            }
+
             TokenTag::SYMBOL => {
                 ensure_member_slot(expecting_member, token_stream, string_table)?;
                 let Some(member_name) = token_stream
@@ -390,7 +657,8 @@ pub fn parse_signature_members_syntax(
                     .into());
                 };
 
-                let member_path = path_fork
+                let member_path = outputs
+                    .path_fork
                     .try_intern_child(owner_path, member_name)
                     .ok_or_else(|| {
                         HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
@@ -402,44 +670,42 @@ pub fn parse_signature_members_syntax(
                     token_stream,
                     member_path,
                     string_table,
-                    warnings,
+                    outputs,
                     false,
                     member_context,
-                    path_fork,
+                    callback_depth,
                 )?;
 
-                record_ordinary_member_name(&mut seen_member_names, &member, path_fork)?;
+                record_ordinary_member_name(&mut seen_member_names, &member, outputs.path_fork)?;
                 members.push(member);
                 expecting_member = false;
-                member_index += 1;
             }
 
             TokenTag::THIS if member_context == SignatureMemberContext::FunctionParameter => {
                 ensure_member_slot(expecting_member, token_stream, string_table)?;
 
                 let this_id = string_table.intern("this");
-                let this_path =
-                    path_fork
-                        .try_intern_child(owner_path, this_id)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::HeaderParsing,
-                                "path table exhausted while interning a signature member path",
-                            )
-                        })?;
+                let this_path = outputs
+                    .path_fork
+                    .try_intern_child(owner_path, this_id)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "path table exhausted while interning a signature member path",
+                        )
+                    })?;
                 let member = parse_signature_member_syntax(
                     token_stream,
                     this_path,
                     string_table,
-                    warnings,
+                    outputs,
                     true,
                     member_context,
-                    path_fork,
+                    callback_depth,
                 )?;
 
                 members.push(member);
                 expecting_member = false;
-                member_index += 1;
             }
 
             TokenTag::THIS => {
@@ -453,7 +719,7 @@ pub fn parse_signature_members_syntax(
             TokenTag::TRAIT_THIS if member_context == SignatureMemberContext::TraitRequirement => {
                 ensure_member_slot(expecting_member, token_stream, string_table)?;
 
-                if member_index > 0 {
+                if !members.is_empty() {
                     return Err(names_declarations::invalid_signature_member(
                         InvalidSignatureMemberReason::TraitBareThisOnlyReceiver,
                         current_source_span(token_stream),
@@ -462,27 +728,23 @@ pub fn parse_signature_members_syntax(
                 }
 
                 let this_id = string_table.intern("This");
-                let this_path =
-                    path_fork
-                        .try_intern_child(owner_path, this_id)
-                        .ok_or_else(|| {
-                            HeaderParseFailure::Diagnostic(
-                                token_lexical::compiler_capacity_exceeded(
-                                    CapacityResource::PathNodes,
-                                    current_source_span(token_stream),
-                                ),
-                            )
-                        })?;
+                let this_path = outputs
+                    .path_fork
+                    .try_intern_child(owner_path, this_id)
+                    .ok_or_else(|| {
+                        HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
+                            CapacityResource::PathNodes,
+                            current_source_span(token_stream),
+                        ))
+                    })?;
                 let member = parse_trait_this_member_syntax(
                     token_stream,
                     this_path,
                     ValueMode::ImmutableOwned,
-                    string_table,
-                )?;
+                );
 
                 members.push(member);
                 expecting_member = false;
-                member_index += 1;
             }
 
             TokenTag::MUTABLE if member_context == SignatureMemberContext::TraitRequirement => {
@@ -498,7 +760,7 @@ pub fn parse_signature_members_syntax(
                     .into());
                 }
 
-                if member_index > 0 {
+                if !members.is_empty() {
                     return Err(names_declarations::invalid_signature_member(
                         InvalidSignatureMemberReason::TraitMutableThisOnlyFirstParameter,
                         current_source_span(token_stream),
@@ -507,37 +769,34 @@ pub fn parse_signature_members_syntax(
                 }
 
                 let this_id = string_table.intern("This");
-                let this_path =
-                    path_fork
-                        .try_intern_child(owner_path, this_id)
-                        .ok_or_else(|| {
-                            HeaderParseFailure::Diagnostic(
-                                token_lexical::compiler_capacity_exceeded(
-                                    CapacityResource::PathNodes,
-                                    current_source_span(token_stream),
-                                ),
-                            )
-                        })?;
+                let this_path = outputs
+                    .path_fork
+                    .try_intern_child(owner_path, this_id)
+                    .ok_or_else(|| {
+                        HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
+                            CapacityResource::PathNodes,
+                            current_source_span(token_stream),
+                        ))
+                    })?;
                 let member = parse_trait_this_member_syntax(
                     token_stream,
                     this_path,
                     ValueMode::MutableOwned,
-                    string_table,
-                )?;
+                );
 
                 members.push(member);
                 expecting_member = false;
-                member_index += 1;
             }
 
             TokenTag::COMMA => {
-                token_stream.advance();
-                if token_stream.current_tag() == TokenTag::TYPE_PARAMETER_BRACKET {
-                    return Err(
-                        token_lexical::unexpected_trailing_comma(current_source_span(token_stream))
-                            .into(),
-                    );
+                if expecting_member {
+                    return Err(names_declarations::invalid_signature_member(
+                        InvalidSignatureMemberReason::ExpectedParameter,
+                        current_source_span(token_stream),
+                    )
+                    .into());
                 }
+                token_stream.advance();
                 expecting_member = true;
             }
 
@@ -566,18 +825,19 @@ pub fn parse_signature_members_syntax(
                 )
                 .into());
             }
+            TokenTag::OPEN_PARENTHESIS if member_context.braced() => {
+                ensure_member_slot(expecting_member, token_stream, string_table)?;
+                return Err(names_declarations::invalid_signature_member(
+                    InvalidSignatureMemberReason::ExpectedParameter,
+                    current_source_span(token_stream),
+                )
+                .into());
+            }
 
             _ => {
-                let common_mistake = match token_stream.current_tag() {
-                    TokenTag::OPEN_PARENTHESIS => {
-                        Some(CommonSyntaxMistakeReason::SignatureParenthesisDelimiter)
-                    }
-                    TokenTag::AS => Some(CommonSyntaxMistakeReason::SignatureAsKeyword),
-                    _ => None,
-                };
-                if let Some(reason) = common_mistake {
+                if token_stream.current_tag() == TokenTag::AS {
                     return Err(token_lexical::common_syntax_mistake(
-                        reason,
+                        CommonSyntaxMistakeReason::SignatureAsKeyword,
                         current_source_span(token_stream),
                     )
                     .into());
@@ -607,7 +867,7 @@ pub fn parse_signature_members_syntax(
     Ok(members)
 }
 
-/// Reject a duplicate member name in one shared `| ... |` member list.
+/// Reject a duplicate name in one signature member list.
 ///
 /// WHAT: the current member is primary and the first member is secondary, reusing
 /// `DuplicateDeclaration` (`MOTH-RULE-0002`) so ordinary function parameters, struct fields,
@@ -640,33 +900,42 @@ fn parse_signature_member_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     full_name: PathId,
     string_table: &mut StringTable,
-    warnings: &mut DiagnosticBag,
+    outputs: &mut SignatureMemberParseOutputs<'_>,
     allow_reserved_this: bool,
     member_context: SignatureMemberContext,
-    path_fork: &PathInternerFork,
+    callback_depth: u8,
 ) -> SignatureMemberParseResult<SignatureMemberSyntax> {
     let member_span = current_source_span(token_stream);
-    if !allow_reserved_this && let Some(name_id) = path_fork.component(full_name) {
+    if !allow_reserved_this && let Some(name_id) = outputs.path_fork.component(full_name) {
         ensure_not_keyword_shadow_identifier(name_id, member_span, string_table)?;
     }
 
-    if let Some(name_id) = path_fork.component(full_name)
-        && let Some(warning) = naming_warning_for_identifier(
+    if let Some(name_id) = outputs.path_fork.component(full_name) {
+        validate_identifier_naming(
             name_id,
             member_span,
             IdentifierNamingKind::ValueLike,
             string_table,
-        )
-    {
-        warnings.push(warning);
+        )?;
     }
 
     token_stream.advance();
+    if member_context.braced() {
+        token_stream.skip_newlines();
+    }
 
     let mut value_mode = ValueMode::ImmutableOwned;
-    let mut mutable_marker_span = None;
     if token_stream.current_tag() == TokenTag::MUTABLE {
-        mutable_marker_span = current_source_span(token_stream);
+        if matches!(
+            member_context,
+            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+        ) {
+            return Err(names_declarations::invalid_signature_member(
+                InvalidSignatureMemberReason::MutableField,
+                current_source_span(token_stream),
+            )
+            .into());
+        }
         token_stream.advance();
         value_mode = ValueMode::MutableOwned;
     }
@@ -679,55 +948,69 @@ fn parse_signature_member_syntax(
         .into());
     }
 
-    if member_context == SignatureMemberContext::ChoicePayloadField
-        && value_mode == ValueMode::MutableOwned
-    {
-        return Err(names_declarations::invalid_signature_member(
-            InvalidSignatureMemberReason::ChoicePayloadMutable,
-            current_source_span(token_stream),
-        )
-        .into());
-    }
+    token_stream.skip_newlines();
 
-    while token_stream.current_tag() == TokenTag::NEWLINE {
-        token_stream.advance();
-    }
-
-    let parameter_name = path_fork.component(full_name);
-    // WHY: assigned per branch instead of merging a `(ParsedTypeRef, contract)` tuple from an
-    //      `if` expression. The tuple merge measured about 40 ns per member in header inventory
-    //      (benchmarks/frontend-optimization-results.md, "signature member contract merge").
-    let type_annotation;
-    let contract;
     if matches!(
         member_context,
-        SignatureMemberContext::FunctionParameter | SignatureMemberContext::TraitRequirement
-    ) {
-        (type_annotation, contract) = parse_parameter_contract_or_type_annotation_cursor(
-            token_stream,
-            parameter_name,
-            type_annotation_context_for_member(member_context),
-            string_table,
-        )?;
-    } else {
-        type_annotation = parse_type_annotation_cursor(
-            token_stream,
-            type_annotation_context_for_member(member_context),
-            string_table,
-        )?;
-        contract = ParsedParameterContractSyntax::Value;
-    }
-    if let Some(contract_kind) = contract.kind()
-        && value_mode == ValueMode::MutableOwned
+        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+    ) && token_stream.current_tag() == TokenTag::ASSIGN
     {
-        return Err(generics_traits_api::invalid_parameter_contract(
-            InvalidParameterContractReason::MutableParameter {
-                contract: contract_kind,
-            },
-            mutable_marker_span,
-        )
-        .into());
+        token_stream.advance();
+        token_stream.skip_newlines();
+        if token_stream.current_tag() != TokenTag::OPEN_PARENTHESIS {
+            return Err(super::declaration_shell_token_error(token_stream, string_table)?.into());
+        }
+        let custom = parse_custom_type_nested(
+            token_stream,
+            string_table,
+            outputs,
+            full_name,
+            callback_depth + 1,
+        )?;
+        return Ok(SignatureMemberSyntax {
+            id: full_name,
+            value_mode,
+            kind: SignatureMemberKind::Inline(Box::new(custom)),
+            default: None,
+            span: member_span,
+        });
     }
+
+    if token_stream.current_tag() == TokenTag::OPEN_CURLY && !allow_reserved_this {
+        let callback = parse_callback_slot(
+            token_stream,
+            string_table,
+            outputs,
+            full_name,
+            callback_depth,
+            member_context,
+        )?;
+        return Ok(SignatureMemberSyntax {
+            id: full_name,
+            value_mode,
+            kind: SignatureMemberKind::Callback(Box::new(callback)),
+            default: None,
+            span: member_span,
+        });
+    }
+
+    let type_annotation = if matches!(
+        member_context,
+        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+    ) {
+        super::type_syntax::parse_field_type_annotation_cursor(token_stream, string_table)?
+    } else {
+        parse_type_annotation_cursor(
+            token_stream,
+            type_annotation_context_for_member(member_context),
+            string_table,
+            TypeLineBreaks::Whitespace,
+        )?
+    };
+    if member_context.braced() {
+        token_stream.skip_newlines();
+    }
+    let mut default_runs = Vec::new();
     let default_range = match token_stream.current_tag() {
         TokenTag::ASSIGN => {
             if let Some(diagnostic) = separator_equality_mistake(
@@ -737,16 +1020,6 @@ fn parse_signature_member_syntax(
             ) {
                 return Err(diagnostic.into());
             }
-            let default_span = current_source_span(token_stream);
-            if let Some(contract_kind) = contract.kind() {
-                return Err(generics_traits_api::invalid_parameter_contract(
-                    InvalidParameterContractReason::ParameterDefault {
-                        contract: contract_kind,
-                    },
-                    default_span,
-                )
-                .into());
-            }
             token_stream.advance();
             if member_context == SignatureMemberContext::TraitRequirement {
                 return Err(names_declarations::invalid_signature_member(
@@ -755,34 +1028,24 @@ fn parse_signature_member_syntax(
                 )
                 .into());
             }
-            if member_context == SignatureMemberContext::ChoicePayloadField {
-                return Err(names_declarations::invalid_signature_member(
-                    InvalidSignatureMemberReason::ChoicePayloadDefaultValue,
-                    current_source_span(token_stream),
-                )
-                .into());
-            }
-
-            collect_member_default_range(token_stream, string_table)?
+            Some(collect_member_default_range(
+                token_stream,
+                string_table,
+                member_context,
+                &mut default_runs,
+            )?)
         }
-
-        TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE | TokenTag::TYPE_PARAMETER_BRACKET => {
+        TokenTag::COMMA | TokenTag::EOF | TokenTag::NEWLINE => None,
+        tag if member_context.ends_default(tag)
+            || member_context.hands_back_callback_interruption(tag) =>
+        {
             None
         }
-
-        TokenTag::AS => {
-            let Some(found) = current_diagnostic_token(token_stream, string_table)? else {
-                return Err(token_lexical::unexpected_end_of_file(
-                    None,
-                    current_source_span(token_stream),
-                )
-                .into());
-            };
-            return Err(token_lexical::unexpected_token_from_tag(
-                found,
-                current_source_span(token_stream),
-            )
-            .into());
+        TokenTag::SYMBOL | TokenTag::THIS | TokenTag::END if member_context.braced() => None,
+        tag if member_context.braced()
+            && (tag.is_builtin_scalar_type_name() || tag == TokenTag::DATATYPE_NONE) =>
+        {
+            None
         }
 
         _ => {
@@ -791,13 +1054,159 @@ fn parse_signature_member_syntax(
         }
     };
 
+    if let Some(range) = default_range {
+        outputs.has_defaults = true;
+        if !default_runs.is_empty() {
+            outputs.pending_defaults.push(PendingSignatureDefault {
+                start: range.start(),
+                runs: default_runs,
+            });
+        }
+    }
     Ok(SignatureMemberSyntax {
         id: full_name,
         value_mode,
-        type_annotation,
-        contract,
-        default_range,
+        kind: SignatureMemberKind::DeclaredType(type_annotation),
+        default: default_range.map(SignatureDefaultTokens::Range),
         span: member_span,
+    })
+}
+
+// Bound native-stack use in both the parser and subsequent retained-head walks.
+const MAX_CALLBACK_DEPTH: u8 = 32;
+
+fn callback_head_interrupted(tag: TokenTag) -> bool {
+    tag == TokenTag::EOF || is_wrong_callback_closer(tag)
+}
+
+pub(crate) fn is_wrong_callback_closer(tag: TokenTag) -> bool {
+    matches!(
+        tag,
+        TokenTag::END
+            | TokenTag::TYPE_PARAMETER_BRACKET
+            | TokenTag::CLOSE_PARENTHESIS
+            | TokenTag::TEMPLATE_CLOSE
+    )
+}
+
+fn parse_callback_slot(
+    token_stream: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+    outputs: &mut SignatureMemberParseOutputs<'_>,
+    owner_path: PathId,
+    depth: u8,
+    receiving_context: SignatureMemberContext,
+) -> SignatureMemberParseResult<CallbackSlotSyntax> {
+    let opening = token_stream.current_span().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "callback opener has no source span",
+        )
+    })?;
+    if depth == MAX_CALLBACK_DEPTH {
+        return Err(names_declarations::invalid_signature_member(
+            InvalidSignatureMemberReason::CallbackNestingLimit,
+            Some(opening),
+        )
+        .into());
+    }
+
+    let trait_local = matches!(
+        receiving_context,
+        SignatureMemberContext::TraitRequirement | SignatureMemberContext::TraitCallbackParameter
+    );
+    let context = if trait_local {
+        SignatureMemberContext::TraitCallbackParameter
+    } else {
+        SignatureMemberContext::CallbackParameter
+    };
+    token_stream.advance();
+    let parameters = parse_signature_members_syntax(
+        token_stream,
+        string_table,
+        outputs,
+        context,
+        owner_path,
+        depth + 1,
+    )?;
+    let return_contract = if token_stream.current_tag() == TokenTag::ARROW {
+        parse_return_contract_syntax(
+            token_stream,
+            string_table,
+            ReturnContractEnd::Callback { trait_local },
+        )?
+    } else {
+        FunctionReturnContractSyntax::default()
+    };
+    let closing = close_signature_head(token_stream, string_table, opening)?;
+    if receiving_context.braced() {
+        token_stream.skip_newlines();
+    }
+
+    let retention = if token_stream.current_tag() == TokenTag::INTO {
+        let keyword_span = token_stream.current_span().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::HeaderParsing,
+                "callback retention keyword has no source span",
+            )
+        })?;
+        if matches!(
+            receiving_context,
+            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
+        ) {
+            return Err(super::declaration_shell_token_error(token_stream, string_table)?.into());
+        }
+        token_stream.advance();
+        token_stream.skip_newlines();
+        let destination = match token_stream.current_tag() {
+            TokenTag::THIS => CallbackRetentionDestination::This,
+            TokenTag::RETURN => CallbackRetentionDestination::Return,
+            TokenTag::SYMBOL => {
+                let name = token_stream
+                    .current_string_id_in(string_table)
+                    .map_err(HeaderParseFailure::Infrastructure)?
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "callback retention destination has no name",
+                        )
+                    })?;
+                CallbackRetentionDestination::Parameter(name)
+            }
+            _ => {
+                return Err(
+                    super::declaration_shell_token_error(token_stream, string_table)?.into(),
+                );
+            }
+        };
+        let destination_span = token_stream.current_span().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::HeaderParsing,
+                "callback retention destination has no source span",
+            )
+        })?;
+        token_stream.advance();
+        token_stream.skip_newlines();
+        Some(CallbackRetentionSyntax {
+            destination,
+            keyword_span,
+            destination_span,
+        })
+    } else {
+        None
+    };
+    if matches!(
+        token_stream.current_tag(),
+        TokenTag::ASSIGN | TokenTag::QUESTION_MARK
+    ) {
+        return Err(super::declaration_shell_token_error(token_stream, string_table)?.into());
+    }
+    Ok(CallbackSlotSyntax {
+        opening,
+        parameters,
+        return_contract,
+        closing,
+        retention,
     })
 }
 
@@ -805,8 +1214,10 @@ fn type_annotation_context_for_member(
     member_context: SignatureMemberContext,
 ) -> TypeAnnotationContext {
     match member_context {
-        SignatureMemberContext::TraitRequirement => TypeAnnotationContext::TraitRequirement,
+        SignatureMemberContext::TraitRequirement
+        | SignatureMemberContext::TraitCallbackParameter => TypeAnnotationContext::TraitRequirement,
         SignatureMemberContext::FunctionParameter
+        | SignatureMemberContext::CallbackParameter
         | SignatureMemberContext::StructField
         | SignatureMemberContext::ChoicePayloadField => TypeAnnotationContext::SignatureParameter,
     }
@@ -820,62 +1231,41 @@ fn parse_trait_this_member_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     full_name: PathId,
     value_mode: ValueMode,
-    string_table: &mut StringTable,
-) -> SignatureMemberParseResult<SignatureMemberSyntax> {
+) -> SignatureMemberSyntax {
     let member_span = current_source_span(token_stream);
 
     token_stream.advance(); // past This
-
-    // The trait receiver is the implementing type itself, so it cannot carry a `Wire`/`Route`
-    // contract. Report the same typed receiver-contract reason the function-parameter form uses
-    // instead of leaving a contract head to the generic separator error.
-    if token_stream.current_tag() == TokenTag::SYMBOL
-        && let Some(name) = token_stream
-            .current_string_id_in(string_table)
-            .map_err(HeaderParseFailure::Infrastructure)?
-        && let Some(contract) = ParameterContractKind::from_spelling(string_table.resolve(name))
-    {
-        return Err(generics_traits_api::invalid_parameter_contract(
-            InvalidParameterContractReason::ReceiverContract { contract },
-            current_source_span(token_stream),
-        )
-        .into());
-    }
 
     // Trait receiver parameters have no explicit type annotation. The type is implicitly
     // the implementing concrete type and requirements cannot carry defaults.
     let type_annotation = ParsedTypeRef::This { span: member_span };
 
-    Ok(SignatureMemberSyntax {
+    SignatureMemberSyntax {
         id: full_name,
         value_mode,
-        type_annotation,
-        contract: ParsedParameterContractSyntax::Value,
-        default_range: None,
+        kind: SignatureMemberKind::DeclaredType(type_annotation),
+        default: None,
         span: member_span,
-    })
+    }
 }
 
-/// A token kind that can only follow an authored `=` when the default value is missing:
-/// top-level comma, closing pipe, newline, block end or EOF.
-fn is_missing_default_boundary(tag: TokenTag) -> bool {
-    matches!(
-        tag,
-        TokenTag::COMMA
-            | TokenTag::TYPE_PARAMETER_BRACKET
-            | TokenTag::NEWLINE
-            | TokenTag::END
-            | TokenTag::EOF
-    )
-}
-
+/// Capture a default without consuming its enclosing head's arrow, colon or closer.
 fn collect_member_default_range(
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
-) -> SignatureMemberParseResult<Option<TokenRange>> {
+    member_context: SignatureMemberContext,
+    runs: &mut Vec<TokenRange>,
+) -> SignatureMemberParseResult<TokenRange> {
     // A member/EOF boundary before any expression token is a missing default, not an empty
     // one, so report it here rather than letting a newline reach the infrastructure lane.
-    if is_missing_default_boundary(token_stream.current_tag()) {
+    token_stream.skip_newlines();
+    let first = token_stream.current_tag();
+    if member_context.ends_default(first)
+        || matches!(
+            first,
+            TokenTag::COMMA | TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF
+        )
+    {
         return Err(names_declarations::invalid_signature_member(
             InvalidSignatureMemberReason::MissingDefaultValue,
             current_source_span(token_stream),
@@ -885,36 +1275,102 @@ fn collect_member_default_range(
 
     let start = token_stream.canonical_cursor().position();
     let mut depth = NestingDepth::default();
+    let callable = true;
+    let mut run_start = start;
+    let mut first_run = None;
+    let mut previous = None;
+    let mut control_header = None;
+    let mut inline_if_elses = 0usize;
 
-    while token_stream.index < token_stream.length {
-        let tag = token_stream.current_tag();
-
-        if depth.is_top_level()
-            && matches!(
-                tag,
-                TokenTag::COMMA | TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::EOF
-            )
-        {
-            break;
-        }
-
-        if matches!(tag, TokenTag::EOF) {
-            let eof_span = current_source_span(token_stream);
+    while let Some(current) = token_stream.current_token_ref() {
+        let tag = current.tag();
+        if tag == TokenTag::EOF {
+            if depth.is_top_level() {
+                break;
+            }
             let cursor = token_stream.canonical_cursor();
             return Err(unclosed_delimiter_eof_diagnostic(
                 innermost_unclosed_delimiter(cursor.source_tokens(), start, cursor.position()),
-                eof_span,
+                Some(current.source_span()),
                 None,
                 string_table,
             )
             .into());
         }
 
+        if depth.is_top_level() {
+            if tag == TokenTag::COMMA
+                || member_context.ends_default(tag)
+                || (member_context.is_callback()
+                    && is_wrong_callback_closer(tag)
+                    && !(tag == TokenTag::TYPE_PARAMETER_BRACKET && control_header.is_some()))
+            {
+                break;
+            }
+
+            if callable {
+                let cursor = token_stream.canonical_cursor();
+                if previous.is_some_and(completes_default_operand)
+                    && control_header.is_none()
+                    && !(previous == Some(TokenTag::PATH)
+                        && tag == TokenTag::SYMBOL
+                        && scanned_symbol_is_qualified_selection(
+                            TokenFactView::from_source(cursor.source_tokens()),
+                            cursor.position().index(),
+                        ))
+                    && !continues_completed_default(tag, cursor, inline_if_elses > 0)
+                {
+                    return Err(token_lexical::expected_token_from_projections(
+                        DiagnosticToken::from_static_tag(TokenTag::COMMA),
+                        current_diagnostic_token(token_stream, string_table)?,
+                        Some(current.source_span()),
+                    )
+                    .into());
+                }
+
+                // Inline heads may own capture pipes. Braced bodies own all punctuation below
+                // this depth without a second control grammar in the default scanner.
+                match tag {
+                    TokenTag::IF | TokenTag::CATCH => control_header = Some(tag),
+                    TokenTag::THEN => {
+                        if control_header.take() == Some(TokenTag::IF) {
+                            inline_if_elses += 1;
+                        }
+                    }
+                    TokenTag::OPEN_CURLY => control_header = None,
+                    TokenTag::ELSE => inline_if_elses = inline_if_elses.saturating_sub(1),
+                    _ => {}
+                }
+            }
+        }
+
+        if callable && tag == TokenTag::NEWLINE && !depth.in_brace_or_bracket() {
+            record_default_run(
+                &mut first_run,
+                runs,
+                current.source(),
+                run_start,
+                current.index(),
+            );
+            run_start = TokenIndex::from_raw(current.index().raw() + 1);
+        }
+        if tag != TokenTag::NEWLINE {
+            previous = Some(tag);
+        }
         depth.step_tag(tag);
         token_stream.advance();
     }
 
     let end = token_stream.canonical_cursor().position();
+    if run_start != start {
+        record_default_run(
+            &mut first_run,
+            runs,
+            token_stream.canonical_cursor().source_tokens().source(),
+            run_start,
+            end,
+        );
+    }
     let range = TokenRange::try_new_for(
         token_stream.canonical_cursor().source_tokens(),
         start,
@@ -936,35 +1392,131 @@ fn collect_member_default_range(
         return Err(token_lexical::unexpected_token_from_tag(found, span).into());
     }
 
-    Ok(Some(range))
+    Ok(first_run.unwrap_or(range))
 }
 
-/// Parse a trait requirement signature from `| params | [-> returns]`.
-///
-/// ENTRY INVARIANT: the stream is positioned on the opening `|`.
-/// EXIT INVARIANT: the stream is positioned on the first token after the signature.
-pub fn parse_trait_requirement_signature_syntax(
+fn record_default_run(
+    first_run: &mut Option<TokenRange>,
+    runs: &mut Vec<TokenRange>,
+    source: SourceId,
+    start: TokenIndex,
+    end: TokenIndex,
+) {
+    if start < end {
+        let range = TokenRange::new(source, start, end).expect("scanned default run is ordered");
+        if let Some(first) = first_run.take() {
+            runs.extend([first, range]);
+        } else if runs.is_empty() {
+            *first_run = Some(range);
+        } else {
+            runs.push(range);
+        }
+    }
+}
+
+fn advance_to_non_newline(cursor: &mut TokenCursor<'_>) -> Option<TokenTag> {
+    while let Some(token) = cursor.advance() {
+        if token.tag() != TokenTag::NEWLINE {
+            return Some(token.tag());
+        }
+    }
+    None
+}
+
+fn completes_default_operand(tag: TokenTag) -> bool {
+    // A file path is a complete value here. The lexer's expression-end classification
+    // deliberately has a different job: recognising operator spellings and spacing.
+    tag == TokenTag::PATH || tag.can_end_expression()
+}
+
+fn continues_completed_default(
+    tag: TokenTag,
+    mut cursor: TokenCursor<'_>,
+    inline_if_needs_else: bool,
+) -> bool {
+    match tag {
+        TokenTag::SYMBOL => {
+            cursor.advance();
+            advance_to_non_newline(&mut cursor) == Some(TokenTag::BANG)
+        }
+        TokenTag::ELSE => inline_if_needs_else,
+        TokenTag::NEWLINE
+        | TokenTag::OPEN_PARENTHESIS
+        | TokenTag::DOT
+        | TokenTag::DOUBLE_COLON
+        | TokenTag::BANG
+        | TokenTag::QUESTION_MARK
+        | TokenTag::CATCH
+        | TokenTag::AS => true,
+        _ => tag.is_binary_expression_operator() || tag.is_assignment_operator(),
+    }
+}
+
+fn close_signature_head(
     token_stream: &mut DeclarationCursor<'_>,
-    warnings: &mut DiagnosticBag,
+    string_table: &mut StringTable,
+    opening: SourceSpan,
+) -> SignatureMemberParseResult<SourceSpan> {
+    let closing = match token_stream.current_token_ref() {
+        Some(token) if token.tag() == TokenTag::CLOSE_CURLY => token.source_span(),
+        Some(token) if token.tag() != TokenTag::EOF => {
+            return Err(token_lexical::missing_closing_delimiter(
+                string_table.intern("}"),
+                Some(token.source_span()),
+            )
+            .with_label(
+                Some(opening),
+                Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
+            )
+            .into());
+        }
+        _ => {
+            return Err(unclosed_delimiter_eof_diagnostic(
+                Some(UnclosedDelimiter::Brace(opening)),
+                current_source_span(token_stream),
+                None,
+                string_table,
+            )
+            .into());
+        }
+    };
+    token_stream.advance();
+    Ok(closing)
+}
+
+/// Parse a bodyless trait method at its opening brace, leaving the next member to the trait.
+pub(crate) fn parse_trait_requirement_signature_syntax(
+    token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
     method_path: PathId,
     path_fork: &mut PathInternerFork,
+    pending_defaults: &mut Vec<PendingSignatureDefault>,
 ) -> SignatureMemberParseResult<FunctionSignatureSyntax> {
-    token_stream.advance(); // past |
+    let opening = token_stream.current_span().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "trait method opener has no source span",
+        )
+    })?;
+    token_stream.advance();
+    let mut outputs = SignatureMemberParseOutputs {
+        path_fork,
+        pending_defaults,
+        has_defaults: false,
+    };
     let parameters = parse_signature_members_syntax(
         token_stream,
         string_table,
-        warnings,
+        &mut outputs,
         SignatureMemberContext::TraitRequirement,
         method_path,
-        path_fork,
+        0,
     )?;
-    token_stream.advance(); // past |
+    let has_defaults = outputs.has_defaults;
 
     let return_contract = if token_stream.current_tag() == TokenTag::ARROW {
         parse_return_contract_syntax(
             token_stream,
-            &parameters,
             string_table,
             ReturnContractEnd::TraitRequirement,
         )?
@@ -972,131 +1524,139 @@ pub fn parse_trait_requirement_signature_syntax(
         FunctionReturnContractSyntax::Returns(Vec::new())
     };
 
+    close_signature_head(token_stream, string_table, opening)?;
     Ok(FunctionSignatureSyntax {
         parameters,
         return_contract,
         evaluation: CallableEvaluation::Runtime,
+        has_defaults,
     })
 }
 
 /// Report a missing return type when the token after an authored `->` cannot start one.
 ///
-/// WHAT: returns the caller-selected `reason` for `:`, newline, block end and EOF, the
-///       boundaries where the signature parser owns the missing-type diagnosis instead of
-///       delegating to a generic type-annotation error. The diagnostic points at the first
-///       missing-type boundary after the arrow, never at the arrow itself.
-/// WHY: function-signature and trait-requirement return contracts share this boundary but need
-///      different guidance. A function signature ends its body with `:`, while a bodyless
-///      trait requirement does not. The caller selects the factual reason so the shared
-///      boundary predicate stays in one place.
+/// Head-internal newlines are whitespace.
 fn missing_return_type_after_arrow(
     token_stream: &DeclarationCursor<'_>,
     reason: InvalidFunctionSignatureReason,
 ) -> Option<DiagnosticDraft> {
     match token_stream.current_tag() {
-        TokenTag::COLON | TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => {
-            Some(generics_traits_api::invalid_function_signature(
-                reason,
-                current_source_span(token_stream),
-            ))
-        }
+        TokenTag::COLON
+        | TokenTag::CLOSE_CURLY
+        | TokenTag::NEWLINE
+        | TokenTag::END
+        | TokenTag::EOF => Some(generics_traits_api::invalid_function_signature(
+            reason,
+            current_source_span(token_stream),
+        )),
         _ => None,
     }
 }
 
 /// Token that closes an authored return contract.
 ///
-/// WHAT: distinguishes a function body's `:` terminator from a bodyless trait requirement.
-/// WHY: the same return-contract parser serves both spellings, but only a function body consumes
-///      the body colon and only a trait requirement ends at the newline.
+/// Functions consume their colon. Head-only signatures leave their brace for its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReturnContractEnd {
     FunctionBody,
+    Callback { trait_local: bool },
     TraitRequirement,
+}
+
+impl ReturnContractEnd {
+    fn ends_head_only_results(self, tag: TokenTag) -> bool {
+        self != Self::FunctionBody
+            && (tag == TokenTag::CLOSE_CURLY || callback_head_interrupted(tag))
+    }
 }
 
 /// Parse the whole return contract after an authored `->`.
 ///
 /// ENTRY INVARIANT: the stream is positioned on the `->` arrow.
-/// EXIT INVARIANT: the stream is positioned after the contract terminator. A function body
-///                 consumes its `:`; a trait requirement stops on newline or block end.
+/// EXIT INVARIANT: a function consumes its `:`; callbacks and trait requirements leave their
+///                 boundary token for their callers.
 fn parse_return_contract_syntax(
     token_stream: &mut DeclarationCursor<'_>,
-    parameters: &[SignatureMemberSyntax],
     string_table: &mut StringTable,
     end: ReturnContractEnd,
 ) -> SignatureMemberParseResult<FunctionReturnContractSyntax> {
     token_stream.advance(); // past ->
+    token_stream.skip_newlines();
 
+    if matches!(end, ReturnContractEnd::Callback { .. })
+        && callback_head_interrupted(token_stream.current_tag())
+    {
+        // The slot can label the missing closer with its own opening brace.
+        return Ok(FunctionReturnContractSyntax::default());
+    }
     if token_stream.current_tag() == TokenTag::BANG {
         token_stream.advance();
+        token_stream.skip_newlines();
         return finish_never_return_contract(token_stream, string_table, end);
     }
 
     let missing_type_reason = match end {
-        ReturnContractEnd::FunctionBody => InvalidFunctionSignatureReason::MissingReturnType,
+        ReturnContractEnd::FunctionBody | ReturnContractEnd::Callback { .. } => {
+            InvalidFunctionSignatureReason::MissingReturnType
+        }
         ReturnContractEnd::TraitRequirement => {
             InvalidFunctionSignatureReason::MissingTraitRequirementReturnType
         }
     };
-    if let Some(diagnostic) = missing_return_type_after_arrow(token_stream, missing_type_reason) {
+    if !matches!(end, ReturnContractEnd::Callback { .. })
+        && let Some(diagnostic) = missing_return_type_after_arrow(token_stream, missing_type_reason)
+    {
         return Err(diagnostic.into());
     }
 
     let type_context = match end {
-        ReturnContractEnd::FunctionBody => TypeAnnotationContext::SignatureReturn,
-        ReturnContractEnd::TraitRequirement => TypeAnnotationContext::TraitRequirement,
+        ReturnContractEnd::FunctionBody | ReturnContractEnd::Callback { trait_local: false } => {
+            TypeAnnotationContext::SignatureReturn
+        }
+        ReturnContractEnd::Callback { trait_local: true } | ReturnContractEnd::TraitRequirement => {
+            TypeAnnotationContext::TraitRequirement
+        }
     };
 
     let mut return_slots = Vec::new();
     loop {
+        if matches!(end, ReturnContractEnd::Callback { .. })
+            && token_stream.current_tag() == TokenTag::COLON
+        {
+            return Err(super::declaration_shell_token_error(token_stream, string_table)?.into());
+        }
         if token_stream.current_tag() == TokenTag::BANG {
             return Err(never_cannot_combine(token_stream, string_table));
         }
 
-        return_slots.push(parse_single_return_item_syntax(
+        return_slots.push(parse_value_return_type_syntax(
             token_stream,
-            parameters,
             string_table,
             type_context,
+            TypeLineBreaks::Whitespace,
         )?);
+        token_stream.skip_newlines();
 
-        match token_stream.current_tag() {
-            TokenTag::COMMA => {
-                let comma_span = current_source_span(token_stream);
-                token_stream.advance();
-
-                match token_stream.current_tag() {
-                    TokenTag::COLON if end == ReturnContractEnd::FunctionBody => {
-                        return Err(generics_traits_api::invalid_function_signature(
-                            InvalidFunctionSignatureReason::TrailingCommaInReturns,
-                            comma_span,
-                        )
-                        .into());
-                    }
-
-                    TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => {
-                        return Err(match end {
-                            ReturnContractEnd::FunctionBody => {
-                                generics_traits_api::invalid_function_signature(
-                                    InvalidFunctionSignatureReason::UnexpectedEndAfterComma,
-                                    comma_span,
-                                )
-                            }
-                            ReturnContractEnd::TraitRequirement => {
-                                token_lexical::unexpected_trailing_comma(comma_span)
-                            }
-                        }
-                        .into());
-                    }
-
-                    TokenTag::BANG => {
-                        return Err(never_cannot_combine(token_stream, string_table));
-                    }
-
-                    _ => {}
+        let boundary = token_stream.current_tag();
+        if boundary == TokenTag::COMMA {
+            let comma_span = current_source_span(token_stream);
+            token_stream.advance();
+            token_stream.skip_newlines();
+            match (end, token_stream.current_tag()) {
+                (ReturnContractEnd::FunctionBody, TokenTag::COLON) => break,
+                (_, tag) if end.ends_head_only_results(tag) => break,
+                (
+                    ReturnContractEnd::FunctionBody,
+                    TokenTag::END | TokenTag::EOF | TokenTag::CLOSE_CURLY,
+                ) => return Err(missing_colon_after_returns(token_stream)),
+                (_, TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF | TokenTag::CLOSE_CURLY) => {
+                    return Err(token_lexical::unexpected_trailing_comma(comma_span).into());
                 }
+                _ => continue,
             }
+        }
+
+        match boundary {
             TokenTag::SYMBOL
                 if token_stream
                     .current_string_id_in(string_table)
@@ -1109,29 +1669,17 @@ fn parse_return_contract_syntax(
                 )
                 .into());
             }
-            TokenTag::COLON if end == ReturnContractEnd::FunctionBody => {
-                token_stream.advance();
-                validate_return_slots_syntax(&return_slots, token_stream, string_table)?;
-                return Ok(FunctionReturnContractSyntax::Returns(return_slots));
+            TokenTag::COLON if end == ReturnContractEnd::FunctionBody => break,
+            tag if end.ends_head_only_results(tag) => break,
+            TokenTag::COLON if end != ReturnContractEnd::FunctionBody => {
+                return Err(
+                    super::declaration_shell_token_error(token_stream, string_table)?.into(),
+                );
             }
-            TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF
-                if end == ReturnContractEnd::TraitRequirement =>
+            TokenTag::EOF | TokenTag::END | TokenTag::CLOSE_CURLY
+                if end == ReturnContractEnd::FunctionBody =>
             {
-                return Ok(FunctionReturnContractSyntax::Returns(return_slots));
-            }
-            TokenTag::EOF => {
-                return Err(generics_traits_api::invalid_function_signature(
-                    InvalidFunctionSignatureReason::UnexpectedEndInReturns,
-                    current_source_span(token_stream),
-                )
-                .into());
-            }
-            TokenTag::NEWLINE | TokenTag::END => {
-                return Err(generics_traits_api::invalid_function_signature(
-                    InvalidFunctionSignatureReason::MissingColonAfterReturns,
-                    current_source_span(token_stream),
-                )
-                .into());
+                return Err(missing_colon_after_returns(token_stream));
             }
             TokenTag::ARROW => {
                 return Err(generics_traits_api::invalid_function_signature(
@@ -1148,6 +1696,14 @@ fn parse_return_contract_syntax(
                             "signature diagnostic requested without a current token",
                         )
                     })?;
+                if end != ReturnContractEnd::FunctionBody {
+                    return Err(token_lexical::expected_token_from_projections(
+                        DiagnosticToken::from_static_tag(TokenTag::COMMA),
+                        Some(found),
+                        current_source_span(token_stream),
+                    )
+                    .into());
+                }
                 return Err(generics_traits_api::invalid_function_signature(
                     InvalidFunctionSignatureReason::MissingCommaOrColon { found },
                     current_source_span(token_stream),
@@ -1156,6 +1712,20 @@ fn parse_return_contract_syntax(
             }
         }
     }
+
+    if end == ReturnContractEnd::FunctionBody {
+        token_stream.advance(); // past the head/body colon
+    }
+    validate_return_slots_syntax(&return_slots, token_stream)?;
+    Ok(FunctionReturnContractSyntax::Returns(return_slots))
+}
+
+fn missing_colon_after_returns(token_stream: &DeclarationCursor<'_>) -> HeaderParseFailure {
+    generics_traits_api::invalid_function_signature(
+        InvalidFunctionSignatureReason::MissingColonAfterReturns,
+        current_source_span(token_stream),
+    )
+    .into()
 }
 
 /// Finish a whole Never contract after the bare `!` has been consumed.
@@ -1169,21 +1739,18 @@ fn finish_never_return_contract(
     end: ReturnContractEnd,
 ) -> SignatureMemberParseResult<FunctionReturnContractSyntax> {
     match (end, token_stream.current_tag()) {
+        (_, tag) if end.ends_head_only_results(tag) => Ok(FunctionReturnContractSyntax::Never),
+        (ReturnContractEnd::Callback { .. }, TokenTag::COLON) => {
+            Err(super::declaration_shell_token_error(token_stream, string_table)?.into())
+        }
         (ReturnContractEnd::FunctionBody, TokenTag::COLON) => {
             token_stream.advance();
             Ok(FunctionReturnContractSyntax::Never)
         }
         (
-            ReturnContractEnd::TraitRequirement,
-            TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF,
-        ) => Ok(FunctionReturnContractSyntax::Never),
-        (ReturnContractEnd::FunctionBody, TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF) => {
-            Err(generics_traits_api::invalid_function_signature(
-                InvalidFunctionSignatureReason::MissingColonAfterReturns,
-                current_source_span(token_stream),
-            )
-            .into())
-        }
+            ReturnContractEnd::FunctionBody,
+            TokenTag::CLOSE_CURLY | TokenTag::END | TokenTag::EOF,
+        ) => Err(missing_colon_after_returns(token_stream)),
         _ => Err(never_cannot_combine(token_stream, string_table)),
     }
 }
@@ -1206,22 +1773,18 @@ fn never_cannot_combine(
     }
 }
 
-fn parse_single_return_item_syntax(
-    token_stream: &mut DeclarationCursor<'_>,
-    _parameters: &[SignatureMemberSyntax],
-    string_table: &mut StringTable,
-    type_context: TypeAnnotationContext,
-) -> SignatureMemberParseResult<ReturnSlotSyntax> {
-    parse_value_return_type_syntax(token_stream, string_table, type_context)
-}
-
 fn parse_value_return_type_syntax(
     token_stream: &mut DeclarationCursor<'_>,
     string_table: &mut StringTable,
     type_context: TypeAnnotationContext,
+    line_breaks: TypeLineBreaks,
 ) -> SignatureMemberParseResult<ReturnSlotSyntax> {
     let span = current_source_span(token_stream);
-    let type_annotation = parse_type_annotation_cursor(token_stream, type_context, string_table)?;
+    let type_annotation =
+        parse_type_annotation_cursor(token_stream, type_context, string_table, line_breaks)?;
+    if line_breaks == TypeLineBreaks::Whitespace {
+        token_stream.skip_newlines();
+    }
 
     if parsed_type_ref_is_void(&type_annotation, string_table) {
         return Err(generics_traits_api::invalid_function_signature(
@@ -1250,15 +1813,13 @@ fn parse_value_return_type_syntax(
 fn validate_return_slots_syntax(
     returns: &[ReturnSlotSyntax],
     token_stream: &DeclarationCursor<'_>,
-    string_table: &StringTable,
 ) -> SignatureMemberParseResult<()> {
-    let error_return_slots: Vec<(usize, &ReturnSlotSyntax)> = returns
+    let mut error_slots = returns
         .iter()
         .enumerate()
-        .filter(|(_, return_slot)| return_slot.channel == ReturnChannelSyntax::Error)
-        .collect();
-
-    if error_return_slots.len() > 1 {
+        .filter(|(_, return_slot)| return_slot.channel == ReturnChannelSyntax::Error);
+    let first_error = error_slots.next();
+    if error_slots.next().is_some() {
         return Err(generics_traits_api::invalid_function_signature(
             InvalidFunctionSignatureReason::MultipleErrorReturnSlots,
             current_source_span(token_stream),
@@ -1266,24 +1827,14 @@ fn validate_return_slots_syntax(
         .into());
     }
 
-    if let Some((error_index, _)) = error_return_slots.first()
-        && *error_index + 1 != returns.len()
+    if let Some((error_index, _)) = first_error
+        && error_index + 1 != returns.len()
     {
         return Err(generics_traits_api::invalid_function_signature(
             InvalidFunctionSignatureReason::ErrorSlotNotLast,
             current_source_span(token_stream),
         )
         .into());
-    }
-
-    for return_slot in returns {
-        if parsed_type_ref_is_void(&return_slot.value.type_annotation, string_table) {
-            return Err(generics_traits_api::invalid_function_signature(
-                InvalidFunctionSignatureReason::VoidNotAllowed,
-                current_source_span(token_stream),
-            )
-            .into());
-        }
     }
 
     Ok(())

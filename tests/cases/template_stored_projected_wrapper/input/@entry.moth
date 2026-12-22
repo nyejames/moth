@@ -1,0 +1,19 @@
+-- Forward the runtime style through the stored prefix on all three projection paths.
+theme #= (
+    prefix = [$html:<tr data-site="[@/]" data-icon="[@assets/icon.svg]" style="[from tone]">],
+)
+theme_alias #= theme
+prefix_alias #= theme.prefix
+
+direct_rows #String = [:[theme.prefix:[in tone:[from tone]]][from][$html:</tr>]]
+record_alias_rows #String = [:[theme_alias.prefix:[in tone:[from tone]]][from][$html:</tr>]]
+prefix_alias_rows #String = [:[prefix_alias:[in tone:[from tone]]][from][$html:</tr>]]
+
+render_rows {
+    style String -> String
+:
+    return [:[direct_rows:[in tone:[style]][:direct]][record_alias_rows:[in tone:[style]][:record-alias]][prefix_alias_rows:[in tone:[style]][:prefix-alias]]]
+}
+
+$runtime
+[:[render_rows("background: blue;")]]

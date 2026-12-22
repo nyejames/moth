@@ -40,6 +40,7 @@ fn compiler_bug_payload_owns_stage_call_site_and_message() {
     assert_eq!(report.stage, CompilerStage::AstConstruction);
     assert_eq!(report.location.file(), file!());
     assert_eq!(report.location.line(), expected_line);
+    assert_eq!(report.version, crate::RELEASE_VERSION);
     assert_eq!(&*report.message, "broken invariant 42");
 }
 
@@ -49,7 +50,7 @@ fn compiler_bug_report_formats_exactly_without_source() {
     let report = CompilerBugReport {
         stage: CompilerStage::BackendLowering,
         location,
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::RELEASE_VERSION,
         message: "invalid lowered state".into(),
         source: None,
     };
@@ -65,7 +66,7 @@ fn compiler_bug_report_formats_exactly_without_source() {
         location.file(),
         location.line(),
         location.column(),
-        env!("CARGO_PKG_VERSION"),
+        crate::RELEASE_VERSION,
     );
 
     assert_eq!(format_compiler_bug_report(&report), expected);
@@ -110,7 +111,7 @@ fn compiler_bug_report_formats_resolved_source_and_bounded_excerpt() {
     let report = CompilerBugReport {
         stage: CompilerStage::ConstantEvaluation,
         location,
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::RELEASE_VERSION,
         message: "folded value was missing".into(),
         source: Some(source),
     };
@@ -131,7 +132,7 @@ fn compiler_bug_report_formats_resolved_source_and_bounded_excerpt() {
         location.file(),
         location.line(),
         location.column(),
-        env!("CARGO_PKG_VERSION"),
+        crate::RELEASE_VERSION,
         expected_excerpt,
     );
 

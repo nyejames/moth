@@ -3,7 +3,8 @@
 //! WHY: the plain diagnostic lane must preserve the token's authored span,
 //! including multibyte source, rather than reconstructing line/column data.
 
-use super::{UnexpectedScopeCloseContext, unexpected_scope_close, unexpected_statement_token};
+use super::{unexpected_scope_close, unexpected_statement_token};
+use crate::compiler_frontend::ast::ContextKind;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidStatementPositionView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
@@ -102,7 +103,7 @@ fn unexpected_scope_close_retains_exact_multibyte_span() {
         .expect("the canonical cursor must seek to the requested token");
     assert_eq!(cursor.current_tag(), TokenTag::END);
     let token_span = cursor.current_span();
-    let diagnostic = unexpected_scope_close(UnexpectedScopeCloseContext::Expression, &cursor);
+    let diagnostic = unexpected_scope_close(&ContextKind::Expression, &cursor);
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
     let diagnostic = compact
         .first()
@@ -151,17 +152,17 @@ fn assert_external_binding_collision(source: &str, name: &str) {
 #[test]
 fn loop_external_binding_collisions_retain_name_spans() {
     for (source, name) in [
-        ("items {I32} = {1}\nloop items |io|:\n;\n", "io"),
+        ("items [I32] = [1]\nloop items |io| {\n}\n", "io"),
         (
-            "items = {1}\nloop items |prelude_print|:\n;\n",
+            "items = [1]\nloop items |prelude_print| {\n}\n",
             "prelude_print",
         ),
-        ("loop 0 to 2 |io|:\n;\n", "io"),
+        ("loop 0 to 2 |io| {\n}\n", "io"),
         (
-            "start I32 = 0\nend I32 = 2\nloop start to end |io|:\n;\n",
+            "start I32 = 0\nend I32 = 2\nloop start to end |io| {\n}\n",
             "io",
         ),
-        ("loop 0 to 2 |item, prelude_print|:\n;\n", "prelude_print"),
+        ("loop 0 to 2 |item, prelude_print| {\n}\n", "prelude_print"),
     ] {
         assert_external_binding_collision(source, name);
     }
@@ -170,9 +171,9 @@ fn loop_external_binding_collisions_retain_name_spans() {
 #[test]
 fn option_external_capture_collisions_retain_name_spans() {
     for (source, name) in [
-        ("value I32? = 1\nif value is |io|:\n;\n", "io"),
+        ("value I32? = 1\nif value is |io| {\n}\n", "io"),
         (
-            "Slot type T = |value T?|\nslot = Slot(1)\nif slot.value is:\n    |prelude_print| =>\n    none =>\n;\n",
+            "Slot type T = (value T?)\nslot = Slot(1)\nif slot.value {\n    case |prelude_print|: io.line(\"present\")\n    case none: io.line(\"absent\")\n}\n",
             "prelude_print",
         ),
     ] {
@@ -183,11 +184,11 @@ fn option_external_capture_collisions_retain_name_spans() {
 #[test]
 fn choice_external_capture_collisions_retain_alias_spans() {
     assert_external_binding_collision(
-        "Response :: Ready |amount I32|;\nvalue Response = Response::Ready(1)\nif value is:\n    Ready(amount as prelude_print) =>\n;\n",
+        "Response = (:Ready = (amount I32))\nvalue Response = Response::Ready(1)\nif value {\n    case Ready |amount as prelude_print|: io.line(\"ready\")\n}\n",
         "prelude_print",
     );
     assert_external_binding_collision(
-        "Outcome type T :: Some |value T|, Empty;\norigin = Outcome::Some(1)\nif (origin) is:\n    Some(value as io) =>\n    Empty =>\n;\n",
+        "Outcome type T = (:Some = (value T), Empty)\norigin = Outcome::Some(1)\nif (origin) {\n    case Some |value as io|: assert(true)\n    case Empty: assert(true)\n}\n",
         "io",
     );
 }
@@ -196,7 +197,7 @@ fn choice_external_capture_collisions_retain_alias_spans() {
 fn catch_external_binding_collisions_retain_name_spans() {
     assert_external_binding_collision("value = 1 + 2 catch |io| then 0\n", "io");
     assert_external_binding_collision(
-        "fail_value type T, E |fallback T, err E| -> T, E!:\n    return! err\n;\nvalue = fail_value(7, 1) catch |prelude_print| then 0\n",
+        "fail_value type T, E {fallback T, err E  -> T, E!:\n    return! err\n}\nvalue = fail_value(7, 1) catch |prelude_print| then 0\n",
         "prelude_print",
     );
 }

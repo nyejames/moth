@@ -18,34 +18,32 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Packages and dependencies"]]
-[$in description:["Dependency paths, module visibility, project-local packages and package origin and backing."]]
-[$in head:[language_theme_head]]
+[in title:["Packages and dependencies"]]
+[in description:["Dependency paths, module visibility, project-local packages and package origin and backing."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Packages and dependencies
 
     Dependencies make names visible, module roots define public boundaries and
     packages provide stable named surfaces. Moth keeps those jobs separate.
 
-    Unlike languages that expose any reachable filesystem path, Moth resolves
-    source dependencies from the owning module root and stops at each module facade.
+    Moth resolves source dependencies from the owning module root and stops
+    at each module facade.
     Project-local support packages share code without opening private paths.
-
-    The @../progress/packages-and-builders (packages and builders progress matrix)
-    records current package and project-builder support.
 ]
 
 [section:
     [doc_level:
-        [$in key:dependency-paths]
-        [$in title:Dependency paths]
-        [$in advanced:[dependency_paths]]
+        [in key:dependency-paths]
+        [in title:Dependency paths]
+        [in advanced:[dependency_paths]]
 
         [dependency_paths_basic]
     ]
@@ -53,9 +51,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:dependency-clauses]
-        [$in title:Dependency clauses]
-        [$in advanced:[dependency_clauses]]
+        [in key:dependency-clauses]
+        [in title:Dependency clauses]
+        [in advanced:[dependency_clauses]]
 
         [dependency_clauses_basic]
     ]
@@ -63,9 +61,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:module-visibility]
-        [$in title:Module visibility]
-        [$in advanced:[module_visibility]]
+        [in key:module-visibility]
+        [in title:Module visibility]
+        [in advanced:[module_visibility]]
 
         [module_visibility_basic]
     ]
@@ -73,9 +71,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:public-reexports]
-        [$in title:Public re-exports]
-        [$in advanced:[public_reexports]]
+        [in key:public-reexports]
+        [in title:Public re-exports]
+        [in advanced:[public_reexports]]
 
         [public_reexports_basic]
     ]
@@ -83,9 +81,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:project-local-packages]
-        [$in title:Project-local packages]
-        [$in advanced:[project_local_packages]]
+        [in key:project-local-packages]
+        [in title:Project-local packages]
+        [in advanced:[project_local_packages]]
 
         [project_local_packages_basic]
     ]
@@ -93,9 +91,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:package-origins-and-backing]
-        [$in title:Package origins and backing]
-        [$in advanced:[package_origins_and_backing]]
+        [in key:package-origins-and-backing]
+        [in title:Package origins and backing]
+        [in advanced:[package_origins_and_backing]]
 
         [package_origins_and_backing_basic]
     ]
@@ -103,9 +101,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:external-binding-contracts]
-        [$in title:External binding contracts]
-        [$in advanced:[external_binding_contracts]]
+        [in key:external-binding-contracts]
+        [in title:External binding contracts]
+        [in advanced:[external_binding_contracts]]
 
         [external_binding_contracts_basic]
     ]
@@ -120,9 +118,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../project-structure/]
-        [$in previous_title:Project structure]
-        [$in next_path:../resources/]
-        [$in next_title:Resources and file values]
+        [in previous_path:../project-structure/]
+        [in previous_title:Project structure]
+        [in next_path:../resources/]
+        [in next_title:Resources and file values]
     ]
 ]

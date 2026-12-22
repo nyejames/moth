@@ -7,6 +7,7 @@
 //!
 //! Collection representations:
 //! - Growable collections are plain JS arrays.
+//! - Growable character collections use primitive JS strings.
 //! - Fixed collections are branded `{ __moth_kind, items, fixedCapacity }` wrappers created by
 //!   `__moth_fixed_collection`.
 //!
@@ -50,12 +51,6 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
     let capacity_exceeded_error =
         error_result_source(BuiltinErrorCode::CollectionFixedCapacityExceeded);
 
-    let capacity_validation = "Number.isInteger(collection.fixedCapacity)\n        && collection.fixedCapacity > 0\n        && collection.items.length <= collection.fixedCapacity";
-    let index_validation = "Number.isInteger(index) && index >= 0 && index < items.length";
-    let index_access = "index";
-    let capacity_full = "items.length >= collection.fixedCapacity";
-    let length_value = "items.length";
-
     vec![
         CollectionJsHelper {
             name: "__moth_fixed_collection",
@@ -80,34 +75,84 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         },
         CollectionJsHelper {
             name: "__moth_collection_is_valid",
-            source: format!(
-                r#"function __moth_collection_is_valid(collection) {{
-    if (Array.isArray(collection)) {{
+            source: r#"function __moth_collection_is_valid(collection) {
+    if (Array.isArray(collection)) {
         return true;
-    }}
-    if (collection === null || typeof collection !== "object") {{
+    }
+    if (collection === null || typeof collection !== "object") {
         return false;
-    }}
-    if (collection.__moth_kind !== "fixed_collection") {{
+    }
+    if (collection.__moth_kind !== "fixed_collection") {
         return false;
-    }}
-    if (!Array.isArray(collection.items)) {{
+    }
+    if (!Array.isArray(collection.items)) {
         return false;
-    }}
+    }
     return (
-        {capacity_validation}
+        Number.isInteger(collection.fixedCapacity)
+        && collection.fixedCapacity > 0
+        && collection.items.length <= collection.fixedCapacity
     );
-}}"#
-            ),
+}"#
+            .to_owned(),
         },
         CollectionJsHelper {
             name: "__moth_collection_index_is_valid",
-            source: format!(
-                r#"function __moth_collection_index_is_valid(collection, index) {{
+            source: r#"function __moth_collection_index_is_valid(collection, index) {
     const items = __moth_collection_items(collection);
-    return {index_validation};
-}}"#
-            ),
+    return Number.isInteger(index) && index >= 0 && index < items.length;
+}"#
+            .to_owned(),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_offset",
+            source: r#"function __moth_char_collection_offset(text, index) {
+    if (index < 0 || !Number.isInteger(index)) return -1;
+    for (let offset = 0; offset < text.length;) {
+        if (index === 0) return offset;
+        offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+        index -= 1;
+    }
+    return -1;
+}"#.to_owned(),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_push",
+            source: r#"function __moth_char_collection_push(place, value) {
+    __moth_rewrite_text(place, __moth_read(place) + value);
+}"#.to_owned(),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_set",
+            source: format!(r#"function __moth_char_collection_set(place, index, value) {{
+    const text = __moth_read(place);
+    const start = __moth_char_collection_offset(text, index);
+    if (start < 0) return {out_of_bounds_error};
+    const previous = text.codePointAt(start);
+    const end = start + (previous > 0xffff ? 2 : 1);
+    const replacement = previous === value.codePointAt(0) ? text : text.slice(0, start) + value + text.slice(end);
+    __moth_rewrite_text(place, replacement);
+    return {{ tag: "ok", value: null }};
+}}"#),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_remove",
+            source: format!(r#"function __moth_char_collection_remove(place, index) {{
+    const text = __moth_read(place);
+    const start = __moth_char_collection_offset(text, index);
+    if (start < 0) return {out_of_bounds_error};
+    const end = start + (text.codePointAt(start) > 0xffff ? 2 : 1);
+    __moth_rewrite_text(place, text.slice(0, start) + text.slice(end));
+    return {{ tag: "ok", value: text.slice(start, end) }};
+}}"#),
+        },
+        CollectionJsHelper {
+            name: "__moth_char_collection_get",
+            source: format!(r#"function __moth_char_collection_get(text, index) {{
+    const offset = __moth_char_collection_offset(text, index);
+    if (offset < 0) return {out_of_bounds_error};
+    return {{ tag: "ok", value: String.fromCodePoint(text.codePointAt(offset)) }};
+}}"#),
         },
         CollectionJsHelper {
             name: "__moth_collection_get",
@@ -120,7 +165,7 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {out_of_bounds_error};
     }}
     const items = __moth_collection_items(collection);
-    return {{ tag: "ok", value: items[{index_access}] }};
+    return {{ tag: "ok", value: items[index] }};
 }}"#,
             ),
         },
@@ -135,7 +180,7 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {out_of_bounds_error};
     }}
     const items = __moth_collection_items(collection);
-    items[{index_access}] = value;
+    items[index] = value;
     return {{ tag: "ok", value: null }};
 }}"#,
             ),
@@ -149,6 +194,13 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
             .to_owned(),
         },
         CollectionJsHelper {
+            name: "__moth_collection_append_proven",
+            source: r#"function __moth_collection_append_proven(collection, value) {
+    collection.items.push(value);
+}"#
+            .to_owned(),
+        },
+        CollectionJsHelper {
             name: "__moth_collection_push_fixed",
             source: format!(
                 r#"function __moth_collection_push_fixed(collection, value) {{
@@ -156,7 +208,7 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {invalid_collection_error};
     }}
     const items = __moth_collection_items(collection);
-    if ({capacity_full}) {{
+    if (items.length >= collection.fixedCapacity) {{
         return {capacity_exceeded_error};
     }}
     items.push(value);
@@ -175,19 +227,18 @@ pub(crate) fn collection_javascript_helpers() -> Vec<CollectionJsHelper> {
         return {out_of_bounds_error};
     }}
     const items = __moth_collection_items(collection);
-    const removed = items.splice({index_access}, 1)[0];
+    const removed = items.splice(index, 1)[0];
     return {{ tag: "ok", value: removed }};
 }}"#,
             ),
         },
         CollectionJsHelper {
             name: "__moth_collection_length",
-            source: format!(
-                r#"function __moth_collection_length(collection) {{
+            source: r#"function __moth_collection_length(collection) {
     const items = __moth_collection_items(collection);
-    return {length_value};
-}}"#
-            ),
+    return items.length;
+}"#
+            .to_owned(),
         },
     ]
 }

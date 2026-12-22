@@ -7,13 +7,13 @@ huge U64 = 18446744073709551615
 above_signed U64 = 9223372036854775808
 max_signed I64 = 9223372036854775807
 
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 passed U64 = identity(big)
 reboxed Box of U64 = Box(above)
@@ -21,4 +21,5 @@ reboxed Box of U64 = Box(above)
 passed_big U64 = passed
 reboxed_value U64 = reboxed.value
 
-~[:uint int64 huge=[huge] above=[above_signed] maxsigned=[max_signed] imported=[big]/[above] generic=[passed_big] boxed=[reboxed_value]]
+$runtime
+[:uint int64 huge=[huge] above=[above_signed] maxsigned=[max_signed] imported=[big]/[above] generic=[passed_big] boxed=[reboxed_value]]

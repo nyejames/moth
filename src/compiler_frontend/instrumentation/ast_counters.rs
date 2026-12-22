@@ -49,18 +49,11 @@ pub(crate) enum AstCounter {
     BranchLocalGenericRequests,
 
     // Template parsing and folding pressure.
-    TemplateWrapperApplications,
     TemplateFoldLoopIterations,
     TemplateNormalizationNodesVisited,
     TemplatesFoldedDuringFinalization,
 
-    // TIR-native head-chain composition counters.
-    TemplateTirHeadChainCompositionCalls,
-    TemplateTirHeadChainCompositionHits,
-
-    // TIR-native child-wrapper application counters.
-    TemplateTirChildWrapperCalls,
-    TemplateTirChildWrapperHits,
+    TemplateTirHeadReceiverApplications,
 
     RuntimeTemplateHandoffsRefreshedForHir,
     RuntimeSlotHandoffsMaterialized,
@@ -97,8 +90,6 @@ pub(crate) enum AstCounter {
     TirTextNodesCreated,
     TirTextBytesRecorded,
     TirMaxDepth,
-    TirWrapperSetsCreated,
-    TirWrapperSetReuseHits,
     TirPreparationAttempts,
     TirPreparationNodesVisited,
 
@@ -136,10 +127,6 @@ pub(crate) enum AstCounter {
 
     /// A prepared exact-view fold ran with both an expression and a slot overlay.
     TirViewFoldOverlayExpressionAndSlot,
-
-    /// A prepared exact-view fold ran with a wrapper-context overlay present
-    /// (orthogonal to the expression/slot shape).
-    TirViewFoldWrapperContextPresent,
 
     /// Top-level TIR subtree copy entries used by runtime planning and composition.
     TirCopyPasses,
@@ -189,7 +176,7 @@ pub(crate) enum AstCounter {
     CensusHirPlaceSizeMax,
     CensusHirPlaceAlignMax,
 
-    /// Keyed lookups inside expression, slot-resolution, or wrapper-context overlays.
+    /// Keyed lookups inside expression or slot-resolution overlays.
     TirOverlayLookups,
 }
 #[cfg(feature = "benchmark_counters")]
@@ -357,14 +344,10 @@ mod detailed {
             AstCounter::ExpressionFoldItems,
             AstCounter::ExpressionOperandClones,
             AstCounter::BranchLocalGenericRequests,
-            AstCounter::TemplateWrapperApplications,
             AstCounter::TemplateFoldLoopIterations,
             AstCounter::TemplateNormalizationNodesVisited,
             AstCounter::TemplatesFoldedDuringFinalization,
-            AstCounter::TemplateTirHeadChainCompositionCalls,
-            AstCounter::TemplateTirHeadChainCompositionHits,
-            AstCounter::TemplateTirChildWrapperCalls,
-            AstCounter::TemplateTirChildWrapperHits,
+            AstCounter::TemplateTirHeadReceiverApplications,
             AstCounter::RuntimeTemplateHandoffsRefreshedForHir,
             AstCounter::RuntimeSlotHandoffsMaterialized,
             AstCounter::RuntimeSlotHandoffOwnedNodesMaterialized,
@@ -392,8 +375,6 @@ mod detailed {
             AstCounter::TirTextNodesCreated,
             AstCounter::TirTextBytesRecorded,
             AstCounter::TirMaxDepth,
-            AstCounter::TirWrapperSetsCreated,
-            AstCounter::TirWrapperSetReuseHits,
             AstCounter::TirPreparationAttempts,
             AstCounter::TirPreparationNodesVisited,
             AstCounter::TirFoldTemplatesFolded,
@@ -407,7 +388,6 @@ mod detailed {
             AstCounter::TirViewFoldOverlayExpressionOnly,
             AstCounter::TirViewFoldOverlaySlotOnly,
             AstCounter::TirViewFoldOverlayExpressionAndSlot,
-            AstCounter::TirViewFoldWrapperContextPresent,
             AstCounter::TirCopyPasses,
             AstCounter::TirNumericCounterHeadersInspected,
             AstCounter::NumericAliasOriginSteps,
@@ -467,7 +447,6 @@ mod detailed {
 
             AstCounter::BranchLocalGenericRequests => "ast_branch_local_generic_requests",
 
-            AstCounter::TemplateWrapperApplications => "ast_template_wrapper_applications",
             AstCounter::TemplateFoldLoopIterations => "ast_template_fold_loop_iterations",
             AstCounter::TemplateNormalizationNodesVisited => {
                 "ast_template_normalization_nodes_visited"
@@ -476,14 +455,9 @@ mod detailed {
                 "ast_templates_folded_during_finalization"
             }
 
-            AstCounter::TemplateTirHeadChainCompositionCalls => {
-                "ast_template_tir_head_chain_composition_calls"
+            AstCounter::TemplateTirHeadReceiverApplications => {
+                "ast_template_tir_head_receiver_applications"
             }
-            AstCounter::TemplateTirHeadChainCompositionHits => {
-                "ast_template_tir_head_chain_composition_hits"
-            }
-            AstCounter::TemplateTirChildWrapperCalls => "ast_template_tir_child_wrapper_calls",
-            AstCounter::TemplateTirChildWrapperHits => "ast_template_tir_child_wrapper_hits",
 
             AstCounter::RuntimeTemplateHandoffsRefreshedForHir => {
                 "ast_runtime_template_handoffs_refreshed_for_hir"
@@ -532,8 +506,6 @@ mod detailed {
             AstCounter::TirTextNodesCreated => "ast_tir_text_nodes_created",
             AstCounter::TirTextBytesRecorded => "ast_tir_text_bytes_recorded",
             AstCounter::TirMaxDepth => "ast_tir_max_depth",
-            AstCounter::TirWrapperSetsCreated => "ast_tir_wrapper_sets_created",
-            AstCounter::TirWrapperSetReuseHits => "ast_tir_wrapper_set_reuse_hits",
             AstCounter::TirPreparationAttempts => "ast_tir_preparation_attempts",
             AstCounter::TirPreparationNodesVisited => "ast_tir_preparation_nodes_visited",
 
@@ -552,9 +524,6 @@ mod detailed {
             AstCounter::TirViewFoldOverlaySlotOnly => "ast_tir_view_fold_overlay_slot_only",
             AstCounter::TirViewFoldOverlayExpressionAndSlot => {
                 "ast_tir_view_fold_overlay_expression_and_slot"
-            }
-            AstCounter::TirViewFoldWrapperContextPresent => {
-                "ast_tir_view_fold_wrapper_context_present"
             }
             AstCounter::TirCopyPasses => "ast_tir_copy_passes",
             AstCounter::NumericAliasOriginSteps => "ast_numeric_alias_origin_steps",

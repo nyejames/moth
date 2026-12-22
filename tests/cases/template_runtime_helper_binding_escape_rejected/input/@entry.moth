@@ -1,8 +1,9 @@
-runtime_name || -> String:
+runtime_name {  -> String:
     return [:red]
-;
+}
 
 value = [
-    $in style: [: [runtime_name()]]
+    in style: [: [runtime_name()]]
 ]
-~[:static body]
+$runtime
+[:static body]

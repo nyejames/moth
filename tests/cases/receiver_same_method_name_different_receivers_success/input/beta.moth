@@ -1,7 +1,7 @@
-Beta = |
+Beta = (
     value I32,
-|
+)
 
-label |this Beta| -> String:
+label {this Beta  -> String:
     return "beta"
-;
+}

@@ -80,7 +80,7 @@ impl FrontendArenaCapacityEstimate {
             .saturating_add(token_stats.loop_tokens.saturating_mul(2))
             .saturating_add(token_stats.catch_tokens.saturating_mul(2))
             .saturating_add(token_stats.then_tokens / 2)
-            .saturating_add(token_stats.template_markers / 3);
+            .saturating_add(token_stats.template_markers);
         let scope_header_pressure = header_stats
             .signature_members
             .saturating_add(header_stats.choice_variants)
@@ -142,13 +142,13 @@ impl FrontendArenaCapacityEstimate {
             &mut capped_count,
         );
 
-        // Templates: const templates, runtime entry fragments, plus an allowance for template
-        // markers (heads/bodies/closes). This seeds template and render-plan arenas.
+        // Entry fragments and owned body colons seed template arenas. Brackets alone
+        // aren't evidence: ordinary containers use the same delimiters and emit no TIR.
         let template_base = header_stats
             .const_templates
             .saturating_add(runtime_fragment_count)
             .saturating_add(const_fragment_count);
-        let template_from_markers = token_stats.template_markers / 4;
+        let template_from_markers = token_stats.template_markers;
         estimate.templates = capped(
             over_allocate(template_base.saturating_add(template_from_markers)),
             HARD_CAPACITY_CAP,

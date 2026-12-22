@@ -1,7 +1,8 @@
-draw |x F64 = cast 42| -> F64:
+draw {x F64 = cast 42  -> F64:
     return x
-;
+}
 
 value = draw()
 
-~[: function parameter default cast: [value]]
+$runtime
+[: function parameter default cast: [value]]

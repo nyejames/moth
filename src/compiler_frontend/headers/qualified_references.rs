@@ -11,8 +11,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CommonSyntaxMistakeReason, CompilerStage};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::declaration_syntax::choice::ChoiceVariantPayloadSyntax;
-use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberSyntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::SignatureDependency;
 use crate::compiler_frontend::headers::dependency_clause_syntax::RetainedDependencyPath;
 use crate::compiler_frontend::headers::dependency_paths::validate_dependency_path;
 use crate::compiler_frontend::headers::dependency_target::{
@@ -36,22 +35,35 @@ use crate::compiler_frontend::utilities::token_scan::{
 };
 use rustc_hash::FxHashSet;
 
-/// One expression-bearing token range owned by a prepared header shell.
-///
-/// WHAT: the canonical authored interval plus whether its expression folds to compile-time
-///       content before the declaring shell is prepared.
-/// WHY: Stage 0 occurrence recognition scans runtime bodies and compile-time values in one pass,
-///      while Stage 3 declaration ordering consumes only the const-required ranges. Retaining the
-///      classification on the range lets `collect_qualified_references` stamp each occurrence
-///      without rescanning tokens at ordering time.
+/// Ordering demand attached to an authored expression, before header identities are rebased.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderExpressionDemand {
+    Runtime,
+    Required,
+    ConstParameter(usize),
+    FieldDefault(usize),
+    ConstBody,
+}
+
+impl HeaderExpressionDemand {
+    fn priority(self) -> u8 {
+        match self {
+            Self::Runtime => 0,
+            Self::Required | Self::ConstBody => 1,
+            Self::ConstParameter(_) | Self::FieldDefault(_) => 2,
+        }
+    }
+}
+
+/// An authored expression interval and its declaration-ordering demand.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HeaderExpressionRange {
     /// Index of the header shell that owns this range.
     pub(crate) header_index: usize,
     /// Exact authored token interval.
     pub(crate) range: TokenRange,
-    /// Whether this range folds before its declaring shell is prepared.
-    pub(crate) const_required: bool,
+    /// The ordering demand of this range.
+    pub(crate) demand: HeaderExpressionDemand,
 }
 
 impl HeaderExpressionRange {
@@ -63,7 +75,7 @@ impl HeaderExpressionRange {
         Self {
             header_index,
             range,
-            const_required: true,
+            demand: HeaderExpressionDemand::Required,
         }
     }
 
@@ -71,7 +83,7 @@ impl HeaderExpressionRange {
         Self {
             header_index,
             range,
-            const_required: false,
+            demand: HeaderExpressionDemand::Runtime,
         }
     }
 }
@@ -99,12 +111,8 @@ pub struct QualifiedReferenceOccurrence {
     pub selected: StringId,
     /// Exact authored span of the selected symbol token.
     pub selected_span: SourceSpan,
-    /// Whether the producing expression folds before its declaring shell is prepared.
-    ///
-    /// WHY: Stage 0 provider discovery sees every occurrence, but only a const-required
-    ///      occurrence is a declaration-ordering dependency. Runtime function and start bodies
-    ///      must never add a Stage 3 edge.
-    pub const_required: bool,
+    /// Ordering demand retained independently of remappable declaration identities.
+    pub demand: HeaderExpressionDemand,
 }
 
 impl QualifiedReferenceOccurrence {
@@ -209,12 +217,10 @@ pub(crate) fn collect_export_operand_paths(
 /// Recognize every expression-qualified selection inside the supplied token ranges.
 ///
 /// WHAT: sorts and trims the caller's expression ranges, walks them once and emits one occurrence
-///       per `PATH` + same-line `SYMBOL` pair in canonical source order. Every occurrence records
-///       whether its producing range is const-required.
+///       per `PATH` + same-line `SYMBOL` pair in canonical source order. Every occurrence retains
+///       its producing range's demand.
 /// WHY: ranges arrive per header shell (body, initializer, defaults) rather than in one contiguous
-///      span, and trimming keeps a pair from being recorded twice when caller ranges meet. A
-///      const-required range always wins an overlap with a runtime body, so a shared shell cannot
-///      hide the Stage 3 declaration dependency.
+///      span. Splitting by demand preserves individual parameter defaults before trimming overlaps.
 ///
 /// Every occurrence validates its authored path through the same `validate_dependency_path`
 /// contract an ordinary dependency clause uses, so `@/`, `@./x`, `@../x` and `@x.moth` produce the
@@ -263,11 +269,11 @@ pub(crate) fn collect_qualified_references(
             .into());
         }
     }
-    let mut ranges = split_runtime_ranges_around_const_required(ranges);
+    let mut ranges = split_ranges_by_demand(ranges);
     ranges.sort_by_key(|range| {
         (
             range.range.start().index(),
-            !range.const_required,
+            std::cmp::Reverse(range.demand.priority()),
             range.range.end().index(),
         )
     });
@@ -324,14 +330,13 @@ pub(crate) fn collect_qualified_references(
             scanned.push((
                 expression_range.header_index,
                 selection,
-                expression_range.const_required,
+                expression_range.demand,
             ));
         }
     }
 
     let mut occurrences = Vec::with_capacity(scanned.len());
-    for (index, (owning_header_index, selection, const_required)) in scanned.into_iter().enumerate()
-    {
+    for (index, (owning_header_index, selection, demand)) in scanned.into_iter().enumerate() {
         let index = u32::try_from(index).map_err(|_| {
             InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
@@ -369,7 +374,7 @@ pub(crate) fn collect_qualified_references(
             },
             selected: selection.selected_name,
             selected_span: SourceSpan::new(file_id, selection.selected_span),
-            const_required,
+            demand,
         });
     }
 
@@ -387,58 +392,49 @@ pub(crate) fn collect_qualified_references(
     Ok(occurrences)
 }
 
-/// Split runtime ranges so a const-required range always owns the tokens it covers.
-///
-/// WHAT: merges the const-required ranges and removes their covered intervals from every runtime
-///       range before the scan trims overlaps in authored order.
-/// WHY: a runtime body that starts earlier must not stamp a shared default as runtime and hide a
-///      real Stage 3 declaration edge. Range lists are small and per shell, so the merged-interval
-///      pass stays allocation-light and preserves every non-overlapping runtime token.
-fn split_runtime_ranges_around_const_required(
-    ranges: Vec<HeaderExpressionRange>,
+/// Split overlapping ranges so a parameter default wins over its const body, and required
+/// expressions win over runtime bodies. This preserves the occurrence's actual demand.
+pub(crate) fn split_ranges_by_demand(
+    mut ranges: Vec<HeaderExpressionRange>,
 ) -> Vec<HeaderExpressionRange> {
-    let mut const_ranges: Vec<TokenRange> = ranges
+    let Some(first) = ranges.first() else {
+        return ranges;
+    };
+    if ranges
         .iter()
-        .filter(|range| range.const_required)
-        .map(|range| range.range)
-        .collect();
-    if const_ranges.is_empty() {
+        .all(|row| row.demand.priority() == first.demand.priority())
+    {
         return ranges;
     }
-
-    const_ranges.sort_by_key(|range| (range.start(), range.end()));
-    let mut merged: Vec<TokenRange> = Vec::with_capacity(const_ranges.len());
-    for range in const_ranges {
-        match merged.last_mut() {
-            Some(last) if range.start() <= last.end() => {
-                if range.end() > last.end() {
-                    *last = TokenRange::new(range.source(), last.start(), range.end())
-                        .expect("merging two ordered ranges keeps the interval ordered");
-                }
-            }
-            _ => merged.push(range),
-        }
-    }
-
+    ranges.sort_by_key(|range| (range.range.start(), range.range.end()));
+    // For each lower priority, advance past intervals that cannot cover this
+    // or any later range. Disjoint bodies never rescan earlier declarations.
+    let mut cursors = [0; 2];
     let mut split = Vec::with_capacity(ranges.len());
-    for range in ranges {
-        if range.const_required {
-            split.push(range);
-            continue;
-        }
-
+    for range in &ranges {
         // Every validated range shares this source, so gap construction cannot mix owners.
         let source = range.range.source();
         let mut uncovered_start = range.range.start();
-        // Merged intervals are ordered and disjoint, so everything before this partition ends at
-        // or before the runtime range and cannot contribute a gap or consume a token.
-        let first_candidate =
-            merged.partition_point(|covered| covered.end() <= range.range.start());
-        for covered in &merged[first_candidate..] {
+        let Some(start) = cursors.get_mut(range.demand.priority() as usize) else {
+            split.push(*range);
+            continue;
+        };
+        while let Some(other) = ranges.get(*start) {
+            if other.demand.priority() > range.demand.priority()
+                && other.range.end() > uncovered_start
+            {
+                break;
+            }
+            *start += 1;
+        }
+        for other in &ranges[*start..] {
+            let covered = other.range;
             if covered.start() >= range.range.end() {
                 break;
             }
-            if covered.end() <= uncovered_start {
+            if other.demand.priority() <= range.demand.priority()
+                || covered.end() <= uncovered_start
+            {
                 continue;
             }
             if covered.start() > uncovered_start {
@@ -446,7 +442,7 @@ fn split_runtime_ranges_around_const_required(
                     header_index: range.header_index,
                     range: TokenRange::new(source, uncovered_start, covered.start())
                         .expect("an uncovered gap between ordered ranges stays ordered"),
-                    const_required: false,
+                    demand: range.demand,
                 });
             }
             uncovered_start = covered.end();
@@ -456,7 +452,7 @@ fn split_runtime_ranges_around_const_required(
                 header_index: range.header_index,
                 range: TokenRange::new(source, uncovered_start, range.range.end())
                     .expect("a trailing uncovered gap keeps the runtime range ordered"),
-                const_required: false,
+                demand: range.demand,
             });
         }
     }
@@ -511,8 +507,7 @@ pub(crate) fn push_header_expression_ranges(
         ranges.push(HeaderExpressionRange::expression(header_index, range));
     }
 
-    push_const_required_expression_ranges(header, header_index, ranges);
-    Ok(())
+    push_const_required_expression_ranges(header, header_index, canonical, ranges)
 }
 
 /// Append the token ranges whose values fold before their declaring shell is prepared.
@@ -522,25 +517,74 @@ pub(crate) fn push_header_expression_ranges(
 ///       parameter, struct field and choice variant record field defaults.
 /// WHY: content-source ordering and qualified-reference ordering must recognise one eligibility
 ///      policy. A const-required expression is semantically bound before ordinary body emission,
-///      so it can require a declaration-ordering edge; a runtime body never can. Trait requirement
-///      defaults are absent because signature parsing rejects them (MOTH-RULE-0028), so they are
-///      never folded or prepared.
+///      so it can require a declaration-ordering edge; a runtime body never can. Nested callback
+///      input defaults participate even in traits, whose direct requirement parameters cannot default.
 pub(crate) fn push_const_required_expression_ranges(
     header: &Header,
     header_index: usize,
+    source: &SourceTokens,
     ranges: &mut Vec<HeaderExpressionRange>,
-) {
-    let mut push = |range: TokenRange| {
-        ranges.push(HeaderExpressionRange::const_required(header_index, range));
-    };
+) -> Result<(), InfrastructureFailure> {
+    header.kind.visit_member_lists(|members| {
+        for (index, member) in members.iter().enumerate() {
+            let parameter_index = match &header.kind {
+                HeaderKind::Function { signature, .. }
+                    if signature.evaluation == CallableEvaluation::Const
+                        && member.default.is_some() =>
+                {
+                    Some(index)
+                }
+                _ => None,
+            };
+            member.visit_dependencies(&mut |dependency| {
+                if let SignatureDependency::Default(default) = dependency {
+                    let demand = parameter_index.map_or(
+                        HeaderExpressionDemand::Required,
+                        HeaderExpressionDemand::ConstParameter,
+                    );
+                    ranges.push(HeaderExpressionRange {
+                        header_index,
+                        range: default.view(source)?.source_extent(),
+                        demand,
+                    });
+                }
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+        }
+        Ok::<_, InfrastructureFailure>(())
+    })?;
 
+    if let HeaderKind::Custom { members, .. } = &header.kind {
+        let mut index = 0;
+        members.visit_definitions(header.declaration_path, None, &mut |_, syntax, _| {
+            for member in syntax.all_fields() {
+                if let Some(default) = member.default {
+                    ranges.push(HeaderExpressionRange {
+                        header_index,
+                        range: default.view(source)?.source_extent(),
+                        demand: HeaderExpressionDemand::FieldDefault(index),
+                    });
+                }
+                index += 1;
+            }
+            Ok::<_, InfrastructureFailure>(())
+        })?;
+    }
+
+    let mut push = |range: TokenRange, demand| {
+        ranges.push(HeaderExpressionRange {
+            header_index,
+            range,
+            demand,
+        });
+    };
     match &header.kind {
         HeaderKind::Constant { declaration } => {
             // A config-qualified initializer stays ordering-neutral until config validation
             // succeeds, but attached source-directive operands still fold during emission.
             if declaration.config_contract.is_none() {
                 if let Some(range) = declaration.initializer_range {
-                    push(range);
+                    push(range, HeaderExpressionDemand::Required);
                 } else if matches!(
                     header.synthetic_content_payload,
                     Some(SyntheticContentPayload::MothTemplate { .. })
@@ -548,7 +592,7 @@ pub(crate) fn push_const_required_expression_ranges(
                 {
                     // A Moth-template synthetic content constant keeps its body in
                     // `Header::tokens` while leaving the declaration initializer range empty.
-                    push(header.tokens);
+                    push(header.tokens, HeaderExpressionDemand::Required);
                 }
             }
         }
@@ -556,30 +600,18 @@ pub(crate) fn push_const_required_expression_ranges(
             // Const-template tokens cover the template head and body, including the top-level
             // compile-time fragments folded before body emission.
             if !header.tokens.is_empty() {
-                push(header.tokens);
+                push(header.tokens, HeaderExpressionDemand::Required);
             }
         }
         HeaderKind::Function { signature, .. } => {
-            push_signature_default_ranges(&signature.parameters, &mut push);
-            // A const function body executes in the compiler. Its qualified provider selections
-            // and direct content-source paths are declaration-ordering dependencies exactly like
-            // a constant initializer, while an ordinary runtime body stays ordering-neutral.
+            // Keep const-body prerequisites distinct from declaration type and value facts.
+            // Ordinary runtime bodies stay ordering-neutral.
             if signature.evaluation == CallableEvaluation::Const && !header.tokens.is_empty() {
-                push(header.tokens);
+                push(header.tokens, HeaderExpressionDemand::ConstBody);
             }
         }
-        HeaderKind::Struct { fields, .. } => {
-            push_signature_default_ranges(fields, &mut push);
-        }
-        HeaderKind::Choice { variants, .. } => {
-            for variant in variants {
-                let ChoiceVariantPayloadSyntax::Record { fields } = &variant.payload else {
-                    continue;
-                };
-                push_signature_default_ranges(fields, &mut push);
-            }
-        }
-        HeaderKind::StartFunction
+        HeaderKind::Custom { .. }
+        | HeaderKind::StartFunction { .. }
         | HeaderKind::TypeAlias { .. }
         | HeaderKind::Trait { .. }
         | HeaderKind::TraitConformance { .. }
@@ -592,18 +624,8 @@ pub(crate) fn push_const_required_expression_ranges(
     // only typed expression operands contribute a range.
     for directive in &header.source_directives {
         if let Some(operand) = directive.operand.expression_range() {
-            push(operand);
+            push(operand, HeaderExpressionDemand::Required);
         }
     }
-}
-
-fn push_signature_default_ranges(
-    members: &[SignatureMemberSyntax],
-    push: &mut impl FnMut(TokenRange),
-) {
-    for member in members {
-        if let Some(range) = member.default_range {
-            push(range);
-        }
-    }
+    Ok(())
 }

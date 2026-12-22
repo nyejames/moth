@@ -1,18 +1,19 @@
 @helpers pattern as imported_pattern
 @helpers as helpers
 
-local_pattern #= (slot_value = [$in style: blue])
+local_pattern #= (slot_value = [in style: blue])
 
-namespaced || -> String:
+namespaced {  -> String:
     return helpers.insert
-;
+}
 
-local_field || -> String:
+local_field {  -> String:
     return local_pattern.slot_value
-;
+}
 
-imported_field || -> String:
+imported_field {  -> String:
     return imported_pattern.slot_value
-;
+}
 
-~[:static body]
+$runtime
+[:static body]

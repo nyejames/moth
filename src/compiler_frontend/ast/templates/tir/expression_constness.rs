@@ -5,19 +5,25 @@
 //! planning. It does not classify complete template views, slots or insert overlays.
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 
-use crate::compiler_frontend::ast::const_eval::registered_external_const_eval_op;
-use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
+use super::capacity_proof::KnownSequence;
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_eval::{
+    FoldRequirement, const_cast_policy, registered_external_const_eval_op,
+};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, CallView, ExpressionOperationView, ExpressionView, ResolvedCallableTarget,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
+};
+use crate::compiler_frontend::ast::numeric_construction::{
+    DeferredRangeHeader, NumericRecipe, StatementExpression,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::TemplateConstValueKind;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    TemplateBranchSelector, TemplateLoopHeader, collect_option_capture_binding_path,
+    TemplateBranchSelector, TemplateLoopHeader, TemplateLoopHeaderDraft,
+    collect_pattern_capture_binding_paths, constant_range_count,
     loop_body_const_evaluation_bindings,
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateViewContext;
@@ -35,6 +41,120 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
+// Read only already-decided operands. Intake uses the authored selector;
+// runtime handoff uses the effective selector after exhaustive preparation.
+impl TemplateBranchSelector {
+    pub(in crate::compiler_frontend::ast::templates) fn skips_body(
+        &self,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+    ) -> Result<bool, InfrastructureFailure> {
+        self.skips_with_expression(self.condition_expression(), expressions, constants)
+    }
+
+    pub(super) fn skips_with_expression(
+        &self,
+        id: ExprId,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+    ) -> Result<bool, InfrastructureFailure> {
+        let condition = expressions.view(id)?;
+        Ok(match self {
+            Self::Bool(_) => {
+                const_conditional_loop_condition_value(condition, constants) == Some(false)
+            }
+            Self::Pattern { pattern, .. } => {
+                if let (
+                    crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom {
+                        tag: Some(expected), ..
+                    },
+                    ExpressionOperationView::Choice { tag, .. },
+                ) = (pattern.as_ref(), condition.operation())
+                {
+                    return Ok(*expected != tag as usize);
+                }
+                let id = match condition.operation() {
+                    ExpressionOperationView::Constant(id) => Some(id),
+                    ExpressionOperationView::Reference(path) => constants.value_for_path(&path),
+                    _ => None,
+                };
+                match (pattern.as_ref(), id.and_then(|id| constants.payload(id))) {
+                    (crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::OptionPresentCapture { .. }, Some(ConstValuePayload::OptionNone)) => true,
+                    (crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { tag: Some(expected), .. }, Some(ConstValuePayload::Choice { tag, .. })) => expected != tag,
+                    _ => false,
+                }
+            }
+        })
+    }
+}
+
+impl TemplateLoopHeaderDraft {
+    pub(in crate::compiler_frontend::ast::templates) fn skips_body(
+        &self,
+        context: &ScopeContext,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+        strings: &StringTable,
+    ) -> Result<bool, InfrastructureFailure> {
+        match self {
+            Self::Concrete(header) => header.skips_body(expressions, constants, strings),
+            Self::SlotCollection { .. } => Ok(false),
+            Self::RetainedCollection {
+                iterable: StatementExpression::Built(id),
+                ..
+            } => Ok(
+                KnownSequence::from_expression(expressions.view(*id)?, constants)
+                    .is_some_and(|source| source.is_empty(strings)),
+            ),
+            Self::RetainedRange { header, .. } => match header.as_ref() {
+                DeferredRangeHeader::Unbound(range) => {
+                    range.equal_exclusive_bounds(expressions, constants)
+                }
+                DeferredRangeHeader::Bound(counter) => {
+                    let state = context.numeric_state();
+                    let Some(NumericRecipe::RangeCounter { range }) =
+                        &state.binding(counter.counter).recipe
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "a retained range lost its counter recipe before body intake",
+                        ));
+                    };
+                    range.equal_exclusive_bounds(expressions, constants)
+                }
+                DeferredRangeHeader::Ready { range, .. } => {
+                    Ok(constant_range_count(range, expressions, constants)? == Some(0))
+                }
+            },
+            Self::RetainedCollection { .. } | Self::RetainedCondition { .. } => Ok(false),
+        }
+    }
+}
+
+impl TemplateLoopHeader {
+    pub(in crate::compiler_frontend::ast::templates) fn skips_body(
+        &self,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+        strings: &StringTable,
+    ) -> Result<bool, InfrastructureFailure> {
+        Ok(match self {
+            Self::Conditional { condition } => {
+                const_conditional_loop_condition_value(expressions.view(*condition)?, constants)
+                    == Some(false)
+            }
+            Self::Range { range, .. } => {
+                constant_range_count(range, expressions, constants)? == Some(0)
+            }
+            Self::Collection { iterable, .. } => {
+                KnownSequence::from_expression(expressions.view(*iterable)?, constants)
+                    .is_some_and(|source| source.is_empty(strings))
+            }
+            Self::SlotCollection { .. } => false,
+        })
+    }
+}
+
 pub(crate) fn effective_branch_selector_for_view(
     view: &TirView<'_>,
     expressions: &AstExpressionBuilder,
@@ -47,12 +167,10 @@ pub(crate) fn effective_branch_selector_for_view(
 
     Ok(Some(match selector {
         TemplateBranchSelector::Bool(_) => TemplateBranchSelector::Bool(expression.id()),
-        TemplateBranchSelector::OptionPresentCapture { pattern, .. } => {
-            TemplateBranchSelector::OptionPresentCapture {
-                scrutinee: expression.id(),
-                pattern: pattern.clone(),
-            }
-        }
+        TemplateBranchSelector::Pattern { pattern, .. } => TemplateBranchSelector::Pattern {
+            scrutinee: expression.id(),
+            pattern: pattern.clone(),
+        },
     }))
 }
 
@@ -62,26 +180,32 @@ pub(crate) fn effective_loop_header_for_view(
     header: &TemplateLoopHeader,
     header_sites: TemplateLoopHeaderExpressionSites,
 ) -> Result<Option<TemplateLoopHeader>, InfrastructureFailure> {
+    effective_loop_header(header, header_sites, |site| {
+        Ok(view
+            .effective_expression_for_site(expressions, site)?
+            .map(|expression| expression.id()))
+    })
+}
+
+pub(super) fn effective_loop_header(
+    header: &TemplateLoopHeader,
+    header_sites: TemplateLoopHeaderExpressionSites,
+    effective: impl Fn(ExpressionSiteId) -> Result<Option<ExprId>, InfrastructureFailure>,
+) -> Result<Option<TemplateLoopHeader>, InfrastructureFailure> {
     match (header, header_sites) {
         (
-            TemplateLoopHeader::Conditional { condition: _ },
+            TemplateLoopHeader::Conditional { .. },
             TemplateLoopHeaderExpressionSites::Conditional { condition: site_id },
-        ) => Ok(view
-            .effective_expression_for_site(expressions, site_id)?
-            .map(|expression| TemplateLoopHeader::Conditional {
-                condition: expression.id(),
-            })),
+        ) => Ok(effective(site_id)?.map(|condition| TemplateLoopHeader::Conditional { condition })),
         (
             TemplateLoopHeader::Range { bindings, range },
             TemplateLoopHeaderExpressionSites::Range { start, end, step },
         ) => {
-            let effective_start = view.effective_expression_for_site(expressions, start)?;
-            let effective_end = view.effective_expression_for_site(expressions, end)?;
+            let effective_start = effective(start)?;
+            let effective_end = effective(end)?;
             let effective_step = match (&range.step, step) {
                 (None, None) => None,
-                (Some(_), Some(step_site_id)) => {
-                    view.effective_expression_for_site(expressions, step_site_id)?
-                }
+                (Some(_), Some(step_site_id)) => effective(step_site_id)?,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -96,13 +220,13 @@ pub(crate) fn effective_loop_header_for_view(
 
             let mut effective_range = range.as_ref().clone();
             if let Some(expression) = effective_start {
-                effective_range.start = expression.id();
+                effective_range.start = expression;
             }
             if let Some(expression) = effective_end {
-                effective_range.end = expression.id();
+                effective_range.end = expression;
             }
             if let Some(expression) = effective_step {
-                effective_range.step = Some(expression.id());
+                effective_range.step = Some(expression);
             }
 
             Ok(Some(TemplateLoopHeader::Range {
@@ -121,13 +245,10 @@ pub(crate) fn effective_loop_header_for_view(
                 step: step_site,
             },
         ) => {
-            let effective_iterable =
-                view.effective_expression_for_site(expressions, iterable_site)?;
+            let effective_iterable = effective(iterable_site)?;
             let effective_step = match (step, step_site) {
                 (None, None) => None,
-                (Some(_), Some(step_site)) => {
-                    view.effective_expression_for_site(expressions, step_site)?
-                }
+                (Some(_), Some(step_site)) => effective(step_site)?,
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -142,16 +263,14 @@ pub(crate) fn effective_loop_header_for_view(
 
             Ok(Some(TemplateLoopHeader::Collection {
                 bindings: bindings.clone(),
-                iterable: effective_iterable
-                    .map(|expression| expression.id())
-                    .unwrap_or(*iterable),
-                step: match (step, effective_step) {
-                    (_, Some(expression)) => Some(expression.id()),
-                    (Some(original), None) => Some(*original),
-                    (None, None) => None,
-                },
+                iterable: effective_iterable.unwrap_or(*iterable),
+                step: effective_step.or(*step),
             }))
         }
+        (
+            TemplateLoopHeader::SlotCollection { .. },
+            TemplateLoopHeaderExpressionSites::SlotCollection,
+        ) => Ok(None),
         _ => Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "TIR loop header shape does not match its expression sites.",
@@ -159,96 +278,115 @@ pub(crate) fn effective_loop_header_for_view(
     }
 }
 
+/// A discarded expression can contain typed operations without gaining
+/// permission to iterate a named collection in a text template.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ConstExpressionLane {
+    pub(super) named_operands: bool,
+    pub(super) typed_operations: bool,
+    pub(super) required_casts: bool,
+}
+
 /// Classifies operation views without reconstructing an expression tree. All
 /// children are checked even when an earlier child is runtime-dependent.
-pub(crate) fn classify_expression_const_evaluable_with_nested_template(
+/// A source const call may take a named const record that the call evaluator
+/// will resolve. This does not make record references directly renderable.
+pub(super) fn classify_expression_const_evaluable_with_nested_template(
     expression: ExpressionView<'_>,
     loop_binding_paths: &[PathId],
     external_package_registry: Option<&ExternalPackageRegistry>,
-    prepared_const_executables: Option<&FxHashMap<PathId, ConstFunctionExecutable>>,
+    source_call_evaluable: &impl Fn(PathId) -> bool,
+    source_constant_operand: &impl Fn(PathId) -> bool,
+    lane: ConstExpressionLane,
     nested_template: &mut impl FnMut(TemplateTirReference, &[PathId]) -> Result<bool, TemplateError>,
 ) -> Result<bool, TemplateError> {
+    use crate::compiler_frontend::ast::const_values::const_execution::{
+        ConstExpressionSafety, classify_const_expression,
+    };
     use ExpressionOperationView as V;
-    match expression.operation() {
-        V::Constant(_) => Ok(true),
-        V::Reference(path) => Ok(loop_binding_paths.contains(&path)),
-        V::Template(template) => nested_template(template.tir_reference, loop_binding_paths),
-        V::Coerce { .. }
-        | V::NumericUnary { .. }
-        | V::NumericBinary { .. }
-        | V::LogicalNot { .. }
-        | V::LogicalBinary { .. }
-        | V::Compare { .. }
-        | V::Struct { .. }
-        | V::Choice { .. }
-        | V::Collection(_)
-        | V::Range { .. } => {
-            let mut evaluable = true;
-            let mut result = Ok(());
-            expression.visit_children(|child| {
-                if result.is_ok() {
-                    match classify_expression_const_evaluable_with_nested_template(
-                        child,
-                        loop_binding_paths,
-                        external_package_registry,
-                        prepared_const_executables,
-                        nested_template,
-                    ) {
-                        Ok(value) => evaluable &= value,
-                        Err(error) => result = Err(error),
-                    }
-                }
-            });
-            result?;
-            Ok(evaluable)
-        }
-        V::Call(call)
-            if registered_external_const_eval_op(expression, external_package_registry)
-                .is_some()
-                || call_targets_prepared_const(call, prepared_const_executables) =>
+    // Carry the call-argument policy down each edge. A source call in one
+    // sibling must not grant typed operations to the next sibling.
+    let mut evaluable = true;
+    let mut pending = Vec::new();
+    let mut root = Some((expression, lane));
+    while let Some((expression, lane)) = root.take().or_else(|| pending.pop()) {
+        let live = lane.typed_operations;
+        if live
+            && classify_const_expression(expression.operation()) != ConstExpressionSafety::Supported
         {
-            let mut evaluable = true;
-            let mut result = Ok(());
-            expression.visit_children(|child| {
-                if result.is_ok() {
-                    match classify_expression_const_evaluable_with_nested_template(
-                        child,
-                        loop_binding_paths,
-                        external_package_registry,
-                        prepared_const_executables,
-                        nested_template,
-                    ) {
-                        Ok(value) => evaluable &= value,
-                        Err(error) => result = Err(error),
-                    }
-                }
-            });
-            result?;
-            Ok(evaluable)
+            evaluable = false;
+            continue;
         }
-        _ => Ok(false),
-    }
-}
+        let operation = expression.operation();
+        let source_call = operation
+            .source_const_call()
+            .is_some_and(|call| source_call_evaluable(call.path));
+        match operation {
+            V::Constant(_) => continue,
+            V::Reference(path) => {
+                evaluable &= loop_binding_paths.contains(&path)
+                    || (lane.named_operands && source_constant_operand(path));
+                continue;
+            }
+            V::Template(template) => {
+                evaluable &= nested_template(template.tir_reference, loop_binding_paths)?;
+                continue;
+            }
+            V::Copy(place) if live => {
+                let root = place.metadata().root;
+                evaluable &= loop_binding_paths.contains(&root) || source_constant_operand(root);
+                continue;
+            }
+            V::Cast { facts, .. } if live || lane.required_casts => {
+                const_cast_policy(facts, expression.span(), FoldRequirement::Required)?;
+            }
+            V::CollectionBuiltin { .. } | V::HandleFallible { .. } if live => {}
+            V::FieldAccess { .. }
+            | V::Coerce { .. }
+            | V::NumericUnary { .. }
+            | V::NumericBinary { .. }
+            | V::LogicalNot { .. }
+            | V::LogicalBinary { .. }
+            | V::Compare { .. }
+            | V::Struct { .. }
+            | V::Choice { .. }
+            | V::Collection(_)
+            | V::Range { .. } => {}
+            _ if source_call => {}
+            V::Call(_)
+                if registered_external_const_eval_op(expression, external_package_registry)
+                    .is_some() => {}
+            _ => {
+                evaluable = false;
+                continue;
+            }
+        }
 
-/// Whether this call resolves to a const executable that preparation already installed.
-///
-/// WHAT: a source const call is evaluable here only when its callee's executable exists.
-/// WHY: `ResolvedCall.evaluation == Const` is not enough. A const body may name a helper that the
-///      dependency order has not prepared yet, and structural contribution planning owns no
-///      executables at all. Folding such a call cannot run, so classifying it as evaluable would
-///      turn a deferred call in an inactive branch into a hard failure.
-fn call_targets_prepared_const(
-    call: CallView<'_>,
-    prepared_const_executables: Option<&FxHashMap<PathId, ConstFunctionExecutable>>,
-) -> bool {
-    let Some(executables) = prepared_const_executables else {
-        return false;
-    };
-    let ResolvedCallableTarget::Function(path) = call.metadata().target else {
-        return false;
-    };
-    // The map holds const callables only, so membership is also the call's evaluation fact.
-    executables.contains_key(&path)
+        let child_lane = ConstExpressionLane {
+            named_operands: lane.named_operands || source_call,
+            typed_operations: lane.typed_operations || source_call,
+            ..lane
+        };
+        let start = pending.len();
+        match operation {
+            V::Struct { fields } | V::Choice { fields, .. } => {
+                for field in fields.iter() {
+                    // The declaration scheduler validates and publishes omitted slots before
+                    // execution. They are not source reads of a runtime binding.
+                    if field.deferred_default()
+                        && live
+                        && (lane.required_casts || lane.named_operands)
+                    {
+                        continue;
+                    }
+                    pending.push((field.value(), child_lane));
+                }
+            }
+            _ => expression.visit_children(|child| pending.push((child, child_lane))),
+        }
+        pending[start..].reverse();
+    }
+    Ok(evaluable)
 }
 
 pub(crate) fn tir_node_is_const_evaluable_value(
@@ -256,10 +394,11 @@ pub(crate) fn tir_node_is_const_evaluable_value(
     expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
     node_id: TemplateIrNodeId,
-    _string_table: &StringTable,
+    staged: bool,
     external_package_registry: Option<&ExternalPackageRegistry>,
 ) -> Result<bool, TemplateError> {
     let mut query = StructuralConstness {
+        staged,
         store,
         expressions,
         const_values,
@@ -272,6 +411,7 @@ pub(crate) fn tir_node_is_const_evaluable_value(
 /// Structural contribution planning deliberately refuses non-default nested
 /// overlays. Preparation owns exact effective-view classification instead.
 struct StructuralConstness<'a> {
+    staged: bool,
     store: &'a TemplateIrStore,
     expressions: &'a AstExpressionBuilder,
     const_values: &'a ConstValueStore,
@@ -306,7 +446,8 @@ impl StructuralConstness<'_> {
             }
             TemplateIrNodeKind::Text { .. }
             | TemplateIrNodeKind::Slot { .. }
-            | TemplateIrNodeKind::AggregateOutput => Ok(true),
+            | TemplateIrNodeKind::AggregateOutput
+            | TemplateIrNodeKind::Provenance(_) => Ok(true),
             TemplateIrNodeKind::DynamicExpression { expression, .. } => {
                 let expression = self.expressions.view(*expression)?;
                 if standalone {
@@ -325,12 +466,15 @@ impl StructuralConstness<'_> {
                             })
                         },
                     )?;
-                    Ok(kind.is_compile_time_value())
+                    if kind.is_compile_time_value() {
+                        return Ok(true);
+                    }
+                    self.pending_expression(expression, bindings)
                 } else {
                     self.expression(expression, bindings)
                 }
             }
-            TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+            TemplateIrNodeKind::ChildTemplate { reference } => {
                 self.nested(reference.root, &[], standalone)
             }
             TemplateIrNodeKind::InsertContribution { template } => {
@@ -348,6 +492,7 @@ impl StructuralConstness<'_> {
                 aggregate_wrapper,
                 ..
             } => {
+                // A slot-loop header is never structurally const, so its source needs no visit.
                 if !self.header(header, bindings)? {
                     return Ok(false);
                 }
@@ -395,11 +540,15 @@ impl StructuralConstness<'_> {
         expression: ExpressionView<'_>,
         bindings: &[PathId],
     ) -> Result<bool, TemplateError> {
+        let staged = self.staged;
+        let constants = self.const_values;
         classify_expression_const_evaluable_with_nested_template(
             expression,
             bindings,
             self.external_package_registry,
-            None,
+            &|_| staged,
+            &|path| constants.value_for_path(&path).is_some(),
+            ConstExpressionLane::default(),
             &mut |reference: TemplateTirReference, nested_bindings: &[PathId]| {
                 if reference.context != TemplateViewContext::default() {
                     return Ok(false);
@@ -418,11 +567,23 @@ impl StructuralConstness<'_> {
             TemplateBranchSelector::Bool(id) => Ok(self
                 .expression(self.expressions.view(*id)?, bindings)?
                 .then(|| bindings.to_vec())),
-            TemplateBranchSelector::OptionPresentCapture { scrutinee, pattern } => {
+            TemplateBranchSelector::Pattern { scrutinee, pattern } => {
                 let expression = self.expressions.view(*scrutinee)?;
                 let decidable = match expression.operation() {
+                    ExpressionOperationView::Constant(id)
+                        if matches!(pattern.as_ref(), crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }) =>
+                    {
+                        matches!(self.const_values.payload(id), Some(ConstValuePayload::Record(_) | ConstValuePayload::Choice { .. }))
+                    }
+                    ExpressionOperationView::Struct { .. }
+                    | ExpressionOperationView::Choice { .. }
+                    | ExpressionOperationView::FieldAccess { .. }
+                        if matches!(pattern.as_ref(), crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }) =>
+                    {
+                        self.expression(expression, bindings)?
+                    }
                     ExpressionOperationView::Constant(id) => matches!(
-                        self.const_values.value(id).map(|value| &value.payload),
+                        self.const_values.payload(id),
                         Some(
                             ConstValuePayload::OptionNone
                                 | ConstValuePayload::OptionSome(_)
@@ -433,16 +594,33 @@ impl StructuralConstness<'_> {
                     ExpressionOperationView::Coerce { value, .. } => {
                         self.expression(value, bindings)?
                     }
+                    operation if operation.source_const_call().is_some() => {
+                        self.expression(expression, bindings)?
+                    }
                     _ => false,
                 };
                 if !decidable {
                     return Ok(None);
                 }
                 let mut body_bindings = bindings.to_vec();
-                collect_option_capture_binding_path(pattern, &mut body_bindings);
+                collect_pattern_capture_binding_paths(pattern, &mut body_bindings);
                 Ok(Some(body_bindings))
             }
         }
+    }
+
+    // Ordinary typed calls have not executed at routing time. Do not
+    // allocate a runtime plan solely because they are waiting for the
+    // enclosing expression's declaration prerequisites.
+    fn pending_expression(
+        &mut self,
+        expression: ExpressionView<'_>,
+        bindings: &[PathId],
+    ) -> Result<bool, TemplateError> {
+        use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
+        Ok(self.staged
+            && has_required_call(expression.id(), self.expressions, self.store)?
+            && self.expression(expression, bindings)?)
     }
 
     fn header(
@@ -452,11 +630,11 @@ impl StructuralConstness<'_> {
     ) -> Result<bool, TemplateError> {
         match header {
             TemplateLoopHeader::Conditional { condition } => {
-                Ok(const_conditional_loop_condition_value(
-                    self.expressions.view(*condition)?,
-                    self.const_values,
+                let value = self.expressions.view(*condition)?;
+                Ok(
+                    const_conditional_loop_condition_value(value, self.const_values).is_some()
+                        || self.pending_expression(value, bindings)?,
                 )
-                .is_some())
             }
             TemplateLoopHeader::Range { range, .. } => {
                 if !self.expression(self.expressions.view(range.start)?, bindings)?
@@ -478,6 +656,7 @@ impl StructuralConstness<'_> {
                     None => Ok(true),
                 }
             }
+            TemplateLoopHeader::SlotCollection { .. } => Ok(false),
         }
     }
 }
@@ -489,11 +668,5 @@ pub(crate) fn const_conditional_loop_condition_value(
     while let ExpressionOperationView::Coerce { value, .. } = condition.operation() {
         condition = value;
     }
-    match condition.operation() {
-        ExpressionOperationView::Constant(id) => match &const_values.value(id)?.payload {
-            ConstValuePayload::Bool(value) => Some(*value),
-            _ => None,
-        },
-        _ => None,
-    }
+    const_values.folded_bool_value(condition)
 }

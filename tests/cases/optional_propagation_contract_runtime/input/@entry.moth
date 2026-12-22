@@ -1,15 +1,16 @@
-decorate |value String?| -> String?:
+decorate {value String?  -> String?:
     return value?
-;
+}
 
-render |value String?| -> String:
-    if decorate(value) is |text|:
+render {value String?  -> String:
+    if decorate(value) is |text| {
         return [:received [text]]
-    else
+    else:
         return "missing"
-    ;
-;
+    }
+}
 
 present String? = "Priya"
 absent String? = none
-~[:optional contract: [render(present)]|[render(absent)]]
+$runtime
+[:optional contract: [render(present)]|[render(absent)]]

@@ -1,17 +1,17 @@
-Status ::
+Status = (:
     Pending,
     Running,
-;
+)
 
-handle_status |status Status| -> String:
-    if status is:
-        Pending => return "pending"
-        Running => return "running"
-    ;
-;
+handle_status {status Status  -> String:
+    if status {
+        case Pending: return "pending"
+        case Running: return "running"
+    }
+}
 
-run ||:
+run { :
     io.line([: [handle_status(Status::Running)]])
-;
+}
 
 run()

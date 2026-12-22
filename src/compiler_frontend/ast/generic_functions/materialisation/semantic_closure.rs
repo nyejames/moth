@@ -2,8 +2,7 @@
 
 use super::artefact_emit::ModuleMaterialisationContext;
 use super::nominal_blueprints::{
-    MaterialisationTypeBlueprint, NominalMaterialisationBlueprint,
-    NominalMaterialisationDefinition, intern_generated_canonical_type,
+    MaterialisationTypeBlueprint, NominalMaterialisationBlueprint, intern_generated_canonical_type,
     intern_materialisation_type_blueprint,
 };
 use super::preparation_freeze::ModuleMaterialisationCapture;
@@ -16,7 +15,6 @@ use super::visibility::collect_namespace_source_paths;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionBody;
 use crate::compiler_frontend::ast::module_ast::environment::AstModuleEnvironment;
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeIdentity,
 };
@@ -31,6 +29,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
+use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_interface::PublicDeclarationRecord;
 use crate::compiler_frontend::semantic_identity::{
@@ -203,38 +202,6 @@ struct StablePrivateTraitParameter {
     value_mode: ValueMode,
     parameter_type: StableTraitTypeBlueprint,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
-    contract: StablePrivateTraitParameterContract,
-}
-
-#[derive(Clone)]
-enum StablePrivateTraitParameterContract {
-    Value,
-    Wire,
-    Route {
-        input: Option<StableTraitTypeBlueprint>,
-    },
-}
-
-impl StablePrivateTraitParameterContract {
-    /// Trait-type blueprint this contract contributes beyond the parameter's own type.
-    fn input_blueprint(&self) -> Option<&StableTraitTypeBlueprint> {
-        match self {
-            StablePrivateTraitParameterContract::Route { input } => input.as_ref(),
-            StablePrivateTraitParameterContract::Value
-            | StablePrivateTraitParameterContract::Wire => None,
-        }
-    }
-}
-
-impl StablePrivateTraitParameter {
-    /// Every trait-type blueprint this requirement parameter touches.
-    ///
-    /// WHAT: yields the parameter's own blueprint, then any contract-owned blueprint.
-    /// WHY: the private-trait sidecar closure must retain a blueprint for every type the frozen
-    ///      requirement names, including a Route input.
-    fn semantic_type_blueprints(&self) -> impl Iterator<Item = &StableTraitTypeBlueprint> {
-        std::iter::once(&self.parameter_type).chain(self.contract.input_blueprint())
-    }
 }
 
 #[derive(Clone)]
@@ -299,9 +266,9 @@ impl StablePrivateEvidence {
 impl StableFunctionSignature {
     fn collect_nominal_identities(&self, identities: &mut FxHashSet<CanonicalTypeIdentity>) {
         for parameter in &self.parameters {
-            for blueprint in parameter.semantic_type_blueprints() {
-                blueprint.collect_nominal_identities(identities);
-            }
+            parameter
+                .parameter_type
+                .collect_nominal_identities(identities);
             if let Some(default) = &parameter.folded_default {
                 default.visit_type_identities(&mut |identity| {
                     collect_reachable_nominal_identities(identity, identities);
@@ -318,10 +285,23 @@ impl StableFunctionSignature {
         }
     }
 }
+
+/// Authored symbols selected by retained body visibility. Call occurrences additionally select
+/// private const executables for a template that has not yet been instantiated.
+#[derive(Default)]
+pub(super) struct StableBodyNames {
+    pub(super) symbols: FxHashSet<String>,
+    pub(super) free_calls: FxHashSet<String>,
+    pub(super) member_calls: FxHashSet<String>,
+    pub(super) namespace_calls: FxHashMap<String, FxHashSet<String>>,
+    pub(super) qualified_calls: FxHashSet<PathSyntaxId>,
+}
+
 pub(super) fn stable_body_symbol_names(
     body: &GenericFunctionBody,
     string_table: &FrozenStringTable,
-) -> Result<FxHashSet<String>, InfrastructureFailure> {
+    collect_calls: bool,
+) -> Result<StableBodyNames, InfrastructureFailure> {
     let (source_owner, token_range, token_sequence) = body.canonical_view();
     let mut cursor = crate::compiler_frontend::ast::generic_functions::templates::body_cursor(
         source_owner,
@@ -329,14 +309,62 @@ pub(super) fn stable_body_symbol_names(
         token_sequence,
         "generic body symbol closure",
     )?;
-    let mut names = FxHashSet::default();
+    let mut names = StableBodyNames::default();
+    let mut previous = None;
+    let mut previous_path = None;
+    let mut previous_symbol = None;
+    let mut dotted_receiver = None;
     while let Some(token) = cursor.advance() {
         let is_eof = token.is_eof();
         if token.tag() == TokenTag::SYMBOL
             && let Some(symbol) = token.string_id()
         {
-            names.insert(string_table.resolve(symbol).to_owned());
+            let name = string_table.resolve(symbol);
+            if previous == Some(TokenTag::DOT) {
+                if cursor
+                    .current()
+                    .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                {
+                    names.member_calls.insert(name.to_owned());
+                    if collect_calls && let Some(receiver) = dotted_receiver {
+                        names
+                            .namespace_calls
+                            .entry(string_table.resolve(receiver).to_owned())
+                            .or_default()
+                            .insert(name.to_owned());
+                    }
+                }
+            } else if previous == Some(TokenTag::PATH) {
+                if cursor
+                    .current()
+                    .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                    && collect_calls
+                    && let Some(path) = previous_path
+                {
+                    names.qualified_calls.insert(path);
+                }
+                names.symbols.insert(name.to_owned());
+            } else {
+                if collect_calls
+                    && cursor
+                        .current()
+                        .is_some_and(|next| next.tag() == TokenTag::OPEN_PARENTHESIS)
+                {
+                    names.free_calls.insert(name.to_owned());
+                }
+                names.symbols.insert(name.to_owned());
+            }
         }
+        dotted_receiver = if token.tag() == TokenTag::DOT {
+            previous_symbol
+        } else {
+            None
+        };
+        previous = Some(token.tag());
+        previous_path = token.path_syntax_id();
+        previous_symbol = token
+            .string_id()
+            .filter(|_| token.tag() == TokenTag::SYMBOL);
         if is_eof {
             break;
         }
@@ -416,29 +444,6 @@ pub(super) fn install_private_semantic_closure(
                             path_fork,
                         )?,
                         span: parameter.span,
-                        contract: match &parameter.contract {
-                            StablePrivateTraitParameterContract::Value => ParameterContract::Value,
-                            StablePrivateTraitParameterContract::Wire => ParameterContract::Wire,
-                            StablePrivateTraitParameterContract::Route { input } => {
-                                ParameterContract::Route {
-                                    input: input
-                                        .as_ref()
-                                        .map(|input| {
-                                            intern_stable_trait_type(
-                                                input,
-                                                this_type,
-                                                nominal_source,
-                                                &mut environment.type_environment,
-                                                external_package_registry,
-                                                template_ir_store,
-                                                string_table,
-                                                path_fork,
-                                            )
-                                        })
-                                        .transpose()?,
-                                }
-                            }
-                        },
                     })
                 })
                 .collect::<Result<Vec<_>, PreparedFailure>>()?;
@@ -597,6 +602,7 @@ pub(super) fn install_private_semantic_closure(
                 continue;
             }
             callable.install_requester_callable(
+                context.ordered_call_descriptors.get(&callable.target),
                 environment,
                 services,
                 nominal_source,
@@ -750,26 +756,6 @@ impl ModuleMaterialisationCapture {
                                     definition.this_type,
                                 )?,
                                 span: parameter.span,
-                                contract: match parameter.contract {
-                                    ParameterContract::Value => {
-                                        StablePrivateTraitParameterContract::Value
-                                    }
-                                    ParameterContract::Wire => {
-                                        StablePrivateTraitParameterContract::Wire
-                                    }
-                                    ParameterContract::Route { input } => {
-                                        StablePrivateTraitParameterContract::Route {
-                                            input: input
-                                                .map(|type_id| {
-                                                    self.stable_trait_type(
-                                                        type_id,
-                                                        definition.this_type,
-                                                    )
-                                                })
-                                                .transpose()?,
-                                        }
-                                    }
-                                },
                             })
                         })
                         .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
@@ -960,28 +946,51 @@ impl ModuleMaterialisationCapture {
         &self,
         source_file: &PathId,
         referenced_names: &FxHashSet<String>,
+        member_calls: &FxHashSet<String>,
         path_fork: &PathInternerFork,
+        calls: Option<(&StableBodyNames, &mut FxHashSet<PathId>)>,
     ) -> Result<FxHashSet<PathId>, InfrastructureFailure> {
         let visibility = self.binding_environment.visibility_for(source_file)?;
-        let mut selected = visibility
-            .visible_source_names
-            .iter()
-            .chain(visibility.visible_type_alias_names.iter())
-            .chain(visibility.visible_trait_names.iter())
-            .filter(|(name, _)| referenced_names.contains(self.string_table.resolve(**name)))
-            .map(|(_, target)| *target.local_path())
-            .collect::<FxHashSet<_>>();
+        let mut calls = calls;
+        let mut selected = FxHashSet::default();
+        for (name, target) in &visibility.visible_source_names {
+            let name = self.string_table.resolve(*name);
+            if referenced_names.contains(name) {
+                selected.insert(*target.local_path());
+            }
+            if let Some((names, called_paths)) = calls.as_mut()
+                && names.free_calls.contains(name)
+            {
+                called_paths.insert(*target.local_path());
+            }
+        }
+        selected.extend(
+            visibility
+                .visible_type_alias_names
+                .iter()
+                .chain(visibility.visible_trait_names.iter())
+                .filter(|(name, _)| referenced_names.contains(self.string_table.resolve(**name)))
+                .map(|(_, target)| *target.local_path()),
+        );
         for (name, methods) in &visibility.visible_receiver_methods {
-            if referenced_names.contains(self.string_table.resolve(*name)) {
+            let name = self.string_table.resolve(*name);
+            if referenced_names.contains(name) || member_calls.contains(name) {
                 selected.extend(methods.iter().map(|method| *method.target.local_path()));
             }
         }
         // WHY: a value-carried method reaches the body through its receiver value, so a referenced
         // name selects it whether or not the name is visible in the body's file.
-        selected.extend(self.value_carried_paths_for_names(referenced_names));
+        selected.extend(self.value_carried_paths_for_names(referenced_names, member_calls));
         for (name, record) in &visibility.visible_namespace_records {
-            if referenced_names.contains(self.string_table.resolve(*name)) {
-                collect_namespace_source_paths(record, &mut selected);
+            let namespace = self.string_table.resolve(*name);
+            if referenced_names.contains(namespace) {
+                let namespace_calls = calls.as_mut().and_then(|(names, called_paths)| {
+                    names
+                        .namespace_calls
+                        .get(namespace)
+                        .map(|members| (members, &self.string_table, &mut **called_paths))
+                });
+                collect_namespace_source_paths(record, &mut selected, namespace_calls);
             }
         }
         // WHY: an imported receiver method is projected under the authored binding path of its
@@ -1016,9 +1025,11 @@ impl ModuleMaterialisationCapture {
     pub(super) fn value_carried_paths_for_names(
         &self,
         referenced_names: &FxHashSet<String>,
+        member_calls: &FxHashSet<String>,
     ) -> Vec<PathId> {
         self.receiver_methods.value_carried_paths_named(|name| {
-            referenced_names.contains(self.string_table.resolve(name))
+            let name = self.string_table.resolve(name);
+            referenced_names.contains(name) || member_calls.contains(name)
         })
     }
 
@@ -1221,10 +1232,8 @@ impl ModuleMaterialisationCapture {
         for trait_definition in &semantic_closure.traits {
             for requirement in &trait_definition.requirements {
                 for parameter in &requirement.parameters {
-                    for blueprint in parameter.semantic_type_blueprints() {
-                        if let StableTraitTypeBlueprint::Type(blueprint) = blueprint {
-                            blueprint.collect_nominal_identities(&mut identities);
-                        }
+                    if let StableTraitTypeBlueprint::Type(blueprint) = &parameter.parameter_type {
+                        blueprint.collect_nominal_identities(&mut identities);
                     }
                 }
                 if let Some(returns) = requirement.return_contract.ordinary() {
@@ -1266,31 +1275,18 @@ impl ModuleMaterialisationCapture {
             retained_identities.sort();
             for identity in retained_identities {
                 let blueprint = &blueprints[&identity];
-                match &blueprint.definition {
-                    NominalMaterialisationDefinition::Struct { fields, .. } => {
-                        for field in fields {
-                            field.field_type.collect_nominal_identities(&mut discovered);
-                            if let Some(default) = &field.folded_default {
-                                default.visit_type_identities(&mut |identity| {
-                                    collect_reachable_nominal_identities(identity, &mut discovered);
-                                });
-                            }
-                        }
-                    }
-                    NominalMaterialisationDefinition::Choice { variants } => {
-                        for variant in variants {
-                            for field in &variant.payload_fields {
-                                field.field_type.collect_nominal_identities(&mut discovered);
-                                if let Some(default) = &field.folded_default {
-                                    default.visit_type_identities(&mut |identity| {
-                                        collect_reachable_nominal_identities(
-                                            identity,
-                                            &mut discovered,
-                                        );
-                                    });
-                                }
-                            }
-                        }
+                for field in blueprint.definition.fields.iter().chain(
+                    blueprint
+                        .definition
+                        .variants
+                        .iter()
+                        .flat_map(|variant| variant.payload_fields.iter()),
+                ) {
+                    field.field_type.collect_nominal_identities(&mut discovered);
+                    if let Some(default) = &field.folded_default {
+                        default.visit_type_identities(&mut |identity| {
+                            collect_reachable_nominal_identities(identity, &mut discovered);
+                        });
                     }
                 }
             }
@@ -1357,6 +1353,10 @@ impl ModuleMaterialisationCapture {
             .type_environment
             .nominal_path_bindings()
             .filter_map(|(path, type_id)| {
+                // Hidden children and literal sites travel as blueprints, never source bindings.
+                if self.type_environment.is_anonymous_custom_type(type_id) {
+                    return None;
+                }
                 let identity = self
                     .type_environment
                     .canonical_identity_for_type_id(type_id)?;

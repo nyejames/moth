@@ -1,6 +1,7 @@
-card #= [:[$slot]]
+card #String = [:[from]]
 show = true
 
-~[card if show:
+$runtime
+[card if show:
     Visible
 ]

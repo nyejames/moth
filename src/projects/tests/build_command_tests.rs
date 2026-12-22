@@ -20,11 +20,12 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity, NamingConvention,
+    CssTemplateWarning, DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft,
+    DiagnosticSeverity, MalformedTemplateReason,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
@@ -208,12 +209,12 @@ fn budget_stopped_build_writes_no_output_and_reports_the_cutoff() {
     .expect("should write project config");
     fs::write(
         src.join("first/@entry.moth"),
-        "first || -> I32:\n    return missing_one\n;\n",
+        "first {  -> I32:\n    return missing_one\n}\n",
     )
     .expect("should write first failing module root");
     fs::write(
         src.join("second/@entry.moth"),
-        "second || -> I32:\n    return missing_two\n;\n",
+        "second {  -> I32:\n    return missing_two\n}\n",
     )
     .expect("should write second failing module root");
 
@@ -271,8 +272,10 @@ fn successful_build_preserves_warning_diagnostics() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let mut strings = StringTable::new();
     let name = strings.intern("unused_value");
-    let warning =
-        names_declarations::identifier_naming_convention(name, NamingConvention::CamelCase, None);
+    let warning = templates::malformed_template(
+        MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name }),
+        None,
+    );
     let temp = tempfile::tempdir().expect("should create output directory");
     let build_result = build_result_with_warnings(vec![warning], strings);
     let outcome: Result<CompilationOutcome<BuildCommandSuccess>, InfrastructureErrors> =
@@ -299,9 +302,8 @@ fn warning_capacity_failure_marks_build_command_completion_as_failed() {
         .into_iter()
         .map(|name| {
             let name = strings.intern(name);
-            names_declarations::identifier_naming_convention(
-                name,
-                NamingConvention::CamelCase,
+            templates::malformed_template(
+                MalformedTemplateReason::Css(CssTemplateWarning::InvalidPropertyName { name }),
                 None,
             )
         })
@@ -331,7 +333,7 @@ fn warning_capacity_failure_marks_build_command_completion_as_failed() {
     assert_eq!(codes, vec!["MOTH-SYNTAX-0037"]);
 }
 
-const WARNING_PAGE: &str = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value is:\n    \"one\" => ~result = \"one\"\n    \"one\" => ~result = \"one\"\n    else => ~result = \"other\"\n;\n";
+const WARNING_PAGE: &str = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value {\n    case \"one\": ~result = \"one\"\n    case \"one\": ~result = \"one\"\n    else: ~result = \"other\"\n}\n";
 
 #[test]
 fn clean_cli_build_releases_its_source_owner_before_presentation() {
@@ -410,7 +412,7 @@ fn cli_warning_report_owns_its_identity_context_until_dropped() {
                     .site_position(warning.primary_site())
                     .expect("the warning should resolve through its report context");
                 assert!(position.path.ends_with("@entry.moth"));
-                assert!(position.line.contains("\"one\" => ~result = \"one\""));
+                assert!(position.line.contains("case \"one\": ~result = \"one\""));
                 Arc::downgrade(&warning_report.shared_context())
             };
             assert!(

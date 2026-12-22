@@ -10,7 +10,7 @@ use crate::backends::wasm::lir::types::{
     WasmAbiType, WasmLirFunctionId, WasmLirLocalId, WasmLocalRole,
 };
 use crate::backends::wasm::request::{
-    WasmBackendRequest, WasmDebugFlags, WasmExportPolicy, WasmFunctionEmissionPolicy,
+    WasmBackendRequest, WasmExportPolicy, WasmFunctionEmissionPolicy,
 };
 use crate::backends::wasm::tests::lowering::test_support::{
     bool_expression, borrow_facts_with_drop_site, build_module, build_type_environment,
@@ -1839,10 +1839,6 @@ fn synthesizes_export_wrappers_with_stable_names() {
         },
         target_features: Default::default(),
         emit_options: Default::default(),
-        debug_flags: WasmDebugFlags {
-            show_wasm_exports: true,
-            ..Default::default()
-        },
         external_package_registry: Default::default(),
         structural_string_urls: None,
         function_emission_policy: Default::default(),

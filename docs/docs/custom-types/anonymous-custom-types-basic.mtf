@@ -1,0 +1,51 @@
+An inline field can group related values without a separate type name:
+
+[codeblock, $code "moth":
+    Window = (
+        title String,
+        bounds = (
+            width I32,
+            height I32,
+        ),
+    )
+
+    window = Window("Game", bounds = (width = 1280, height = 720))
+    width = window.bounds.width
+]
+
+The declaration gives `bounds` a hidden nominal type. The fresh literal
+constructs that type because the receiving field already establishes it.
+Every `Window` uses the same declared type for its bounds.
+
+A constant can establish a hidden type and supply a runtime value:
+
+[codeblock, $code "moth":
+    default_size #= (width = 1280, height = 720)
+    size ~= default_size
+    ~size.width = 1920
+    ~size = (width = 800, height = 600)
+]
+
+The replacement receives the established type of `size`. A separately authored
+constant literal has its own type, even with matching fields.
+
+Every runtime anonymous literal needs an established receiving type, even
+inside another literal and even when all its fields are constants. A new
+runtime shape needs a named Custom Type. This rule also covers empty literals:
+
+[codeblock, $code "moth":
+    Container = (child = ())
+    container = Container(child = ())
+]
+
+The declaration supplies the child's type. Within an executable body,
+`size = (width = 1280)`, `empty = ()` and `holder = (child = ())` have no
+receiving anonymous type and are rejected. Ordinary `=` does not become a
+const context just because its values could fold.
+Named empty types and constants such as `empty #= ()` remain valid.
+
+Named values can carry anonymous children through functions and modules.
+Anonymous constants can also be exported and materialised at runtime.
+There is no separate source spelling for a hidden type in a new function
+signature. See @../constants/#constant-custom-values (Constant Custom Type values)
+for compile-time use.

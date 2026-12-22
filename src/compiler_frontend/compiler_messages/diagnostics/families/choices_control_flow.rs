@@ -7,9 +7,11 @@ use super::super::schema::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    CountPair, OptCountFact, OptStringFact, OptTypeFact, OptUnitFact, UnitFact, unit_code,
+    OptCountFact, OptStringFact, OptTypeFact, OptUnitFact, UnitFact, unit_code,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelMessageCode;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
+    LabelDraftMessage, LabelMessageCode,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
@@ -17,16 +19,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticVi
 use crate::compiler_frontend::compiler_messages::render::{
     render_compile_time_evaluation_error, render_invalid_choice_variant,
     render_invalid_control_flow_statement, render_invalid_fallible_handling,
-    render_invalid_loop_header, render_invalid_match_arm, render_invalid_match_guard,
-    render_invalid_match_pattern, render_invalid_standalone_statement,
-    render_invalid_statement_position, render_non_exhaustive_match, render_release_folding_budget,
-    render_unreachable_match_arm,
+    render_invalid_loop_header, render_invalid_match_arm, render_invalid_match_pattern,
+    render_invalid_standalone_statement, render_invalid_statement_position,
+    render_non_exhaustive_match, render_unreachable_match_arm,
 };
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticSeverity, InvalidChoiceVariantReason,
     InvalidControlFlowStatementReason, InvalidFallibleHandlingReason, InvalidLoopHeaderReason,
-    InvalidMatchArmReason, InvalidMatchGuardReason, InvalidMatchPatternReason,
-    InvalidStandaloneStatementReason, InvalidStatementPositionReason, NonExhaustiveMatchReason,
+    InvalidMatchArmReason, InvalidMatchPatternReason, InvalidStandaloneStatementReason,
+    InvalidStatementPositionReason, NonExhaustiveMatchReason,
 };
 use crate::compiler_frontend::datatypes::const_budget::ConstBudgetUnit;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -36,15 +37,9 @@ use crate::compiler_frontend::symbols::string_interning::StringId;
 
 unit_code! {
     impl NonExhaustiveMatchReason {
-        MissingElseArm = 1,
-        MissingVariants = 2,
-        GuardedArmsRequireElse = 3,
-        MissingOptionalPatterns = 4,
-    }
-}
-unit_code! {
-    impl InvalidMatchGuardReason {
-        SideEffectingPrelude = 1,
+        ElseArm = 1,
+        Variants = 2,
+        OptionalPatterns = 4,
     }
 }
 unit_code! {
@@ -57,8 +52,9 @@ unit_code! {
 }
 unit_code! {
     impl InvalidMatchArmReason {
-        SemicolonDelimiter = 1,
-        InvalidArrow = 4,
+        ExpectedArmColon = 9,
+        MixedCaseAndWhen = 10,
+        ArmAfterElse = 11,
         ArmMustStartNewLine = 5,
         ExpectedArmHeader = 6,
         MissingBody = 7,
@@ -74,27 +70,30 @@ unit_code! {
         UnexpectedPipe = 4,
         UnexpectedArrow = 5,
         UnexpectedWildcard = 6,
-        AnonymousDeclaredRegion = 7,
         GenericParameterOutsideDeclarationHeader = 8,
         UnexpectedOf = 9,
         UnexpectedScopeCloseInExpression = 10,
         UnexpectedScopeCloseInTemplate = 11,
         UnexpectedScopeCloseAtTopLevel = 12,
         ContentAfterRootFragment = 13,
+        FromOutsideTemplateHead = 14,
+        InOutsideTemplateHead = 15,
+        UnexpectedScopeCloseInBody = 16,
     }
 }
 unit_code! {
     impl InvalidChoiceVariantReason {
         EmptyRecordBody = 1,
         RecursiveDeclaration = 2,
-        ConstructorStyleNotSupported = 3,
-        PayloadShorthandNotSupported = 4,
-        UnexpectedSeparator = 5,
         MissingVariants = 6,
         UnknownVariant = 7,
         UnitVariantWithParentheses = 8,
         UnitVariantAsConstructor = 9,
-        PayloadVariantMissingArguments = 10,
+        FieldOnlyQualifier = 11,
+        MissingVariant = 12,
+        AliasConstructor = 13,
+        UnreceivedVariant = 14,
+        VariantMissingParentheses = 10,
     }
 }
 
@@ -106,11 +105,18 @@ unit_code! {
         ContinueOutsideLoop = 4,
         ReturnOutsideFunction = 5,
         ReturnBangOutsideErrorFunction = 6,
-        ExpectedColonAfterCondition = 7,
         ExpectedConditionAfterIf = 8,
         CaseRequiredBeforeElse = 9,
         DuplicateElseArm = 10,
-        ExpectedFatArrow = 11,
+        ExpectedOpeningBraceAfterCondition = 22,
+        ExpectedCaseOrWhenAfterIf = 23,
+        OrderedDecisionMissingElse = 24,
+        ReadinessSelectionAsValue = 25,
+        WhenArmRequiresSubjectlessIf = 26,
+        SiblingNeedsNewLine = 27,
+        ExpectedChannelOffer = 28,
+        ExpectedChannelDispatchCall = 29,
+        ExpectedChannelEndpoint = 30,
         InlineValueIfMultiline = 12,
         InlineValueIfElseThen = 13,
         ValueIfMissingElse = 14,
@@ -131,15 +137,16 @@ unit_code! {
         NegativeLiteralNotNumeric = 3,
         LiteralTypeUnsupported = 4,
         ScrutineeTypeUnsupportedForRelational = 5,
-        UnitVariantHasPayload = 6,
-        PayloadVariantNeedsBindings = 7,
         CaptureBindingMustBeFieldName = 8,
         ExpectedLocalBindingAfterAs = 9,
         AliasMustBeLocalBinding = 10,
         DuplicateCaptureBinding = 11,
-        TooManyCaptureBindings = 12,
-        CaptureBindingNameMismatch = 13,
-        TooFewCaptureBindings = 14,
+        DuplicateSelectedField = 29,
+        CaptureAssignment = 33,
+        CustomCaptureContinuation = 34,
+        UnknownSelectedField = 30,
+        MutableCaptureRequiresPlace = 31,
+        ParenthesisedCapture = 32,
         QualifierDoesNotMatchScrutinee = 15,
         ExpectedVariantNameAfterQualifier = 16,
         MustUseVariantNamesNotLiterals = 17,
@@ -157,8 +164,8 @@ unit_code! {
 
 unit_code! {
     pub(crate) enum InvalidLoopHeaderCode {
-        EmptyHeader = 1,
-        MissingColon = 2,
+        MissingOpeningBrace = 2,
+        RemovedInclusiveRangeMarker = 29,
         MissingClosingPipe = 4,
         MalformedBindingPipes = 5,
         MissingSourceBeforeBindings = 6,
@@ -189,8 +196,10 @@ unit_code! {
 impl InvalidLoopHeaderCode {
     pub(crate) fn of(reason: &InvalidLoopHeaderReason) -> Self {
         match reason {
-            InvalidLoopHeaderReason::EmptyHeader => Self::EmptyHeader,
-            InvalidLoopHeaderReason::MissingColon => Self::MissingColon,
+            InvalidLoopHeaderReason::MissingOpeningBrace => Self::MissingOpeningBrace,
+            InvalidLoopHeaderReason::RemovedInclusiveRangeMarker => {
+                Self::RemovedInclusiveRangeMarker
+            }
             InvalidLoopHeaderReason::MissingClosingPipe => Self::MissingClosingPipe,
             InvalidLoopHeaderReason::MalformedBindingPipes => Self::MalformedBindingPipes,
             InvalidLoopHeaderReason::MissingSourceBeforeBindings => {
@@ -233,8 +242,10 @@ impl InvalidLoopHeaderCode {
 
     pub(crate) fn to_reason(self, found_type: Option<TypeId>) -> InvalidLoopHeaderReason {
         match self {
-            Self::EmptyHeader => InvalidLoopHeaderReason::EmptyHeader,
-            Self::MissingColon => InvalidLoopHeaderReason::MissingColon,
+            Self::MissingOpeningBrace => InvalidLoopHeaderReason::MissingOpeningBrace,
+            Self::RemovedInclusiveRangeMarker => {
+                InvalidLoopHeaderReason::RemovedInclusiveRangeMarker
+            }
             Self::MissingClosingPipe => InvalidLoopHeaderReason::MissingClosingPipe,
             Self::MalformedBindingPipes => InvalidLoopHeaderReason::MalformedBindingPipes,
             Self::MissingSourceBeforeBindings => {
@@ -271,10 +282,9 @@ unit_code! {
     pub(crate) enum InvalidFallibleHandlingCode {
         CatchOutsideBoundary = 1,
         ExpectedCatchBlockOrHandler = 2,
-        ExpectedCatchHandlerOpeningPipe = 3,
         ExpectedCatchHandlerIdentifier = 4,
         ExpectedCatchHandlerClosingPipe = 5,
-        ExpectedCatchHandlerColon = 6,
+        ExpectedCatchHandlerOpeningBrace = 6,
         EmptyCatchHandlerBinding = 7,
         MultipleCatchHandlerBindings = 8,
         FallbackValuesForErrorOnlyResult = 9,
@@ -394,17 +404,14 @@ impl InvalidFallibleHandlingCode {
             InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler => {
                 Self::ExpectedCatchBlockOrHandler
             }
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe => {
-                Self::ExpectedCatchHandlerOpeningPipe
-            }
             InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier => {
                 Self::ExpectedCatchHandlerIdentifier
             }
             InvalidFallibleHandlingReason::ExpectedCatchHandlerClosingPipe => {
                 Self::ExpectedCatchHandlerClosingPipe
             }
-            InvalidFallibleHandlingReason::ExpectedCatchHandlerColon => {
-                Self::ExpectedCatchHandlerColon
+            InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace => {
+                Self::ExpectedCatchHandlerOpeningBrace
             }
             InvalidFallibleHandlingReason::EmptyCatchHandlerBinding => {
                 Self::EmptyCatchHandlerBinding
@@ -479,17 +486,14 @@ impl InvalidFallibleHandlingCode {
             Self::ExpectedCatchBlockOrHandler => {
                 InvalidFallibleHandlingReason::ExpectedCatchBlockOrHandler
             }
-            Self::ExpectedCatchHandlerOpeningPipe => {
-                InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningPipe
-            }
             Self::ExpectedCatchHandlerIdentifier => {
                 InvalidFallibleHandlingReason::ExpectedCatchHandlerIdentifier
             }
             Self::ExpectedCatchHandlerClosingPipe => {
                 InvalidFallibleHandlingReason::ExpectedCatchHandlerClosingPipe
             }
-            Self::ExpectedCatchHandlerColon => {
-                InvalidFallibleHandlingReason::ExpectedCatchHandlerColon
+            Self::ExpectedCatchHandlerOpeningBrace => {
+                InvalidFallibleHandlingReason::ExpectedCatchHandlerOpeningBrace
             }
             Self::EmptyCatchHandlerBinding => {
                 InvalidFallibleHandlingReason::EmptyCatchHandlerBinding
@@ -596,18 +600,6 @@ unit_code! {
     }
 }
 
-unit_code! {
-    /// Which allowance a release fold stopped at.
-    ///
-    /// WHAT: separates one call's attempt allowance from the module's shared aggregate allowance.
-    /// WHY: release advice names the scope the reader can act on; the two scopes have different
-    ///      remedies (`const_work_limit` for this call, the module's total allowance for all calls).
-    pub(crate) enum ReleaseBudgetScope {
-        Call = 1,
-        ModuleAggregate = 2,
-    }
-}
-
 diagnostic_family! {
     UNREACHABLE_MATCH_ARM {
         internal: 3022,
@@ -673,6 +665,32 @@ pub(crate) fn invalid_fallible_handling(
         cursor.push::<OptCountFact>(&count)
     })
 }
+
+/// Describe the same incompatible producers for executable and authored-only catches.
+pub(crate) fn custom_catch_mixed_failure(
+    catch_span: Option<SourceSpan>,
+    error_type_id: TypeId,
+    typed_producer_span: Option<SourceSpan>,
+    implicit_producer_span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let reason = InvalidFallibleHandlingReason::CustomErrorMixedWithImplicitFailure {
+        error_type_id,
+        typed_producer_span,
+        implicit_producer_span,
+    };
+    let mut draft = invalid_fallible_handling(reason, catch_span);
+    if let Some(span) = typed_producer_span {
+        draft = draft.with_label(
+            Some(span),
+            Some(LabelDraftMessage::TypedFailureProducer { error_type_id }),
+        );
+    }
+    if let Some(span) = implicit_producer_span {
+        draft = draft.with_label(Some(span), Some(LabelDraftMessage::ImplicitFailureProducer));
+    }
+    draft
+}
+
 diagnostic_family! {
     NON_EXHAUSTIVE_MATCH {
         internal: 3050,
@@ -822,9 +840,8 @@ diagnostic_family! {
             reason: UnitFact<InvalidMatchPatternReason>,
             variant_name: OptStringFact,
             scrutinee_name: OptStringFact,
-            counts: OptCountFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::EARLIER_SELECTED_FIELD, LabelMessageCode::EARLIER_CAPTURE_BINDING],
         extra: StringIds,
         ctor: manual,
         reason_key: reason,
@@ -840,62 +857,23 @@ pub(crate) fn invalid_match_pattern(
     scrutinee_name: Option<StringId>,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
-    invalid_match_pattern_with_names(reason, variant_name, scrutinee_name, None, Vec::new(), span)
+    invalid_match_pattern_with_names(reason, variant_name, scrutinee_name, Vec::new(), span)
 }
 
-/// Stores an invalid match-pattern draft with optional counts and extra names.
-///
-/// Capture-count reasons pack expected then provided counts into `counts` and store the
-/// declared payload field names in `names`. A capture-name mismatch packs the expected count
-/// with the failing capture's one-based position and appends the authored capture name, then
-/// its `as` binding when one was written. Unknown-variant reasons leave `counts` empty and
-/// store available variant names in declaration order. A qualifier mismatch stores the
-/// authored qualifier in `variant_name`.
+/// Stores an invalid match-pattern draft with available variant names.
 pub(crate) fn invalid_match_pattern_with_names(
     reason: InvalidMatchPatternReason,
     variant_name: Option<StringId>,
     scrutinee_name: Option<StringId>,
-    capture_counts: Option<(usize, usize)>,
     names: Vec<StringId>,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     DiagnosticDraft::with_facts(&INVALID_MATCH_PATTERN, span, |cursor| {
         cursor.push::<UnitFact<InvalidMatchPatternReason>>(&reason)?;
         cursor.push::<OptStringFact>(&variant_name)?;
-        cursor.push::<OptStringFact>(&scrutinee_name)?;
-        cursor.push::<OptCountFact>(&match capture_counts {
-            Some((expected, provided)) => Some(CountPair { expected, provided }.pack()?),
-            None => None,
-        })
+        cursor.push::<OptStringFact>(&scrutinee_name)
     })
     .with_string_ids(names)
-}
-
-/// Decode packed capture counts when this reason stored a pair.
-pub(crate) fn invalid_match_pattern_capture_counts(
-    facts: &InvalidMatchPatternView,
-) -> Option<(usize, usize)> {
-    facts.counts.map(|packed| {
-        let pair = CountPair::unpack(packed);
-        (pair.expected, pair.provided)
-    })
-}
-
-diagnostic_family! {
-    INVALID_MATCH_GUARD {
-        internal: 3088,
-        stable: "MOTH-RULE-0088",
-        category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid match guard",
-        facts: [reason: UnitFact<InvalidMatchGuardReason>],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_match_guard,
-        reason_key: reason,
-        view: InvalidMatchGuardView,
-        render: render_invalid_match_guard,
-    }
 }
 
 diagnostic_family! {
@@ -951,49 +929,19 @@ diagnostic_family! {
     }
 }
 
-diagnostic_family! {
-    RELEASE_FOLDING_BUDGET_STOPPED {
-        internal: 3090,
-        stable: "MOTH-RULE-0090",
-        category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Note,
-        title: "Release folding budget exhausted",
-        facts: [
-            unit: UnitFact<ConstBudgetUnit>,
-            limit: OptCountFact,
-            setting: OptStringFact,
-            scope: UnitFact<ReleaseBudgetScope>,
-        ],
-        labels: [],
-        extra: None,
-        ctor: manual,
-        view: ReleaseFoldingBudgetView,
-        render: render_release_folding_budget,
-    }
-}
+/// Identify budget refusals without treating other compile-time failures as resource exhaustion.
+pub(crate) fn is_const_budget_exhaustion(draft: &DiagnosticDraft) -> bool {
+    use super::super::facts::FactCodec;
 
-/// Advisory Note that one release folding attempt stopped at a budget bound.
-///
-/// WHAT: keeps the exhausted allowance as typed facts: its unit, the effective limit, the setting
-///       that raises a configured limit, and the allowance's scope.
-/// WHY: the runtime call stays in place, so this is advice rather than a source error. The
-///      compact compile-time evaluation family has no fact word left for the unit, and its
-///      `operation` fact names operations, so the advice sentence must be rendered here from
-///      facts rather than pre-rendered by the producer.
-pub(crate) fn release_folding_budget_stopped(
-    unit: ConstBudgetUnit,
-    limit: usize,
-    setting: Option<StringId>,
-    scope: ReleaseBudgetScope,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&RELEASE_FOLDING_BUDGET_STOPPED, span, |cursor| {
-        cursor.push::<UnitFact<ConstBudgetUnit>>(&unit)?;
-        cursor.push::<OptCountFact>(&Some(limit))?;
-        cursor.push::<OptStringFact>(&setting)?;
-        cursor.push::<UnitFact<ReleaseBudgetScope>>(&scope)?;
-        Ok(())
-    })
+    std::ptr::eq(draft.core.family, &COMPILE_TIME_EVALUATION_ERROR)
+        && matches!(
+            UnitFact::<CompileTimeEvaluationErrorReason>::decode(&draft.core.facts[0..1]),
+            Some(
+                CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded
+                    | CompileTimeEvaluationErrorReason::ConstMemoryLimitExceeded
+                    | CompileTimeEvaluationErrorReason::ConstHardSafetyLimitExceeded
+            )
+        )
 }
 
 /// Compile-time evaluation draft without a numeric domain.
@@ -1080,7 +1028,5 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     INVALID_CONTROL_FLOW_STATEMENT,
     INVALID_MATCH_PATTERN,
     INVALID_FALLIBLE_HANDLING,
-    INVALID_MATCH_GUARD,
     COMPILE_TIME_EVALUATION_ERROR,
-    RELEASE_FOLDING_BUDGET_STOPPED,
 ];

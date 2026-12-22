@@ -1,4 +1,5 @@
 count ~I32 = 10
 ~count %= 4
 
-~[: count=[count] ]
+$runtime
+[: count=[count] ]

@@ -1,0 +1,42 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0033"]
+message_contains = ["next declaration in the dependency cycle"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0033"
+path = "input/@entry.moth"
+line = 3
+column = 1
+count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 3
+column = 19
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 16
+column = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 3
+path = "input/@entry.moth"
+line = 9
+column = 36
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 4
+path = "input/@entry.moth"
+line = 6
+column = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 5
+path = "input/@entry.moth"
+line = 16
+column = 29

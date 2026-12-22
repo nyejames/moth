@@ -1,7 +1,10 @@
+//! Uses table wrappers to check that composition preserves cell grouping
+//! and keeps the size of the resulting TIR bounded as rows accumulate.
+
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+use crate::compiler_frontend::ast::templates::tir::{TemplateIrStore, TemplateViewContext};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -60,7 +63,6 @@ fn docs_style_data_wrapper_keeps_tir_node_count_bounded_for_many_rows() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -101,7 +103,7 @@ fn docs_style_table_and_data_declarations(
         .expect("test path fits");
 
     let header_row_file_tokens = template_tokens_from_source(
-        "[$before [:\n            <th style=\"border: 1px solid; padding: 0.5em; text-align: left;\">], $after [:</th>\n        ]:[$slot]]",
+        "[$raw:[loop from [String] |column|:<th style=\"border: 1px solid; padding: 0.5em; text-align: left;\">[column]</th>]]",
         string_table,
         span_builder,
         path_fork,
@@ -124,14 +126,13 @@ fn docs_style_table_and_data_declarations(
         &header_row_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
     .expect("docs-style header row wrapper should parse");
 
     let table_file_tokens = template_tokens_from_source(
-        "[:\n    <table style=\"[$slot style ]\">\n        <tr style=\"background-color: hsla(107, 100%, 36%, 0.23);\">\n            [$slot 1]\n        </tr>\n        [$before [:<tr style=\"border-bottom: 1px dotted grey;\">], $after [:</tr>]:[$slot]\n        ]\n    </table>\n]",
+        "[:\n    <table style=\"[from style ]\">\n        [loop from [String] |row|:<tr style=\"border-bottom: 1px dotted grey;\">[row]</tr>]\n    </table>\n]",
         string_table,
         span_builder,
         path_fork,
@@ -154,14 +155,13 @@ fn docs_style_table_and_data_declarations(
         &table_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
     .expect("docs-style table wrapper should parse");
 
     let data_file_tokens = template_tokens_from_source(
-        "[$before [: <td style=\"padding: 0.2em 0.5em;\">], $after [:</td>]:\n    [$slot]\n]",
+        "[$raw:[loop from [String] |cell|:<td style=\"padding: 0.2em 0.5em;\">[cell]</td>]]",
         string_table,
         span_builder,
         path_fork,
@@ -184,7 +184,6 @@ fn docs_style_table_and_data_declarations(
         &data_context,
         expression_builder,
         const_values,
-        vec![],
         string_table,
         path_fork,
     )
@@ -229,59 +228,72 @@ fn docs_style_table_and_data_declarations(
 }
 
 #[test]
-fn child_wrapper_composition_marks_template_tir_reference_composed() {
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let file_tokens = template_tokens_from_source(
-        "[$before [:<b>], $after [:</b>]: hello [:child] ]",
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
-    let source_path = file_tokens.source_path;
-    let context = new_constant_context(source_path.to_owned(), &path_fork);
-    let canonical_owner = file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut token_stream = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    token_stream
-        .set_position(file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-
-    let template = Template::new(
-        &mut token_stream,
-        source_path,
-        &context,
-        &mut expression_builder,
-        &mut const_values,
-        vec![],
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("child-wrapper composition should parse");
+fn wrapper_application_composition_marks_template_tir_reference_formatted() {
+    let ComposedWrapperApplicationFixture {
+        template,
+        context,
+        mut string_table,
+        mut expression_builder,
+        mut const_values,
+    } = composed_wrapper_application_fixture("[:<b>[from]</b>]", "[wrapper:[:child]]");
 
     let reference = &template.tir_reference;
 
     assert!(
         reference.phase.is_at_least(TemplateTirPhase::Composed),
-        "child-wrapper composition must advance the template's TIR reference to at least Composed"
+        "wrapper application composition must advance the template's TIR reference to at least Composed"
     );
     assert!(
         reference.phase.is_at_least(TemplateTirPhase::Formatted),
-        "wrapper-only composition with TIR-normalized wrappers should reach Formatted through the TIR formatter view"
+        "wrapper composition with TIR-normalized wrappers should reach Formatted through the TIR formatter view"
     );
 
-    assert!(
-        reference.context.wrapper_context.is_some(),
-        "direct-child wrappers must thread a wrapper-context overlay"
+    assert_eq!(
+        reference.context,
+        TemplateViewContext::default(),
+        "an ordinary wrapper application must not attach a value-carried overlay context"
+    );
+
+    let folded = fold_template_in_context(
+        &template,
+        &context,
+        &mut string_table,
+        &mut expression_builder,
+        &mut const_values,
+    );
+    assert_eq!(
+        string_table.resolve(folded),
+        "<b>child</b>",
+        "wrapper application should preserve its child content"
+    );
+}
+
+#[test]
+fn nested_inline_templates_inside_table_cells_do_not_become_extra_cells() {
+    let rendered = folded_template_output(
+        "[:
+            <tr>
+                <td>[:Cell with [:inline] content]</td>
+                <td>[:Plain cell]</td>
+            </tr>
+        ]",
+    );
+    assert_eq!(rendered.matches("<tr>").count(), 1, "expected one row");
+    assert_eq!(
+        rendered.matches("<td>").count(),
+        2,
+        "expected two cells; nested inline templates must not become extra cells"
     );
     assert!(
-        reference.context.slot_resolution.is_none(),
-        "direct-child wrapper removal must not leave structural slot-resolution composition"
+        rendered.contains("Cell with"),
+        "expected text before nested inline template"
+    );
+    assert!(
+        rendered.contains("inline"),
+        "expected nested inline template content"
+    );
+    assert!(
+        rendered.contains("content"),
+        "expected text after nested inline template"
     );
 }

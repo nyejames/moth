@@ -14,7 +14,7 @@ Inferred regions are compiler-generated non-lexical CFG intervals. This analysis
 
 Cycle validation runs over direct retained edges that may coexist in one reachable committed program state, not over a path-insensitive union of pre-commit and post-commit edges. Where coexistence cannot be disproved, the topology is not proven legal and receives the normal topology diagnostic. A real direct source-created cycle still requires one declared region.
 
-Implementation of this analysis is deferred. Canonical declared-region semantics live under `docs/developer-docs/memory-management/declared-regions/`. The roadmap file owns implementation sequencing and deferred follow-up only.
+See `docs/developer-docs/memory-management/declared-regions/` for declared-region semantics.
 
 ## Read next
 

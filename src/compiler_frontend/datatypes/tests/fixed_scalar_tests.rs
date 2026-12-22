@@ -2,7 +2,7 @@
 //!
 //! WHAT: proves `I8`..`F64` and `Byte` are seeded as distinct builtin identities that never alias
 //!       each other or `Char`, including through canonical and generic identity. It also owns the
-//!       exact unsigned range facts and the canonical/bridge key round trip for one exact width.
+//!       exact unsigned range facts and the canonical key round trip for one exact width.
 //! WHY: identity is the whole contract of these types; a width that shared another width's
 //!      identity, or an alias that collapsed an exact width, would silently break the casts,
 //!      operators and foreign boundaries that later phases build on canonical identity.
@@ -12,11 +12,8 @@ use crate::compiler_frontend::canonical_type_identity::{
     intern_canonical_builtin,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::definitions::{StructTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::generic_identity_bridge::{
-    BuiltinTypeKey as BridgeBuiltinTypeKey, GenericInstantiationKey, TypeIdentityKey,
-};
 use crate::compiler_frontend::datatypes::ids::{BuiltinTypeKey, NominalTypeId, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerBuilder};
@@ -109,12 +106,12 @@ fn generic_instances_of_different_fixed_scalars_are_distinct_identities() {
     let mut path_builder = PathInternerBuilder::new();
     let box_path = test_path(&mut path_builder, &mut string_table, "Box");
 
-    let (nominal_id, _) = environment.register_nominal_struct(StructTypeDefinition {
-        id: NominalTypeId(0), // overwritten by `register_nominal_struct`
+    let (nominal_id, _) = environment.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
         path: box_path,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
 
     let box_of_u8 = environment.intern_generic_instance(
@@ -129,20 +126,6 @@ fn generic_instances_of_different_fixed_scalars_are_distinct_identities() {
     assert_ne!(
         box_of_u8, box_of_i8,
         "`Box of U8` and `Box of I8` must be separate generic instances"
-    );
-    assert_ne!(
-        environment.type_id_to_type_identity_key(box_of_u8),
-        environment.type_id_to_type_identity_key(box_of_i8),
-        "generic instance identity keys must keep the fixed scalar argument distinct"
-    );
-    assert_eq!(
-        environment.type_id_to_type_identity_key(box_of_u8),
-        Some(TypeIdentityKey::GenericInstance(GenericInstantiationKey {
-            base_path: box_path,
-            arguments: vec![TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::FixedScalar(
-                FixedScalar::U8
-            ))],
-        }))
     );
 }
 
@@ -176,9 +159,9 @@ fn unsigned_fixed_scalars_are_integers_without_binary_float_precision() {
     );
 }
 
-/// Canonical and bridge keys round-trip the exact width.
+/// Canonical keys round-trip the exact width.
 #[test]
-fn fixed_scalar_canonical_and_identity_keys_round_trip() {
+fn fixed_scalar_canonical_key_round_trip() {
     let canonical = canonical_builtin_for_key(BuiltinTypeKey::FixedScalar(FixedScalar::U32));
     assert_eq!(
         canonical,
@@ -187,16 +170,5 @@ fn fixed_scalar_canonical_and_identity_keys_round_trip() {
     assert_eq!(
         builtin_key_for_canonical_builtin(canonical),
         Some(BuiltinTypeKey::FixedScalar(FixedScalar::U32))
-    );
-
-    // `TypeId` <-> identity-key round trip keeps the seeded U32 identity exact.
-    let environment = TypeEnvironment::new();
-    let u32_id = builtin_type_ids::fixed_scalar(FixedScalar::U32);
-    let key = environment
-        .type_id_to_type_identity_key(u32_id)
-        .expect("U32 has an identity key");
-    assert_eq!(
-        key,
-        TypeIdentityKey::Builtin(BridgeBuiltinTypeKey::FixedScalar(FixedScalar::U32))
     );
 }

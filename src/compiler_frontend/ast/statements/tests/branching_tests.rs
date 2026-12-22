@@ -4,21 +4,23 @@
 //! WHY: control-flow lowering relies on branch bodies and match arms staying structurally correct.
 
 use super::*;
+use crate::compiler_frontend::ast::Ast;
 use crate::compiler_frontend::ast::ast_nodes::MatchExhaustiveness;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
-use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, LogicalOperator,
 };
-use crate::compiler_frontend::ast::statements::if_headers::{IfHeaderShape, classify_if_header};
+use crate::compiler_frontend::ast::numeric_construction::PendingChoicePattern;
 use crate::compiler_frontend::ast::statements::match_exhaustiveness::MatchArmCoverageTracker;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, PatternValue, PatternValueKind, RelationalPatternOp,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data::InvalidValueReceiverView, choices_control_flow::InvalidMatchPatternView,
-    names_declarations::DuplicateDeclarationView, token_lexical::CommonSyntaxMistakeView,
+    calls_data::InvalidValueReceiverView,
+    choices_control_flow::{InvalidChoiceVariantView, InvalidMatchPatternView},
+    names_declarations::DuplicateDeclarationView,
+    token_lexical::CommonSyntaxMistakeView,
     types_borrows_targets::TypeMismatchView,
 };
 use crate::compiler_frontend::compiler_messages::{
@@ -26,30 +28,31 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
-use crate::compiler_frontend::tests::parse_support::{
-    LayoutSite, assert_ast_diagnostic, assert_ast_scope_layout, ast_error_count,
-    ast_error_label_spans, ast_error_primary_span, first_ast_error_view, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::tests::ast_fixture_support::{
+    function_body_by_name, start_function_body,
 };
-use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::tests::parse_support::{
+    LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
+    ast_error_primary_span, ast_first_error_rendered_message, first_ast_error_view,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 #[test]
 fn rejects_non_single_conditions_scrutinees_and_assertion_arguments() {
-    let producers = "pair || -> Bool, Bool:\nreturn true, false\n;\nempty ||:\nreturn\n;\n";
+    let producers = "pair {  -> Bool, Bool:\nreturn true, false\n}\nempty { :\nreturn\n}\n";
     for (statement, receiver, produced_count) in [
-        ("if pair():\n;\n", ValueReceiverContext::Condition, 2),
-        ("if empty():\n;\n", ValueReceiverContext::Condition, 0),
+        ("if pair() {\n}\n", ValueReceiverContext::Condition, 2),
+        ("if empty() {\n}\n", ValueReceiverContext::Condition, 0),
         (
-            "if pair() is:\nelse =>\n;\n",
+            "if pair() {\n    case true: io.line(\"one\")\n    else:\n}\n",
             ValueReceiverContext::MatchScrutinee,
             2,
         ),
         (
-            "if empty() is:\nelse =>\n;\n",
+            "if empty() {\n    case true: io.line(\"one\")\n    else:\n}\n",
             ValueReceiverContext::MatchScrutinee,
             0,
         ),
@@ -88,7 +91,7 @@ fn i32_value(value: i64) -> FixedScalarValue {
 #[test]
 fn parses_if_else_statements() {
     let (ast, _, _) = parse_single_file_ast(
-        "flag ~= true\nif flag:\n    io.line([: [\"yes\"]])\nelse\n    io.line([: [\"no\"]])\n;\n",
+        "flag ~= true\nif flag {\n    io.line([: [\"yes\"]])\nelse:\n    io.line([: [\"no\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -124,9 +127,36 @@ fn parses_if_else_statements() {
 }
 
 #[test]
+fn retired_braced_control_and_outer_match_is_reject_at_the_authored_boundary() {
+    let braced = "if {true: }\n";
+    let failure = parse_single_file_ast_diagnostic(braced);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0042",
+        Some("invalid_control_flow_statement.expected_case_or_when_after_if"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("true").span_in(braced))
+    );
+
+    let outer_is = "if true is { case true: }\n";
+    let failure = parse_single_file_ast_diagnostic(outer_is);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0024", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("is").span_in(outer_is))
+    );
+    assert!(
+        ast_first_error_rendered_message(&failure).contains("right-hand operand"),
+        "outer `is` must fail as a missing operator operand"
+    );
+}
+
+#[test]
 fn rejects_same_line_else_if_statement() {
     let failure = parse_single_file_ast_diagnostic(
-        "if true:\n    io.line([: [\"selected\"]])\nelse if false:\n    io.line([: [\"unsupported\"]])\n;\n",
+        "if true {\n    io.line([: [\"selected\"]])\nelse if false { io.line([: [\"unsupported\"]]) }\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -136,33 +166,160 @@ fn rejects_same_line_else_if_statement() {
 }
 
 #[test]
-fn rejects_missing_if_conditions_at_the_first_boundary() {
-    let cases = [
-        "if:\n    io.line([: [\"ready\"]])\n;\n",
-        "if\nio.line([: [\"ready\"]])\n;\n",
-        "if;\n",
-        "if then 1\n",
-        "if else\n",
-        "if",
-        "value = if then 1 else 0\n",
-        "value = if:\n    then 1\nelse\n    then 0\n;\n",
-        "a, b = if then 1, 2 else 3, 4\n",
-    ];
-
-    for source in cases {
+fn rejects_missing_if_bodies_and_subjectless_arm_modes() {
+    for (source, reason) in [
+        (
+            "if true\n{ io.line(\"ready\") }\n",
+            "expected_opening_brace_after_condition",
+        ),
+        (
+            "if\nio.line(\"ready\")\n",
+            "expected_opening_brace_after_condition",
+        ),
+        ("if", "expected_opening_brace_after_condition"),
+        ("if {}\n", "expected_case_or_when_after_if"),
+        (
+            "if {\n    io.line(\"ready\")\n}\n",
+            "expected_case_or_when_after_if",
+        ),
+        (
+            "value = if {\n    then 1\nelse: then 0\n}\n",
+            "expected_case_or_when_after_if",
+        ),
+    ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
             &failure,
             "MOTH-RULE-0042",
-            Some("invalid_control_flow_statement.expected_condition_after_if"),
+            Some(&format!("invalid_control_flow_statement.{reason}")),
         );
     }
 }
 
-fn literal_scalar_of(
-    pattern: &MatchPattern,
-    ast: &crate::compiler_frontend::ast::Ast,
-) -> moth_lexical::numeric::fixed_scalar::FixedScalarValue {
+#[test]
+fn reports_missing_if_opener_at_the_header_boundary() {
+    for (source, boundary) in [
+        ("if true\n{ io.line(\"ready\") }\n", LayoutSite::first("\n")),
+        ("if true: io.line(\"ready\")\n", LayoutSite::first(":")),
+        ("if (true and\n    false)\n{ }\n", LayoutSite::nth("\n", 1)),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0042",
+            Some("invalid_control_flow_statement.expected_opening_brace_after_condition"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(boundary.span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn ordered_decisions_accept_the_last_representable_arm_and_keep_its_fallback() {
+    for nested in [false, true] {
+        let cases = "case flag: return 1\n".repeat(32);
+        let tail = if nested {
+            format!("if {{\n{cases}else: return 0\n}}")
+        } else {
+            "return 0".to_owned()
+        };
+        let prefix = if nested { cases } else { cases.repeat(2) };
+        let source = format!("run {{flag Bool -> I32:\nif {{\n{prefix}else: {tail}\n}}\n}}\n");
+        let (ast, paths, strings) = parse_single_file_ast(&source);
+        let mut edge = &function_body_by_name(&ast, &paths, &strings, "run")[0];
+        for _ in 0..64 {
+            let NodeKind::If(_, _, Some(fallback), _) = &edge.kind else {
+                panic!("ordered case lost its false edge");
+            };
+            edge = &fallback[0];
+        }
+        assert!(matches!(edge.kind, NodeKind::Return(..)));
+    }
+}
+
+#[test]
+fn ordered_decisions_bound_generated_false_edges_across_nested_bodies() {
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CompilerCapacityExceededView;
+    use crate::compiler_frontend::compiler_messages::{AstCapacityResource, CapacityResource};
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let case = "case flag: return 1\n";
+            for (prefix, suffix) in [
+                (case.repeat(4096), ""),
+                (
+                    format!("{}case flag: if {{\n{}", case.repeat(31), case.repeat(33)),
+                    "else: return 0\n}\n",
+                ),
+            ] {
+                let source = format!(
+                    "run {{flag Bool -> I32:\nif {{\n{prefix}else: return 0\n}}\n{suffix}}}\n"
+                );
+                let failure = parse_single_file_ast_diagnostic(&source);
+                let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0037", None);
+                let facts = diagnostic
+                    .family_view::<CompilerCapacityExceededView>()
+                    .unwrap();
+                assert_eq!(
+                    facts.resource,
+                    CapacityResource::Ast(AstCapacityResource::OrderedDecisionDepth)
+                );
+                assert_eq!(
+                    ast_error_primary_span(diagnostic),
+                    Some(LayoutSite::nth("case", 64).span_in(&source))
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ordered_decisions_require_a_fallback_even_for_true_predicates() {
+    for source in [
+        "if {\n    case true: io.line(\"yes\")\n}\n",
+        "value = if {\n    case true: then 1\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0042",
+            Some("invalid_control_flow_statement.ordered_decision_missing_else"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("}").span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn rejects_inline_value_if_without_a_condition() {
+    for source in [
+        "value = if then 1 else 0\n",
+        "a, b = if then 1, 2 else 3, 4\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0042",
+            Some("invalid_control_flow_statement.expected_condition_after_if"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("then").span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+fn literal_scalar_of(pattern: &MatchPattern, ast: &Ast) -> FixedScalarValue {
     let MatchPattern::Literal(value) = pattern else {
         panic!("expected literal pattern, got {pattern:?}");
     };
@@ -179,10 +336,7 @@ fn literal_scalar_of(
     *scalar
 }
 
-fn guard_is_bool_true(
-    guard: Option<crate::compiler_frontend::ast::expressions::expression_store::ExprId>,
-    ast: &crate::compiler_frontend::ast::Ast,
-) -> bool {
+fn guard_is_bool_true(guard: Option<ExprId>, ast: &Ast) -> bool {
     let Some(guard) = guard else {
         return false;
     };
@@ -194,28 +348,25 @@ fn guard_is_bool_true(
     )
 }
 
-fn runtime_operator_sequence(
-    condition: crate::compiler_frontend::ast::expressions::expression_store::ExprId,
-    ast: &crate::compiler_frontend::ast::Ast,
-) -> Vec<Operator> {
-    // Post-order matches the RPN order the operator sequences were written against: operands
-    // first, then the operator that consumes them.
-    fn collect_operators(view: ExpressionView<'_>, out: &mut Vec<Operator>) {
-        view.visit_children(|child| collect_operators(child, out));
+fn runtime_operator_sequence(condition: ExprId, ast: &Ast) -> Vec<Operator> {
+    // Post-order records operands before the operator that consumes them.
+    fn collect_operators(view: ExpressionView<'_>, operators: &mut Vec<Operator>) {
+        view.visit_children(|child| collect_operators(child, operators));
         match view.operation() {
             ExpressionOperationView::NumericBinary { facts, .. }
-            | ExpressionOperationView::Compare { facts, .. } => out.push(facts.operator),
-            ExpressionOperationView::NumericUnary { facts, .. } => out.push(facts.operator),
-            ExpressionOperationView::LogicalNot { .. } => out.push(Operator::Not),
+            | ExpressionOperationView::Compare { facts, .. } => operators.push(facts.operator),
+            ExpressionOperationView::NumericUnary { facts, .. } => operators.push(facts.operator),
+            ExpressionOperationView::LogicalNot { .. } => operators.push(Operator::Not),
             ExpressionOperationView::LogicalBinary { operation, .. } => {
-                out.push(match operation {
-                    crate::compiler_frontend::ast::expressions::expression_store::LogicalOperator::And => Operator::And,
-                    crate::compiler_frontend::ast::expressions::expression_store::LogicalOperator::Or => Operator::Or,
+                operators.push(match operation {
+                    LogicalOperator::And => Operator::And,
+                    LogicalOperator::Or => Operator::Or,
                 });
             }
             _ => {}
         }
     }
+
     let view = ast
         .expressions
         .view(condition)
@@ -228,7 +379,7 @@ fn runtime_operator_sequence(
 #[test]
 fn parses_nested_if_else_statements() {
     let (ast, _, _) = parse_single_file_ast(
-        "outer ~= true\ninner ~= false\nif outer:\n    if inner:\n        io.line([: [\"inner\"]])\n    else\n        io.line([: [\"not inner\"]])\n    ;\nelse\n    io.line([: [\"outer false\"]])\n;\n",
+        "outer ~= true\ninner ~= false\nif outer {\n    if inner {\n        io.line([: [\"inner\"]])\n    else:\n        io.line([: [\"not inner\"]])\n    }\nelse:\n    io.line([: [\"outer false\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -250,7 +401,7 @@ fn parses_nested_if_else_statements() {
 
 #[test]
 fn rejects_non_boolean_if_condition_with_type_error_metadata() {
-    let failure = parse_single_file_ast_diagnostic("if 1:\n    io.line([: [\"bad\"]])\n;\n");
+    let failure = parse_single_file_ast_diagnostic("if 1 {\n    io.line([: [\"bad\"]])\n}\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
         .family_view::<TypeMismatchView>()
@@ -260,7 +411,8 @@ fn rejects_non_boolean_if_condition_with_type_error_metadata() {
 
 #[test]
 fn rejects_string_if_condition_with_type_error_metadata() {
-    let failure = parse_single_file_ast_diagnostic("if \"text\":\n    io.line([: [\"bad\"]])\n;\n");
+    let failure =
+        parse_single_file_ast_diagnostic("if \"text\" {\n    io.line([: [\"bad\"]])\n}\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
         .family_view::<TypeMismatchView>()
@@ -275,7 +427,7 @@ fn rejects_string_if_condition_with_type_error_metadata() {
 #[test]
 fn precedence_not_binds_tighter_than_and_in_if_conditions() {
     let (ast, _, _) = parse_single_file_ast(
-        "a ~= true\nb ~= false\nif not a and b:\n    io.line([: [\"x\"]])\n;\n",
+        "a ~= true\nb ~= false\nif not a and b {\n    io.line([: [\"x\"]])\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -292,7 +444,7 @@ fn precedence_not_binds_tighter_than_and_in_if_conditions() {
 #[test]
 fn precedence_and_binds_tighter_than_or_in_if_conditions() {
     let (ast, _, _) = parse_single_file_ast(
-        "a ~= true\nb ~= false\nc ~= false\nif a or b and c:\n    io.line([: [\"x\"]])\n;\n",
+        "a ~= true\nb ~= false\nc ~= false\nif a or b and c {\n    io.line([: [\"x\"]])\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -309,7 +461,7 @@ fn precedence_and_binds_tighter_than_or_in_if_conditions() {
 #[test]
 fn parenthesized_grouping_overrides_default_logical_precedence() {
     let (ast, _, _) = parse_single_file_ast(
-        "a ~= true\nb ~= false\nc ~= false\nif (a or b) and c:\n    io.line([: [\"x\"]])\n;\n",
+        "a ~= true\nb ~= false\nc ~= false\nif (a or b) and c {\n    io.line([: [\"x\"]])\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -326,7 +478,7 @@ fn parenthesized_grouping_overrides_default_logical_precedence() {
 #[test]
 fn comparisons_bind_tighter_than_and_in_if_conditions() {
     let (ast, _, _) = parse_single_file_ast(
-        "a ~= 1\nb ~= 2\nc ~= 3\nd ~= 4\nif a < b and c < d:\n    io.line([: [\"x\"]])\n;\n",
+        "a ~= 1\nb ~= 2\nc ~= 3\nd ~= 4\nif a < b and c < d {\n    io.line([: [\"x\"]])\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -343,7 +495,7 @@ fn comparisons_bind_tighter_than_and_in_if_conditions() {
 #[test]
 fn parenthesized_comparison_can_be_negated_in_if_conditions() {
     let (ast, _, _) =
-        parse_single_file_ast("a ~= 1\nb ~= 2\nif not (a < b):\n    io.line([: [\"x\"]])\n;\n");
+        parse_single_file_ast("a ~= 1\nb ~= 2\nif not (a < b) {\n    io.line([: [\"x\"]])\n}\n");
     let body = start_function_body(&ast);
 
     let NodeKind::If(condition, _, _, _) = &body[2].kind else {
@@ -359,7 +511,7 @@ fn parenthesized_comparison_can_be_negated_in_if_conditions() {
 #[test]
 fn equality_and_or_precedence_stays_deterministic_in_if_conditions() {
     let (ast, _, _) = parse_single_file_ast(
-        "a ~= 1\nb ~= 1\nc ~= 2\nd ~= 2\nif a is b or c is d:\n    io.line([: [\"x\"]])\n;\n",
+        "a ~= 1\nb ~= 1\nc ~= 2\nd ~= 2\nif a is b or c is d {\n    io.line([: [\"x\"]])\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -380,7 +532,7 @@ fn equality_and_or_precedence_stays_deterministic_in_if_conditions() {
 #[test]
 fn parses_match_statements_with_else_arm() {
     let (ast, _, _) = parse_single_file_ast(
-        "value = 42\nif value is:\n    0 => io.line([: [\"zero\"]])\n    42 => io.line([: [\"forty-two\"]])\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 42\nif value {\n    case 0: io.line([: [\"zero\"]])\n    case 42: io.line([: [\"forty-two\"]])\n    else: io.line([: [\"other\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -419,7 +571,7 @@ fn parses_match_statements_with_else_arm() {
 #[test]
 fn parses_match_arm_with_boolean_guard() {
     let (ast, _, _) = parse_single_file_ast(
-        "value = 42\nif value is:\n    42 if true => io.line([: [\"forty-two\"]])\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 42\nif value {\n    case 42 if true: io.line([: [\"forty-two\"]])\n    else: io.line([: [\"other\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -447,9 +599,134 @@ fn parses_match_arm_with_boolean_guard() {
 }
 
 #[test]
+fn comparison_peers_type_the_literal_in_binary_and_ordered_predicates() {
+    let (ast, paths, strings) = parse_single_file_ast(
+        "check {peer U64:\n\
+             if 4294967296 is peer { io.line(\"binary\") }\n\
+             if {\n\
+                 case (4294967295 + 1) is peer: io.line(\"ordered\")\n\
+                 else:\n\
+             }\n\
+         }\n",
+    );
+    let [binary, ordered, ..] = function_body_by_name(&ast, &paths, &strings, "check") else {
+        panic!("expected both decisions");
+    };
+    let u64_type = builtin_type_ids::fixed_scalar(FixedScalar::U64);
+    for statement in [binary, ordered] {
+        let NodeKind::If(condition, ..) = &statement.kind else {
+            panic!("expected a Boolean decision");
+        };
+        let condition = ast.expressions.view(*condition).expect("condition exists");
+        let ExpressionOperationView::Compare { facts, .. } = condition.operation() else {
+            panic!("expected ordinary equality against the supplied peer");
+        };
+        assert_eq!(facts.operator, Operator::Equality);
+        assert_eq!(facts.left_type, u64_type);
+        assert_eq!(facts.right_type, Some(u64_type));
+    }
+}
+
+#[test]
+fn choice_predicate_distinguishes_value_operands_from_contextual_variants() {
+    let (ast, paths, strings) = parse_single_file_ast(
+        "Response = (:Ready, Failed = (message String))\n\
+         make_response {text String -> Response: return Response::Failed(text) }\n\
+         check {left Response, right Response, message String -> I32:\n\
+             if left is right { return 1 }\n\
+             if left is make_response(message) { return 2 }\n\
+             if left is Response::Failed(message) { return 3 }\n\
+             if left is Response::Ready { return 4 }\n\
+             return 0\n\
+         }\n\
+         capture {value Response -> String:\n\
+             return if value is Response::Failed |message| then message else \"\"\n\
+         }\n",
+    );
+    let [binding, call, constructor, variant, ..] =
+        function_body_by_name(&ast, &paths, &strings, "check")
+    else {
+        panic!("expected decisions for all four RHS forms");
+    };
+    for statement in [binding, call, constructor] {
+        let NodeKind::If(condition, ..) = &statement.kind else {
+            panic!("a value operand should produce ordinary equality");
+        };
+        assert_eq!(
+            runtime_operator_sequence(*condition, &ast),
+            vec![Operator::Equality]
+        );
+    }
+    let NodeKind::Match { arms, .. } = &variant.kind else {
+        panic!("a qualified bare variant should test its tag");
+    };
+    assert!(matches!(
+        arms[0].pattern,
+        MatchPattern::Custom { tag: Some(0), .. }
+    ));
+}
+
+#[test]
+fn rejects_extra_tokens_inside_predicate_prefix_suffix_and_guards() {
+    for (source, comma) in [
+        (
+            "check {left Bool, right Bool:\n\
+                 if {\n\
+                     case left, false is right: io.line(\"unexpected\")\n\
+                     else:\n\
+                 }\n\
+             }\n",
+            1,
+        ),
+        (
+            "check {left Bool, right Bool:\n\
+                 if {\n\
+                     case left is right, false: io.line(\"unexpected\")\n\
+                     else:\n\
+                 }\n\
+             }\n",
+            1,
+        ),
+        (
+            "check {score I32, allowed Bool:\n\
+                 if score {\n\
+                     case 1 if allowed, false: io.line(\"unexpected\")\n\
+                     else:\n\
+                 }\n\
+             }\n",
+            1,
+        ),
+        (
+            "check {maybe I32? -> I32:\n\
+                 return if maybe is |n| if n > 0, false then n else 0\n\
+             }\n",
+            0,
+        ),
+        (
+            "identity type T {value T -> T: return value }\n\
+             inferred = identity(1)\n\
+             peer I32 = 1\n\
+             if {\n\
+                 case inferred is peer, false: io.line(\"unexpected\")\n\
+                 else:\n\
+             }\n",
+            0,
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth(",", comma).span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn parses_negative_match_arm_with_multiline_boolean_guard() {
     let (ast, _, _) = parse_single_file_ast(
-        "value = 42\nif value is:\n    42 => io.line([: [\"forty-two\"]])\n    -42 if\n        true => io.line([: [\"negative\"]])\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 42\nif value {\n    case 42: io.line([: [\"forty-two\"]])\n    case -42 if\n        true: io.line([: [\"negative\"]])\n    else: io.line([: [\"other\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -511,7 +788,7 @@ fn guarded_literal_coverage_only_tracks_unguarded_duplicates() {
 #[test]
 fn rejects_non_boolean_match_guard_with_type_error_metadata() {
     let failure = parse_single_file_ast_diagnostic(
-        "value = 1\nif value is:\n    1 if 7 => io.line([: [\"one\"]])\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 1\nif value {\n    case 1 if 7: io.line([: [\"one\"]])\n    else: io.line([: [\"other\"]])\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -523,13 +800,13 @@ fn rejects_non_boolean_match_guard_with_type_error_metadata() {
 #[test]
 fn parses_choice_match_arms_with_bare_and_qualified_variants() {
     let (ast, _, _) = parse_single_file_ast(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
      current Status = Status::Ready\n\
-     if current is:\n\
-         Ready => io.line([: [\"ready\"]])\n\
-         Status::Busy => io.line([: [\"busy\"]])\n\
-         else => io.line([: [\"other\"]])\n\
-     ;\n",
+     if current {\n\
+         case Ready: io.line([: [\"ready\"]])\n\
+         case Status::Busy: io.line([: [\"busy\"]])\n\
+         else: io.line([: [\"other\"]])\n\
+     }\n",
     );
 
     let body = start_function_body(&ast);
@@ -551,17 +828,17 @@ fn parses_choice_match_arms_with_bare_and_qualified_variants() {
         .expect("scrutinee is single-valued");
     assert!(
         ast.type_environment
-            .choice_definition_for(scrutinee_type)
+            .custom_type_for(scrutinee_type)
             .is_some(),
         "choice match scrutinee should preserve choice type identity"
     );
     assert_eq!(arms.len(), 2);
     assert!(
-        matches!(arms[0].pattern, MatchPattern::ChoiceVariant { tag: 0, .. }),
+        matches!(arms[0].pattern, MatchPattern::Custom { tag: Some(0), .. }),
         "expected first arm to match Ready (tag 0)"
     );
     assert!(
-        matches!(arms[1].pattern, MatchPattern::ChoiceVariant { tag: 1, .. }),
+        matches!(arms[1].pattern, MatchPattern::Custom { tag: Some(1), .. }),
         "expected second arm to match Busy (tag 1)"
     );
     assert!(
@@ -572,14 +849,79 @@ fn parses_choice_match_arms_with_bare_and_qualified_variants() {
 }
 
 #[test]
+fn guarded_choice_arms_warn_only_after_unguarded_coverage() {
+    for (headers, expected_warnings) in [
+        (
+            "case Ready if true: io.line(\"a\")\n    case Ready: io.line(\"b\")",
+            0,
+        ),
+        (
+            "case Ready if true: io.line(\"a\")\n    case Ready if true: io.line(\"b\")",
+            0,
+        ),
+        (
+            "case Ready: io.line(\"a\")\n    case Ready if true: io.line(\"b\")",
+            1,
+        ),
+        (
+            "case Ready: io.line(\"a\")\n    case Ready: io.line(\"b\")",
+            1,
+        ),
+    ] {
+        let source = format!(
+            "Status = (:Ready, Busy)\ncurrent Status = Status::Ready\nif current {{\n    {headers}\n    else: io.line(\"other\")\n}}\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let NodeKind::Match { arms, default, .. } = &start_function_body(&ast)[1].kind else {
+            panic!("expected choice match");
+        };
+        assert_eq!(arms.len(), 2);
+        assert!(default.is_some());
+        assert_eq!(
+            ast.warnings
+                .iter()
+                .filter(|warning| warning.code() == "MOTH-RULE-0022")
+                .count(),
+            expected_warnings,
+            "{headers}"
+        );
+    }
+}
+
+#[test]
+fn pending_choice_coverage_only_tracks_unguarded_variants() {
+    let pattern = DeferredArmPattern::PendingChoice(PendingChoicePattern {
+        tag: Some(0),
+        captures: vec![],
+        span: None,
+    });
+    let variant = Some(StringId::from_index(0));
+    let constants = ConstValueStore::default();
+    for (guards, expected) in [
+        ([true, false], [false, false]),
+        ([true, true], [false, false]),
+        ([false, true], [false, true]),
+        ([false, false], [false, true]),
+    ] {
+        let mut tracker = MatchArmCoverageTracker::default();
+        let actual = guards.map(|guard| {
+            tracker
+                .record_deferred_arm(&pattern, guard, variant, &constants)
+                .unreachable
+        });
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn parses_exhaustive_choice_match_without_else_marks_exhaustive_choice() {
     let (ast, _, _) = parse_single_file_ast(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
      current Status = Status::Ready\n\
-     if current is:\n\
-         Ready => io.line([: [\"ready\"]])\n\
-         Busy => io.line([: [\"busy\"]])\n\
-     ;\n",
+     if current {\n\
+         case Ready: io.line([: [\"ready\"]])\n\
+         case Busy: io.line([: [\"busy\"]])\n\
+     }\n",
     );
 
     let body = start_function_body(&ast);
@@ -601,18 +943,18 @@ fn parses_exhaustive_choice_match_without_else_marks_exhaustive_choice() {
 #[test]
 fn rejects_bodyless_statement_match_arm_nested_in_catch() {
     let failure = parse_single_file_ast_diagnostic(
-        "can_error || -> I32, Error!:\n\
+        "can_error {  -> I32, Error!:\n\
          return 1\n\
-         ;\n\
-         recover || -> I32:\n\
-             return can_error() catch:\n\
-                 if 1 is:\n\
-                     1 =>\n\
-                     else => io.line([: [\"e\"]])\n\
-                 ;\n\
+         }\n\
+         recover {  -> I32:\n\
+             return can_error() catch {\n\
+                 if 1 {\n\
+                     case 1:\n\
+                     else: io.line([: [\"e\"]])\n\
+                 }\n\
                  then 2\n\
-             ;\n\
-         ;\n",
+             }\n\
+         }\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -624,18 +966,18 @@ fn rejects_bodyless_statement_match_arm_nested_in_catch() {
 #[test]
 fn rejects_statement_match_expression_body_nested_in_catch() {
     let failure = parse_single_file_ast_diagnostic(
-        "can_error || -> I32, Error!:\n\
+        "can_error {  -> I32, Error!:\n\
          return 1\n\
-         ;\n\
-         recover || -> I32:\n\
-             return can_error() catch:\n\
-                 if 1 is:\n\
-                     1 => \"text\"\n\
-                     else => io.line([: [\"e\"]])\n\
-                 ;\n\
+         }\n\
+         recover {  -> I32:\n\
+             return can_error() catch {\n\
+                 if 1 {\n\
+                     case 1: \"text\"\n\
+                     else: io.line([: [\"e\"]])\n\
+                 }\n\
                  then 2\n\
-             ;\n\
-         ;\n",
+             }\n\
+         }\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -649,17 +991,17 @@ fn rejects_typed_operand_expression_body_in_statement_match() {
     // A literal skips its trailing newline, so the mid-body case ends at a line-initial call.
     let sources = [
         "value = 1\n\
-         if value is:\n\
-             1 => \"text\"\n\
-             else => io.line([: [\"e\"]])\n\
-         ;\n",
+         if value {\n\
+             case 1: \"text\"\n\
+             else: io.line([: [\"e\"]])\n\
+         }\n",
         "value = 1\n\
-         if value is:\n\
-             1 =>\n\
+         if value {\n\
+             case 1:\n\
                  42\n\
                  io.line([: [\"one\"]])\n\
-             else => io.line([: [\"e\"]])\n\
-         ;\n",
+             else: io.line([: [\"e\"]])\n\
+         }\n",
     ];
     for source in sources {
         let failure = parse_single_file_ast_diagnostic(source);
@@ -675,73 +1017,55 @@ fn rejects_typed_operand_expression_body_in_statement_match() {
 fn rejects_malformed_colon_arm_as_unexpected_token() {
     let failure = parse_single_file_ast_diagnostic(
         "value = 1\n\
-         if value is:\n\
-             1 => io.line([: [\"one\"]])\n\
+         if value {\n\
+             case 1: io.line([: [\"one\"]])\n\
              2: io.line([: [\"two\"]])\n\
-             else => io.line([: [\"other\"]])\n\
-         ;\n",
+             else: io.line([: [\"other\"]])\n\
+         }\n",
     );
     assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
 }
 
 #[test]
-fn rejects_symbol_shaped_colon_arm_as_an_expected_arm_header() {
-    // A line-initial `name:` where an arm is expected is either a declared region or an arm
-    // that used the wrong separator. The match body accepts `=>` only, so the statement scan
-    // stops there and the match parser names the missing arm header.
+fn malformed_case_is_reported_before_the_following_arm() {
     let sources = [
-        (
-            "Status :: Ready, Busy;\nhandle |s Status|:\n    if s is:\n        Ready => io.line(\"ready\")\n        Busy: io.line(\"busy\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            "Busy",
-        ),
-        (
-            "work ||:\n    value = 1\n    if value is:\n        1 => io.line(\"one\")\n        Ready: io.line(\"ready\")\n        else => io.line(\"other\")\n    ;\n;\n",
-            "Ready",
-        ),
+        "Status = (:Ready, Busy)\nhandle {s Status :\n    if s {\n        case Ready: io.line(\"ready\")\n        case Busy\n        else: io.line(\"other\")\n    }\n}\n",
+        "work {:\n    value = 1\n    if value {\n        case 1: io.line(\"one\") -- déjà vu 🦋\n        case -1\n        case 2: io.line(\"two\")\n        else:\n    }\n}\n",
     ];
-
-    for (source, arm_name) in sources {
+    for source in sources {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(
             &failure,
             "MOTH-SYNTAX-0028",
-            Some("invalid_match_arm.expected_arm_header"),
+            Some("invalid_match_arm.expected_arm_colon"),
         );
-        let needle = format!("{arm_name}:");
-        let start = source
-            .find(needle.as_str())
-            .expect("the malformed arm must occur") as u32;
-        let mut builder = ExtendedSpanBuilder::new();
-        let span = LocalSpan::exact(start, arm_name.len() as u32, &mut builder)
-            .expect("the malformed arm span must fit");
         assert_eq!(
             ast_error_primary_span(diagnostic),
-            Some(SourceSpan::new(SourceId::COMPILATION_ROOT, span)),
-            "{source}: the malformed arm name is primary",
+            Some(LayoutSite::nth("case", 1).span_in(source)),
+            "{source}"
         );
     }
 }
 
 #[test]
-fn capture_name_mismatch_with_alias_suggests_the_authored_binding() {
+fn unknown_capture_with_alias_reports_the_selected_field() {
     let failure = parse_single_file_ast_diagnostic(
-        "Response :: Success, Err | message String |;\n\
+        "Response = (:Success, Err = ( message String ))\n\
          r Response = Response::Err(\"bad\")\n\
-         if r is:\n\
-             Err(text as msg) => io.line(msg)\n\
-             Success => io.line(\"ok\")\n\
-         ;\n",
+         if r {\n\
+             case Err |text as msg|: io.line(msg)\n\
+             case Success: io.line(\"ok\")\n\
+         }\n",
     );
     assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0049",
-        Some("invalid_match_pattern.capture_binding_name_mismatch"),
+        Some("invalid_match_pattern.unknown_selected_field"),
     );
     let message =
         crate::compiler_frontend::tests::parse_support::ast_first_error_rendered_message(&failure);
     assert!(
-        message.contains("Capture 'text' does not match payload field 'message'")
-            && message.contains("write 'message as msg'"),
+        message.contains("'text'") && !message.contains("'msg'"),
         "{message}"
     );
 }
@@ -753,7 +1077,7 @@ fn rejects_choice_separator_gaps_in_qualified_match_patterns() {
         ("Status:: Ready", ChoiceVariantSeparatorGap::After),
     ] {
         let source = format!(
-            "Status :: Ready, Busy;\ncurrent Status = Status::Ready\nif current is:\n    {pattern} => io.line([: [\"ready\"]])\n;\n",
+            "Status = (:Ready, Busy)\ncurrent Status = Status::Ready\nif current {{\n    case {pattern}: io.line([: [\"ready\"]])\n}}\n",
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -771,11 +1095,11 @@ fn rejects_choice_separator_gaps_in_qualified_match_patterns() {
 #[test]
 fn rejects_non_exhaustive_choice_match_without_else() {
     let failure = parse_single_file_ast_diagnostic(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
          current Status = Status::Ready\n\
-         if current is:\n\
-             Ready => io.line([: [\"ready\"]])\n\
-         ;\n",
+         if current {\n\
+             case Ready: io.line([: [\"ready\"]])\n\
+         }\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -786,21 +1110,21 @@ fn rejects_non_exhaustive_choice_match_without_else() {
 }
 
 #[test]
-fn rejects_guarded_choice_match_without_else() {
+fn guarded_tag_alone_leaves_that_variant_uncovered() {
     let failure = parse_single_file_ast_diagnostic(
-        "Status :: Ready, Busy;\n\
+        "Status = (:Ready, Busy)\n\
          current Status = Status::Ready\n\
-         if current is:\n\
-             Ready if true => io.line([: [\"ready\"]])\n\
-             Busy => io.line([: [\"busy\"]])\n\
-         ;\n",
+         if current {\n\
+             case Ready if true: io.line([: [\"ready\"]])\n\
+             case Busy: io.line([: [\"busy\"]])\n\
+         }\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0050",
-        Some("non_exhaustive_match.guarded_arms_require_else"),
+        Some("non_exhaustive_match.missing_variants"),
     );
-    assert!(diagnostic.string_ids().is_empty());
+    assert_eq!(diagnostic.string_ids().len(), 1);
 }
 
 // --------------------------
@@ -810,7 +1134,7 @@ fn rejects_guarded_choice_match_without_else() {
 #[test]
 fn parses_option_present_capture_statement_condition() {
     let (ast, _, _) = parse_single_file_ast(
-        "value I32? = 42\nif value is |amount|:\n    io.line([: [amount]])\n;\n",
+        "value I32? = 42\nif value is |amount| {\n    io.line([: [amount]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -852,11 +1176,11 @@ fn parses_option_present_capture_statement_condition() {
 fn parses_option_match_present_capture_guard_and_none_patterns() {
     let (ast, _, _) = parse_single_file_ast(
         "value I32? = 42\n\
-     if value is:\n\
-         |positive| if positive > 0 => io.line([: [positive]])\n\
-         |fallback| => io.line([: [fallback]])\n\
-         none => io.line([: [\"missing\"]])\n\
-     ;\n",
+     if value {\n\
+         case |positive| if positive > 0: io.line([: [positive]])\n\
+         case |fallback|: io.line([: [fallback]])\n\
+         case none: io.line([: [\"missing\"]])\n\
+     }\n",
     );
 
     let body = start_function_body(&ast);
@@ -888,7 +1212,7 @@ fn parses_option_match_present_capture_guard_and_none_patterns() {
 #[test]
 fn parses_relational_match_patterns() {
     let (ast, _, _) = parse_single_file_ast(
-        "value = 1\nif value is:\n    < 0 => io.line([: [\"neg\"]])\n    else => io.line([: [\"other\"]])\n;\n",
+        "value = 1\nif value {\n    case < 0: io.line([: [\"neg\"]])\n    else: io.line([: [\"other\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -904,40 +1228,66 @@ fn parses_relational_match_patterns() {
 }
 
 #[test]
-fn rejects_semicolon_between_match_arms() {
-    let sources = [
-        "value = 1\nif value is:\n    1 => io.line([: [\"one\"]]);\n    2 => io.line([: [\"two\"]])\n    else => io.line([: [\"other\"]])\n;\n",
-        // A nested inline scope is legal inside an arm, so the line-initial `;` after it is still
-        // the match-arm delimiter error and not a scope-layout error.
-        "value = 1\nif value is:\n    1 => if true: io.line([: [\"one\"]]);\n    ;\n    2 => io.line([: [\"two\"]])\n    else => io.line([: [\"other\"]])\n;\n",
-        // Header capture sees the later arm outside any open match. The earlier arm delimiter
-        // still wins over the invalid function closer and the code or closer after it.
-        "f ||:\n    if true is:\n        true => return;\n        else => return\n    ;;\n",
-        "f ||:\n    if true is:\n        true => return;\n        else => return\n    ; x()\n;\n",
-    ];
-
-    for source in sources {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0028",
-            Some("invalid_match_arm.semicolon_delimiter"),
+fn parses_exhaustive_nested_match_before_outer_arm() {
+    for next_arm in [
+        "else: io.line([: [\"other\"]])",
+        "case 2: io.line([: [\"two\"]])\n    else: io.line([: [\"other\"]])",
+    ] {
+        let source = format!(
+            "value = 1\noptional I32? = 42\nif value {{\n    case 1:\n        if optional {{\n            case none: io.line([: [\"none\"]])\n            case |item|: io.line([: [item]])\n        }} -- only the child closes\n    {next_arm}\n}}\n"
         );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        let NodeKind::Match { arms, default, .. } = &start_function_body(&ast)[2].kind else {
+            panic!("expected outer match");
+        };
+        assert_eq!(arms.len(), if next_arm.starts_with("else") { 1 } else { 2 });
+        assert!(default.is_some());
+        let NodeKind::Match {
+            arms: child_arms,
+            default: child_default,
+            ..
+        } = &arms[0].body[0].kind
+        else {
+            panic!("expected the nested match in the first outer arm");
+        };
+        assert_eq!(child_arms.len(), 2);
+        assert!(child_default.is_none());
     }
+
+    parse_single_file_ast(
+        "choose {value I32, optional I32? -> I32:\n    if value {\n        case 1:\n            return if optional {\n                case none: then 0\n                case |item|: then item\n            }\n        case 2: return 2\n        else: return 0\n    }\n}\n",
+    );
 }
 
 #[test]
-fn a_default_arm_must_start_its_own_line() {
-    // A same-line `else =>` is a misplaced default arm, reported at its `else`. A mid-line normal
-    // arm has no line-initial pattern to find, so its `=>` anchors the report.
+fn match_arm_after_nested_body_still_requires_a_new_line() {
+    let source = "value = 1\nif value {\n    case 1: if true { io.line(\"one\") } case 2: io.line(\"two\")\n    else:\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0028",
+        Some("invalid_match_arm.arm_must_start_new_line"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("case", 1).span_in(source))
+    );
+}
+
+#[test]
+fn each_match_arm_must_start_its_own_logical_line() {
     let rejected = [
         (
-            "value = 1\nif value is:\n    1 => io.line(\"one\") else => io.line(\"other\");\n",
+            "value = 1\nif value { case 1: io.line(\"one\")\n    else:\n}\n",
+            LayoutSite::first("case"),
+        ),
+        (
+            "value = 1\nif value {\n    case 1: io.line(\"one\") else: io.line(\"other\") }\n",
             LayoutSite::first("else"),
         ),
         (
-            "value = 1\nif value is:\n    1 => io.line(\"one\") 2 => io.line(\"two\")\n    else => io.line(\"other\")\n;\n",
-            LayoutSite::nth("=>", 1),
+            "value = 1\nif value {\n    case 1: io.line(\"one\") case 2: io.line(\"two\")\n    else: io.line(\"other\")\n}\n",
+            LayoutSite::nth("case", 1),
         ),
     ];
     for (source, site) in rejected {
@@ -955,8 +1305,8 @@ fn a_default_arm_must_start_its_own_line() {
     }
 
     let accepted = [
-        "value = 1\nif value is:\n    1 => io.line(\"one\")\n    else => io.line(\"other\");\n",
-        "value = 1\nif value is:\n    1 => io.line(\"one\")\n    else =>\n;\n",
+        "value = 1\nif value {\n    case 1: io.line(\"one\")\n    else: io.line(\"other\") }\n",
+        "value = 1\nif value {\n    case 1: io.line(\"one\")\n    else:\n}\n",
     ];
     for source in accepted {
         let _ = parse_single_file_ast(source);
@@ -964,17 +1314,17 @@ fn a_default_arm_must_start_its_own_line() {
 }
 
 #[test]
-fn allows_semicolons_inside_nested_structures_within_match_arms() {
+fn allows_nested_braces_inside_match_arms() {
     let (ast, _, _) = parse_single_file_ast(
         "flag ~= true\n\
      value = 1\n\
-     if value is:\n\
-         1 =>\n\
-             if flag:\n\
+     if value {\n\
+         case 1:\n\
+             if flag {\n\
                  io.line([: [\"nested\"]])\n\
-             ;\n\
-         else => io.line([: [\"other\"]])\n\
-     ;\n",
+             }\n\
+         else: io.line([: [\"other\"]])\n\
+     }\n",
     );
 
     let body = start_function_body(&ast);
@@ -993,7 +1343,7 @@ fn allows_semicolons_inside_nested_structures_within_match_arms() {
 #[test]
 fn parses_relational_int_patterns() {
     let (ast, _, _) = parse_single_file_ast(
-        "value = 5\nif value is:\n    < 0 => io.line([: [\"negative\"]])\n    >= 0 => io.line([: [\"non-negative\"]])\n    else => io.line([: [\"fallback\"]])\n;\n",
+        "value = 5\nif value {\n    case < 0: io.line([: [\"negative\"]])\n    case >= 0: io.line([: [\"non-negative\"]])\n    else: io.line([: [\"fallback\"]])\n}\n",
     );
 
     let body = start_function_body(&ast);
@@ -1029,12 +1379,12 @@ fn parses_relational_arm_after_single_line_assignment_body() {
     let (ast, _, _) = parse_single_file_ast(
         "value = 5\n\
      result ~= \"\"\n\
-     if value is:\n\
-         < 0 => ~result = \"negative\"\n\
-         0 => ~result = \"zero\"\n\
-         <= 10 => ~result = \"small\"\n\
-         else => ~result = \"fallback\"\n\
-     ;\n",
+     if value {\n\
+         case < 0: ~result = \"negative\"\n\
+         case 0: ~result = \"zero\"\n\
+         case <= 10: ~result = \"small\"\n\
+         else: ~result = \"fallback\"\n\
+     }\n",
     );
 
     let body = start_function_body(&ast);
@@ -1058,7 +1408,7 @@ fn parses_relational_arm_after_single_line_assignment_body() {
 #[test]
 fn relational_patterns_without_default_are_not_exhaustive() {
     let failure = parse_single_file_ast_diagnostic(
-        "value = 5\nif value is:\n    < 0 => io.line([: [\"negative\"]])\n    >= 0 => io.line([: [\"non-negative\"]])\n;\n",
+        "value = 5\nif value {\n    case < 0: io.line([: [\"negative\"]])\n    case >= 0: io.line([: [\"non-negative\"]])\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1069,9 +1419,132 @@ fn relational_patterns_without_default_are_not_exhaustive() {
 }
 
 #[test]
+fn contextual_choice_constructor_diagnostics_keep_authored_spelling() {
+    for (construction, reason) in [
+        (
+            "::Empty()",
+            "invalid_choice_variant.unit_variant_with_parentheses",
+        ),
+        (
+            "::Ready",
+            "invalid_choice_variant.variant_missing_parentheses",
+        ),
+        ("::Ready()", "invalid_call_shape.missing_argument"),
+    ] {
+        let source = format!(
+            "Envelope = (state = (: Empty, Ready = (count I32)))\nitem = Envelope(state = {construction})\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let code = if construction == "::Ready()" {
+            "MOTH-RULE-0054"
+        } else {
+            "MOTH-RULE-0029"
+        };
+        assert_ast_diagnostic(&failure, code, Some(reason));
+        let message = ast_first_error_rendered_message(&failure);
+        let variant = if construction == "::Empty()" {
+            "::Empty"
+        } else {
+            "::Ready"
+        };
+        assert!(message.contains(variant), "{construction}: {message}");
+        assert!(!message.contains("state::"), "{construction}: {message}");
+        assert!(!message.contains("<choice>"), "{construction}: {message}");
+    }
+}
+
+#[test]
+fn hidden_choice_diagnostics_never_publish_a_member_as_a_qualifier() {
+    for source in [
+        "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state {\n    case Readi: io.line(\"bad\")\n    else:\n}\n",
+        "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state is Readi { io.line(\"bad\") }\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0049",
+            Some("invalid_match_pattern.unknown_variant"),
+        );
+        let facts = diagnostic
+            .family_view::<InvalidMatchPatternView>()
+            .expect("match facts");
+        assert_eq!(facts.scrutinee_name, None, "{source}");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("Readi").span_in(source))
+        );
+    }
+
+    let source = "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Readi)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0029",
+        Some("invalid_choice_variant.unknown_variant"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidChoiceVariantView>()
+        .expect("choice facts");
+    assert_eq!(facts.choice_name, None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("Readi").span_in(source))
+    );
+}
+
+#[test]
+fn custom_patterns_reject_hidden_qualifiers_and_invalid_captures() {
+    for (source, reason, token) in [
+        (
+            "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state {\n    case state::Ready: io.line(\"ready\")\n    else:\n}\n",
+            "invalid_match_pattern.qualifier_does_not_match_scrutinee",
+            LayoutSite::nth("state", 3),
+        ),
+        (
+            "Envelope = (state = (: Ready, Busy))\nitem = Envelope(state = ::Ready)\nif item.state is state::Ready { io.line(\"ready\") }\n",
+            "invalid_match_pattern.qualifier_does_not_match_scrutinee",
+            LayoutSite::nth("state", 3),
+        ),
+        (
+            "Position = (x I32, y I32)\np = Position(1, 2)\nif p is |x = local| { io.line(\"bad\") }\n",
+            "invalid_match_pattern.capture_assignment",
+            LayoutSite::nth("=", 2),
+        ),
+        (
+            "Position = (x I32, y I32)\np = Position(1, 2)\nif p is |x y| { io.line(\"bad\") }\n",
+            "invalid_match_pattern.custom_capture_continuation",
+            LayoutSite::nth("y", 1),
+        ),
+        (
+            "Position = (x I32, y I32)\np = Position(1, 2)\nif p is |x { io.line(\"bad\") }\n",
+            "invalid_match_pattern.custom_capture_continuation",
+            LayoutSite::first("{"),
+        ),
+        (
+            "Event = (: Ready = (message String))\ne = Event::Ready(\"ok\")\nif e is Ready |message(inner)| { io.line(\"bad\") }\n",
+            "deferred_feature.nested_payload_pattern",
+            LayoutSite::nth("(", 3),
+        ),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let code = if reason == "deferred_feature.nested_payload_pattern" {
+            "MOTH-DEFERRED-0001"
+        } else {
+            "MOTH-RULE-0049"
+        };
+        let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(token.span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn relational_pattern_rejects_bool() {
     let failure = parse_single_file_ast_diagnostic(
-        "value = true\nif value is:\n    < true => io.line([: [\"bad\"]])\n    else => io.line([: [\"fallback\"]])\n;\n",
+        "value = true\nif value {\n    case < true: io.line([: [\"bad\"]])\n    else: io.line([: [\"fallback\"]])\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1088,7 +1561,7 @@ fn relational_pattern_rejects_bool() {
 #[test]
 fn relational_pattern_rejects_string() {
     let failure = parse_single_file_ast_diagnostic(
-        "value = \"abc\"\nif value is:\n    < \"def\" => io.line([: [\"before\"]])\n    else => io.line([: [\"fallback\"]])\n;\n",
+        "value = \"abc\"\nif value {\n    case < \"def\": io.line([: [\"before\"]])\n    else: io.line([: [\"fallback\"]])\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1107,14 +1580,14 @@ fn parses_multi_statement_match_arm_body_delimited_by_next_arm() {
     let (ast, _, _) = parse_single_file_ast(
         "value = 1\n\
      result ~= \"unset\"\n\
-     if value is:\n\
-         1 =>\n\
+     if value {\n\
+         case 1:\n\
              ~result = \"one\"\n\
              io.line([: [result]])\n\
-         2 =>\n\
+         case 2:\n\
              ~result = \"two\"\n\
-         else => ~result = \"other\"\n\
-     ;\n",
+         else: ~result = \"other\"\n\
+     }\n",
     );
 
     let body = start_function_body(&ast);
@@ -1142,20 +1615,12 @@ fn parses_multi_statement_match_arm_body_delimited_by_next_arm() {
 }
 
 #[test]
-fn case_is_valid_as_normal_identifier() {
-    let (ast, _, _) = parse_single_file_ast("case = 42\nio.line([: [case]])\n");
-
-    let body = start_function_body(&ast);
-    assert_eq!(
-        body.len(),
-        2,
-        "should parse declaration and call without treating `case` as a keyword"
+fn checked_and_select_are_ordinary_identifiers() {
+    let (ast, paths, strings) = parse_single_file_ast(
+        "check {checked Bool -> I32:\n    select = checked\n    if select { return 1 }\n    return 0\n}\n",
     );
-
-    assert!(
-        matches!(&body[0].kind, NodeKind::VariableDeclaration { .. }),
-        "should parse `case = 42` as a normal variable declaration"
-    );
+    let body = function_body_by_name(&ast, &paths, &strings, "check");
+    assert!(matches!(&body[1].kind, NodeKind::If(..)));
 }
 
 // Inline value-if missing-else routing.
@@ -1183,7 +1648,7 @@ fn routes_missing_inline_else_at_assignment_boundary_through_value_if_missing_el
     // The assignment receiver keeps a real newline before the next statement,
     // so the absent `else` must be routed through the structured reason.
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    return result\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    return result\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.value_if_missing_else",
     );
 }
@@ -1193,7 +1658,7 @@ fn routes_missing_inline_else_at_return_boundary_through_value_if_missing_else()
     // The return receiver keeps a real newline before the block close, so the
     // absent `else` must be routed through the structured reason.
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    return if condition then 10\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    return if condition then 10\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.value_if_missing_else",
     );
 }
@@ -1203,11 +1668,11 @@ fn preserves_inline_multiline_when_newline_precedes_an_authored_else() {
     // A real newline before an authored `else` stays the multiline inline form
     // at both assignment and return receivers, not a missing-`else` diagnostic.
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    result ~= 0\n    ~result = if condition then 10\nelse 0\n    return result\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    result ~= 0\n    ~result = if condition then 10\nelse 0\n    return result\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.inline_value_if_multiline",
     );
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    return if condition then 10\nelse 0\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    return if condition then 10\nelse 0\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.inline_value_if_multiline",
     );
     assert_inline_control_flow_reason(
@@ -1222,7 +1687,7 @@ fn multiline_option_literal_predicate_stays_inline_value_if_multiline() {
     // newline before `then` must stay the multiline diagnostic rather than
     // the option-literal predicate reason.
     assert_inline_control_flow_reason(
-        "choose |maybe String?| -> String:\n    return if maybe is \"Priya\"\nthen \"hi\" else \"guest\"\n;\nvalue = choose(none)\n",
+        "choose {maybe String?  -> String:\n    return if maybe is \"Priya\"\nthen \"hi\" else \"guest\"\n}\nvalue = choose(none)\n",
         "invalid_control_flow_statement.inline_value_if_multiline",
     );
 }
@@ -1230,149 +1695,32 @@ fn multiline_option_literal_predicate_stays_inline_value_if_multiline() {
 #[test]
 fn ignores_else_owned_by_a_later_statement() {
     assert_inline_control_flow_reason(
-        "choose |condition Bool| -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    if condition:\n        ~result = 1\n    else\n        ~result = 2\n    ;\n    return result\n;\nvalue = choose(false)\n",
+        "choose {condition Bool  -> I32:\n    result ~= 0\n    ~result = if condition then 10\n    if condition {\n        ~result = 1\n    else:\n        ~result = 2\n    }\n    return result\n}\nvalue = choose(false)\n",
         "invalid_control_flow_statement.value_if_missing_else",
     );
 }
 
-fn classify_header_after_if(source: &str) -> IfHeaderShape {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let style_directives =
-        crate::compiler_frontend::style_directives::StyleDirectiveRegistry::built_ins();
-    let interned_path = path_fork
-        .try_intern_portable_path("test.moth", &mut string_table)
-        .expect("test path fits");
-    let mut span_builder = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
-    let tokens = crate::compiler_frontend::tokenizer::lexer::tokenize(
-        source,
-        interned_path,
-        crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode::SourceFile,
-        &style_directives,
-        &mut string_table,
-        &mut path_fork,
-        crate::compiler_frontend::source::SourceId::COMPILATION_ROOT,
-        &mut span_builder,
-    )
-    .expect("classifier fixture should tokenize");
-    let range = tokens
-        .tokens
-        .full_range()
-        .expect("test token stream must expose a checked full range");
-    let mut cursor = AstCursor::from_source_tokens(&tokens.tokens, range)
-        .expect("test token stream must expose an AST cursor");
-    while !cursor.is_at_end() && cursor.current_tag() != TokenTag::IF {
-        cursor.advance();
+#[test]
+fn nested_comparison_and_newline_leading_is_remain_boolean_conditions() {
+    let (ast, _, _) = parse_single_file_ast(
+        "truth {value Bool -> Bool: return value}\na ~= 1\nif truth(a is 1) { io.line(\"ready\") }\nif a\n    is 1 { io.line(\"one\") }\n",
+    );
+    for node in &start_function_body(&ast)[1..] {
+        assert!(matches!(&node.kind, NodeKind::If(..)));
     }
-    assert_eq!(cursor.current_tag(), TokenTag::IF);
-    cursor.advance();
-    classify_if_header(&mut cursor).shape
-}
-
-#[test]
-fn classifies_ordinary_bool_and_nested_is_inside_parentheses() {
-    assert_eq!(
-        classify_header_after_if("if ready:\n    io.line(\"x\")\n;\n"),
-        IfHeaderShape::OrdinaryBool
-    );
-    assert_eq!(
-        classify_header_after_if("if f(a is b):\n    io.line(\"x\")\n;\n"),
-        IfHeaderShape::OrdinaryBool
-    );
-}
-
-#[test]
-fn classifies_full_match_and_single_predicate_shapes() {
-    assert_eq!(
-        classify_header_after_if("if value is:\n    else =>\n;\n"),
-        IfHeaderShape::FullMatch
-    );
-    assert_eq!(
-        classify_header_after_if("if maybe is |name|:\n    io.line(name)\n;\n"),
-        IfHeaderShape::PotentialBlockSinglePredicate
-    );
-    assert_eq!(
-        classify_header_after_if("if maybe is |name| then name else \"guest\"\n"),
-        IfHeaderShape::PotentialInlineSinglePredicate
-    );
-}
-
-#[test]
-fn classifies_newlines_around_is_without_changing_full_match() {
-    assert_eq!(
-        classify_header_after_if("if value is\n:\n    else =>\n;\n"),
-        IfHeaderShape::FullMatch
-    );
-}
-
-#[test]
-fn newline_between_is_and_option_capture_is_not_committed_as_option_capture() {
-    let classification = {
-        let mut string_table = StringTable::new();
-        let mut path_fork = PathInternerFork::empty();
-        let style_directives =
-            crate::compiler_frontend::style_directives::StyleDirectiveRegistry::built_ins();
-        let interned_path = path_fork
-            .try_intern_portable_path("test.moth", &mut string_table)
-            .expect("test path fits");
-        let mut span_builder = crate::compiler_frontend::source::ExtendedSpanBuilder::new();
-        let tokens = crate::compiler_frontend::tokenizer::lexer::tokenize(
-            "if name is\n|value|:\n    io.line(\"x\")\n;\n",
-            interned_path,
-            crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode::SourceFile,
-            &style_directives,
-            &mut string_table,
-            &mut path_fork,
-            crate::compiler_frontend::source::SourceId::COMPILATION_ROOT,
-            &mut span_builder,
-        )
-        .expect("classifier fixture should tokenize");
-        let range = tokens
-            .tokens
-            .full_range()
-            .expect("test token stream must expose a checked full range");
-        let mut cursor = AstCursor::from_source_tokens(&tokens.tokens, range)
-            .expect("test token stream must expose an AST cursor");
-        while !cursor.is_at_end() && cursor.current_tag() != TokenTag::IF {
-            cursor.advance();
-        }
-        assert_eq!(cursor.current_tag(), TokenTag::IF);
-        cursor.advance();
-        classify_if_header(&mut cursor)
-    };
-
-    assert_eq!(
-        classification.shape,
-        IfHeaderShape::PotentialBlockSinglePredicate
-    );
-    assert_ne!(
-        classification.token_after_is,
-        classification.is_index.map(|index| index + 1),
-        "the pipe is not adjacent to is when a newline separates them"
-    );
-
-    let failure = parse_single_file_ast_diagnostic(
-        "name = \"Priya\"\nif name is\n|value|:\n    io.line(\"x\")\n;\n",
-    );
-    let diagnostic = first_ast_error_view(&failure);
-    assert_ne!(
-        diagnostic.reason_key(),
-        Some("invalid_match_pattern.optional_present_capture_on_non_optional"),
-        "a newline-separated pipe must not report the optional-present-capture error",
-    );
 }
 
 #[test]
 fn capture_collisions_use_duplicate_declaration_with_the_authored_local_label() {
     for (source, capture_name, previous_occurrence, capture_occurrence) in [
         (
-            "holder |maybe I32?| -> I32:\n    amount = 1\n    return if maybe is |amount| then amount else 0\n;\n",
+            "holder {maybe I32?  -> I32:\n    amount = 1\n    return if maybe is |amount| then amount else 0\n}\n",
             "amount",
             0,
             1,
         ),
         (
-            "Response :: Ready |amount I32|;\n\nholder |subject Response| -> I32:\n    amount = 1\n    return if subject is:\n        Ready(amount) => then amount\n    ;\n;\n",
+            "Response = (:Ready = (amount I32))\n\nholder {subject Response  -> I32:\n    amount = 1\n    return if subject {\n        case Ready |amount|: then amount\n    }\n}\n",
             "amount",
             1,
             2,
@@ -1421,12 +1769,12 @@ fn capture_collisions_without_an_authored_binding_omit_the_label() {
     // second occurrence; an option capture has no earlier source occurrence.
     for (source, capture_name, capture_occurrence) in [
         (
-            "holder |maybe I32?| -> I32:\n    return if maybe is |io| then 1 else 0\n;\n",
+            "holder {maybe I32?  -> I32:\n    return if maybe is |io| then 1 else 0\n}\n",
             "io",
             0,
         ),
         (
-            "Response :: Ready |io I32|;\n\nholder |subject Response| -> I32:\n    return if subject is:\n        Ready(io) => then io\n    ;\n;\n",
+            "Response = (:Ready = (io I32))\n\nholder {subject Response  -> I32:\n    return if subject {\n        case Ready |io|: then io\n    }\n}\n",
             "io",
             1,
         ),
@@ -1467,27 +1815,26 @@ fn capture_collisions_without_an_authored_binding_omit_the_label() {
 #[test]
 fn accepts_valid_scope_closer_layouts() {
     let sources = [
-        // `else` introduces the terminal body, so the final `;` may share its line.
-        "run |ready Bool| -> I32:\n    if ready: return 1 else return 2;\n;\n",
+        // A fallback and its closing brace may share a line.
+        "run {ready Bool  -> I32:\n    if ready { return 1\n    else: return 2 }\n}\n",
         // A later `else` line still closes inline with its own body.
-        "run |ready Bool| -> I32:\n    if ready:\n        return 1\n    else return 2\n    ;\n;\n",
-        // An empty inline block closes on its opener's line.
-        "if true: ;\n",
+        "run {ready Bool  -> I32:\n    if ready {\n        return 1\n    else: return 2\n    }\n}\n",
+        // Nested blocks and their enclosing callable can share a closing line.
+        "run {ready Bool : if ready { io.line(\"ready\") }}\n",
+        "if true {}\n",
         // An empty multiline block closes on its own line.
-        "run |ready Bool|:\n    if ready:\n    ;\n;\n",
+        "run {ready Bool :\n    if ready {\n    }\n}\n",
         // Blank and comment-only lines are legal inside a block and before a standalone closer.
-        "run |ready Bool|:\n\n    -- blank and comment lines stay legal inside a block\n    if ready:\n        io.line(\"ready\")\n    -- a comment may sit between the body and its closer\n    ;\n;\n",
+        "run {ready Bool :\n\n    -- blank and comment lines stay legal inside a block\n    if ready {\n        io.line(\"ready\")\n    -- a comment may sit between the body and its closer\n    }\n}\n",
         // A comment may follow a legal closer.
-        "if true: ; -- closed\n",
+        "if true { } -- closed\n",
         // CRLF and bare CR follow the same layout decisions as LF.
-        "run |ready Bool| -> I32:\r\n    if ready: return 1 else return 2;\r\n;\r\n",
-        "run |ready Bool| -> I32:\r    if ready: return 1 else return 2;\r;\r",
-        // The terminal `else =>` arm introduces the body whose `;` closes the match.
-        "Status :: Ready, Busy;\npick |status Status|:\n    if status is:\n        Ready => return\n        else => return;\n;\n",
-        // A value-producing block closes with one final `;` after its `else` body.
-        "choose |ready Bool| -> I32:\n    value = if ready:\n        then 1\n    else\n        then 2\n    ;\n    return value\n;\n",
+        "run {ready Bool  -> I32:\r\n    if ready { return 1\r\n    else: return 2 }\r\n}\r\n",
+        "run {ready Bool  -> I32:\r    if ready { return 1\r    else: return 2 }\r}\r",
+        "Status = (:Ready, Busy)\npick {status Status :\n    if status {\n        case Ready: return\n        else: return }\n}\n",
+        "choose {ready Bool  -> I32:\n    value = if ready {\n        then 1\n    else:\n        then 2\n    }\n    return value\n}\n",
         // A loop opened on its own line may close inline.
-        "count |n I32|:\n    loop 0 to n: io.line(\"x\");\n;\n",
+        "count {n I32 :\n    loop 0 to n { io.line(\"x\") }\n}\n",
     ];
 
     for source in sources {
@@ -1495,86 +1842,50 @@ fn accepts_valid_scope_closer_layouts() {
     }
 }
 
-/// Rejected statement-`if` layouts: nested opener, closer after code, trailing code, stacked closer
-/// and a same-line `else` after the then-body already closed the `if`.
 #[test]
-fn rejects_statement_if_scope_layout_violations() {
+fn rejects_sibling_statement_on_the_closing_braces_line() {
     let rows = [
         (
-            "run |ready Bool|: if ready: return 1;\n;\n",
-            "invalid_scope_layout.nested_scope_opener_on_line",
-            LayoutSite::nth(":", 1),
-            LayoutSite::first(":"),
-        ),
-        (
-            "run |ready Bool| -> I32:\n    if ready:\n        io.line(\"x\");\n    ;\n;\n",
-            "invalid_scope_layout.multiline_closer_after_code",
-            LayoutSite::first(";"),
-            LayoutSite::nth(":", 1),
-        ),
-        (
-            "run |ready Bool|:\n    if ready:\n        io.line(\"x\")\n    ; io.line(\"after\")\n;\n",
-            "invalid_scope_layout.content_after_closer",
+            "run {ready Bool :\n    if ready { io.line(\"x\") } io.line(\"after\")\n}\n",
             LayoutSite::nth("io", 1),
-            LayoutSite::first(";"),
         ),
         (
-            "if true: io.line(\"x\");;\n",
-            "invalid_scope_layout.additional_closer_on_line",
-            LayoutSite::nth(";", 1),
-            LayoutSite::first(";"),
+            "pick {value I32 :\n    if value {\n        case 1: return\n        else: return\n    } io.line(\"after\")\n}\n",
+            LayoutSite::first("io"),
         ),
         (
-            "run |ready Bool| -> I32:\n    if ready: return 1; else return 2;\n;\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("else"),
-            LayoutSite::first(";"),
-        ),
-        (
-            // The then body's `;` completes the `if`, so `else if` is trailing content rather than
-            // the separate same-line `else if` rejection that applies when no closer ended it.
-            "if true: io.line(\"x\"); else if false: io.line(\"y\");\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("else"),
-            LayoutSite::first(";"),
-        ),
-        (
-            // The earlier incomplete expression defers only the placement report; trailing code
-            // still changes how the rest of the line parses and keeps its own error.
-            "if true:\n    x = 1 + ; other\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("other"),
-            LayoutSite::first(";"),
+            "choose {ready Bool -> I32:\n    value = if ready { then 1\n    else: then 2 } io.line(\"after\")\n    return value\n}\n",
+            LayoutSite::first("io"),
         ),
     ];
-
-    for (source, reason, primary, label) in rows {
+    for (source, site) in rows {
         let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_scope_layout(&failure, source, reason, primary, label);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0042",
+            Some("invalid_control_flow_statement.sibling_needs_new_line"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(source))
+        );
     }
 }
 
-/// A stacked closer after one legal inline closer is one diagnostic, not a closer plus a stray
-/// top-level `;`.
-///
-/// WHY: the second `;` is both an extra closer and (after the scope completed) a token the module
-///      body could otherwise report as unmatched. Only the more specific layout reason may appear.
 #[test]
-fn an_extra_closer_after_an_inline_if_reports_once() {
-    let source = "if true: io.line(\"x\");;\n";
+fn extra_closer_after_an_inline_if_reports_once() {
+    let source = "if true { io.line(\"x\") }}\n";
     let failure = parse_single_file_ast_diagnostic(source);
-    assert_ast_scope_layout(
+    let diagnostic = assert_ast_diagnostic(
         &failure,
-        source,
-        "invalid_scope_layout.additional_closer_on_line",
-        LayoutSite::nth(";", 1),
-        LayoutSite::first(";"),
+        "MOTH-SYNTAX-0030",
+        Some("invalid_statement_position.unexpected_close_curly"),
     );
     assert_eq!(
-        ast_error_count(&failure),
-        1,
-        "a stacked closer after a legal closer must not also report a top-level stray `;`"
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("}", 1).span_in(source))
     );
+    assert_eq!(ast_error_count(&failure), 1);
 }
 
 /// A grouped `;` inside a match arm still reports the expression token at its own span.
@@ -1583,7 +1894,7 @@ fn an_extra_closer_after_an_inline_if_reports_once() {
 ///      first structural error and must not become a scope-layout report.
 #[test]
 fn grouped_semicolon_in_a_match_arm_keeps_its_expression_diagnostic() {
-    let source = "value = 1\nif value is:\n    1 => io.line(\"a\"; \"b\")\n    else => io.line(\"other\")\n;\n";
+    let source = "value = 1\nif value {\n    case 1: io.line(\"a\"; \"b\")\n    else: io.line(\"other\")\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
     assert_eq!(
@@ -1596,41 +1907,12 @@ fn grouped_semicolon_in_a_match_arm_keeps_its_expression_diagnostic() {
     );
 }
 
-/// Rejected statement-match layouts: a stacked closer after the match and code after it.
 #[test]
-fn rejects_match_scope_layout_violations() {
-    let rows = [
-        (
-            "Status :: Ready, Busy;\npick |status Status|:\n    if status is:\n        Ready => return\n        else => return\n    ;;\n;\n",
-            "invalid_scope_layout.additional_closer_on_line",
-            LayoutSite::nth(";", 2),
-            LayoutSite::nth(";", 1),
-        ),
-        (
-            "Status :: Ready, Busy;\npick |status Status|:\n    if status is:\n        Ready => return\n        else => return\n    ; next()\n;\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("next"),
-            LayoutSite::nth(";", 1),
-        ),
-    ];
-
-    for (source, reason, primary, label) in rows {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_scope_layout(&failure, source, reason, primary, label);
-    }
-}
-
-/// One final `;` closes the whole `if`/`else`, so a later-line `else` cannot reopen it.
-///
-/// WHY: the then body consumed the closer, which completed the `if`; the `else` then appears in the
-///      enclosing body and keeps the existing else-outside-if diagnostic for both `if` forms.
-#[test]
-fn rejects_later_line_else_after_a_closed_then_body() {
+fn rejects_else_outside_a_closed_statement_if() {
     let sources = [
-        "run |ready Bool| -> I32:\n    if ready:\n        return 1\n    ;\nelse\n    return 2\n;\n;\n",
-        "recover |maybe I32?|:\n    if maybe is |value|:\n        io.line(\"present\")\n    ;\nelse\n    io.line(\"absent\")\n;\n;\n",
+        "run {ready Bool -> I32:\n    if ready { return 1 }\n    else: return 2\n}\n",
+        "recover {maybe I32? :\n    if maybe is |value| { io.line(\"present\") }\n    else: io.line(\"absent\")\n}\n",
     ];
-
     for source in sources {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -1641,41 +1923,10 @@ fn rejects_later_line_else_after_a_closed_then_body() {
     }
 }
 
-/// Rejected option-capture and value-producing block layouts.
-///
-/// WHAT: an option-capture branch closes like a statement `if`, and a value block ends with the
-///       `;` that follows its `else` body, including at a bounded declaration initializer.
 #[test]
-fn rejects_option_capture_and_value_block_scope_layout_violations() {
-    let rows = [
-        (
-            "recover |maybe I32?|:\n    if maybe is |value|: io.line(\"present\"); else io.line(\"absent\");\n;\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("else"),
-            LayoutSite::first(";"),
-        ),
-        (
-            "choose |ready Bool| -> I32:\n    value = if ready: then 1; else then 2;\n    return value\n;\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("else"),
-            LayoutSite::first(";"),
-        ),
-        (
-            "choose |ready Bool| -> I32:\n    value = if ready: then 1 else then 2; next()\n    return value\n;\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::first("next"),
-            LayoutSite::first(";"),
-        ),
-    ];
-
-    for (source, reason, primary, label) in rows {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_scope_layout(&failure, source, reason, primary, label);
-    }
-
-    // A `;` that completes the value block's then branch leaves the written `else` outside it.
+fn closed_value_block_cannot_take_an_else_from_the_enclosing_body() {
     let failure = parse_single_file_ast_diagnostic(
-        "choose |ready Bool| -> I32:\n    value = if ready:\n        then 1\n    ;\n    else\n        then 2\n    ;\n    return value\n;\n",
+        "choose {ready Bool -> I32:\n    value = if ready { then 1 }\n    else: then 2\n    return value\n}\n",
     );
     assert_ast_diagnostic(
         &failure,

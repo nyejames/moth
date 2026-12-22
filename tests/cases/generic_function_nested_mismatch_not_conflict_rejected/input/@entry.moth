@@ -1,10 +1,10 @@
-Pair type A, B = |
+Pair type A, B = (
     first A,
     second B
-|
+)
 
-f type T, U |first {Pair of T, {U}}, second T, third U| -> {U}:
-    return {third}
-;
+f type T, U {first [Pair of T, [U]], second T, third U  -> [U]:
+    return [third]
+}
 
-bad {I32} = f({Pair(1, 2)}, "x", 3)
+bad [I32] = f([Pair(1, 2)], "x", 3)

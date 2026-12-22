@@ -1,0 +1,6 @@
+items ~= [1, 2]
+writer ~= items
+value = writer.get(0)!
+length = items.length()
+$runtime
+[:[value],[length],[writer.length()]]

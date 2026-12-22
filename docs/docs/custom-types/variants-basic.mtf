@@ -1,0 +1,33 @@
+A variant gives a value one of several named forms. Use `::` to select it.
+
+[codeblock, $code "moth":
+    WindowEvent = (:
+        Opened,
+        Resized = (width I32, height I32 = 720),
+    )
+
+    opened = WindowEvent::Opened
+    wide = WindowEvent::Resized(1280)
+    tall = WindowEvent::Resized(width = 1280, height = 1080)
+]
+
+`Opened` has no fields, so it takes no parentheses. `Resized` takes
+arguments and uses 720 when the height is omitted.
+
+Common fields belong to every variant:
+
+[codeblock, $code "moth":
+    Request = (
+        url String,
+    :
+        Pending,
+        Complete = (response String),
+    )
+
+    pending = Request::Pending("/status")
+    complete = Request::Complete("/status", "ready")
+]
+
+`Pending` needs parentheses because it has the common URL field.
+Both constructions produce a `Request`. Read common fields with a dot and
+match a variant to read its payload.

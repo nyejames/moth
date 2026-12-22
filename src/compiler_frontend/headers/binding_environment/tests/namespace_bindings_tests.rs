@@ -5,10 +5,10 @@
 //! header-stage data shape needs direct coverage.
 
 use super::*;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
-    CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity, CanonicalTraitIdentity,
+    CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -28,6 +28,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::{
     view::DiagnosticView,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalConstantDef, ExternalConstantId, ExternalConstantValue,
@@ -38,7 +39,8 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
 use crate::compiler_frontend::headers::binding_environment::{
     BindingEnvironmentInput, ExternalPackageSymbolLookup, ExternalPackageSymbolResolutionInput,
-    prepare_binding_environment, resolve_external_package_symbol,
+    VisibleNameBinding, VisibleNameRegistry, prepare_binding_environment,
+    resolve_external_package_symbol,
 };
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
     DependencyAlias, RetainedDependencyPath,
@@ -48,20 +50,26 @@ use crate::compiler_frontend::headers::module_symbols::{
 };
 use crate::compiler_frontend::headers::parse_file_headers::FileRole;
 use crate::compiler_frontend::headers::parse_file_headers::HeaderPreparationFailure;
-use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
+use crate::compiler_frontend::headers::qualified_references::{
+    HeaderExpressionDemand, QualifiedReferenceOccurrence,
+};
 use crate::compiler_frontend::headers::types::{
     DependencyBindingSyntax, DependencySelection, DependencySelectionRange, HeaderExportMode,
     RetainedDependencyClause,
+};
+use crate::compiler_frontend::public_call_summary::typed::{
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, ProviderDependencyKind, PublicAliasSemantics, PublicBindingExport,
-    PublicCallableReturnContract, PublicConstantSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicEvidenceOwnership, PublicEvidenceRecord,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicStructSemantics, PublicTraitSemantics, SourceProviderDependency,
+    PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicEvidenceOwnership,
+    PublicEvidenceRecord, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitSemantics, SourceProviderDependency,
     SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
@@ -153,7 +161,15 @@ fn add_selection(
         .selection_range()
         .map_or(selection_store.len(), |range| range.start as usize);
     let local_alias = local_alias.map(|alias| DependencyAlias {
-        span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+        span: SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(
+                (source_name.len() + 4) as u32,
+                alias.len() as u32,
+                &mut ExtendedSpanBuilder::new(),
+            )
+            .expect("selection alias fits inline"),
+        ),
         name: string_table.intern(alias),
     });
     selection_store.push(DependencySelection {
@@ -279,7 +295,7 @@ fn namespace_dependency_default_rejects_keyword_shadow_name_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -326,7 +342,7 @@ fn namespace_dependency_alias_rejects_keyword_shadow_name_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -339,6 +355,52 @@ fn namespace_dependency_alias_rejects_keyword_shadow_name_variants() {
             expected_name,
             &expected_span,
         );
+    }
+}
+
+#[test]
+fn binding_registry_protects_the_exact_predefined_text_alias() {
+    let mut string_table = StringTable::new();
+    let mut registry = VisibleNameRegistry::new();
+    registry.reserve_compiler_names(&mut string_table);
+
+    let mut spans = ExtendedSpanBuilder::new();
+    let span = SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact(23, "String".len() as u32, &mut spans).expect("test span fits"),
+    );
+
+    let name = string_table.intern("String");
+    let error = registry
+        .register(
+            name,
+            VisibleNameBinding::TypeAlias {
+                canonical_path: PathId::ROOT,
+            },
+            Some(span),
+        )
+        .expect_err("a user alias cannot claim the predefined alias spelling");
+    let diagnostics = compact_bag_for_test(DiagnosticBag::from(error), None);
+    let diagnostic = diagnostics
+        .first()
+        .expect("expected one collision diagnostic");
+    let facts = diagnostic
+        .family_view::<ReservedNameCollisionView>()
+        .expect("expected the reserved-name diagnostic family");
+    assert_eq!(facts.name, name);
+    assert_eq!(facts.reserved_by, ReservedNameOwner::PredefinedTypeAlias);
+    assert_eq!(primary_span(diagnostic), Some(span));
+
+    for name in ["string", "_string"] {
+        registry
+            .register(
+                string_table.intern(name),
+                VisibleNameBinding::SameFileDeclaration {
+                    declaration_path: PathId::ROOT,
+                },
+                Some(span),
+            )
+            .expect("the predefined alias does not reserve other spellings");
     }
 }
 
@@ -397,7 +459,7 @@ fn namespace_dependency_alias_collision_retains_exact_alias_span() {
     let error = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -452,7 +514,7 @@ fn explicit_moth_extension_diagnostic_retains_dependency_path_span() {
     let error = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -515,7 +577,7 @@ fn selected_dependency_unaliased_name_rejects_keyword_shadow_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -576,7 +638,7 @@ fn selected_dependency_alias_rejects_keyword_shadow_name_variants() {
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &registry,
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             string_table: &mut string_table,
@@ -638,7 +700,7 @@ fn source_selection_binding_rejects_keyword_shadow_names_before_source_validatio
         let error = prepare_binding_environment(BindingEnvironmentInput {
             module_symbols: &module_symbols,
             external_package_registry: &ExternalPackageRegistry::new(),
-            external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
             source_provider_dependencies: &Default::default(),
             source_files: &SourceDatabase::empty(),
             path_fork: &mut path_fork,
@@ -651,6 +713,73 @@ fn source_selection_binding_rejects_keyword_shadow_names_before_source_validatio
             expected_name,
             &expected_span,
         );
+    }
+}
+
+#[test]
+fn source_selection_alias_uses_resolved_category_and_alias_span() {
+    for (source, alias, category, valid) in [
+        ("Widget", "widget", "type", false),
+        ("Widget", "Renamed", "type", true),
+        ("DISPLAY", "Display", "trait", false),
+        ("DISPLAY", "SHOW_TEXT", "trait", true),
+        ("value", "Value", "value", false),
+        ("value", "other_value", "value", true),
+    ] {
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let source_file = intern_path(&["src", "@entry.moth"], &mut strings, &mut paths);
+        let symbol_path = intern_path(&["helper", source], &mut strings, &mut paths);
+        let mut clause = test_dependency(intern_path(&["helper"], &mut strings, &mut paths));
+        let mut selections = Vec::new();
+        add_selection(
+            &mut clause,
+            &mut selections,
+            source,
+            Some(alias),
+            &mut strings,
+        );
+        let alias_span = selections[0].local_alias().unwrap().span;
+        let mut symbols = ModuleSymbols::empty();
+        symbols.module_file_paths.insert(source_file);
+        symbols
+            .dependency_bindable_source_symbol_paths
+            .insert(symbol_path);
+        match category {
+            "type" => {
+                symbols.nominal_type_paths.insert(symbol_path);
+            }
+            "trait" => {
+                symbols.trait_paths.insert(symbol_path);
+            }
+            _ => {}
+        }
+        symbols
+            .file_dependency_clauses_by_source
+            .insert(source_file, vec![clause]);
+        symbols
+            .dependency_selections_by_source
+            .insert(source_file, selections);
+        let result = prepare_binding_environment(BindingEnvironmentInput {
+            module_symbols: &symbols,
+            external_package_registry: &ExternalPackageRegistry::new(),
+            external_imports: ExternalImportSourceResolutions::default(),
+            source_provider_dependencies: &Default::default(),
+            source_files: &SourceDatabase::empty(),
+            string_table: &mut strings,
+            path_fork: &mut paths,
+        });
+        if valid {
+            assert!(
+                result.is_ok(),
+                "{source} as {alias} should bind: {result:?}"
+            );
+        } else {
+            let diagnostics = failure_diagnostics(result.expect_err("wrong-case alias must fail"));
+            let diagnostic = diagnostics.first().expect("naming diagnostic");
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0021");
+            assert_eq!(primary_span(diagnostic), Some(alias_span));
+        }
     }
 }
 
@@ -805,7 +934,7 @@ fn binding_counters_separate_namespace_clauses_from_selected_names() {
     prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -910,11 +1039,11 @@ fn external_nested_namespace_tree_builds_correctly() {
         .file_dependency_clauses_by_source
         .insert(source_file, vec![dependency]);
 
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1124,18 +1253,17 @@ fn source_receiver_methods_remain_absent_from_namespace_records() {
     module_symbols.receiver_method_paths.insert(method_path);
 
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let source_provider_dependencies = Default::default();
     let builder = BindingEnvironmentBuilder {
         path_fork: &mut path_fork,
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &source_provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
 
@@ -1371,18 +1499,17 @@ fn module_root_namespace_uses_prepared_root_file_identity() {
         });
 
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let source_provider_dependencies = Default::default();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &source_provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
 
@@ -1426,7 +1553,7 @@ fn prelude_symbol_visibility_has_no_authored_span() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1513,7 +1640,7 @@ fn explicit_external_symbol_binding_retains_authored_span() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1571,7 +1698,7 @@ fn prelude_namespace_alias_injects_unshadowed_record() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1636,7 +1763,7 @@ fn prelude_namespace_alias_collides_with_same_file_declaration() {
     let result = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1705,7 +1832,7 @@ fn prelude_namespace_alias_coexists_with_explicit_dependency_of_same_target() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1773,18 +1900,17 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
         });
 
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let source_provider_dependencies = Default::default();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &source_provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
 
@@ -1803,11 +1929,143 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
 }
 
 #[test]
+fn retained_traits_from_one_module_keep_separate_facade_witnesses() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let mut selections = Vec::new();
+    let mut clauses = Vec::new();
+    let mut providers = Vec::new();
+    for (index, (facade, marker, name)) in [
+        ("small", "first", "READ_SMALL"),
+        ("large", "second", "READ_HEAVY"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut provider = constant_provider(facade, &[marker]);
+        // The two facades re-export different traits declared in the same module.
+        let record = trait_provider("common", name).declarations.pop().unwrap();
+        provider.export_bindings.push(ExportBinding::new(
+            provider.module_origin.clone(),
+            PublicExportRoute::ROOT,
+            name.to_owned(),
+            record.origin.clone(),
+        ));
+        provider.declarations.push(record);
+        let mut clause = test_dependency(intern_path(&[facade], &mut strings, &mut paths));
+        clause.dependency.dependency_shell_id =
+            DependencyShellId::new(SourceId::from_index(0), index as u32);
+        let span = SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(20 * index as u32, 5, &mut spans).unwrap(),
+        );
+        clause.dependency.span = span;
+        add_selection(&mut clause, &mut selections, marker, None, &mut strings);
+        selections.last_mut().unwrap().source_span = span;
+        clauses.push(clause);
+        providers.push((provider, span));
+    }
+    let dependencies = SourceProviderDependencySet::new(
+        providers
+            .iter()
+            .zip(&clauses)
+            .map(|((interface, _), clause)| SourceProviderDependency {
+                kind: ProviderDependencyKind::Authored {
+                    shell: clause.dependency.dependency_shell_id,
+                    route: PublicExportRoute::ROOT,
+                },
+                interface,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut symbols = single_file_module_symbols(clauses, selections, &mut strings, &mut paths);
+    let env = bind_environment(&dependencies, &mut symbols, &mut strings, &mut paths).unwrap();
+    for (provider, span) in &providers {
+        let origin = &provider.declarations.last().unwrap().origin;
+        assert_eq!(env.imported_trait_spans.get(origin), Some(span));
+    }
+}
+
+#[test]
+fn provider_selection_names_follow_resolved_declaration_categories() {
+    for (provider, source, alias, valid) in [
+        (
+            constant_provider("provider", &["value"]),
+            "value",
+            "Value",
+            false,
+        ),
+        (
+            constant_provider("provider", &["value"]),
+            "value",
+            "other_value",
+            true,
+        ),
+        (alias_provider("provider", "Thing"), "Thing", "thing", false),
+        (
+            alias_provider("provider", "Thing"),
+            "Thing",
+            "OtherThing",
+            true,
+        ),
+        (
+            trait_provider("provider", "DISPLAY"),
+            "DISPLAY",
+            "Display",
+            false,
+        ),
+        (
+            trait_provider("provider", "DISPLAY"),
+            "DISPLAY",
+            "OTHER_DISPLAY",
+            true,
+        ),
+    ] {
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let mut clause = test_dependency(intern_path(&["provider"], &mut strings, &mut paths));
+        let mut selections = Vec::new();
+        add_selection(
+            &mut clause,
+            &mut selections,
+            source,
+            Some(alias),
+            &mut strings,
+        );
+        let span = selections[0].local_alias().unwrap().span;
+        let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+            kind: ProviderDependencyKind::Authored {
+                shell: clause.dependency.dependency_shell_id,
+                route: PublicExportRoute::ROOT,
+            },
+            interface: &provider,
+        }])
+        .expect("provider dependency should resolve");
+        let mut symbols =
+            single_file_module_symbols(vec![clause], selections, &mut strings, &mut paths);
+        let result = bind_environment(&dependencies, &mut symbols, &mut strings, &mut paths);
+        if valid {
+            assert!(
+                result.is_ok(),
+                "{source} as {alias} should bind: {result:?}"
+            );
+        } else {
+            let diagnostics = failure_diagnostics(result.expect_err("wrong-case alias must fail"));
+            let diagnostic = diagnostics.first().expect("naming diagnostic");
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0021");
+            assert_eq!(primary_span(diagnostic), Some(span));
+        }
+    }
+}
+
+#[test]
 fn provider_semantics_bind_once_across_many_shells() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let names = (0..10)
-        .map(|index| format!("CONST_{index}"))
+        .map(|index| format!("const_{index}"))
         .collect::<Vec<_>>();
     let name_refs = names.iter().map(String::as_str).collect::<Vec<_>>();
     let provider = constant_provider("provider", &name_refs);
@@ -1863,7 +2121,7 @@ fn provider_semantics_bind_once_across_many_shells() {
     let environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -1896,7 +2154,7 @@ fn provider_semantics_bind_once_across_many_shells() {
 fn reversed_selection_order_keeps_one_provider_surface_identity() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let provider = constant_provider("provider", &["FIRST", "SECOND"]);
+    let provider = constant_provider("provider", &["first", "second"]);
     let mut dependency_selections = Vec::new();
 
     let mut forward = test_dependency(intern_path(
@@ -1908,14 +2166,14 @@ fn reversed_selection_order_keeps_one_provider_surface_identity() {
     add_selection(
         &mut forward,
         &mut dependency_selections,
-        "FIRST",
+        "first",
         None,
         &mut string_table,
     );
     add_selection(
         &mut forward,
         &mut dependency_selections,
-        "SECOND",
+        "second",
         None,
         &mut string_table,
     );
@@ -1929,14 +2187,14 @@ fn reversed_selection_order_keeps_one_provider_surface_identity() {
     add_selection(
         &mut reverse,
         &mut dependency_selections,
-        "SECOND",
+        "second",
         None,
         &mut string_table,
     );
     add_selection(
         &mut reverse,
         &mut dependency_selections,
-        "FIRST",
+        "first",
         None,
         &mut string_table,
     );
@@ -1990,7 +2248,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        CanonicalTypeIdentity::string(),
         CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
     );
     let alpha_origin = StableModuleOriginIdentity::from_portable_path(
@@ -2000,14 +2258,14 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     );
     let alpha_value = OriginDeclarationId::Constant(OriginConstantId::new(
         alpha_origin.clone(),
-        "VALUE".to_owned(),
+        "value".to_owned(),
     ));
     let first_provider = PublicSemanticInterface {
         module_origin: alpha_origin.clone(),
         export_bindings: vec![ExportBinding::new(
             alpha_origin.clone(),
             PublicExportRoute::ROOT,
-            "VALUE".to_owned(),
+            "value".to_owned(),
             alpha_value.clone(),
         )],
         export_diagnostic_provenance: Vec::new(),
@@ -2016,10 +2274,11 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: alpha_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "alpha".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2028,6 +2287,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     let beta_origin = StableModuleOriginIdentity::from_portable_path(
         StablePackageIdentity::project_local("beta"),
@@ -2036,14 +2296,14 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     );
     let beta_value = OriginDeclarationId::Constant(OriginConstantId::new(
         beta_origin.clone(),
-        "VALUE".to_owned(),
+        "value".to_owned(),
     ));
     let mut second_provider = PublicSemanticInterface {
         module_origin: beta_origin.clone(),
         export_bindings: vec![ExportBinding::new(
             beta_origin.clone(),
             PublicExportRoute::ROOT,
-            "VALUE".to_owned(),
+            "value".to_owned(),
             beta_value.clone(),
         )],
         export_diagnostic_provenance: Vec::new(),
@@ -2052,8 +2312,9 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: beta_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: vec![PublicEvidenceRecord {
@@ -2062,6 +2323,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     // Different requirement mappings claim the same canonical evidence identity.
     second_provider.reusable_evidence[0]
@@ -2089,7 +2351,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     add_selection(
         &mut alpha_dependency,
         &mut dependency_selections,
-        "VALUE",
+        "value",
         None,
         &mut string_table,
     );
@@ -2100,7 +2362,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     add_selection(
         &mut beta_dependency,
         &mut dependency_selections,
-        "VALUE",
+        "value",
         None,
         &mut string_table,
     );
@@ -2133,7 +2395,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
     let failure = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -2173,10 +2435,11 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     (*name).to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         });
     }
@@ -2188,13 +2451,14 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
         declarations,
         reusable_evidence: vec![PublicEvidenceRecord {
             identity: CanonicalEvidenceIdentity::new(
-                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                CanonicalTypeIdentity::string(),
                 CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
             ),
             ownership: PublicEvidenceOwnership::SourceCanonical,
             requirement_mappings: Vec::new(),
         }],
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2223,11 +2487,12 @@ fn alias_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::TransparentAlias(PublicAliasSemantics {
-                target_type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                target_type_identity: CanonicalTypeIdentity::string(),
             }),
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2259,6 +2524,7 @@ fn trait_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2271,7 +2537,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
     let box_origin = OriginTypeId::new(
         module_origin.clone(),
         "Box".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     );
     let method_origin = OriginFunctionId::new_receiver(
         module_origin.clone(),
@@ -2291,10 +2557,12 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
         declarations: vec![PublicDeclarationRecord {
             origin: OriginDeclarationId::Type(box_origin),
             synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+            semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                 generic_parameters: Vec::new(),
                 fields: Vec::new(),
+                variants: Vec::new(),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
+                    evaluation: CallableEvaluation::Runtime,
                     method_origin: method_origin.clone(),
                     category: PublicReceiverMethodCategory::ConcreteLocal,
                     parameters: Vec::new(),
@@ -2306,11 +2574,17 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
             }),
         }],
         reusable_evidence: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: method_origin,
             summary: PublicCallSummary {
                 parameters: Vec::new(),
-                return_alias: FunctionReturnAliasSummary::Fresh,
+                return_alias: FunctionReturnAliasSummary::Known(Box::new(
+                    TypedCallAllocationFacts {
+                        success: Lane::Returning(Product::default()),
+                        ..Default::default()
+                    },
+                )),
                 escapes_builtin_failure: false,
                 uses_fast_semantics: false,
                 may_trap: false,
@@ -2394,6 +2668,7 @@ fn binding_provider_with_members(
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2427,7 +2702,7 @@ fn bind_environment(
     prepare_binding_environment(BindingEnvironmentInput {
         module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table,
@@ -2459,7 +2734,7 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
     }])
     .expect("provider shell should resolve");
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let expected_local_path = path_fork
         .try_intern_child(root_file, export_name)
@@ -2467,13 +2742,12 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         path_fork: &mut path_fork,
         string_table: &mut string_table,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2535,18 +2809,17 @@ fn provider_selection_namespace_prefers_source_name_over_facade_alias() {
     }])
     .expect("provider shell should resolve");
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         environment: Default::default(),
         path_fork: &mut path_fork,
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2603,18 +2876,17 @@ fn provider_selection_public_namespace_member_joins_binding_surface() {
         interface: &provider,
     }])
     .expect("provider shell should resolve");
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2668,18 +2940,17 @@ fn provider_selection_namespace_binding_prefers_source_name_over_facade_alias() 
         interface: &provider,
     }])
     .expect("provider shell should resolve");
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2724,18 +2995,17 @@ fn provider_selection_public_namespace_member_rejects_missing_shell() {
     let shell = DependencyShellId::new(SourceId::from_index(0), 7);
     let provider_dependencies = SourceProviderDependencySet::default();
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2789,18 +3059,17 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
     }])
     .expect("provider shell should resolve");
     let registry = ExternalPackageRegistry::new();
-    let external_dependency_resolution_table = ExternalImportResolutionTable::new();
+    let external_imports = ExternalImportSourceResolutions::default();
     let module_symbols = ModuleSymbols::empty();
     let mut builder = BindingEnvironmentBuilder {
         module_symbols: &module_symbols,
         external_package_registry: &registry,
-        external_dependency_resolution_table: &external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies: &provider_dependencies,
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
         path_fork: &mut path_fork,
         environment: Default::default(),
-        warnings: Default::default(),
         provider_semantics_registered: Default::default(),
     };
     let mut file_visibility = FileVisibility::default();
@@ -2834,7 +3103,7 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
 fn namespace_and_direct_selection_share_provider_semantics() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let provider = constant_provider("provider", &["CONST_0", "CONST_1"]);
+    let provider = constant_provider("provider", &["const_0", "const_1"]);
 
     let mut dependency_selections = Vec::new();
     let mut direct_selection = test_dependency(intern_path(
@@ -2847,7 +3116,7 @@ fn namespace_and_direct_selection_share_provider_semantics() {
     add_selection(
         &mut direct_selection,
         &mut dependency_selections,
-        "CONST_0",
+        "const_0",
         None,
         &mut string_table,
     );
@@ -3054,7 +3323,7 @@ fn qualified_occurrence(
         dependency: clause_dependency,
         selected: string_table.intern(selected),
         selected_span: SourceSpan::new(SourceId::from_index(0), LocalSpan::source_start()),
-        const_required: true,
+        demand: HeaderExpressionDemand::Required,
     }
 }
 
@@ -3587,8 +3856,9 @@ fn differing_provider_declarations_with_one_origin_fail_as_infrastructure_failur
         origin: origin.clone(),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("first".to_owned())),
+            template_sites: Vec::new(),
         }),
     };
     let mut second = first.clone();
@@ -3617,7 +3887,10 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
     let origin = OriginFunctionId::new_free(module_origin, "make".to_owned());
     let first = PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Returning(Product::default()),
+            ..Default::default()
+        })),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -3625,7 +3898,7 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
     };
     let second = PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Unknown,
+        return_alias: FunctionReturnAliasSummary::Known(Box::default()),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -3648,7 +3921,7 @@ fn differing_evidence_records_with_one_identity_fail_as_infrastructure_failure()
         ModuleRootRole::Normal,
     );
     let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+        CanonicalTypeIdentity::string(),
         CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
     );
     let first = PublicEvidenceRecord {
@@ -3751,7 +4024,7 @@ fn retained_local_source_edge_must_reference_prepared_compiler_slot() {
     let failure = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &SourceDatabase::empty(),
         string_table: &mut string_table,
@@ -3825,7 +4098,7 @@ fn retained_local_source_edge_rejects_wrong_valid_in_module_identity() {
     let failure = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &mut module_symbols,
         external_package_registry: &ExternalPackageRegistry::new(),
-        external_dependency_resolution_table: &ExternalImportResolutionTable::new(),
+        external_imports: ExternalImportSourceResolutions::default(),
         source_provider_dependencies: &Default::default(),
         source_files: &source_files,
         string_table: &mut string_table,

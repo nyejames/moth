@@ -10,7 +10,7 @@ Roots, joins, optional transfer safety and facts.
 - Must not decide: lifetime topology, physical ownership, final allocation, or backend lowering
 - Invariant: borrow validation reads HIR and writes side tables; it doesn't rewrite HIR
 
-This output contract is solver-independent. The live current alpha implementation, its coverage and the production work queue are maintained in `docs/roadmap/plans/production-borrow-checker.md`, not in this semantic reference. Replacing its internal lattice or advisory scaffolding must preserve this contract.
+The output contract is solver-independent. Any replacement solver must preserve it.
 
 A future `$checked:` proof-budget block may authorise substantially deeper
 conflict-directed analysis. Its spelling and compiler-owned direction are

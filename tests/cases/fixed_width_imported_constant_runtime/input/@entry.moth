@@ -1,7 +1,8 @@
 @limits limit
 
-take_u64 |v U64| -> String:
+take_u64 {v U64  -> String:
     return cast v
-;
+}
 
-~[:[take_u64(limit)]]
+$runtime
+[:[take_u64(limit)]]

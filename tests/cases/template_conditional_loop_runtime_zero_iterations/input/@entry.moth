@@ -1,8 +1,9 @@
 show = false
 
-~[:
+$runtime
+[:
     template_conditional_loop_runtime_zero_iterations before
-    ["zero-loop-shell", loop show:
+    [.."zero-loop-shell", loop show:
         hidden
     ]
     after

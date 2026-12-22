@@ -1,0 +1,10 @@
+Graph = (text String, table [String = I32])
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    return [:[owned.table.contains(seed)]/[owned.text]]
+}
+$runtime
+[:[run("Hi")]]

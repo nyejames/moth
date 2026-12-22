@@ -1,24 +1,25 @@
-STATE_TEXT must:
-    text |This| -> String
-;
+STATE_TEXT = {
+    text {This -> String}
+}
 
-Status ::
+Status = (:
     Ready,
     Busy,
-;
+)
 
-text |this Status| -> String:
+text {this Status  -> String:
     result ~= "unknown"
 
-    if this is:
-        Ready => ~result = "ready"
-        Busy => ~result = "busy"
-    ;
+    if this {
+        case Ready: ~result = "ready"
+        case Busy: ~result = "busy"
+    }
 
     return result
-;
+}
 
 Status must STATE_TEXT
 
 selected Status = Status::Ready
-~[:trait_conformance_choice_success [selected.text()]]
+$runtime
+[:trait_conformance_choice_success [selected.text()]]

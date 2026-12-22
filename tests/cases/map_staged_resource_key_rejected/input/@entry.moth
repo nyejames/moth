@@ -1,0 +1,9 @@
+-- A const call can complete a key as site-root text after the literal checked
+-- its authored key. The folded map still needs the key's final text.
+identity #{value String -> String:
+    return value
+}
+
+staged #[String = I32] = [identity(@/) = 1]
+$runtime
+[: staged map path key]

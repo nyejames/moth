@@ -11,16 +11,16 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidDeclarationReason, InvalidGenericParameterReason,
-};
+use crate::compiler_frontend::compiler_messages::{DiagnosticToken, InvalidGenericParameterReason};
 use crate::compiler_frontend::datatypes::generic_parameters::{
     GenericParameter, GenericParameterList, GenericParameterScope, GenericTraitBound,
     TypeParameterId,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use rustc_hash::FxHashSet;
@@ -140,16 +140,7 @@ pub(crate) fn parse_generic_parameter_list_after_type_keyword(
                 )?;
             }
 
-            // `#|` begins a const function signature. The const marker terminates the generic
-            // clause without consuming it, so `name type A #|value A| -> A` parses as one
-            // declaration and the unsupported generic-const form reaches its typed rejection.
-            tag @ (TokenTag::TYPE_PARAMETER_BRACKET
-            | TokenTag::HASH
-            | TokenTag::ASSIGN
-            | TokenTag::DOUBLE_COLON
-            | TokenTag::AS)
-                if !is_bare_hash_separator(tag, token_stream) =>
-            {
+            tag if ends_generic_parameters(tag, token_stream) => {
                 if parameters.is_empty() {
                     return Err(generics_traits_api::invalid_generic_parameter(
                         InvalidGenericParameterReason::EmptyParameterList,
@@ -188,6 +179,19 @@ pub(crate) fn parse_generic_parameter_list_after_type_keyword(
                         failure.parameter_span,
                     )
                 })?;
+                for parameter in &parameter_list.parameters {
+                    ensure_not_keyword_shadow_identifier(
+                        parameter.name,
+                        parameter.span,
+                        string_table,
+                    )?;
+                    validate_identifier_naming(
+                        parameter.name,
+                        parameter.span,
+                        IdentifierNamingKind::TypeLike,
+                        string_table,
+                    )?;
+                }
                 return Ok(parameter_list);
             }
 
@@ -287,12 +291,6 @@ fn parse_trait_bounds_for_current_parameter(
                     .into());
                 };
                 let span = current_source_span(token_stream);
-                if let Err(diagnostic) =
-                    ensure_trait_bound_name_is_all_caps(trait_name, span, string_table)
-                {
-                    return Err(with_token_span(span, diagnostic).into());
-                }
-
                 parameter
                     .trait_bounds
                     .push(GenericTraitBound { trait_name, span });
@@ -305,12 +303,8 @@ fn parse_trait_bounds_for_current_parameter(
                 expecting_trait_name = true;
             }
 
-            TokenTag::COMMA
-            | TokenTag::TYPE_PARAMETER_BRACKET
-            | TokenTag::ASSIGN
-            | TokenTag::DOUBLE_COLON
-            | TokenTag::AS
-                if !expecting_trait_name =>
+            tag if !expecting_trait_name
+                && (tag == TokenTag::COMMA || ends_generic_parameters(tag, token_stream)) =>
             {
                 return Ok(());
             }
@@ -354,34 +348,15 @@ fn parse_trait_bounds_for_current_parameter(
         }
     }
 }
-fn ensure_trait_bound_name_is_all_caps(
-    trait_name: StringId,
-    span: Option<SourceSpan>,
-    string_table: &StringTable,
-) -> Result<(), DiagnosticDraft> {
-    if is_uppercase_constant_name(string_table.resolve(trait_name)) {
-        return Ok(());
-    }
-
-    Err(names_declarations::invalid_declaration(
-        InvalidDeclarationReason::InvalidTraitName,
-        Some(trait_name),
-        span,
-    ))
-}
-
-/// Whether this `#` is a bare hash rather than the `#|` const marker.
-///
-/// WHAT: true for a `#` whose next token is not the parameter bracket.
-/// WHY: the terminating arm below runs for every listed tag except a bare `#`. `#|` ends the
-///      generic clause and is left for the signature parser; a bare `#` skips the arm and reaches
-///      the fallback arm, which rejects it. This predicate naming the bare form is what the arm
-///      guard negates.
-fn is_bare_hash_separator(tag: TokenTag, token_stream: &DeclarationCursor<'_>) -> bool {
-    tag == TokenTag::HASH
-        && !token_stream
+/// Leaves the shell opener to declaration dispatch, including the independent const marker.
+fn ends_generic_parameters(tag: TokenTag, token_stream: &DeclarationCursor<'_>) -> bool {
+    match tag {
+        TokenTag::OPEN_CURLY | TokenTag::ASSIGN | TokenTag::DOUBLE_COLON | TokenTag::AS => true,
+        TokenTag::HASH => token_stream
             .token_ref_at_offset(1)
-            .is_some_and(|token| token.tag() == TokenTag::TYPE_PARAMETER_BRACKET)
+            .is_some_and(|token| token.tag() == TokenTag::OPEN_CURLY),
+        _ => false,
+    }
 }
 
 fn with_current_token_span(

@@ -1,0 +1,139 @@
+==================
+Named entries with horizontal whitespace and values on later lines
+==================
+name = 1,
+later =
+1,
+wide = 1,
+commented = -- comment after required whitespace
+1
+
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (number))
+    (record_field (identifier) (field_separator) (number))
+    (record_field (identifier) (field_separator) (number))
+    (record_field (identifier) (field_separator) (comment) (number))))
+
+==================
+Named entry missing whitespace before equals
+==================
+name= 1
+
+---
+
+(document (ERROR (identifier) (number)))
+
+==================
+Named entry missing whitespace after equals
+==================
+name =1
+
+---
+
+(document (ERROR (identifier) (number)))
+
+==================
+Named entry split before equals by LF
+==================
+name
+ = 1
+
+---
+
+(document (ERROR (identifier) (number)))
+
+==================
+Named entry split before equals by lone CR
+==================
+name = 1
+
+---
+
+(document (ERROR (identifier) (number)))
+
+==================
+Comment cannot bridge a named label to equals
+==================
+name --x
+= 1
+
+---
+
+(document (ERROR (identifier) (comment) (number)))
+
+==================
+Comment cannot replace whitespace after named equals
+==================
+name =--x
+1
+
+---
+
+(document (ERROR (identifier) (comment) (number)))
+
+==================
+BOM is not horizontal whitespace before equals
+==================
+name﻿= 1
+
+---
+
+(document (ERROR (identifier) (UNEXPECTED 65279) (number)))
+
+==================
+Map key trivia preserves comments and neighboring sequence items
+==================
+items = ["a" --x
+ = 1, "b"--y
+ = 2],
+sequence = ["a" -- not a map
+ , "b" ],
+empty = [=]
+
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator)
+      (map (map_entries
+        (map_entry (string) (comment) (map_separator) (number))
+        (map_entry (string) (comment) (map_separator) (number)))))
+    (record_field (identifier) (field_separator) (sequence (string) (comment) (string)))
+    (record_field (identifier) (field_separator) (map))))
+
+==================
+Map entry missing trivia before equals
+==================
+items = ["a"= 1]
+
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (string) (ERROR (number))))))
+
+==================
+Map entry missing whitespace after equals
+==================
+items = ["a" =1]
+
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (string) (ERROR (number))))))
+
+==================
+Comment cannot replace whitespace after map equals
+==================
+items = ["a" =--x
+1]
+
+---
+
+(document
+  (record_fields
+    (record_field (identifier) (field_separator) (sequence (ERROR (string)) (comment) (number)))))

@@ -1,11 +1,12 @@
-increment_when_safe |small U8| -> U8:
-    if small < 255:
+increment_when_safe {small U8  -> U8:
+    if small < 255 {
         one #U16 = 1
         total U8 = small + one
         return total
-    else
+    else:
         return small
-    ;
-;
+    }
+}
 
-~[:[increment_when_safe(1)]]
+$runtime
+[:[increment_when_safe(1)]]

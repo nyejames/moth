@@ -115,16 +115,18 @@ pub(crate) enum UseKind {
     /// A write access paired with an explicit HIR local definition or place update.
     BindingWrite(BindingDestination),
     Write,
-    // HIR extraction emits Read, Write and BindingWrite uses; the model retains explicit loan observations.
+    /// Observes an explicit normalized loan in generated problems.
     #[allow(dead_code)]
     LoanObservation,
+    /// Keeps a guarded pattern selection valid through the current guard block.
+    SelectionObservation,
 }
 
 impl UseKind {
     pub(crate) const fn access_kind(self) -> AccessKind {
         match self {
             Self::Read => AccessKind::Shared,
-            Self::LoanObservation => AccessKind::Shared,
+            Self::LoanObservation | Self::SelectionObservation => AccessKind::Shared,
             Self::Write | Self::BindingWrite(_) => AccessKind::Exclusive,
         }
     }
@@ -136,7 +138,7 @@ impl UseKind {
     pub(crate) const fn binding_destination(self) -> Option<BindingDestination> {
         match self {
             Self::BindingWrite(destination) => Some(destination),
-            Self::Read | Self::Write | Self::LoanObservation => None,
+            Self::Read | Self::Write | Self::LoanObservation | Self::SelectionObservation => None,
         }
     }
 }
@@ -155,6 +157,7 @@ pub(crate) struct Loan {
     pub(crate) kind: AccessKind,
     pub(crate) issued_at: PointId,
     pub(crate) place: PlaceId,
+    /// Empty means the place's origins at issuance, rather than an empty provenance claim.
     pub(crate) origins: Box<[ValueOriginId]>,
     pub(crate) holders: Box<[PlaceId]>,
     pub(crate) uses: Box<[UseId]>,
@@ -162,7 +165,6 @@ pub(crate) struct Loan {
 }
 
 /// Why a normalized loan stops being usable.
-// HIR extraction does not emit loan-kill events; bounded oracle generation supplies explicit kills.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KillReason {
@@ -185,6 +187,8 @@ pub(crate) struct AggregateField {
 pub(crate) struct CallArgument {
     pub(crate) place: PlaceId,
     pub(crate) access: AccessKind,
+    /// A whole mutable operand reserves against mutation first, then activates at its effect.
+    pub(crate) reserve_then_activate: bool,
     pub(crate) use_id: UseId,
 }
 
@@ -208,6 +212,8 @@ pub(crate) struct CallEffect {
 pub(crate) struct Call {
     pub(crate) id: CallId,
     pub(crate) label: String,
+    /// The selected lane can retain values in existing storage, which this model cannot apply.
+    pub(crate) opaque_stores: bool,
 }
 
 /// A rebinding preserves an explicit value meaning instead of mutating an old origin.
@@ -282,6 +288,7 @@ pub(crate) enum EventKind {
     /// The complete [`CallEffect`] remains the result-provenance boundary. Keeping each
     /// argument as its own event gives last-use and conflict witnesses an exact evaluation
     /// boundary without duplicating the call's result metadata.
+    /// A whole reservation activates exclusively immediately before that effect.
     CallArgument {
         call: CallId,
         index: u32,
@@ -294,13 +301,10 @@ pub(crate) enum EventKind {
     Access {
         use_id: UseId,
     },
-    // HIR extraction does not emit loan-issue events; bounded oracle generation does.
-    #[allow(dead_code)]
+    /// Issues an explicit normalized capability, including guarded selection validity.
     LoanIssue {
         loan: LoanId,
     },
-    // HIR extraction does not emit loan-kill events; bounded oracle generation does.
-    #[allow(dead_code)]
     LoanKill {
         loan: LoanId,
         reason: KillReason,

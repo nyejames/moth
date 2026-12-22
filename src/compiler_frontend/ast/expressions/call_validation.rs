@@ -6,30 +6,31 @@
 //! same final argument policy even though they build different AST nodes afterward. Named and
 //! positional syntax is owned by `call_arguments` and is not reconstructed here.
 
-use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValueStore, ConstValueStoreError,
+};
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, CallPassingMode, ParameterSlot,
     order_owned_call_arguments_by_retained_slot,
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionConstructionFailure, ExpressionOperationView,
-    ExpressionView, OwnedExpr,
+    AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOperationView, ExpressionView,
+    OwnedExpr,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
-use rustc_hash::FxHashMap;
 
-use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, ParameterContract};
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::{
     InvalidCallShapeReason, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 
 use crate::compiler_frontend::external_packages::{
@@ -37,7 +38,7 @@ use crate::compiler_frontend::external_packages::{
 };
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::type_coercion::compatibility::{
     TypeCompatibilityCache, TypeCompatibilityMode,
@@ -64,6 +65,15 @@ impl From<InfrastructureFailure> for CallValidationError {
 impl From<Box<InfrastructureErrors>> for CallValidationError {
     fn from(errors: Box<InfrastructureErrors>) -> Self {
         Self::Infrastructure(errors)
+    }
+}
+
+impl From<ConstValueStoreError> for CallValidationError {
+    fn from(error: ConstValueStoreError) -> Self {
+        match error {
+            ConstValueStoreError::Diagnostic(diagnostic) => Self::Diagnostic(diagnostic),
+            ConstValueStoreError::Infrastructure(errors) => Self::Infrastructure(errors),
+        }
     }
 }
 
@@ -128,7 +138,7 @@ impl<'a> CallDiagnosticName<'a> {
             } => {
                 let choice_name = choice_name
                     .map(|name| string_table.resolve(name))
-                    .unwrap_or("<choice>");
+                    .unwrap_or("");
                 let variant_name = string_table.resolve(variant_name);
                 string_table.get_or_intern(format!("{choice_name}::{variant_name}"))
             }
@@ -153,7 +163,7 @@ impl<'a> CallDiagnosticName<'a> {
             } => {
                 let choice_name = choice_name
                     .map(|name| string_table.resolve(name))
-                    .unwrap_or("<choice>");
+                    .unwrap_or("");
                 let variant_name = string_table.resolve(variant_name);
                 format!("{choice_name}::{variant_name}")
             }
@@ -259,18 +269,16 @@ pub(crate) enum ExpectedParameterType {
 
 /// Default content a call fills for an omitted parameter.
 ///
-/// WHAT: `Folded` is canonical constant content. `Authored` is a struct-field default expression
-/// that the strict struct pass has not folded yet.
-/// WHY: a struct default can name a module constant that is not yet published when the struct
-/// shell is built. Whether a default exists is the declaration's fact; fold state only chooses the
-/// representation.
+/// An early omission references the declaration rather than copying its initializer.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ParameterDefault {
     /// Canonical folded default; each omitting call receives a constant occurrence of it.
     Folded(ConstValueId),
-    /// Authored default expression. Each omitting call shares it; the enclosing constant folds it
-    /// in its own context.
-    Authored(ExprId),
+    /// Canonical field path, resolved when the declaration publishes its frozen default.
+    PendingField(PathId),
+    /// An early const call may omit this slot. The callee's canonical default will be bound
+    /// when its executable is ready, including when the default itself calls another method.
+    PendingConst,
 }
 
 #[derive(Debug, Clone)]
@@ -281,7 +289,6 @@ pub(crate) struct ParameterExpectation {
     pub expected_type: ExpectedParameterType,
     pub access_mode: ExpectedAccessMode,
     pub default_value: Option<ParameterDefault>,
-    pub contract: ParameterContract,
 }
 
 enum CallTypeValidation<'a> {
@@ -298,6 +305,8 @@ pub(crate) struct CallArgumentResolutionContext<'a> {
     pub(crate) path_fork: &'a PathInternerFork,
 }
 
+type MissingFieldName<'a> = dyn FnMut(usize, &mut StringTable) -> Option<StringId> + 'a;
+
 struct CallArgumentPolicyContext<'a> {
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
@@ -305,6 +314,7 @@ struct CallArgumentPolicyContext<'a> {
     type_environment: &'a TypeEnvironment,
     type_validation: CallTypeValidation<'a>,
     path_fork: &'a PathInternerFork,
+    missing_name: Option<&'a mut MissingFieldName<'a>>,
 }
 
 /// Builds one expectation per user-defined parameter declaration.
@@ -323,7 +333,6 @@ pub(crate) fn expectations_from_user_parameters(
                 ExpectedAccessMode::Shared
             },
             default_value: parameter.default.map(ParameterDefault::Folded),
-            contract: parameter.contract,
         })
         .collect()
 }
@@ -373,7 +382,6 @@ fn parameter_expectation_from_external(
             ExternalAccessKind::Mutable => ExpectedAccessMode::Mutable,
         },
         default_value: None,
-        contract: ParameterContract::Value,
     }
 }
 
@@ -389,31 +397,11 @@ pub(crate) fn expectations_from_host_function(
 }
 
 pub(crate) fn expectations_from_constructor_fields(
-    fields: &[ConstructorField],
+    fields: impl Iterator<Item = ConstructorField>,
     path_fork: &PathInternerFork,
 ) -> Vec<ParameterExpectation> {
     fields
-        .iter()
-        .map(|field| parameter_expectation_from_constructor_field(field, path_fork, field.type_id))
-        .collect()
-}
-
-/// Builds post-inference expectations directly from declared constructor views.
-///
-/// WHY: only the expected TypeIds change after generic inference; names and defaults still
-/// belong to the original field descriptors and need no substituted field-vector copy.
-pub(crate) fn expectations_from_constructor_fields_with_substitution(
-    fields: &[ConstructorField],
-    path_fork: &PathInternerFork,
-    type_environment: &mut TypeEnvironment,
-    replacements: &FxHashMap<GenericParameterId, TypeId>,
-) -> Vec<ParameterExpectation> {
-    fields
-        .iter()
-        .map(|field| {
-            let type_id = type_environment.substitute_type_id(field.type_id, replacements);
-            parameter_expectation_from_constructor_field(field, path_fork, type_id)
-        })
+        .map(|field| parameter_expectation_from_constructor_field(&field, path_fork, field.type_id))
         .collect()
 }
 
@@ -432,15 +420,40 @@ fn parameter_expectation_from_constructor_field(
         expected_type: ExpectedParameterType::Known(type_id),
         access_mode: ExpectedAccessMode::Shared,
         default_value: field.default_value,
-        contract: ParameterContract::Value,
     }
 }
 
-pub(crate) fn expectations_from_receiver_method_signature(
-    parameters_excluding_receiver: &[FunctionParameter],
+/// Concrete source calls may be typed during environment preparation, while their genuine
+/// authored defaults still await a required const callee.
+pub(crate) fn expectations_from_source_parameters(
+    parameters: &[FunctionParameter],
     path_fork: &PathInternerFork,
+    callee: PathId,
+    scope: &crate::compiler_frontend::ast::ScopeContext,
 ) -> Vec<ParameterExpectation> {
-    expectations_from_user_parameters(parameters_excluding_receiver, path_fork)
+    let mut expectations = expectations_from_user_parameters(parameters, path_fork);
+    let Some(preparation) = &scope.shared.early_const_function_signatures else {
+        return expectations;
+    };
+    // Receiver lookup caches type contracts. Default publication updates only the owning early
+    // signature, so sibling methods never need to rebuild the entire receiver catalog.
+    let preparation = preparation.borrow();
+    if let Some(resolved) = preparation.signatures.get(&callee) {
+        let first = usize::from(resolved.receiver.is_some());
+        for (parameter, expectation) in resolved.signature.parameters[first..]
+            .iter()
+            .zip(&mut expectations)
+        {
+            expectation.default_value = if let Some(value) = parameter.default {
+                Some(ParameterDefault::Folded(value))
+            } else if preparation.pending_defaults.contains_key(&parameter.id) {
+                Some(ParameterDefault::PendingConst)
+            } else {
+                None
+            };
+        }
+    }
+    expectations
 }
 
 /// Resolves parser-owned call arguments through shared final validation.
@@ -468,6 +481,33 @@ pub(crate) fn resolve_call_arguments(
             type_environment: context.type_environment,
             type_validation: CallTypeValidation::Validate(context.compatibility_cache),
             path_fork: context.path_fork,
+            missing_name: None,
+        },
+    )
+}
+
+/// Constructor-specific omission names are derived only when validation reaches a missing slot.
+pub(crate) fn resolve_constructor_arguments<'a>(
+    diagnostics: CallDiagnosticContext<'_>,
+    arguments: Vec<CallArgument<OwnedExpr>>,
+    expectations: &[ParameterExpectation],
+    span: Option<SourceSpan>,
+    context: CallArgumentResolutionContext<'a>,
+    missing_name: &'a mut MissingFieldName<'a>,
+) -> Result<Vec<CallArgument<OwnedExpr>>, CallValidationError> {
+    resolve_call_arguments_with_type_policy(
+        diagnostics,
+        arguments,
+        expectations,
+        span,
+        CallArgumentPolicyContext {
+            expression_builder: context.expression_builder,
+            const_values: context.const_values,
+            string_table: context.string_table,
+            type_environment: context.type_environment,
+            type_validation: CallTypeValidation::Validate(context.compatibility_cache),
+            path_fork: context.path_fork,
+            missing_name: Some(missing_name),
         },
     )
 }
@@ -509,6 +549,7 @@ pub(crate) fn resolve_call_arguments_shape_and_access(
             type_environment,
             type_validation: CallTypeValidation::Skip,
             path_fork,
+            missing_name: None,
         },
     )
 }
@@ -547,6 +588,7 @@ fn resolve_call_arguments_with_type_policy(
         type_environment,
         mut type_validation,
         path_fork,
+        mut missing_name,
     } = context;
 
     // Validation flow order is intentionally fixed:
@@ -566,17 +608,20 @@ fn resolve_call_arguments_with_type_policy(
                 increment_frontend_counter(FrontendCounter::CensusDefaultApplicationClones);
                 let defaulted = match default_value {
                     ParameterDefault::Folded(default_value) => {
-                        // Canonical parameter defaults are content metadata; occurrence facts are projected
-                        // from that content onto the call site.
-                        let metadata = const_values
-                            .metadata(default_value)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::AstConstruction,
-                                    "default argument constant ID outside owner",
-                                )
-                            })?
-                            .clone();
+                        let target = match &expectation.expected_type {
+                            ExpectedParameterType::Known(type_id) => {
+                                Some((*type_id, type_environment))
+                            }
+                            _ => None,
+                        };
+                        let default_value =
+                            const_values.instantiate_default(default_value, target, span)?;
+                        let metadata = const_values.metadata(default_value).ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "instantiated default constant ID outside owner",
+                            )
+                        })?;
                         expression_builder.constant(
                             default_value,
                             metadata.type_id,
@@ -584,10 +629,17 @@ fn resolve_call_arguments_with_type_policy(
                             metadata.value_mode,
                         )?
                     }
-                    // Authored struct-field defaults are spliced as the authored expression. Only the
-                    // strict struct pass folds them and rejects any that stay unfolded, so a runtime
-                    // call never sees this variant.
-                    ParameterDefault::Authored(expression) => expression_builder.own(expression),
+                    ParameterDefault::PendingField(path) => {
+                        let ExpectedParameterType::Known(ty) = expectation.expected_type else {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Pending field omission has no resolved receiving type",
+                            )
+                            .into());
+                        };
+                        expression_builder.pending_default(path, ty, span)?
+                    }
+                    ParameterDefault::PendingConst => continue,
                 };
                 expression_builder
                     .view_owned(defaulted)?
@@ -619,7 +671,10 @@ fn resolve_call_arguments_with_type_policy(
             } else {
                 return Err(calls_data::invalid_call_shape(
                     InvalidCallShapeReason::MissingArgument {
-                        parameter_name: expectation.name,
+                        parameter_name: missing_name
+                            .as_mut()
+                            .and_then(|name| name(slot, string_table))
+                            .or(expectation.name),
                         parameter_index: slot,
                     },
                     Some(diagnostics.diagnostic_callee_name(string_table)),
@@ -636,6 +691,12 @@ fn resolve_call_arguments_with_type_policy(
     let mut ordered = Vec::with_capacity(expectations.len());
     for (slot, expectation) in expectations.iter().enumerate() {
         let Some(argument) = resolved[slot].take() else {
+            if matches!(
+                expectation.default_value,
+                Some(ParameterDefault::PendingConst)
+            ) {
+                continue;
+            }
             let message = format!(
                 "Call argument resolution left required slot {} empty for {} '{}'",
                 slot + 1,
@@ -689,20 +750,15 @@ fn resolve_call_arguments_with_type_policy(
             }
         };
 
-        let types_match = match (&mut type_validation, expectation.contract) {
-            (CallTypeValidation::Validate(_), ParameterContract::Wire) => {
-                actual_type_id == expected_type_id
-            }
-            (CallTypeValidation::Validate(compatibility_cache), _) => {
-                is_call_argument_type_compatible(
-                    expected_type_id,
-                    actual_type_id,
-                    passing_mode,
-                    type_environment,
-                    compatibility_cache,
-                )
-            }
-            (CallTypeValidation::Skip, _) => true,
+        let types_match = match &mut type_validation {
+            CallTypeValidation::Validate(compatibility_cache) => is_call_argument_type_compatible(
+                expected_type_id,
+                actual_type_id,
+                passing_mode,
+                type_environment,
+                compatibility_cache,
+            ),
+            CallTypeValidation::Skip => true,
         };
         if !types_match {
             let mismatch_context = match diagnostics.kind {

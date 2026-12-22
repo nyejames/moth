@@ -1,1 +1,1 @@
-Traffic :: Red, Yellow, Green;
+Traffic = (: Red, Yellow, Green)

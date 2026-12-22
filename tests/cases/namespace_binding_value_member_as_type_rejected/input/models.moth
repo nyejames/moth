@@ -1,7 +1,7 @@
-User = |
+User = (
     name String,
-|
+)
 
-make_user || -> User:
+make_user {  -> User:
     return User("Priya")
-;
+}

@@ -189,6 +189,11 @@ impl FreezeRemap {
             | ExpressionOp::LogicalBinary { .. }
             | ExpressionOp::PropagateOption { .. }
             | ExpressionOp::Coerce { .. } => {}
+            ExpressionOp::PendingDefault(_) => {
+                return Err(invariant(
+                    "pending field default reached completed AST freeze",
+                ));
+            }
             ExpressionOp::Copy(id) => self.select_place(storage, id)?,
             ExpressionOp::NumericUnary { facts, .. }
             | ExpressionOp::NumericBinary { facts, .. } => self.numeric.select(facts.index())?,
@@ -223,9 +228,7 @@ impl FreezeRemap {
                 self.children.select_range(range.start, range.len)?
             }
             ExpressionOp::Map(range) => self.map_entries.select_range(range.start, range.len)?,
-            ExpressionOp::Struct { fields }
-            | ExpressionOp::Choice { fields, .. }
-            | ExpressionOp::RouteConstruct { fields, .. } => self
+            ExpressionOp::Struct { fields } | ExpressionOp::Choice { fields, .. } => self
                 .constructor_fields
                 .select_range(fields.start, fields.len)?,
             ExpressionOp::ValueBlock(id) => {
@@ -272,6 +275,11 @@ impl FreezeRemap {
         }
         match &mut row.operation {
             ExpressionOp::Constant(_) | ExpressionOp::Reference(_) => {}
+            ExpressionOp::PendingDefault(_) => {
+                return Err(invariant(
+                    "pending field default reached completed AST freeze",
+                ));
+            }
             ExpressionOp::Copy(id) => side!(places, id, PlaceId),
             ExpressionOp::FieldAccess { base, .. } => *base = self.expression(*base)?,
             ExpressionOp::NumericUnary { operand, facts } => {
@@ -324,9 +332,7 @@ impl FreezeRemap {
             }
             ExpressionOp::Collection(values) => range!(children, values),
             ExpressionOp::Map(values) => range!(map_entries, values),
-            ExpressionOp::Struct { fields }
-            | ExpressionOp::Choice { fields, .. }
-            | ExpressionOp::RouteConstruct { fields, .. } => {
+            ExpressionOp::Struct { fields } | ExpressionOp::Choice { fields, .. } => {
                 range!(constructor_fields, fields)
             }
             ExpressionOp::ValueBlock(id) => side!(value_blocks, id, ValueBlockId),

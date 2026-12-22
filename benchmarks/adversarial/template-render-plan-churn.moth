@@ -1,9 +1,9 @@
 -- template-render-plan-churn.moth
--- Stresses template render-plan construction: nested composition,
--- slots, inserts, before/after wrappers, and runtime template rebuilding.
+-- Stresses render-plan construction with explicitly nested wrappers,
+-- slot replay, named inserts and runtime template rebuilding.
 
 page_title #= "Template Render Plan Churn"
-[$in title:[page_title]]
+[in title:[page_title]]
 
 -- Many small templates to expand the render plan graph.
 t_1 #= [: a1 ]
@@ -21,71 +21,65 @@ t_10 #= [: [t_9] j10 ]
 shell #= [:
     <!doctype html>
     <html>
-    <head><title>[$slot title]</title><style>[$slot style]</style></head>
-    <body>[$slot]</body>
+    <head><title>[from title]</title><style>[from style]</style></head>
+    <body>[from]</body>
     </html>
 ]
 
-style_insert #= [$in style:
+style_insert #= [in style:
     body { font-family: system-ui; }
     .line { padding: 0.25rem; }
 ]
 
-title_insert #= [$in title: [page_title]]
+title_insert #= [in title: [page_title]]
 
 -- Positional-slot churn.
 row_template #= [:
     <div class="row">
-        <span>[$slot 1]</span>
-        <span>[$slot 2]</span>
-        <span>[$slot 3]</span>
-        <span>[$slot]</span>
+        <span>[from 1]</span>
+        <span>[from 2]</span>
+        <span>[from 3]</span>
+        <span>[from]</span>
     </div>
 ]
 
--- Wrapper chains.
-wrap_emphasis #= [$before [:<em class="emphasis">], $after [:</em>]:
-    [$slot]
-]
+-- Wrappers nested in section_b.
+wrap_emphasis #String = [:<em class="emphasis">[from]</em>]
 
-wrap_strong #= [$before [:<strong class="strong">], $after [:</strong>]:
-    [$slot]
-]
+wrap_strong #String = [:<strong class="strong">[from]</strong>]
 
-wrap_code #= [$before [:<code class="code">], $after [:</code>]:
-    [$slot]
-]
+wrap_code #String = [:<code class="code">[from]</code>]
 
 -- Repeated slot replay with default slot.
 replay_box #= [:
     <div class="replay">
-        <span>[$slot]</span>
-        <span>[$slot body]</span>
-        <span>[$slot body]</span>
-        <span>[$slot body]</span>
+        <span>[from]</span>
+        <span>[from body]</span>
+        <span>[from body]</span>
+        <span>[from body]</span>
     </div>
 ]
 
-replay_content #= [$in body: repeated]
+replay_content #= [in body: repeated]
 
 -- Runtime template construction.
-build_lines |count I32| -> String:
+build_lines {count I32  -> String:
     output ~= [: <div class="lines">]
-    loop 0 to count |i|:
+    loop 0 to count |i| {
         ~output = [: [output]<div class="line">line [i]</div>]
-    ;
+    }
     ~output = [: [output]</div>]
     return output
-;
+}
 
-build_rows |count I32| -> String:
+build_rows {count I32  -> String:
     output ~= ""
-    loop 0 to count |i|:
+    loop 0 to count |i| {
         row = [row_template, i, i * 2, i * 3: fallback]
         ~output = [: [output][row]]
-    ;
+    }
     return output
-;
+}
 
 -- Compile-time template DAG.
 header #= [: <h1>[page_title]</h1> ]
@@ -94,7 +88,7 @@ section_a #= [: <section id="a">[intro][replay_box, replay_content: default]</se
 section_b #= [: <section id="b">[wrap_emphasis: [wrap_strong: [wrap_code: code block]]]</section> ]
 
 -- Entry
-run_template_churn ||:
+run_template_churn { :
     io.line("template render plan churn start")
 
     runtime_lines = build_lines(12)
@@ -110,6 +104,6 @@ run_template_churn ||:
     ])
 
     io.line("template render plan churn complete")
-;
+}
 
 run_template_churn()

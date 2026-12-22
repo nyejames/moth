@@ -1,25 +1,25 @@
-`@core/math` provides `F64` constants and helper functions. It belongs to the binding-backed Core package family with no prelude alias, so it requires an explicit dependency clause.
-
-`@core/math` carries Core origin with ExternalBinding backing. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
-
-### Dependency bindings
-
-Bind individual symbols or the whole namespace:
+Import the functions you need from `@core/math`. For example, you
+can limit the opacity of an image without changing its precision.
 
 [codeblock, $code "moth":
-    @core/math PI, sin, clamp
+    @core/math clamp
 
-    @core/math
-
-    angle = math.PI / 2.0
-    result = math.sin(angle)
+    opacity F32 = 1.25
+    bounded = clamp(opacity, 0.0, 1.0)
 ]
 
-A namespace alias creates a file-local name:
+Here `opacity` sets the type of both bounds and the result. `bounded`
+is an `F32` with value `1.0`. For a function such as `sin`, use `F64`.
 
 [codeblock, $code "moth":
     @core/math as math
+
+    angle = math.pi / 2.0
+    result = math.sin(angle)
 ]
+
+This Core package uses external bindings and has no implicit prelude
+alias. See @../../#package-origins-and-backing (Package origins and backing).
 
 ### Constants
 
@@ -31,37 +31,37 @@ A namespace alias creates a file-local name:
     ]
 
     [td:
-        [: `PI`]
+        [: `pi`]
         [: `F64`]
         [: pi]
     ]
 
     [td:
-        [: `TAU`]
+        [: `tau`]
         [: `F64`]
         [: 2 * pi]
     ]
 
     [td:
-        [: `E`]
+        [: `e`]
         [: `F64`]
         [: Euler's number]
     ]
 
     [td:
-        [: `SQRT_2`]
+        [: `sqrt_2`]
         [: `F64`]
         [: square root of 2]
     ]
 
     [td:
-        [: `LN_2`]
+        [: `ln_2`]
         [: `F64`]
         [: natural log of 2]
     ]
 
     [td:
-        [: `LN_10`]
+        [: `ln_10`]
         [: `F64`]
         [: natural log of 10]
     ]
@@ -72,9 +72,15 @@ binary64 identity and checks finiteness before they enter Moth expressions.
 They fold into expressions without runtime lookups. This does not make calls
 to the package's functions compile-time operations.
 
+These are the Moth-facing names. Constants use `snake_case`, with no uppercase
+compatibility aliases. Host implementation names retain their own spelling.
+
 ### Functions
 
-All functions take `F64` parameters and return `F64`. Parameters stay positional-only. Named arguments lack support because binding-backed packages do not expose source-function features.
+All calls use positional arguments. In the table, `T` stands for one
+@../../../generics/#generic-limits (NUMERIC) type per call. The arguments
+and result share that exact type. No conversion reconciles mixed types.
+The other functions keep their `F64` signatures.
 
 [table:
     [th:
@@ -145,8 +151,8 @@ All functions take `F64` parameters and return `F64`. Parameters stay positional
 
     [td:
         [: `abs(x)`]
-        [: `F64`]
-        [: `F64`]
+        [: `T`]
+        [: `T, Error!`]
     ]
 
     [td:
@@ -175,20 +181,20 @@ All functions take `F64` parameters and return `F64`. Parameters stay positional
 
     [td:
         [: `min(a, b)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [: `T, T`]
+        [: `T`]
     ]
 
     [td:
         [: `max(a, b)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [: `T, T`]
+        [: `T`]
     ]
 
     [td:
         [: `clamp(x, min, max)`]
-        [: `F64, F64, F64`]
-        [: `F64`]
+        [: `T, T, T`]
+        [: `T`]
     ]
 
     [td:
@@ -270,13 +276,17 @@ All functions take `F64` parameters and return `F64`. Parameters stay positional
     ]
 ]
 
-The functions declare no typed error slot. A non-finite result is still rejected
-at the shared external `F64` boundary before ordinary Moth code observes it.
+Only `abs` declares a typed error slot. The magnitude of the minimum signed
+integer does not fit its type and returns a numeric overflow error. Unsigned
+values stay unchanged. Floats and decimals keep their precision. Handle or
+propagate the declared error even for types whose magnitude always fits.
+
+A non-finite float result is still rejected
+at the shared external floating-point boundary before ordinary Moth code observes it.
 That boundary is a fatal integrity guard, not implicit built-in failure: it halts
 unless a declared builtin `Error!` contract returns it, with code 304 for a
 non-finite result. `NaN`, positive infinity and negative infinity never become
-valid Moth `F64` values. See @../../../progress (Progress) for current compiler
-support.
+valid Moth `F64` values.
 
 This guard adds no recoverable adapter for a foreign implementation that throws
 unexpectedly or otherwise violates its declared value contract.
@@ -287,7 +297,7 @@ or make this fatal integrity guard catchable.
 ### Numerical contract
 
 Angles are radians for `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and
-`atan2`. `PI` is the radian measure of a half turn and `TAU` of a full turn.
+`atan2`. `pi` is the radian measure of a half turn and `tau` of a full turn.
 
 A mathematical result that is undefined or infinite produces no Moth `F64`.
 The shared external `F64` boundary rejects the non-finite host result with
@@ -313,7 +323,7 @@ argument, fails at the same boundary.
 exceeds `max` the upper bound wins, so the result is `max`.
 
 `atan2(y, x)` returns the angle of the point `(x, y)` from the positive x
-axis, between negative `PI` and `PI`.
+axis, between negative `pi` and `pi`.
 
 `hypot(x, y)` returns the square root of `x * x + y * y` and avoids
 intermediate overflow.
@@ -334,30 +344,20 @@ the nearest `F64` to its mathematical value.
 
 ### Access and return contracts
 
-All parameters use shared access. No function requires mutable access. Every function returns a fresh `F64` value.
-
-### Backend behaviour
-
-HTML-JS lowers each function to a JavaScript `Math` expression. `clamp` lowers to `Math.min(Math.max(x, min), max)`. Constants fold into the expression at compile time.
-
-HTML-Wasm lacks a Wasm lowering for these functions. See @../../../progress (progress matrix) for current target availability.
+All parameters use shared access. No function requires mutable access. Selection preserves the exact input value, including a decimal coefficient and its scale.
 
 ### Unsupported source forms
 
-- Direct symbol-path clauses such as `@core/math/sin` face rejection. Use direct selections or a namespace clause.
-- Named arguments lack support. Binding-backed calls stay positional-only.
-- The package does not expose receiver methods, opaque types or `Error!` channels.
+- Select a name with `@core/math sin` or use a namespace.
+- Pass arguments by position.
+- The package does not expose receiver methods or opaque types.
 
-### Deferred surfaces
+### Numeric types
 
-This package has an `F64`-only API. It provides no `F16`/`F32` overloads or
-generic Math API. An `F64` parameter receives an `F64` value, not an implicit
-conversion from a bound integer or narrower float. Use plain `cast` at a
-concrete typed receiver when conversion is needed. A cast around an `F64`
-result doesn't add native lower-precision support. Richer Math and Wasm
-lowerings remain deferred. Fast Math has a separate contract and doesn't change
-these regular helpers. See @../../../casts (Casts) and
-@../../../progress/packages-and-builders (Packages and builders progress).
+For functions restricted to `F64`, bound integers and narrower floats need an
+explicit `cast` at a concrete typed receiver. Casting the result changes
+its type after the operation. The calculation still uses `F64`.
+See @../../../casts (Casts).
 
 ### Related concepts
 

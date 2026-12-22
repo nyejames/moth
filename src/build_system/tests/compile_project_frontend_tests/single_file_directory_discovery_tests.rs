@@ -13,7 +13,7 @@ fn single_file_remaps_module_type_environment_nominal_fields() {
     let moth_path = dir.join("test.moth");
     fs::write(
         &moth_path,
-        "Point = |\n    value I32,\n|\npoint = Point(1)\n",
+        "Point = (\n    value I32,\n)\npoint = Point(1)\n",
     )
     .expect("should write .moth");
 
@@ -25,7 +25,6 @@ fn single_file_remaps_module_type_environment_nominal_fields() {
 
     let modules = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -103,7 +102,6 @@ fn single_file_rejects_wrong_extension() {
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -136,7 +134,6 @@ fn single_file_rejects_missing_file() {
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -168,7 +165,6 @@ fn single_file_rejects_optional_core_package_not_exposed_by_builder() {
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -198,7 +194,7 @@ fn single_file_without_source_package_dependencies_skips_registered_package_mate
     fs::create_dir_all(&package_root).expect("should create registered package root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nunused || -> I32:\n    return missing_package_value\n;\n",
+        "$export\nunused {  -> I32:\n    return missing_package_value\n}\n",
     )
     .expect("should write semantically invalid unused package");
 
@@ -216,7 +212,6 @@ fn single_file_without_source_package_dependencies_skips_registered_package_mate
 
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -258,7 +253,6 @@ fn directory_project_discovers_multiple_entry_modules() {
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -297,12 +291,12 @@ fn directory_project_remaps_delta_collisions_across_modules() {
     .expect("should write config");
     fs::write(
         dir.join("first/@entry.moth"),
-        "Item = |\n    shared I32,\n    first_only String,\n|\nitem = Item(1, \"first\")\n",
+        "Item = (\n    shared I32,\n    first_only String,\n)\nitem = Item(1, \"first\")\n",
     )
     .expect("should write first entry");
     fs::write(
         dir.join("second/@entry.moth"),
-        "Item = |\n    shared I32,\n    second_only String,\n|\nitem = Item(1, \"second\")\n",
+        "Item = (\n    shared I32,\n    second_only String,\n)\nitem = Item(1, \"second\")\n",
     )
     .expect("should write second entry");
 
@@ -313,7 +307,6 @@ fn directory_project_remaps_delta_collisions_across_modules() {
 
     let modules = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -408,7 +401,6 @@ fn single_file_rejects_source_package_moth_folder_collision() {
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -435,13 +427,13 @@ fn single_file_project_cutoff_after_package_work_refuses_module_admission() {
     fs::create_dir_all(&package_root).expect("should create registered package root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nrender || -> I32:\n    return shared_missing\n;\n",
+        "$export\nrender {  -> I32:\n    return shared_missing\n}\n",
     )
     .expect("should write diagnostically invalid package");
     let moth_path = dir.join("main.moth");
     fs::write(
         &moth_path,
-        "@builder/test/shared render\nvalue = render() catch:\n    then 0\n;\n",
+        "@builder/test/shared render\nvalue = render() catch {\n    then 0\n}\n",
     )
     .expect("should write package consumer");
 
@@ -460,7 +452,6 @@ fn single_file_project_cutoff_after_package_work_refuses_module_admission() {
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -524,13 +515,13 @@ fn check_project_with_root_entry_only_publishes_no_interface() {
 
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &crate::compiler_frontend::build_config::BuildConfigInputSet::new(),
         FrontendCompilationMode::Check,
     );
@@ -575,13 +566,13 @@ fn compile_selected_file(
     let mut project_source_builder = None;
     compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &BuildConfigInputSet::new(),
         mode,
     )

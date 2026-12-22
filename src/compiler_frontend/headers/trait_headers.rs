@@ -1,6 +1,6 @@
 //! Header-stage trait declaration and conformance syntax parsing.
 //!
-//! WHAT: owns parsing of trait declaration shells (`TRAIT must: ... ;`) and conformance shells
+//! WHAT: owns parsing of trait declaration shells (`TRAIT = { ... }`) and conformance shells
 //!       (`Type must TRAIT` / `Type of Generic must TRAIT`) discovered during header parsing.
 //! WHY: extracting these helpers keeps `header_dispatch.rs` focused on top-level declaration
 //!      dispatch/orchestration, while trait-specific syntax rules live in one focused module.
@@ -12,16 +12,18 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, InvalidDeclarationReason, InvalidSignatureMemberReason, SourceScopeConstruct,
+    CapacityResource, DiagnosticToken, InvalidDeclarationReason, InvalidSignatureMemberReason,
+    SourceScopeConstruct,
 };
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::signature_members::parse_trait_requirement_signature_syntax;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_constant_name;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::line_scanning::closer_layout_diagnostic;
-use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenIndex, TokenRef, TokenTag};
+use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenRef, TokenTag};
 use crate::compiler_frontend::traits::syntax::{
     ConformanceTargetKind, ConformanceTargetSyntax, TraitConformanceSyntax, TraitDeclarationSyntax,
     TraitIncompatibilitySyntax, TraitReferenceSyntax, TraitRequirementSyntax,
@@ -86,110 +88,63 @@ fn checked_symbol_id(
 
 pub(super) fn parse_trait_declaration(
     cursor: &mut TokenCursor<'_>,
-    declaration_span: SourceSpan,
+    trait_path: PathId,
+    name_span: SourceSpan,
     declaration_name: StringId,
-    body_opening_span: SourceSpan,
     source_order: usize,
     context: &mut HeaderBuildContext<'_>,
 ) -> TraitHeaderResult<TraitDeclarationSyntax> {
+    let opening = cursor_span(cursor).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "trait opener is missing its source span",
+        )
+    })?;
+    cursor.advance();
     let mut requirements = Vec::new();
-    let name_span = declaration_span;
-    // The caller has already advanced past `must` and its `:`, so the opening site is the token
-    // immediately before the first requirement token. Its index serves the closer's physical-line
-    // check; its span labels a misplaced closer.
-    let body_opening_index = cursor
-        .position()
-        .index()
-        .checked_sub(1)
-        .and_then(TokenIndex::try_from_index)
-        .ok_or_else(|| {
-            HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                CompilerStage::HeaderParsing,
-                "trait declaration body started before its `must:` colon",
-            ))
-        })?;
-    let opening_token = cursor
-        .source_tokens()
-        .token(body_opening_index)
-        .map_err(|_| {
-            HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                CompilerStage::HeaderParsing,
-                "trait declaration could not read its `must:` colon",
-            ))
-        })?;
-    if opening_token.tag() != TokenTag::COLON {
-        return Err(HeaderParseFailure::Infrastructure(
-            InfrastructureFailure::internal(
-                CompilerStage::HeaderParsing,
-                "trait declaration did not start after its `must:` colon",
-            ),
-        ));
-    }
-    let trait_path = context
-        .path_fork
-        .try_intern_child(context.source_file, declaration_name)
-        .ok_or_else(|| {
-            HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
-                CapacityResource::PathNodes,
-                Some(name_span),
-            ))
-        })?;
-
-    skip_cursor_newlines(cursor);
-
+    let mut needs_comma = false;
     loop {
-        match cursor.current().map(TokenRef::tag).unwrap_or(TokenTag::EOF) {
-            TokenTag::END => {
-                let closer_index = TokenIndex::try_from_index(cursor.position().index())
-                    .ok_or_else(|| {
-                        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                            CompilerStage::HeaderParsing,
-                            "trait declaration closer exceeded the source token index space",
-                        ))
-                    })?;
-                let closer_span = cursor_span(cursor).ok_or_else(|| {
-                    HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::HeaderParsing,
-                        "trait declaration closer is missing its authored span",
-                    ))
-                })?;
-                let _ = cursor.advance();
-                // The trait shell ends at this token, so AST never receives it. This owner
-                // reports a misplaced or duplicated closer at the authored `;`.
-                if let Some(diagnostic) = closer_layout_diagnostic(
-                    cursor.source_tokens(),
-                    body_opening_index,
-                    body_opening_span,
-                    closer_index,
-                    closer_span,
-                ) {
-                    return Err(HeaderParseFailure::Diagnostic(diagnostic));
-                }
-                break;
-            }
-
-            TokenTag::EOF => {
-                // The trait body's `must:` colon is the only authored site that can explain which
-                // declaration is still open when the file ends.
-                return Err(HeaderParseFailure::Diagnostic(
-                    token_lexical::unclosed_source_scope(
-                        SourceScopeConstruct::TraitDeclaration,
-                        cursor_span(cursor),
-                        body_opening_span,
-                        None,
-                    ),
-                ));
-            }
-
-            TokenTag::NEWLINE => {
-                skip_cursor_newlines(cursor);
-            }
-
-            _ => {
-                let requirement = parse_trait_requirement(cursor, trait_path, context)?;
-                requirements.push(requirement);
-            }
+        skip_cursor_newlines(cursor);
+        let Some(token) = cursor
+            .current()
+            .filter(|token| token.tag() != TokenTag::EOF)
+        else {
+            return Err(token_lexical::unclosed_source_scope(
+                SourceScopeConstruct::TraitDeclaration,
+                cursor_span(cursor),
+                opening,
+                None,
+            )
+            .into());
+        };
+        if token.tag() == TokenTag::CLOSE_CURLY {
+            let closer = token.source_span();
+            cursor.advance();
+            super::header_dispatch::check_header_closer(cursor, closer)?;
+            break;
         }
+        if needs_comma {
+            if token.tag() != TokenTag::COMMA {
+                let found = DeclarationCursor::new(*cursor)
+                    .current_diagnostic_token(context.string_table)
+                    .map_err(|error| {
+                        InfrastructureFailure::malformed_token_projection(
+                            "trait requirement separator",
+                            error,
+                        )
+                    })?;
+                return Err(token_lexical::expected_token_from_projections(
+                    DiagnosticToken::from_static_tag(TokenTag::COMMA),
+                    found,
+                    cursor_span(cursor),
+                )
+                .into());
+            }
+            cursor.advance();
+        } else {
+            requirements.push(parse_trait_requirement(cursor, trait_path, context)?);
+        }
+        needs_comma = !needs_comma;
     }
 
     Ok(TraitDeclarationSyntax {
@@ -218,11 +173,18 @@ fn parse_trait_requirement(
         ));
     }
     let method_name = checked_symbol_id(first, context.string_table)?;
+    ensure_not_keyword_shadow_identifier(method_name, Some(name_span), context.string_table)?;
+    validate_identifier_naming(
+        method_name,
+        Some(name_span),
+        IdentifierNamingKind::ValueLike,
+        context.string_table,
+    )?;
     let _ = cursor.advance();
 
     if cursor
         .current()
-        .is_none_or(|token| token.tag() != TokenTag::TYPE_PARAMETER_BRACKET)
+        .is_none_or(|token| token.tag() != TokenTag::OPEN_CURLY)
     {
         return Err(HeaderParseFailure::Diagnostic(
             token_lexical::unexpected_token_in_declaration(cursor_span(cursor)),
@@ -245,10 +207,10 @@ fn parse_trait_requirement(
     let mut declaration_cursor = DeclarationCursor::new(*cursor);
     let signature = parse_trait_requirement_signature_syntax(
         &mut declaration_cursor,
-        context.warnings,
         context.string_table,
         method_path,
         context.path_fork,
+        context.pending_defaults,
     )?;
     *cursor = declaration_cursor.canonical_cursor();
 
@@ -321,7 +283,6 @@ pub(super) fn parse_trait_conformance(
         }
         let trait_name = checked_symbol_id(current, context.string_table)?;
         let trait_span = current.source_span();
-        ensure_trait_name_is_all_caps(trait_name, Some(trait_span), context.string_table)?;
 
         traits.push(TraitReferenceSyntax {
             name: trait_name,
@@ -433,7 +394,6 @@ pub(super) fn parse_trait_incompatibility(
         }
         let trait_name = checked_symbol_id(current, context.string_table)?;
         let trait_span = current.source_span();
-        ensure_trait_name_is_all_caps(trait_name, Some(trait_span), context.string_table)?;
 
         incompatible_traits.push(TraitReferenceSyntax {
             name: trait_name,
@@ -516,22 +476,4 @@ pub(super) fn incompatibility_header_path(
                 Some(span),
             ))
         })
-}
-
-pub(super) fn ensure_trait_name_is_all_caps(
-    trait_name: StringId,
-    span: Option<SourceSpan>,
-    string_table: &StringTable,
-) -> TraitHeaderResult<()> {
-    if is_uppercase_constant_name(string_table.resolve(trait_name)) {
-        return Ok(());
-    }
-
-    Err(HeaderParseFailure::Diagnostic(
-        names_declarations::invalid_declaration(
-            InvalidDeclarationReason::InvalidTraitName,
-            Some(trait_name),
-            span,
-        ),
-    ))
 }

@@ -57,14 +57,19 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
         "the writer and MON decoder preserve the negative-zero sign bit"
     );
 
-    assert_fixture(fixture(
-        "writer_document_into_source_const_record",
-        document,
-        "",
-        schema,
-        SourceExpectation::Accept,
-        MonExpectation::Accept(expected),
-    ));
+    assert_fixture(
+        fixture(
+            "writer_document_and_source_const_record_match",
+            document,
+            "",
+            schema,
+            SourceExpectation::Accept,
+            MonExpectation::Accept(expected),
+        )
+        .with_source_override(
+            r#"data #= (text = "line\nwith \"quotes\" and \\ backslash", ratio = -0.0, items = [1, 20])"#,
+        ),
+    );
 
     let map_type = SchemaType::Map {
         key: Box::new(SchemaType::String),
@@ -102,7 +107,7 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
             SourceExpectation::AcceptObserved(map_value),
             MonExpectation::Accept(expected_document),
         )
-        .with_source_override(format!("data = {map_fragment}\n")),
+        .with_source_override("data = [\"first\" = 3, \"second\" = 8]\n"),
     );
 }
 
@@ -110,8 +115,9 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
 fn qualified_writer_input_is_checked_before_qualifier_omission() {
     let _guard = lock_counter_test();
 
-    let point_type = SchemaType::Struct {
-        name: "Point".into(),
+    let point_type = SchemaType::Custom {
+        name: Some("Point".into()),
+        variants: Vec::new(),
         fields: vec![Field::required("x", SchemaType::I32)],
     };
     let point_schema = Schema::record(vec![Field::required("point", point_type)]);
@@ -159,14 +165,15 @@ fn qualified_writer_input_is_checked_before_qualifier_omission() {
     assert_fixture(fixture(
         "writer_qualified_struct_emits_source_anonymous_record",
         emitted_point,
-        "Point = | x I32 |\n",
+        "Point = ( x I32 )\n",
         point_schema,
         SourceExpectation::AcceptObserved(decoded_point.clone()),
         MonExpectation::Accept(decoded_point),
     ));
 
-    let choice_type = SchemaType::Choice {
-        name: "Theme".into(),
+    let choice_type = SchemaType::Custom {
+        name: Some("Theme".into()),
+        fields: Vec::new(),
         variants: vec![Variant::unit("Ready")],
     };
     let choice_schema = Schema::record(vec![Field::required("state", choice_type.clone())]);
@@ -202,7 +209,7 @@ fn qualified_writer_input_is_checked_before_qualifier_omission() {
         expected_contextual_choice
     );
 
-    // gaps.rs mirrors the MON-only choice and control-text fragments as source-gap cases.
+    // Choice parity covers contextual construction; the control-text escape remains a source gap.
 
     let string_schema = Schema::record(vec![Field::required("text", SchemaType::String)]);
     let prepared_string_schema = string_schema

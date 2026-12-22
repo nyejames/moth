@@ -1,10 +1,87 @@
+bound #String = "value"
+
+decorate_const #{label String -> String:
+    return [:decorated:[label]]
+}
+
+decorate {label String -> String:
+    return [:decorated:[label]]
+}
+
+show {n I32 -> String:
+    return [:value=[n]]
+}
+
+count {n I32 -> I32:
+    return n
+}
+
+show_generic type T {values [T] -> String:
+    return [:generic=[values.length()]]
+}
+
+render {-> String:
+    n = 1 + 2
+    return [:[$md:[show(n)]]|[$md:[show_generic([n])]]|[$md:[count(n)]]]
+}
+
+fixed_text {-> [3 Char]:
+    return [:abc]
+}
+
 [$md:
 Const soft line starts here.
 and continues here.
 ]
 
-~[$md:
+[$md:
+value
+
+[bound]
+
+[:child]
+
+[decorate_const("label")]
+
+`[decorate_const("label")]`
+]
+
+$runtime
+[$md:
 # Docs @#docs
 Hello from markdown.
 Soft line break continues here.
 ]
+
+$runtime
+[$md:
+value
+
+[bound]
+
+[:child]
+]
+
+$runtime
+[$md:[decorate("label")]]
+
+$runtime
+[$md:`[decorate("label")]`]
+
+$runtime
+[$md:[show(3)]]
+
+$runtime
+[:[render()]]
+
+$runtime
+[$md:[count(4)]]
+
+$runtime
+[$md:`[fixed_text()]`]
+
+$runtime
+[$md:[fixed_text()]]
+
+$runtime
+[:[fixed_text()]]

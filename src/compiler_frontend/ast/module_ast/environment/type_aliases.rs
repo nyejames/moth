@@ -54,10 +54,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// is folded, and no consumer may observe a provisional target. Stage 3 already sorts the
     /// alias lane by dependency, so one forward pass closes the dependency set.
     ///
-    /// Membership is resolved from the target's parsed named references through the declaration
-    /// file's visibility package. Bare and qualified references both compare their canonical
-    /// declaration paths, so aliases with the same terminal name under different namespaces do
-    /// not collide.
+    /// Membership is resolved from the target's parsed named references: a reference header
+    /// binding already proved contributes its retained declaration path, and every other
+    /// reference resolves through the declaration file's visibility package. Bare and qualified
+    /// references both compare their canonical declaration paths, so aliases with the same
+    /// terminal name under different namespaces do not collide.
     pub(in crate::compiler_frontend::ast) fn aliases_waiting_for_constants(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
@@ -76,12 +77,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let visibility = self.header_visibility(header)?;
             let mut depends_on_waiting = false;
             for_each_named_type_in_parsed_ref(target, &mut |type_reference| {
-                if let VisibleNamedTypeResolution::Declaration(alias_path) =
-                    resolve_visible_named_type_path(type_reference, &visibility)
-                    && waiting.contains(&alias_path)
-                {
-                    depends_on_waiting = true;
-                }
+                let dependency =
+                    type_reference.local_binding().or_else(
+                        || match resolve_visible_named_type_path(type_reference, &visibility) {
+                            VisibleNamedTypeResolution::Declaration(target) => {
+                                Some(*target.local_path())
+                            }
+                            VisibleNamedTypeResolution::External
+                            | VisibleNamedTypeResolution::Unresolved => None,
+                        },
+                    );
+                depends_on_waiting |= dependency.is_some_and(|path| waiting.contains(&path));
             });
             if depends_on_waiting {
                 waiting.insert(header.declaration_path.to_owned());
@@ -168,7 +174,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let scope_context = self
                 .environment_header_scope(header, string_table)
                 .with_file_visibility(Arc::clone(&visibility))
-                .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants));
+                .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
+                .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
             let target_span = parsed_type_span(target);
             let resolved_target = self.resolve_alias_target(
                 target,
@@ -283,7 +290,6 @@ fn parsed_type_span(parsed_type: &ParsedTypeRef) -> Option<SourceSpan> {
         ParsedTypeRef::Named { span, .. }
         | ParsedTypeRef::Qualified { span, .. }
         | ParsedTypeRef::BuiltinBool { span, .. }
-        | ParsedTypeRef::BuiltinString { span, .. }
         | ParsedTypeRef::BuiltinChar { span, .. }
         | ParsedTypeRef::BuiltinFixedScalar { span, .. }
         | ParsedTypeRef::BuiltinNumber { span, .. }
@@ -344,7 +350,6 @@ fn first_authored_type_name(target: &ParsedTypeRef) -> Option<StringId> {
         ParsedTypeRef::Applied { base, .. } => first_authored_type_name(base),
         ParsedTypeRef::Inferred
         | ParsedTypeRef::BuiltinBool { .. }
-        | ParsedTypeRef::BuiltinString { .. }
         | ParsedTypeRef::BuiltinChar { .. }
         | ParsedTypeRef::BuiltinFixedScalar { .. }
         | ParsedTypeRef::BuiltinNumber { .. }

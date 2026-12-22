@@ -1,8 +1,8 @@
-items #= {1, 2}
-holder #= [$html:<b[$supplied note:[" note"]]></b>]
+holder #= [$html:<b[if from note:[" note"]]></b>]
+
 outer #= [:
     [holder:
-        [$in note:[loop items |x|:[x]]]
+        [in note:[loop true:x]]
     ]
 ]
 [:[outer]]

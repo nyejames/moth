@@ -1,12 +1,12 @@
-//! Template-head value renderability classification.
-//!
-//! WHAT: determines whether a semantic type is allowed as a non-template,
-//!       non-path expression in a template head.
-//! WHY: `TypeEnvironment` supplies semantic shape queries for each canonical `TypeId`.
+//! Builtin formatting policy for text bodies and routed text slot payloads.
 
+use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use moth_lexical::numeric::fixed_scalar::FixedScalarClass;
+use crate::compiler_frontend::source::SourceSpan;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 
 /// Returns `true` if `type_id` is a scalar or textual type that can be
 /// rendered directly into template output.
@@ -37,4 +37,46 @@ pub(crate) fn is_template_renderable_type(
     type_environment
         .fixed_scalar(type_id)
         .is_some_and(|scalar| scalar.class() != FixedScalarClass::Octet)
+}
+
+pub(crate) fn validate_text_body_value(
+    type_id: TypeId,
+    span: Option<SourceSpan>,
+    environment: &TypeEnvironment,
+) -> Result<(), TemplateError> {
+    if is_template_renderable_type(type_id, environment)
+        || environment.collection_element_type(type_id) == Some(environment.builtins().char)
+    {
+        return Ok(());
+    }
+    Err(templates::invalid_template_structure(
+        InvalidTemplateStructureReason::UnsupportedTypeInTemplateHead { type_id },
+        span,
+    )
+    .into())
+}
+
+/// Maximum scalar width of the builtin formatter, independent of a value's runtime payload.
+pub(super) fn maximum_scalar_format_width(
+    type_id: TypeId,
+    environment: &TypeEnvironment,
+) -> Option<usize> {
+    let builtins = environment.builtins();
+    if type_id == builtins.char {
+        return Some(1);
+    }
+    if type_id == builtins.bool {
+        return Some(5);
+    }
+    Some(match environment.fixed_scalar(type_id)? {
+        FixedScalar::I8 => 4,
+        FixedScalar::I16 => 6,
+        FixedScalar::I32 => 11,
+        FixedScalar::I64 => 20,
+        FixedScalar::U8 => 3,
+        FixedScalar::U16 => 5,
+        FixedScalar::U32 => 10,
+        FixedScalar::U64 => 20,
+        FixedScalar::F16 | FixedScalar::F32 | FixedScalar::F64 | FixedScalar::Byte => return None,
+    })
 }

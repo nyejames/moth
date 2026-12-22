@@ -28,6 +28,7 @@ pub(crate) type CandidateRoot<'p> = CandidateEdge<'p>;
 pub(crate) struct CandidateCall<E> {
     pub target: ResolvedCallableTarget,
     pub evaluation: CallableEvaluation,
+    pub receiver_access: Option<CallAccessMode>,
     pub arguments: Vec<ResolvedArgument<E>>,
     pub handling: Option<HandlingRecord>,
     pub requires_external_float_validation: bool,
@@ -49,6 +50,7 @@ pub(crate) enum CompletedOperation<E> {
     FieldAccess {
         base: E,
         field: StringId,
+        common_index: u32,
     },
     NumericUnary {
         operand: E,
@@ -118,11 +120,6 @@ pub(crate) enum CompletedOperation<E> {
     Choice {
         tag: u32,
         fields: Vec<ConstructorField<E>>,
-    },
-    RouteConstruct {
-        tag: u32,
-        fields: Vec<ConstructorField<E>>,
-        future_input: bool,
     },
     ValueBlock(ValueBlock),
     RuntimeTemplate(OwnedRuntimeTemplateHandoff),

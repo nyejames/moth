@@ -10,6 +10,7 @@ use super::result_type::{infer_inline_result_type, receiver_type_mismatch_contex
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, AuthoredBranchRange, ExprId,
@@ -49,7 +50,7 @@ use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_ex
 use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id,
 };
-use crate::compiler_frontend::utilities::token_scan::ExpressionBoundaryDepth;
+use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 /// True when every value of one inline branch completed at its parse position.
@@ -84,14 +85,61 @@ pub(super) struct InlineThenElseOutput {
     pub(super) generic_request_ranges: IfGenericRequestRanges,
 }
 
+enum InlineValues {
+    Single(StatementExpression),
+    Multiple(Vec<StatementExpression>),
+}
+
+impl InlineValues {
+    fn is_ready(&self) -> bool {
+        match self {
+            Self::Single(value) => matches!(value, StatementExpression::Built(_)),
+            Self::Multiple(values) => branch_values_are_ready(values),
+        }
+    }
+
+    fn into_values(self) -> Vec<StatementExpression> {
+        match self {
+            Self::Single(value) => vec![value],
+            Self::Multiple(values) => values,
+        }
+    }
+}
+
 struct ParsedInlineBranchValues {
     then_span: Option<SourceSpan>,
     else_span: Option<SourceSpan>,
     then_range: AuthoredBranchRange,
     else_range: AuthoredBranchRange,
-    then_values: Vec<StatementExpression>,
-    else_values: Vec<StatementExpression>,
+    then_values: InlineValues,
+    else_values: InlineValues,
     generic_request_ranges: IfGenericRequestRanges,
+}
+
+/// An inline sibling can wait on a nested directive operand without replaying the completed
+/// sibling or losing its authored expression and generic request boundaries.
+pub(crate) enum InlineBranchWait {
+    Then(ThenStart),
+    Else(ElseStart),
+}
+
+pub(crate) struct ThenStart {
+    index: usize,
+    span: Option<SourceSpan>,
+    request_start: usize,
+    value_start: SourceSpan,
+    position: usize,
+}
+
+pub(crate) struct ElseStart {
+    then_values: InlineValues,
+    then_span: Option<SourceSpan>,
+    then_range: AuthoredBranchRange,
+    then_request_start: usize,
+    then_request_end: usize,
+    span: Option<SourceSpan>,
+    value_start: SourceSpan,
+    position: usize,
 }
 
 /// The result of parsing the shared inline `then`/`else` shape.
@@ -249,86 +297,241 @@ fn parse_inline_then_else_with_target(
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     target: &ActiveValueProductionTarget,
+    multiple: bool,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> InlineThenElseResult<ParsedInlineBranchValues> {
-    let then_request_start = then_context.generic_request_checkpoint();
-    let then_index = token_stream.position();
-    let then_span = Some(token_stream.current_span());
-    token_stream.advance(); // consume `then`
-
-    if token_stream.current_tag() == TokenTag::NEWLINE {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::InlineValueIfMultiline,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // A retained newline is a multiline form. Every other definite boundary means
-    // the branch has no value and must not reach expression evaluation.
-    if is_missing_produced_value_boundary(token_stream.current_tag()) {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::ExpectedValueAfterThen,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    let then_start = token_stream.current_span();
-    let then_values = parse_retained_produced_values(ProducedValuesParseInput {
-        token_stream,
-        context: then_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        target,
-        string_table,
-        path_fork,
-    })?;
-    let then_end = token_stream.previous_span().unwrap_or(then_start);
-    let then_request_end = then_context.generic_request_checkpoint();
-
-    require_else_inline(token_stream, then_index)?;
-    let else_span = Some(token_stream.current_span());
-    token_stream.advance(); // consume `else`
-
-    reject_else_then(token_stream)?;
-    reject_newline_after_else(token_stream)?;
-    reject_empty_value_after_else(token_stream)?;
-
-    let else_start = token_stream.current_span();
-    let else_values = parse_retained_produced_values(ProducedValuesParseInput {
-        token_stream,
-        context: else_context,
-        type_interner,
-        expression_builder,
-        const_values,
-        target,
-        string_table,
-        path_fork,
-    })?;
-    let else_end = token_stream.previous_span().unwrap_or(else_start);
-    let else_request_end = else_context.generic_request_checkpoint();
-
-    Ok(ParsedInlineBranchValues {
-        then_values,
-        else_values,
-        then_span,
-        else_span,
-        then_range: AuthoredBranchRange {
-            start: then_start,
-            end: then_end,
+    let saved =
+        else_context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::InlineBranches(_)));
+    let (saved_then, saved_else) = match saved {
+        Some(DirectiveFrame::InlineBranches(saved)) => match *saved {
+            InlineBranchWait::Then(saved) => (Some(saved), None),
+            InlineBranchWait::Else(saved) => (None, Some(saved)),
         },
+        _ => (None, None),
+    };
+    let else_start = match saved_else {
+        Some(saved) => {
+            token_stream.set_position(saved.position)?;
+            saved
+        }
+        None => {
+            let then_start = if let Some(saved) = saved_then {
+                token_stream.set_position(saved.position)?;
+                saved
+            } else {
+                begin_inline_then(token_stream, then_context)?
+            };
+            let then_follows = !multiple && inline_else_follows_before_statement_end(token_stream);
+            let parsed = parse_inline_values(
+                token_stream,
+                then_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                target,
+                multiple,
+                Some(then_follows),
+                string_table,
+                path_fork,
+            );
+            let then_values = match parsed {
+                Ok(values) => values,
+                Err(error) => {
+                    return DirectiveFrame::retain(Err(error), || {
+                        DirectiveFrame::InlineBranches(Box::new(InlineBranchWait::Then(then_start)))
+                    });
+                }
+            };
+            let then_end = token_stream
+                .previous_span()
+                .unwrap_or(then_start.value_start);
+            let then_request_end = then_context.generic_request_checkpoint();
+            if then_follows {
+                token_stream.skip_newlines();
+            }
+            require_else_inline(token_stream, then_start.index)?;
+            let else_span = Some(token_stream.current_span());
+            token_stream.advance();
+            reject_else_then(token_stream)?;
+            reject_newline_after_else(token_stream)?;
+            reject_empty_value_after_else(token_stream)?;
+            ElseStart {
+                then_values,
+                then_span: then_start.span,
+                then_range: AuthoredBranchRange {
+                    start: then_start.value_start,
+                    end: then_end,
+                },
+                then_request_start: then_start.request_start,
+                then_request_end,
+                span: else_span,
+                value_start: token_stream.current_span(),
+                position: token_stream.position(),
+            }
+        }
+    };
+    let parsed = parse_inline_values(
+        token_stream,
+        else_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        target,
+        multiple,
+        None,
+        string_table,
+        path_fork,
+    );
+    let else_values = match parsed {
+        Ok(values) => values,
+        Err(error) => {
+            return DirectiveFrame::retain(Err(error), || {
+                DirectiveFrame::InlineBranches(Box::new(InlineBranchWait::Else(else_start)))
+            });
+        }
+    };
+    let else_end = token_stream
+        .previous_span()
+        .unwrap_or(else_start.value_start);
+    let else_request_end = else_context.generic_request_checkpoint();
+    Ok(ParsedInlineBranchValues {
+        then_values: else_start.then_values,
+        else_values,
+        then_span: else_start.then_span,
+        else_span: else_start.span,
+        then_range: else_start.then_range,
         else_range: AuthoredBranchRange {
-            start: else_start,
+            start: else_start.value_start,
             end: else_end,
         },
         generic_request_ranges: IfGenericRequestRanges {
-            then_branch: GenericRequestRange::new(then_request_start, then_request_end),
-            else_branch: GenericRequestRange::new(then_request_end, else_request_end),
+            then_branch: GenericRequestRange::new(
+                else_start.then_request_start,
+                else_start.then_request_end,
+            ),
+            else_branch: GenericRequestRange::new(else_start.then_request_end, else_request_end),
         },
     })
+}
+
+fn begin_inline_then(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+) -> InlineThenElseResult<ThenStart> {
+    let index = token_stream.position();
+    let span = Some(token_stream.current_span());
+    token_stream.advance();
+    let value_start = token_stream.current_span();
+    if token_stream.current_tag() == TokenTag::NEWLINE {
+        return Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::InlineValueIfMultiline,
+            Some(value_start),
+        )
+        .into());
+    }
+    if is_missing_produced_value_boundary(token_stream.current_tag()) {
+        return Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::ExpectedValueAfterThen,
+            Some(value_start),
+        )
+        .into());
+    }
+    Ok(ThenStart {
+        index,
+        span,
+        request_start: context.generic_request_checkpoint(),
+        value_start,
+        position: token_stream.position(),
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "inline branches share parser state and retain their exact receiving policy"
+)]
+fn parse_inline_values(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    target: &ActiveValueProductionTarget,
+    multiple: bool,
+    then_else_follows: Option<bool>,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> InlineThenElseResult<InlineValues> {
+    if multiple {
+        return parse_retained_produced_values(ProducedValuesParseInput {
+            token_stream,
+            context,
+            type_interner,
+            expression_builder,
+            const_values,
+            target,
+            string_table,
+            path_fork,
+        })
+        .map(InlineValues::Multiple);
+    }
+    let expected_type_id = target.result_type_ids.first().copied();
+    let mut expected_type = expected_type_id.map_or(ExpectedType::Infer, ExpectedType::Known);
+    let mut cast_target_context = cast_target_context_for_inline_branch(
+        expected_type_id,
+        type_interner,
+        string_table,
+        path_fork,
+    );
+    let mut input = ExpressionParseInput::ordinary(
+        ExpressionParseResources {
+            token_stream,
+            scope_context: context,
+            type_interner,
+            expression_builder,
+            const_values,
+            expected_type: &mut expected_type,
+            cast_target_context: &mut cast_target_context,
+            value_mode: &ValueMode::ImmutableOwned,
+            string_table,
+            path_fork,
+        },
+        false,
+    )
+    .with_numeric_deferral_owner();
+    if expected_type_id.is_none() {
+        input = input.with_retained_pending_numeric_fragment();
+    }
+    let expression = match then_else_follows {
+        Some(true) => create_expression_until(input, &[TokenTag::ELSE]),
+        Some(false) => create_expression_until(
+            input,
+            &[
+                TokenTag::NEWLINE,
+                TokenTag::EOF,
+                TokenTag::COMMA,
+                TokenTag::CLOSE_PARENTHESIS,
+                TokenTag::CLOSE_CURLY,
+                TokenTag::CASE,
+                TokenTag::WHEN,
+            ],
+        ),
+        None => create_expression_with_trailing_newline_policy(input),
+    };
+    let value = match expression {
+        Ok(expression) => StatementExpression::Built(expression.id()),
+        Err(error) => {
+            let deferral = error.take_numeric_deferral("an inline value branch")?;
+            StatementExpression::Retained(deferred_numeric_expression(
+                deferral.items,
+                deferral.expected,
+                deferral.value_mode,
+                deferral.span,
+                deferral.suffix,
+            ))
+        }
+    };
+    Ok(InlineValues::Single(value))
 }
 
 /// Parses the shared `then <branch> else <branch>` inline shape.
@@ -354,299 +557,82 @@ pub(super) fn parse_inline_then_else(
     let expected_result_type_ids = target.result_type_ids.clone();
     let receiver_kind = target.receiver_kind;
 
-    if expected_result_type_ids.len() > 1 || target.expected_arity.is_some_and(|arity| arity > 1) {
-        let parsed = parse_inline_then_else_with_target(
-            token_stream,
-            then_context,
-            else_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            &target,
-            string_table,
-            path_fork,
-        )?;
-
-        // A branch that retained a numeric origin keeps the whole inline block for the body root,
-        // where this block's own constructor runs once with the resolved values.
-        if !branch_values_are_ready(&parsed.then_values)
-            || !branch_values_are_ready(&parsed.else_values)
-        {
-            let then_body = inline_branch_body(
-                parsed.then_values,
-                parsed.then_span,
-                then_context.scope,
-                then_context,
-                &target,
-            )?;
-            let else_body = inline_branch_body(
-                parsed.else_values,
-                parsed.else_span,
-                else_context.scope,
-                else_context,
-                &target,
-            )?;
-
-            return Ok(InlineThenElseOutcome::Retained {
-                then_body,
-                else_body,
-                then_range: parsed.then_range,
-                else_range: parsed.else_range,
-                generic_request_ranges: parsed.generic_request_ranges,
-            });
-        }
-
-        let then_values = into_built_values(parsed.then_values)?;
-        let else_values = into_built_values(parsed.else_values)?;
-
-        if target.needs_slot_inference() {
-            return Ok(InlineThenElseOutcome::Complete(InlineThenElseOutput {
-                then_span: parsed.then_span,
-                else_span: parsed.else_span,
-                then_range: parsed.then_range,
-                else_range: parsed.else_range,
-                then_values,
-                else_values,
-                needs_slot_inference: true,
-                result_type_ids: Vec::new(),
-                generic_request_ranges: parsed.generic_request_ranges,
-            }));
-        }
-
-        let result_type_ids = expected_result_type_ids;
-
-        return Ok(InlineThenElseOutcome::Complete(InlineThenElseOutput {
-            then_span: parsed.then_span,
-            else_span: parsed.else_span,
-            then_range: parsed.then_range,
-            else_range: parsed.else_range,
-            then_values,
-            else_values,
-            needs_slot_inference: false,
-            result_type_ids,
-            generic_request_ranges: parsed.generic_request_ranges,
-        }));
-    }
-
-    let then_index = token_stream.position();
-    let then_span = Some(token_stream.current_span());
-    let then_request_start = then_context.generic_request_checkpoint();
-    token_stream.advance(); // consume `then`
-
-    if token_stream.current_tag() == TokenTag::NEWLINE {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::InlineValueIfMultiline,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // A retained newline is a multiline form. Every other definite boundary means
-    // the branch has no value and must not reach expression evaluation.
-    if is_missing_produced_value_boundary(token_stream.current_tag()) {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::ExpectedValueAfterThen,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // Single-value inline form uses the first expected result type when one is available.
-    let expected_type_id = expected_result_type_ids.first().copied();
-    let mut then_expr_type = expected_type_id
-        .map(ExpectedType::Known)
-        .unwrap_or(ExpectedType::Infer);
-    let mut then_cast_target_context = cast_target_context_for_inline_branch(
-        expected_type_id,
-        type_interner,
-        string_table,
-        path_fork,
-    );
-
-    // An authored `else` keeps the existing bounded branch parse. Without one,
-    // stop at the first receiving boundary so the missing-keyword diagnostic
-    let else_follows = inline_else_follows_before_statement_end(token_stream);
-    let then_start = token_stream.current_span();
-
-    let input = ExpressionParseInput::until(ExpressionParseResources {
+    let multiple =
+        expected_result_type_ids.len() > 1 || target.expected_arity.is_some_and(|arity| arity > 1);
+    let parsed = parse_inline_then_else_with_target(
         token_stream,
-        scope_context: then_context,
+        then_context,
+        else_context,
         type_interner,
         expression_builder,
         const_values,
-        expected_type: &mut then_expr_type,
-        cast_target_context: &mut then_cast_target_context,
-        value_mode: &ValueMode::ImmutableOwned,
+        &target,
+        multiple,
         string_table,
         path_fork,
-    });
-    // This branch owns its numeric deferral: a value that still depends on an unresolved origin
-    // is retained for the body root instead of escaping as a non-owning failure.
-    let mut input = input.with_numeric_deferral_owner();
-    if expected_type_id.is_none() {
-        // An unresolved slot has no destination yet, so a literal-only branch must stay
-        // unresolved too; a known slot materialises it through its own expectation.
-        input = input.with_retained_pending_numeric_fragment();
-    }
-    let then_stops: &[TokenTag] = if else_follows {
-        &[TokenTag::ELSE]
-    } else {
-        &[
-            TokenTag::NEWLINE,
-            TokenTag::END,
-            TokenTag::EOF,
-            TokenTag::COMMA,
-            TokenTag::CLOSE_PARENTHESIS,
-            TokenTag::CLOSE_CURLY,
-        ]
-    };
-    let then_value =
-        match create_expression_until(input, then_stops).map(|expression| expression.id()) {
-            Ok(expression) => StatementExpression::Built(expression),
-            Err(error) => {
-                let deferral = error.take_numeric_deferral(
-                    "an inline value-if branch whose receiving site is not resolved yet",
-                )?;
-                StatementExpression::Retained(deferred_numeric_expression(
-                    deferral.items,
-                    deferral.expected,
-                    deferral.value_mode,
-                    deferral.span,
-                    deferral.suffix,
-                ))
-            }
-        };
-    let then_end = token_stream.previous_span().unwrap_or(then_start);
-    let then_request_end = then_context.generic_request_checkpoint();
+    )?;
+    let ParsedInlineBranchValues {
+        then_values,
+        else_values,
+        then_span,
+        else_span,
+        then_range,
+        else_range,
+        generic_request_ranges,
+    } = parsed;
 
-    if else_follows {
-        // An authored `else` on a later line still belongs to this value-if: the scan above only
-        // follows expression-continuation newlines, so the cursor rests on the newline before it.
-        // Skipping it lets `require_else_inline` report the authored multiline form instead of a
-        // missing `else` at the first receiving boundary.
-        token_stream.skip_newlines();
-    }
-    require_else_inline(token_stream, then_index)?;
-    let else_span = Some(token_stream.current_span());
-    token_stream.advance(); // consume `else`
-
-    reject_else_then(token_stream)?;
-    reject_newline_after_else(token_stream)?;
-
-    reject_empty_value_after_else(token_stream)?;
-
-    let mut else_expr_type = expected_type_id
-        .map(ExpectedType::Known)
-        .unwrap_or(ExpectedType::Infer);
-    let mut else_cast_target_context = cast_target_context_for_inline_branch(
-        expected_type_id,
-        type_interner,
-        string_table,
-        path_fork,
-    );
-    let else_expression_start_index = token_stream.position();
-    let else_start = token_stream.current_span();
-    let input = ExpressionParseInput::ordinary(
-        ExpressionParseResources {
-            token_stream,
-            scope_context: else_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            expected_type: &mut else_expr_type,
-            cast_target_context: &mut else_cast_target_context,
-            value_mode: &ValueMode::ImmutableOwned,
-            string_table,
-            path_fork,
-        },
-        false,
-    );
-    // The else branch owns its numeric deferral for the same reason as the then branch.
-    let mut input = input.with_numeric_deferral_owner();
-    if expected_type_id.is_none() {
-        input = input.with_retained_pending_numeric_fragment();
-    }
-    let else_value = match create_expression_with_trailing_newline_policy(input)
-        .map(|expression| expression.id())
-    {
-        Ok(expression) => StatementExpression::Built(expression),
-        Err(error) => {
-            let deferral = error.take_numeric_deferral(
-                "an inline value-if branch whose receiving site is not resolved yet",
-            )?;
-            StatementExpression::Retained(deferred_numeric_expression(
-                deferral.items,
-                deferral.expected,
-                deferral.value_mode,
-                deferral.span,
-                deferral.suffix,
-            ))
-        }
-    };
-    let else_end = token_stream.previous_span().unwrap_or(else_start);
-    let else_request_end = else_context.generic_request_checkpoint();
-
-    if !same_logical_line(token_stream, then_index, else_expression_start_index) {
-        return Err(choices_control_flow::invalid_control_flow_statement(
-            InvalidControlFlowStatementReason::InlineValueIfMultiline,
-            else_span,
-        )
-        .into());
-    }
-
-    // A branch that still depends on an unresolved numeric origin keeps the whole inline block:
-    // the enclosing body root resolves the values and re-runs this form's constructor once.
-    if !matches!(then_value, StatementExpression::Built(_))
-        || !matches!(else_value, StatementExpression::Built(_))
-    {
-        let then_body = inline_branch_body(
-            vec![then_value],
-            then_span,
-            then_context.scope,
-            then_context,
-            &target,
-        )?;
-        let else_body = inline_branch_body(
-            vec![else_value],
-            else_span,
-            else_context.scope,
-            else_context,
-            &target,
-        )?;
-
+    if !then_values.is_ready() || !else_values.is_ready() {
         return Ok(InlineThenElseOutcome::Retained {
-            then_body,
-            else_body,
-            then_range: AuthoredBranchRange {
-                start: then_start,
-                end: then_end,
-            },
-            else_range: AuthoredBranchRange {
-                start: else_start,
-                end: else_end,
-            },
-            generic_request_ranges: IfGenericRequestRanges {
-                then_branch: GenericRequestRange::new(then_request_start, then_request_end),
-                else_branch: GenericRequestRange::new(then_request_end, else_request_end),
-            },
+            then_body: inline_branch_body(
+                then_values.into_values(),
+                then_span,
+                then_context.scope,
+                then_context,
+                &target,
+            )?,
+            else_body: inline_branch_body(
+                else_values.into_values(),
+                else_span,
+                else_context.scope,
+                else_context,
+                &target,
+            )?,
+            then_range,
+            else_range,
+            generic_request_ranges,
         });
     }
-
-    let StatementExpression::Built(then_expr) = then_value else {
-        return Err(InfrastructureFailure::internal(
+    if multiple {
+        let then_values = into_built_values(then_values.into_values())?;
+        let else_values = into_built_values(else_values.into_values())?;
+        let needs_slot_inference = target.needs_slot_inference();
+        return Ok(InlineThenElseOutcome::Complete(InlineThenElseOutput {
+            then_span,
+            else_span,
+            then_range,
+            else_range,
+            then_values,
+            else_values,
+            needs_slot_inference,
+            result_type_ids: if needs_slot_inference {
+                Vec::new()
+            } else {
+                expected_result_type_ids
+            },
+            generic_request_ranges,
+        }));
+    }
+    let (
+        InlineValues::Single(StatementExpression::Built(then_expr)),
+        InlineValues::Single(StatementExpression::Built(else_expr)),
+    ) = (then_values, else_values)
+    else {
+        crate::compiler_bug!(
             CompilerStage::AstConstruction,
-            "an inline then branch reported ready while holding a retained value",
-        )
-        .into());
+            "ready single-result inline branches each own one expression"
+        );
     };
-    let StatementExpression::Built(else_expr) = else_value else {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "an inline else branch reported ready while holding a retained value",
-        )
-        .into());
-    };
-
+    let expected_type_id = expected_result_type_ids.first().copied();
     let then_type = expression_builder
         .view(then_expr)?
         .require_single(ValueReceiverContext::Then)?;
@@ -688,14 +674,8 @@ pub(super) fn parse_inline_then_else(
     Ok(InlineThenElseOutcome::Complete(InlineThenElseOutput {
         then_span,
         else_span,
-        then_range: AuthoredBranchRange {
-            start: then_start,
-            end: then_end,
-        },
-        else_range: AuthoredBranchRange {
-            start: else_start,
-            end: else_end,
-        },
+        then_range,
+        else_range,
         then_values: vec![then_expr],
         else_values: vec![else_expr],
         needs_slot_inference: false,
@@ -704,10 +684,7 @@ pub(super) fn parse_inline_then_else(
         } else {
             expected_result_type_ids.to_vec()
         },
-        generic_request_ranges: IfGenericRequestRanges {
-            then_branch: GenericRequestRange::new(then_request_start, then_request_end),
-            else_branch: GenericRequestRange::new(then_request_end, else_request_end),
-        },
+        generic_request_ranges,
     }))
 }
 
@@ -738,11 +715,12 @@ fn inline_else_follows_before_statement_end(token_stream: &mut AstCursor) -> boo
     let stop_tokens = [
         TokenTag::ELSE,
         TokenTag::NEWLINE,
-        TokenTag::END,
         TokenTag::EOF,
         TokenTag::COMMA,
         TokenTag::CLOSE_PARENTHESIS,
         TokenTag::CLOSE_CURLY,
+        TokenTag::CASE,
+        TokenTag::WHEN,
     ];
     let resume = token_stream.position();
     let follows = inline_else_follows_from_position(token_stream, &stop_tokens);
@@ -761,7 +739,7 @@ fn inline_else_follows_from_position(
 ) -> bool {
     loop {
         let scan_start = token_stream.position();
-        let mut depth = ExpressionBoundaryDepth::default();
+        let mut depth = NestingDepth::default();
         while !token_stream.is_at_end() {
             if depth.is_top_level() && stop_tokens.contains(&token_stream.current_tag()) {
                 break;

@@ -223,7 +223,8 @@ fn shared_unary_materialisation_uses_current_receivers_and_canonical_types() {
     );
 
     let receiver = builtin_type_ids::fixed_scalar(FixedScalar::U64);
-    state.add_receiver_witness(class, receiver, None, &environment);
+    let order = state.take_authored_order();
+    state.add_ordered_receiver_witness(class, receiver, None, order, &environment);
     expected = receiver;
     for _ in 0..depth {
         expected = environment.intern_map(expected, expected);
@@ -265,7 +266,8 @@ fn shared_unary_projection_preserves_child_identity_and_linear_output_size() {
         );
 
         let receiver = builtin_type_ids::fixed_scalar(FixedScalar::U64);
-        state.add_receiver_witness(class, receiver, None, &environment);
+        let order = state.take_authored_order();
+        state.add_ordered_receiver_witness(class, receiver, None, order, &environment);
         let projected = project_exact_shape(&mut state, root)
             .expect("exact projection after receiver mutation");
         assert_ne!(projected, root);
@@ -366,7 +368,8 @@ fn shared_unary_leaf_pinning_processes_shared_numeric_node_once() {
         .expect("numeric leaf");
     let root = shared_unary_dag(&mut state, declared_type, parameters, leaf, 12);
     let expected = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    state.add_receiver_witness(class, expected, None, &environment);
+    let order = state.take_authored_order();
+    state.add_ordered_receiver_witness(class, expected, None, order, &environment);
     for invocation in 1..=2 {
         reset_ast_counters();
         pin_numeric_leaves(&mut state, &environment, root, None, invocation as u64)
@@ -401,7 +404,8 @@ fn shared_unary_shape_pinning_applies_later_stronger_pin() {
         .expect("numeric leaf");
     let root = shared_unary_dag(&mut state, declared_type, parameters, leaf, 12);
     let receiver = builtin_type_ids::fixed_scalar(FixedScalar::F64);
-    state.add_receiver_witness(class, receiver, None, &environment);
+    let order = state.take_authored_order();
+    state.add_ordered_receiver_witness(class, receiver, None, order, &environment);
     pin_numeric_shape(&mut state, root, NumericPin::Bound);
     assert_eq!(state.class_pinned_family(class), Some(NumericFamily::Whole));
     assert_eq!(

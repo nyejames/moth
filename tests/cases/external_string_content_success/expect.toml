@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["external_string_content_success literal template"]
+rendered_output_exact = "external_string_content_success literal template/λ🙂\nλ🙂"

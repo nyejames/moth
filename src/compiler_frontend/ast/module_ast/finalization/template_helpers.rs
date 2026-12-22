@@ -20,7 +20,8 @@ use crate::compiler_frontend::ast::templates::tir::{
     prepare_tir_view,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplateStructureReason};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -28,11 +29,11 @@ use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterface
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// A prepared template finishes as a folded value, runtime proof or slot insert helper.
+/// A prepared template finishes as a folded value, runtime proof or structural helper.
 pub(super) enum FinalizedTemplateValue {
-    Folded(ConstStringValue, SyntheticInterfaceProvenance),
+    Folded(Option<ConstStringValue>, SyntheticInterfaceProvenance),
     Runtime(TemplatePreparation),
-    SlotInsertHelper,
+    Structural(InvalidTemplateStructureReason),
 }
 
 /// Prepares and finalizes one exact template value for its owning boundary.
@@ -63,6 +64,9 @@ pub(super) fn finalize_template_value(
         TemplateTirPhase::Composed,
         reference.context,
     )?;
+    if let Some(kind) = store.stored_template_kind(*reference) {
+        return Ok(FinalizedTemplateValue::Structural(kind.escape_reason()));
+    }
 
     // Preparation validates and classifies the exact view before reducer
     // folding. Its compact result is the sole final-value decision source.
@@ -73,16 +77,13 @@ pub(super) fn finalize_template_value(
         preparation_mode,
         fold_inputs.external_package_registry,
     )?;
-    let fold_preparation = match preparation.outcome {
-        TemplatePreparationOutcome::SlotInsertHelper => {
-            increment_ast_counter(AstCounter::TirFinalizationFoldSuccesses);
-            return Ok(FinalizedTemplateValue::SlotInsertHelper);
-        }
-        TemplatePreparationOutcome::Runtime(_) => {
-            return Ok(FinalizedTemplateValue::Runtime(preparation));
-        }
-        TemplatePreparationOutcome::Foldable => preparation,
-    };
+    if let Some(kind) = preparation.stored_template_kind() {
+        return Ok(FinalizedTemplateValue::Structural(kind.escape_reason()));
+    }
+    if matches!(preparation.outcome, TemplatePreparationOutcome::Runtime(_)) {
+        return Ok(FinalizedTemplateValue::Runtime(preparation));
+    }
+    let fold_preparation = preparation;
 
     let mut fold_context = TirFoldContext::new(
         fold_inputs.string_table,
@@ -91,6 +92,9 @@ pub(super) fn finalize_template_value(
         fold_inputs.external_package_registry,
         fold_inputs.template_const_loop_iteration_limit,
     );
+    // A text root can still own an ordered site, such as a slot-loop source whose elements are
+    // typed aggregates.
+    fold_context.eager_ordered_types = Some(fold_inputs.types);
     let mut result = fold_prepared_template(&fold_preparation, view, &mut fold_context)?;
     if let Some(diagnostic) = result.take_required_diagnostic() {
         if matches!(preparation_mode, TemplatePreparationMode::ConstRequired) {
@@ -104,8 +108,17 @@ pub(super) fn finalize_template_value(
     }
     let provenance = result.provenance;
     let folded = match result.emission {
-        TemplateEmission::NoOutput => ConstStringValue::Text(fold_context.string_table.intern("")),
-        TemplateEmission::Output(output) => output,
+        TemplateEmission::NoOutput => None,
+        TemplateEmission::Output(output) => Some(output),
+        TemplateEmission::Collection { .. } => {
+            return Err(
+                crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "ordered collection fold cannot finalize as rendered template text",
+                )
+                .into(),
+            );
+        }
     };
     increment_ast_counter(AstCounter::TemplatesFoldedDuringFinalization);
     increment_ast_counter(AstCounter::TirFinalizationFoldSuccesses);
@@ -123,6 +136,7 @@ pub(super) struct TemplateValueFinalizationInputs<'store, 'strings> {
     pub(super) template_const_loop_iteration_limit: usize,
     pub(super) template_ir_store: &'store Rc<RefCell<TemplateIrStore>>,
     pub(super) external_package_registry: Option<&'store ExternalPackageRegistry>,
+    pub(super) types: &'store TypeEnvironment,
     pub(super) expression_builder: &'strings mut AstExpressionBuilder,
     pub(super) const_values: &'strings mut ConstValueStore,
 }

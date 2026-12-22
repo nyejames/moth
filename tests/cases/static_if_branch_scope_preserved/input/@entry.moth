@@ -7,23 +7,24 @@
 enabled #= true
 observed ~= ""
 
-if enabled:
+if enabled {
     branch_local = "then-local"
     ~observed = copy branch_local
-else
+else:
     branch_local = "else-local"
     ~observed = copy branch_local
-;
+}
 
 nested ~= ""
-if enabled:
-    if not enabled:
+if enabled {
+    if not enabled {
         branch_local = "unreachable"
         ~nested = copy branch_local
-    else
+    else:
         branch_local = "nested-else"
         ~nested = copy branch_local
-    ;
-;
+    }
+}
 
-~[:branch_scope observed=[observed] nested=[nested]]
+$runtime
+[:branch_scope observed=[observed] nested=[nested]]

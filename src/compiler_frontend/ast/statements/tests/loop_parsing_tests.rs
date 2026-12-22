@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionOperationView, ExpressionView,
 };
+use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateNode,
 };
@@ -31,9 +32,9 @@ use crate::compiler_frontend::datatypes::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::tests::ast_fixture_support::function_body_by_name;
 use crate::compiler_frontend::tests::parse_support::{
-    LayoutSite, assert_ast_diagnostic, assert_ast_scope_layout, ast_error_label_spans,
-    ast_error_primary_span, ast_first_error_type_display, first_ast_error_view,
-    parse_single_file_ast, parse_single_file_ast_diagnostic,
+    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    ast_first_error_type_display, first_ast_error_view, parse_single_file_ast,
+    parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenTag};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -41,7 +42,7 @@ use std::sync::Arc;
 
 #[test]
 fn rejects_non_single_loop_sources_and_range_operands() {
-    let producers = "pair || -> I32, I32:\nreturn 1, 2\n;\nempty ||:\nreturn\n;\n";
+    let producers = "pair {  -> I32, I32:\nreturn 1, 2\n}\nempty { :\nreturn\n}\n";
     for (header, receiver, produced_count) in [
         ("pair()", ValueReceiverContext::General, 2),
         ("empty()", ValueReceiverContext::General, 0),
@@ -58,7 +59,7 @@ fn rejects_non_single_loop_sources_and_range_operands() {
             0,
         ),
     ] {
-        let source = format!("{producers}loop {header}:\n;\n");
+        let source = format!("{producers}loop {header} {{}}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_ast_diagnostic(&failure, "MOTH-RULE-0087", None);
         let diagnostic = first_ast_error_view(&failure);
@@ -72,7 +73,7 @@ fn rejects_non_single_loop_sources_and_range_operands() {
 }
 
 #[test]
-fn malformed_loop_header_payload_stays_infrastructure_error_while_scanning_for_colon() {
+fn malformed_loop_header_payload_stays_infrastructure_error_while_scanning_for_the_body() {
     let source = SourceId::COMPILATION_ROOT;
     let mut builder = TestSourceTokensBuilder::new(source);
     builder
@@ -90,39 +91,12 @@ fn malformed_loop_header_payload_stays_infrastructure_error_while_scanning_for_c
     let range = owner
         .full_range()
         .expect("the canonical test owner should expose a full range");
-    let mut token_stream = AstCursor::from_source_tokens(&owner, range)
+    let token_stream = AstCursor::from_source_tokens(&owner, range)
         .expect("the malformed canonical owner should still construct a cursor");
 
-    let error = super::find_loop_header_colon_index(&mut token_stream)
-        .expect_err("a malformed trusted payload must not become MissingColon");
-
-    assert!(matches!(error, ExpressionParseError::Infrastructure(_)));
-}
-
-#[test]
-fn malformed_loop_header_payload_stays_infrastructure_error_while_checking_empty_window() {
-    let source = SourceId::COMPILATION_ROOT;
-    let mut builder = TestSourceTokensBuilder::new(source);
-    builder
-        .push_bool(TokenTag::BOOL_LITERAL, true, LocalSpan::source_start())
-        .expect("valid loop-header fixture token should build");
-    builder
-        .push_static(TokenTag::EOF, LocalSpan::source_start())
-        .expect("valid loop-header fixture token should build");
-    let mut owner = builder
-        .finish()
-        .expect("valid loop-header fixture should build a canonical source owner");
-    Arc::get_mut(&mut owner)
-        .expect("the test owner should remain uniquely owned")
-        .corrupt_payload_for_test(0, TokenTag::NUMERIC_LITERAL);
-    let range = owner
-        .full_range()
-        .expect("the canonical test owner should expose a full range");
-    let mut window = AstCursor::from_source_tokens(&owner, range)
-        .expect("the malformed canonical owner should still construct a cursor");
-
-    let error = super::is_empty_header_window(&mut window)
-        .expect_err("a malformed trusted payload must not become EmptyHeader");
+    let error = scan_control_header_boundary(&token_stream, &[TokenTag::OPEN_CURLY])
+        .map_err(ExpressionParseError::from)
+        .expect_err("a malformed trusted payload must not become a missing body diagnostic");
 
     assert!(matches!(error, ExpressionParseError::Infrastructure(_)));
 }
@@ -134,7 +108,7 @@ fn loop_fixture_source(loop_body_source: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n");
 
-    format!("loop_test ||:\n{indented_body}\n;\n\nloop_test()\n")
+    format!("loop_test {{ :\n{indented_body}\n}}\n\nloop_test()\n")
 }
 
 fn parse_loop_fixture(loop_body_source: &str) -> (Ast, PathInternerFork, StringTable) {
@@ -190,7 +164,7 @@ fn fixed_scalar_constant(ast: &Ast, id: ExprId) -> Option<FixedScalarValue> {
 #[test]
 fn parses_conditional_loop_without_bindings() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("counter ~= 0\nloop counter < 3:\n    ~counter = counter + 1\n;");
+        parse_loop_fixture("counter ~= 0\nloop counter < 3 {\n    ~counter = counter + 1\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -210,7 +184,7 @@ fn parses_conditional_loop_without_bindings() {
 #[test]
 fn parses_range_loop_with_pipe_binding() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("sum ~= 0\nloop 1 to & 5 by 2 |i|:\n    ~sum = sum + i\n;");
+        parse_loop_fixture("sum ~= 0\nloop 1 through 5 by 2 |i| {\n    ~sum = sum + i\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -252,7 +226,7 @@ fn parses_range_loop_with_pipe_binding() {
 #[test]
 fn parses_range_loop_with_value_and_index_bindings() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("sum ~= 0\nloop 0 to 4 |value, index|:\n    ~sum = sum + value\n;");
+        parse_loop_fixture("sum ~= 0\nloop 0 to 4 |value, index| {\n    ~sum = sum + value\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -277,7 +251,7 @@ fn parses_range_loop_with_value_and_index_bindings() {
 #[test]
 fn range_index_binding_has_i32_type() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("sum ~= 0\nloop 0 to 4 |value, index|:\n    ~sum = sum + value\n;");
+        parse_loop_fixture("sum ~= 0\nloop 0 to 4 |value, index| {\n    ~sum = sum + value\n}");
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
     let NodeKind::RangeLoop { bindings, .. } = &body[1].kind else {
@@ -294,7 +268,7 @@ fn range_index_binding_has_i32_type() {
 fn range_counter_uses_bounds_promotion_and_keeps_the_step_independent() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "first_bound I8 = 1\nend U16 = 5\nstep I16 = 1\n\
-         loop first_bound to end by step |value, index|:\n    io.line([: [value]])\n;",
+         loop first_bound to end by step |value, index| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -333,7 +307,7 @@ fn range_counter_uses_bounds_promotion_and_keeps_the_step_independent() {
 fn range_item_type_promotes_mixed_i32_u32_to_i64() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "first_bound I32 = 1\nend U32 = 5\n\
-         loop first_bound to end |value|:\n    io.line([: [value]])\n;",
+         loop first_bound to end |value| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -355,7 +329,7 @@ fn range_item_type_promotes_mixed_i32_u32_to_i64() {
 fn omitted_range_start_zero_uses_the_endpoint_domain_with_an_independent_step() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "end U64 = 18446744073709551615\nstep I64 = 1\n\
-         loop to end by step |value, index|:\n    io.line([: [value]])\n;",
+         loop to end by step |value, index| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -389,7 +363,7 @@ fn omitted_range_start_zero_uses_the_endpoint_domain_with_an_independent_step() 
 fn omitted_range_zero_uses_the_endpoint_domain_not_the_step_domain() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "end U16 = 5\nstep I8 = 1\n\
-         loop to end by step |value|:\n    io.line([: [value]])\n;",
+         loop to end by step |value| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -421,7 +395,7 @@ fn omitted_range_zero_uses_the_endpoint_domain_not_the_step_domain() {
 fn range_item_type_promotes_f16_with_explicit_step_to_f32() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "first_bound F16 = 0.5\nend F32 = 1.0\nstep F16 = 0.25\n\
-         loop first_bound to end by step |value|:\n    io.line([: [value]])\n;",
+         loop first_bound to end by step |value| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -442,7 +416,7 @@ fn range_item_type_promotes_f16_with_explicit_step_to_f32() {
 #[test]
 fn rejects_byte_range_operand() {
     let failure = parse_single_file_ast_diagnostic(&loop_fixture_source(
-        "end Byte = 1\nloop 0 to end |value|:\n    io.line([: [value]])\n;",
+        "end Byte = 1\nloop 0 to end |value| {\n    io.line([: [value]])\n}",
     ));
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -515,7 +489,7 @@ fn signed_steps_keep_their_own_type_independent_of_unsigned_bounds() {
     for (bounds_type, step_source) in [("U8", "by -1"), ("U64", "by -1")] {
         let (ast, path_fork, string_table) = parse_loop_fixture(&format!(
             "lo {bounds_type} = 0\nhi {bounds_type} = 10\n\
-             loop lo to hi {step_source} |value|:\n    io.line([: [value]])\n;"
+             loop lo to hi {step_source} |value| {{\n    io.line([: [value]])\n}}"
         ));
         let body = loop_function_body(&ast, &path_fork, &string_table);
         let NodeKind::RangeLoop {
@@ -549,7 +523,7 @@ fn signed_steps_keep_their_own_type_independent_of_unsigned_bounds() {
     // A typed signed step keeps its authored type even when it is wider than the counter.
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "lo U64 = 0\nhi U64 = 10\nstep I64 = 1\n\
-         loop lo to hi by step |value|:\n    io.line([: [value]])\n;",
+         loop lo to hi by step |value| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
     let NodeKind::RangeLoop {
@@ -582,7 +556,7 @@ fn rejects_non_signed_integer_steps_for_integer_bounds_at_the_step_span() {
         let blamed = range_step_failure(
             &format!(
                 "lo U8 = 0\nhi U8 = 10\n{declaration}\n\
-                 loop lo to hi by {authored_step} |value|:\n    io.line([: [value]])\n;"
+                 loop lo to hi by {authored_step} |value| {{\n    io.line([: [value]])\n}}"
             ),
             InvalidLoopOperandReason::StepNotSignedInteger,
         );
@@ -593,13 +567,13 @@ fn rejects_non_signed_integer_steps_for_integer_bounds_at_the_step_span() {
 #[test]
 fn incompatible_range_bounds_are_blamed_on_the_bounds() {
     let unstepped = range_domain_failure(
-        "lo U64 = 0\nhi I64 = 10\nloop lo to hi |value|:\n    io.line([: [value]])\n;",
+        "lo U64 = 0\nhi I64 = 10\nloop lo to hi |value| {\n    io.line([: [value]])\n}",
     );
     // The counter domain comes from the bounds alone, so the unsigned step never joins it and
     // only the bounds can be blamed.
     let stepped = range_domain_failure(
         "lo U64 = 0\nhi I64 = 10\nstep U64 = 1\n\
-         loop lo to hi by step |value|:\n    io.line([: [value]])\n;",
+         loop lo to hi by step |value| {\n    io.line([: [value]])\n}",
     );
 
     for (operand, blamed) in [unstepped, stepped] {
@@ -617,7 +591,7 @@ fn mixed_float_bounds_select_the_wider_precision_for_a_narrower_step() {
     for (start_type, end_type) in [("F16", "F32"), ("F32", "F16")] {
         let (ast, path_fork, string_table) = parse_loop_fixture(&format!(
             "lo {start_type} = 0.0\nhi {end_type} = 3.0\nstep F16 = 0.5\n\
-             loop lo to hi by step |value|:\n    io.line([: [value]])\n;"
+             loop lo to hi by step |value| {{\n    io.line([: [value]])\n}}"
         ));
         let body = loop_function_body(&ast, &path_fork, &string_table);
         let NodeKind::RangeLoop {
@@ -651,7 +625,7 @@ fn infers_float_step_literals_at_the_counter_precision() {
     ] {
         let (ast, path_fork, string_table) = parse_loop_fixture(&format!(
             "lo {bounds_type} = 0.0\nhi {bounds_type} = 1.0\n\
-             loop lo to hi {step_source} |value|:\n    io.line([: [value]])\n;"
+             loop lo to hi {step_source} |value| {{\n    io.line([: [value]])\n}}"
         ));
         let body = loop_function_body(&ast, &path_fork, &string_table);
         let NodeKind::RangeLoop {
@@ -678,7 +652,7 @@ fn deferred_integer_range_step_literal_keeps_its_own_i32_default() {
     // body root completes it. The completed bounds select an integer counter, which supplies no
     // literal destination, so the step keeps the independent `I32` default.
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("hi = 10\nloop 0 to hi by -1 |value|:\n    io.line([: [value]])\n;");
+        parse_loop_fixture("hi = 10\nloop 0 to hi by -1 |value| {\n    io.line([: [value]])\n}");
     let body = loop_function_body(&ast, &path_fork, &string_table);
     let NodeKind::RangeLoop {
         bindings, range, ..
@@ -703,10 +677,10 @@ fn deferred_float_range_step_literal_takes_the_pinned_counter_precision() {
     // The completed F32 bounds then supply the retained literal step's destination, so it
     // materialises at F32 instead of defaulting to F64.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "pin_f32 |value F32| -> F32:\n    return value\n;\n\n\
-         loop_test ||:\n    lo = 0.0\n    hi = 1.0\n\
-         loop lo to hi by 0.1 |value|:\n    io.line([: [value]])\n;\n\
-         lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n;\n\nloop_test()\n",
+        "pin_f32 {value F32  -> F32:\n    return value\n}\n\n\
+         loop_test { :\n    lo = 0.0\n    hi = 1.0\n\
+         loop lo to hi by 0.1 |value| {\n    io.line([: [value]])\n}\n\
+         lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n}\n\nloop_test()\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "loop_test");
     let NodeKind::RangeLoop {
@@ -733,7 +707,7 @@ fn postponed_float_step_binding_takes_the_counter_precision() {
     // defaulting to F64 and making the step wider than the counter.
     let (ast, path_fork, string_table) = parse_loop_fixture(
         "a F32 = 0.0\nb F32 = 3.0\ns = 0.5\n\
-         loop a to b by s |value|:\n    io.line([: [value]])\n;",
+         loop a to b by s |value| {\n    io.line([: [value]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
     let NodeKind::VariableDeclaration(step_binding) = &body[2].kind else {
@@ -762,10 +736,10 @@ fn template_range_loop_infers_float_step_at_counter_precision() {
     // step, single literal or literal expression, must then materialise at F32 precision.
     for authored_step in ["0.1", "0.1 + 0.1"] {
         let (ast, path_fork, string_table) = parse_single_file_ast(&format!(
-            "pin_f32 |value F32| -> F32:\n    return value\n;\n\n\
-             loop_test ||:\n    lo = 0.0\n    hi = 1.0\n\
+            "pin_f32 {{value F32  -> F32:\n    return value\n}}\n\n\
+             loop_test {{ :\n    lo = 0.0\n    hi = 1.0\n\
              text String = [loop lo to hi by {authored_step}:\n    [1]\n]\n\
-             lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n    io.line([: [text]])\n;\n\nloop_test()\n",
+             lo_pin F32 = pin_f32(lo)\n    hi_pin F32 = pin_f32(hi)\n    io.line([: [text]])\n}}\n\nloop_test()\n",
         ));
         let body = function_body_by_name(&ast, &path_fork, &string_table, "loop_test");
         let initializer = body
@@ -806,6 +780,7 @@ fn find_runtime_range_loop(
 ) -> Option<&crate::compiler_frontend::ast::ast_nodes::RangeLoopSpec> {
     match node {
         OwnedRuntimeTemplateNode::Loop {
+            slot_source: None,
             header: TemplateLoopHeader::Range { range, .. },
             ..
         } => Some(range),
@@ -813,9 +788,6 @@ fn find_runtime_range_loop(
             children.iter().find_map(find_runtime_range_loop)
         }
         OwnedRuntimeTemplateNode::Conditional { body, .. } => find_runtime_range_loop(body),
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_range_loop(child).or_else(|| find_runtime_range_loop(wrapper))
-        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
             OwnedRuntimeTemplateBody::Render(body) => find_runtime_range_loop(body),
             OwnedRuntimeTemplateBody::RuntimeSlotApplication(_) => None,
@@ -837,7 +809,7 @@ fn rejects_steps_that_cannot_convert_to_the_float_counter() {
         let blamed = range_step_failure(
             &format!(
                 "lo F32 = 0.0\nhi F32 = 3.0\n{declaration}\n\
-                 loop lo to hi by {authored_step} |value|:\n    io.line([: [value]])\n;"
+                 loop lo to hi by {authored_step} |value| {{\n    io.line([: [value]])\n}}"
             ),
             InvalidLoopOperandReason::StepNotConvertibleToFloatCounter,
         );
@@ -849,7 +821,7 @@ fn rejects_steps_that_cannot_convert_to_the_float_counter() {
 fn rejects_narrower_float_counter_for_wider_step() {
     let blamed = range_step_failure(
         "lo F16 = 0.0\nhi F16 = 3.0\nstep F32 = 0.5\n\
-         loop lo to hi by step |value|:\n    io.line([: [value]])\n;",
+         loop lo to hi by step |value| {\n    io.line([: [value]])\n}",
         InvalidLoopOperandReason::StepNotConvertibleToFloatCounter,
     );
     assert_eq!(blamed, "step");
@@ -859,7 +831,7 @@ fn rejects_narrower_float_counter_for_wider_step() {
 fn rejects_fixed_float_range_without_by() {
     assert_loop_fixture_diagnostic(
         "first_bound F16 = 0.5\nend F32 = 1.0\n\
-         loop first_bound to end |value|:\n    io.line([: [value]])\n;",
+         loop first_bound to end |value| {\n    io.line([: [value]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.float_range_missing_step"),
     );
@@ -872,7 +844,7 @@ fn rejects_fixed_float_range_without_by() {
 #[test]
 fn parses_collection_loop_with_pipe_item_binding() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("items = {1, 2, 3}\nloop items |item|:\n    io.line([: [item]])\n;");
+        parse_loop_fixture("items = [1, 2, 3]\nloop items |item| {\n    io.line([: [item]])\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -907,7 +879,7 @@ fn parses_collection_loop_with_pipe_item_binding() {
 #[test]
 fn parses_collection_loop_with_item_and_index_pipe_bindings() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
-        "items = {1, 2, 3}\nloop items |item, index|:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items |item, index| {\n    io.line([: [item]])\n}",
     );
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
@@ -933,7 +905,7 @@ fn parses_collection_loop_with_item_and_index_pipe_bindings() {
 #[test]
 fn collection_index_binding_has_i32_type() {
     let (ast, path_fork, string_table) = parse_loop_fixture(
-        "items = {1, 2, 3}\nloop items |item, index|:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items |item, index| {\n    io.line([: [item]])\n}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -954,19 +926,19 @@ fn collection_index_binding_has_i32_type() {
 #[test]
 fn parses_collection_loop_steps_in_every_binding_form() {
     for (header, expected_item, expected_index) in [
-        ("loop items by 2:", None, None),
-        ("loop items by 2 |item|:", Some("item"), None),
+        ("loop items by 2 {", None, None),
+        ("loop items by 2 |item| {", Some("item"), None),
         (
-            "loop items by 2 |item, index|:",
+            "loop items by 2 |item, index| {",
             Some("item"),
             Some("index"),
         ),
     ] {
         let (ast, path_fork, string_table) = parse_loop_fixture(&format!(
-            "items = {{1, 2, 3}}
+            "items = [1, 2, 3]
 {header}
     io.line([: [1]])
-;"
+}}"
         ));
         let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -1027,11 +999,11 @@ fn collection_steps_keep_their_own_signed_type_independent_of_the_item_type() {
         ("I64", FixedScalar::I64, "-2"),
     ] {
         let (ast, path_fork, string_table) = parse_loop_fixture(&format!(
-            "items = {{1, 2, 3}}
+            "items = [1, 2, 3]
 step {step_type} = {authored}
-             loop items by step |item, index|:
+             loop items by step |item, index| {{
     io.line([: [item]])
-;"
+}}"
         ));
         let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -1100,13 +1072,60 @@ fn rejects_non_signed_collection_steps_at_the_step_span() {
         ("step = true", "step"),
     ] {
         let blamed = collection_step_failure(&format!(
-            "items = {{1, 2, 3}}
+            "items = [1, 2, 3]
 {declaration}
-             loop items by {authored_step} |item|:
+             loop items by {authored_step} |item| {{
     io.line([: [item]])
-;"
+}}"
         ));
         assert_eq!(blamed, authored_step, "{declaration}");
+    }
+}
+
+#[test]
+fn rejects_zero_template_steps_completed_after_the_header_was_typed() {
+    for header in ["0 to n", "0 to 0", "items", "\"\""] {
+        let source = format!(
+            "zero #{{-> I32: return 0}}\nread {{n I32, items [I32] -> String: return [loop {header} by zero():x]}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0029",
+            Some("invalid_loop_header.zero_loop_step"),
+        );
+    }
+}
+
+#[test]
+fn staged_zero_steps_remain_static_after_float_widening() {
+    for (step, counter) in [("F16", "F32"), ("F32", "F64"), ("F64", "F64")] {
+        for zero in ["0.0", "-0.0"] {
+            let source = format!(
+                "stride #{{-> {step}: return {zero}}}\nread {{end {counter} -> String: return [loop 0.0 to end by stride():x]}}\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-SYNTAX-0029",
+                Some("invalid_loop_header.zero_loop_step"),
+            );
+            let range = ast_error_primary_span(diagnostic)
+                .unwrap()
+                .local()
+                .inline_range()
+                .unwrap();
+            assert_eq!(
+                range.start() as usize,
+                source.find("stride()").unwrap(),
+                "{source}"
+            );
+        }
+        let source = format!(
+            "stride #{{-> {step}: return 1.0}}\nread {{end {counter}, other {step} -> String: return [:[loop 0.0 to end by stride():x][loop 0.0 to end by other:y]]}}\n"
+        );
+        let (ast, _, _) = parse_single_file_ast(&source);
+        assert_eq!(ast.const_values.execution_meter().borrow().entered_calls, 1);
     }
 }
 
@@ -1114,12 +1133,12 @@ fn rejects_non_signed_collection_steps_at_the_step_span() {
 fn rejects_static_zero_loop_steps_for_both_loop_kinds() {
     // Range and collection steps share one zero-step reason and one wording.
     for (header, body) in [
-        ("loop 0 to 10 by 0 |i|:", "io.line([: [i]])"),
-        ("loop 0.0 to 1.0 by 0.0 |value|:", "io.line([: [value]])"),
-        ("loop 0.0 to 1.0 by -0.0 |value|:", "io.line([: [value]])"),
+        ("loop 0 to 10 by 0 |i| {", "io.line([: [i]])"),
+        ("loop 0.0 to 1.0 by 0.0 |value| {", "io.line([: [value]])"),
+        ("loop 0.0 to 1.0 by -0.0 |value| {", "io.line([: [value]])"),
     ] {
         assert_loop_fixture_diagnostic(
-            &format!("{header}\n    {body}\n;"),
+            &format!("{header}\n    {body}\n}}"),
             "MOTH-SYNTAX-0029",
             Some("invalid_loop_header.zero_loop_step"),
         );
@@ -1127,10 +1146,10 @@ fn rejects_static_zero_loop_steps_for_both_loop_kinds() {
     for step in ["0", "-0"] {
         assert_loop_fixture_diagnostic(
             &format!(
-                "items = {{1, 2, 3}}
-loop items by {step} |item|:
+                "items = [1, 2, 3]
+loop items by {step} |item| {{
     io.line([: [item]])
-;"
+}}"
             ),
             "MOTH-SYNTAX-0029",
             Some("invalid_loop_header.zero_loop_step"),
@@ -1141,10 +1160,10 @@ loop items by {step} |item|:
 #[test]
 fn rejects_repeated_collection_step_markers_at_the_second_by() {
     let source = loop_fixture_source(
-        "items = {1, 2, 3}
-loop items by 1 by 2 |item|:
+        "items = [1, 2, 3]
+loop items by 1 by 2 |item| {
     io.line([: [item]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1165,9 +1184,9 @@ loop items by 1 by 2 |item|:
 #[test]
 fn rejects_repeated_range_step_markers_at_the_second_by() {
     let source = loop_fixture_source(
-        "loop 0 to 10 by 2 by 3 |i|:
+        "loop 0 to 10 by 2 by 3 |i| {
     io.line([: [i]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1188,9 +1207,9 @@ fn rejects_repeated_range_step_markers_at_the_second_by() {
 #[test]
 fn rejects_range_step_before_the_end_bound_at_the_step() {
     let source = loop_fixture_source(
-        "loop 0 by 2 to 5 |i|:
+        "loop 0 by 2 to 5 |i| {
     io.line([: [i]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1207,10 +1226,10 @@ fn rejects_range_step_before_the_end_bound_at_the_step() {
 #[test]
 fn rejects_collection_step_after_bindings_at_the_step() {
     let source = loop_fixture_source(
-        "items = {1, 2, 3}
-loop items |item| by 2:
+        "items = [1, 2, 3]
+loop items |item| by 2 {
     io.line([: [item]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1227,9 +1246,9 @@ loop items |item| by 2:
 #[test]
 fn rejects_range_step_after_bindings_at_the_step() {
     let source = loop_fixture_source(
-        "loop 0 to 5 |i| by 2:
+        "loop 0 to 5 |i| by 2 {
     io.line([: [i]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1247,9 +1266,9 @@ fn rejects_range_step_after_bindings_at_the_step() {
 fn rejects_bindings_on_a_conditional_loop() {
     let source = loop_fixture_source(
         "flag = true
-loop flag |item|:
+loop flag |item| {
     io.line([: [item]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1273,9 +1292,9 @@ loop flag |item|:
 fn rejects_a_pending_non_boolean_condition_with_the_condition_context() {
     let failure = parse_single_file_ast_diagnostic(&loop_fixture_source(
         "value = 1
-loop value:
+loop value {
     io.line([: [1]])
-;",
+}",
     ));
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -1287,10 +1306,10 @@ loop value:
 #[test]
 fn rejects_missing_collection_step_value() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}
-loop items by:
+        "items = [1, 2, 3]
+loop items by {
     io.line([: [1]])
-;",
+}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.missing_collection_step"),
     );
@@ -1298,21 +1317,19 @@ loop items by:
 
 #[test]
 fn rejects_by_on_conditional_loop() {
-    let source = loop_fixture_source(
-        "loop true by 2:
-    io.line([: [1]])
-;",
-    );
-    let failure = parse_single_file_ast_diagnostic(&source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0029",
-        Some("invalid_loop_header.step_on_conditional_loop"),
-    );
-    let range = ast_error_primary_span(diagnostic)
-        .expect("the conditional-step diagnostic carries the marker span")
-        .resolve_with(ExtendedSpanBuilder::new().resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!(&source[range.start() as usize..range.end() as usize], "by");
+    for condition in ["true", "true is true"] {
+        let source = loop_fixture_source(&format!("loop {condition} by 2 {{}}"));
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0029",
+            Some("invalid_loop_header.step_on_conditional_loop"),
+        );
+        let range = ast_error_primary_span(diagnostic)
+            .expect("the conditional-step diagnostic carries the marker span")
+            .resolve_with(ExtendedSpanBuilder::new().resolver_for(SourceId::COMPILATION_ROOT));
+        assert_eq!(&source[range.start() as usize..range.end() as usize], "by");
+    }
 }
 
 #[test]
@@ -1324,29 +1341,29 @@ fn deferred_boolean_loop_sources_with_a_step_keep_the_conditional_reason() {
         (
             "",
             "count ~= 0
-loop count < 2 by 2:
+loop count < 2 by 2 {
     ~count += 1
-;",
+}",
         ),
         (
-            "ready type A |value A| -> Bool:
+            "ready type A {value A  -> Bool:
     return true
-;
+}
 ",
             "count ~= 0
-loop ready(count) by 2:
+loop ready(count) by 2 {
     ~count += 1
-;",
+}",
         ),
         (
-            "ready type A |value A| -> Bool:
+            "ready type A {value A  -> Bool:
     return true
-;
+}
 ",
             "count ~= 0
-loop not ready(count) by 2:
+loop not ready(count) by 2 {
     ~count += 1
-;",
+}",
         ),
     ] {
         let source = format!("{prologue}{}", loop_fixture_source(header));
@@ -1372,11 +1389,11 @@ fn deferred_collection_step_binding_keeps_the_i32_default() {
     // `step` is unannotated, so the header retains its step until the body root resolves the
     // pending origin. The resolved step keeps its own I32 default and never adopts the item type.
     let (ast, path_fork, string_table) = parse_loop_fixture(
-        "items = {1, 2, 3}
+        "items = [1, 2, 3]
 step = 2
-         loop items by step |item, index|:
+         loop items by step |item, index| {
     io.line([: [item]])
-;",
+}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -1410,9 +1427,9 @@ fn deferred_non_collection_source_with_a_step_names_the_collection_source() {
     // loop.
     let source = loop_fixture_source(
         "value = 1
-loop value by 2:
+loop value by 2 {
     io.line([: [1]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1439,7 +1456,7 @@ loop value by 2:
         "the diagnostic names the type the body root selected for the source"
     );
     let header_start = source
-        .find("loop value by 2:")
+        .find("loop value by 2 {")
         .expect("the fixture has the authored loop header") as u32;
     let source_start = header_start + "loop ".len() as u32;
     assert_eq!(&source[span.start() as usize..span.end() as usize], "value");
@@ -1451,11 +1468,11 @@ fn deferred_collection_source_with_a_step_completes_without_bindings() {
     // The source is a pending collection binding and the step is pending too, so the bindingless
     // header completes both at the body root instead of rejecting the deferred source.
     let (ast, path_fork, string_table) = parse_loop_fixture(
-        "items = {1, 2, 3}
+        "items = [1, 2, 3]
 step = 2
-loop items by step:
+loop items by step {
     io.line([: [1]])
-;",
+}",
     );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -1490,6 +1507,7 @@ fn find_runtime_collection_loop(
 ) -> Option<(&LoopBindings, ExprId, Option<ExprId>)> {
     match node {
         OwnedRuntimeTemplateNode::Loop {
+            slot_source: None,
             header:
                 TemplateLoopHeader::Collection {
                     bindings,
@@ -1502,9 +1520,6 @@ fn find_runtime_collection_loop(
             children.iter().find_map(find_runtime_collection_loop)
         }
         OwnedRuntimeTemplateNode::Conditional { body, .. } => find_runtime_collection_loop(body),
-        OwnedRuntimeTemplateNode::ConditionalWrapper { child, wrapper, .. } => {
-            find_runtime_collection_loop(child).or_else(|| find_runtime_collection_loop(wrapper))
-        }
         OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
             OwnedRuntimeTemplateBody::Render(body) => find_runtime_collection_loop(body),
             OwnedRuntimeTemplateBody::RuntimeSlotApplication(_) => None,
@@ -1543,7 +1558,7 @@ fn template_collection_headers_carry_steps_into_runtime_templates() {
         ("loop items by 2 |item, index|", "[index]", 2, true, true),
     ] {
         let (ast, path_fork, string_table) = parse_loop_fixture(&format!(
-            "items = {{1, 2, 3}}
+            "items = [1, 2, 3]
 text String = [{header}:
     {body_source}
 ]
@@ -1585,7 +1600,7 @@ fn template_collection_step_pending_binding_completes_into_tir() {
     // The step reaches a pending numeric origin, so the whole header waits for the body root,
     // completes both slots through TIR intake and installs one concrete loop header.
     let (ast, path_fork, string_table) = parse_loop_fixture(
-        "items = {1, 2, 3}
+        "items = [1, 2, 3]
 step = 2
          text String = [loop items by step |item|:
     [item]
@@ -1652,9 +1667,9 @@ fn template_deferred_negated_boolean_source_with_a_step_reports_the_marker() {
     // The template completion owner classifies the retained source after it completes, so a
     // negated retained `Bool` keeps the conditional-loop step diagnostic at the marker.
     let source = format!(
-        "ready type A |value A| -> Bool:
+        "ready type A {{value A  -> Bool:
     return true
-;
+}}
 {}",
         loop_fixture_source(
             "value = 1
@@ -1683,9 +1698,9 @@ fn retained_collection_source_diagnostic_precedes_its_step_diagnostic() {
     for step in ["0", "1.5"] {
         let source = loop_fixture_source(&format!(
             "value = 1
-loop value by {step}:
+loop value by {step} {{
     io.line([: [1]])
-;"
+}}"
         ));
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -1709,10 +1724,10 @@ fn retained_collection_source_keeps_its_zero_step_diagnostic() {
     // A pending collection source completes legally, so the static-zero step is still reported at
     // its own authored position.
     let source = loop_fixture_source(
-        "items = {1, 2, 3}
-loop items by 0:
+        "items = [1, 2, 3]
+loop items by 0 {
     io.line([: [1]])
-;",
+}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(
@@ -1733,7 +1748,7 @@ loop items by 0:
 #[test]
 fn rejects_collection_loop_with_bare_single_binding() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items item:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items item {\n    io.line([: [item]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.bare_single_binding"),
     );
@@ -1742,7 +1757,7 @@ fn rejects_collection_loop_with_bare_single_binding() {
 #[test]
 fn rejects_collection_loop_with_bare_dual_bindings() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items item, index:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items item, index {\n    io.line([: [item]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.bare_dual_binding"),
     );
@@ -1751,7 +1766,7 @@ fn rejects_collection_loop_with_bare_dual_bindings() {
 #[test]
 fn rejects_range_loop_with_bare_single_binding() {
     assert_loop_fixture_diagnostic(
-        "loop 0 to 10 i:\n    io.line([: [i]])\n;",
+        "loop 0 to 10 i {\n    io.line([: [i]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.bare_single_binding"),
     );
@@ -1760,7 +1775,7 @@ fn rejects_range_loop_with_bare_single_binding() {
 #[test]
 fn rejects_range_loop_with_bare_dual_bindings() {
     assert_loop_fixture_diagnostic(
-        "loop 0 to 10 i, index:\n    io.line([: [i]])\n;",
+        "loop 0 to 10 i, index {\n    io.line([: [i]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.bare_dual_binding"),
     );
@@ -1769,7 +1784,7 @@ fn rejects_range_loop_with_bare_dual_bindings() {
 #[test]
 fn rejects_string_literal_as_range_binding() {
     assert_loop_fixture_diagnostic(
-        "loop 0 to 10 |\"item\"|:\n    io.line([: [\"value\"]])\n;",
+        "loop 0 to 10 |\"item\"| {\n    io.line([: [\"value\"]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.binding_must_be_symbol"),
     );
@@ -1781,8 +1796,9 @@ fn rejects_string_literal_as_range_binding() {
 
 #[test]
 fn parses_collection_loop_without_bindings() {
-    let (ast, path_fork, string_table) =
-        parse_loop_fixture("count ~= 0\nitems = {1, 2, 3}\nloop items:\n    ~count = count + 1\n;");
+    let (ast, path_fork, string_table) = parse_loop_fixture(
+        "count ~= 0\nitems = [1, 2, 3]\nloop items {\n    ~count = count + 1\n}",
+    );
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
     let NodeKind::CollectionLoop { bindings, .. } = &body[2].kind else {
@@ -1796,7 +1812,7 @@ fn parses_collection_loop_without_bindings() {
 #[test]
 fn parses_range_loop_without_bindings() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("loop 0 to 10:\n    io.line([: [1]])\n;");
+        parse_loop_fixture("loop 0 to 10 {\n    io.line([: [1]])\n}");
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
     let NodeKind::RangeLoop { bindings, .. } = &body[0].kind else {
@@ -1814,7 +1830,7 @@ fn parses_range_loop_without_bindings() {
 #[test]
 fn rejects_empty_loop_binding_list() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items ||:\n    io.line([: [items]])\n;",
+        "items = [1, 2, 3]\nloop items || {\n    io.line([: [items]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.empty_binding_list"),
     );
@@ -1823,7 +1839,7 @@ fn rejects_empty_loop_binding_list() {
 #[test]
 fn rejects_more_than_two_loop_bindings() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items |a, b, c|:\n    io.line([: [a]])\n;",
+        "items = [1, 2, 3]\nloop items |a, b, c| {\n    io.line([: [a]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.too_many_bindings"),
     );
@@ -1832,7 +1848,7 @@ fn rejects_more_than_two_loop_bindings() {
 #[test]
 fn rejects_duplicate_loop_binding_names() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items |item, item|:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items |item, item| {\n    io.line([: [item]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.duplicate_binding_name"),
     );
@@ -1841,7 +1857,7 @@ fn rejects_duplicate_loop_binding_names() {
 #[test]
 fn rejects_reserved_keyword_as_loop_binding() {
     let source =
-        loop_fixture_source("items = {1, 2, 3}\nloop items |by|:\n    io.line([: [items]])\n;");
+        loop_fixture_source("items = [1, 2, 3]\nloop items |by| {\n    io.line([: [items]])\n}");
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let facts = diagnostic
@@ -1862,7 +1878,7 @@ fn rejects_reserved_keyword_as_loop_binding() {
 #[test]
 fn rejects_loop_binding_shadowing_existing_name() {
     let source = loop_fixture_source(
-        "items = {1, 2, 3}\nitem = 0\nloop items |item|:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nitem = 0\nloop items |item| {\n    io.line([: [item]])\n}",
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0002", None);
@@ -1891,7 +1907,7 @@ fn rejects_loop_binding_shadowing_existing_name() {
 
 #[test]
 fn rejects_loop_binding_shadowing_visible_source_declaration() {
-    let source = "source_value || -> I32:\n    return 1\n;\nloop 0 to 2 |source_value|:\n;\n";
+    let source = "source_value {  -> I32:\n    return 1\n}\nloop 0 to 2 |source_value| {\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0002", None);
     let name = "source_value";
@@ -1917,7 +1933,7 @@ fn rejects_loop_binding_shadowing_visible_source_declaration() {
 #[test]
 fn rejects_keyword_shadow_loop_binding_names() {
     let failure = parse_single_file_ast_diagnostic(&loop_fixture_source(
-        "items = {1, 2, 3}\nloop items |_if|:\n    io.line([: [items]])\n;",
+        "items = [1, 2, 3]\nloop items |_if| {\n    io.line([: [items]])\n}",
     ));
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
     let collision = diagnostic
@@ -1933,7 +1949,7 @@ fn rejects_keyword_shadow_loop_binding_names() {
 #[test]
 fn collection_loop_on_unselected_number_names_no_type() {
     let failure = parse_single_file_ast_diagnostic(&loop_fixture_source(
-        "value = 3\nloop value |item|:\n    io.line([: [item]])\n;",
+        "value = 3\nloop value |item| {\n    io.line([: [item]])\n}",
     ));
     assert_ast_diagnostic(
         &failure,
@@ -1943,14 +1959,14 @@ fn collection_loop_on_unselected_number_names_no_type() {
     assert_eq!(
         crate::compiler_frontend::tests::parse_support::ast_first_error_rendered_message(&failure),
         "Collection loop source must be a collection. Use a collection after 'loop'. \
-         For numeric iteration, use range syntax such as 'loop 0 to 10 |i|:'."
+         For numeric iteration, use range syntax such as 'loop 0 to 10 |i| { ... }'."
     );
 }
 
 #[test]
 fn rejects_non_boolean_conditional_loop_condition() {
     let failure = parse_single_file_ast_diagnostic(&loop_fixture_source(
-        "loop 1 + 2:\n    io.line([: [1]])\n;",
+        "loop 1 + 2 {\n    io.line([: [1]])\n}",
     ));
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic
@@ -1964,9 +1980,9 @@ fn rejects_non_boolean_conditional_loop_condition() {
 // --------------------------
 
 #[test]
-fn parses_inclusive_range_loop_with_tight_ampersand() {
+fn parses_inclusive_range_after_a_continued_header() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("sum ~= 0\nloop 0 to &5 |i|:\n    ~sum = sum + i\n;");
+        parse_loop_fixture("sum ~= 0\nloop 0\n    through\n    5 |i| {\n    ~sum = sum + i\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -1980,7 +1996,7 @@ fn parses_inclusive_range_loop_with_tight_ampersand() {
 #[test]
 fn parses_omitted_start_exclusive_range_loop() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("sum ~= 0\nloop to 5 |i|:\n    ~sum = sum + i\n;");
+        parse_loop_fixture("sum ~= 0\nloop to 5 |i| {\n    ~sum = sum + i\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -2004,7 +2020,7 @@ fn parses_omitted_start_exclusive_range_loop() {
 #[test]
 fn parses_omitted_start_inclusive_range_loop() {
     let (ast, path_fork, string_table) =
-        parse_loop_fixture("sum ~= 0\nloop to & 5 |i|:\n    ~sum = sum + i\n;");
+        parse_loop_fixture("sum ~= 0\nloop through 5 |i| {\n    ~sum = sum + i\n}");
 
     let body = loop_function_body(&ast, &path_fork, &string_table);
 
@@ -2027,28 +2043,28 @@ fn parses_omitted_start_inclusive_range_loop() {
 
 #[test]
 fn rejects_range_loop_missing_end_bound() {
-    assert_missing_range_end_bound("loop 0 to |i|:\n    io.line([: [i]])\n;");
+    assert_missing_range_end_bound("loop 0 to |i| {\n    io.line([: [i]])\n}");
 }
 
 #[test]
 fn rejects_omitted_start_range_loop_missing_end_bound() {
-    assert_missing_range_end_bound("loop to:\n    io.line([: [1]])\n;");
+    assert_missing_range_end_bound("loop to {\n    io.line([: [1]])\n}");
 }
 
 #[test]
-fn rejects_omitted_start_range_loop_ampersand_without_end_bound() {
-    assert_missing_range_end_bound("loop to &:\n    io.line([: [1]])\n;");
+fn rejects_omitted_start_inclusive_range_loop_without_end_bound() {
+    assert_missing_range_end_bound("loop through {\n    io.line([: [1]])\n}");
 }
 
 #[test]
-fn rejects_explicit_start_range_loop_ampersand_without_end_bound() {
-    assert_missing_range_end_bound("loop 0 to &:\n    io.line([: [1]])\n;");
+fn rejects_explicit_start_inclusive_range_loop_without_end_bound() {
+    assert_missing_range_end_bound("loop 0 through {\n    io.line([: [1]])\n}");
 }
 
 #[test]
 fn rejects_range_loop_by_without_step() {
     assert_loop_fixture_diagnostic(
-        "loop 0 to 10 by |i|:\n    io.line([: [i]])\n;",
+        "loop 0 to 10 by |i| {\n    io.line([: [i]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.missing_range_step"),
     );
@@ -2057,7 +2073,7 @@ fn rejects_range_loop_by_without_step() {
 #[test]
 fn rejects_float_range_without_by() {
     assert_loop_fixture_diagnostic(
-        "loop 0.0 to 1.0 |t|:\n    io.line([: [t]])\n;",
+        "loop 0.0 to 1.0 |t| {\n    io.line([: [t]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.float_range_missing_step"),
     );
@@ -2070,7 +2086,7 @@ fn rejects_float_range_without_by() {
 #[test]
 fn rejects_missing_comma_between_bare_dual_bindings() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items item index:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items item index {\n    io.line([: [item]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.bare_dual_binding"),
     );
@@ -2079,7 +2095,7 @@ fn rejects_missing_comma_between_bare_dual_bindings() {
 #[test]
 fn rejects_missing_closing_pipe_in_loop_bindings() {
     assert_loop_fixture_diagnostic(
-        "items = {1, 2, 3}\nloop items |item:\n    io.line([: [item]])\n;",
+        "items = [1, 2, 3]\nloop items |item {\n    io.line([: [item]])\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.missing_closing_pipe"),
     );
@@ -2088,7 +2104,7 @@ fn rejects_missing_closing_pipe_in_loop_bindings() {
 #[test]
 fn rejects_range_loop_with_bare_binding_after_complex_step_expression() {
     assert_loop_fixture_diagnostic(
-        "limit = 8\nstep = 2\nsum ~= 0\nloop 0 to limit by step i:\n    ~sum = sum + i\n;",
+        "limit = 8\nstep = 2\nsum ~= 0\nloop 0 to limit by step i {\n    ~sum = sum + i\n}",
         "MOTH-SYNTAX-0029",
         Some("invalid_loop_header.bare_single_binding"),
     );
@@ -2097,7 +2113,7 @@ fn rejects_range_loop_with_bare_binding_after_complex_step_expression() {
 #[test]
 fn operator_tail_does_not_trigger_bare_loop_binding_diagnostic() {
     let failure = parse_single_file_ast_diagnostic(&loop_fixture_source(
-        "a = 1\nb = 2\nloop a + b value:\n    io.line([: [1]])\n;",
+        "a = 1\nb = 2\nloop a + b value {\n    io.line([: [1]])\n}",
     ));
     let diagnostic = first_ast_error_view(&failure);
     assert!(
@@ -2121,12 +2137,18 @@ fn assert_missing_range_end_bound(loop_body_source: &str) {
     let range = ast_error_primary_span(diagnostic)
         .expect("the missing-bound diagnostic carries the range marker span")
         .resolve_with(ExtendedSpanBuilder::new().resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!(&source[range.start() as usize..range.end() as usize], "to");
+    let marker = &source[range.start() as usize..range.end() as usize];
+    let expected = if loop_body_source.contains("through") {
+        "through"
+    } else {
+        "to"
+    };
+    assert_eq!(marker, expected);
 }
 
 #[test]
 fn rejects_then_inside_a_loop_body_with_loop_specific_reason() {
-    let failure = parse_single_file_ast_diagnostic("loop 0 to 3 |i|:\n    then i\n;\n");
+    let failure = parse_single_file_ast_diagnostic("loop 0 to 3 |i| {\n    then i\n}\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0051",
@@ -2137,7 +2159,7 @@ fn rejects_then_inside_a_loop_body_with_loop_specific_reason() {
 #[test]
 fn rejects_then_crossing_an_ordinary_loop_from_a_value_block() {
     let failure = parse_single_file_ast_diagnostic(
-        "value = if true:\n    loop true:\n        then 1\n    ;\nelse\n    then 0\n;\n",
+        "value = if true {\n    loop {\n        then 1\n    }\nelse:\n    then 0\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -2146,37 +2168,88 @@ fn rejects_then_crossing_an_ordinary_loop_from_a_value_block() {
     );
 }
 
-/// Scope-layout rows for `loop:` bodies.
-///
-/// WHAT: a loop opened on the enclosing scope's line is rejected, and a closer after code or with
-///       trailing code is reported at its authored token.
-/// WHY: loops are the third `:`-opened statement block, so they must share the closer and nested
-///      opener contract rather than drifting into their own rule.
 #[test]
-fn rejects_loop_scope_layout_violations() {
-    let rows = [
-        (
-            "count |n I32|: loop 0 to n |i|: io.line(\"x\");\n;\n",
-            "invalid_scope_layout.nested_scope_opener_on_line",
-            LayoutSite::nth(":", 1),
-            LayoutSite::first(":"),
-        ),
-        (
-            "count |n I32|:\n    loop 0 to n:\n        io.line(\"x\");\n    ;\n;\n",
-            "invalid_scope_layout.multiline_closer_after_code",
-            LayoutSite::first(";"),
-            LayoutSite::nth(":", 1),
-        ),
-        (
-            "count |n I32|:\n    loop 0 to n:\n        io.line(\"x\")\n    ; io.line(\"after\")\n;\n",
-            "invalid_scope_layout.content_after_closer",
-            LayoutSite::nth("io", 1),
-            LayoutSite::first(";"),
-        ),
-    ];
+fn rejects_body_brace_after_the_header_logical_line() {
+    assert_loop_fixture_diagnostic(
+        "loop true\n{ break }",
+        "MOTH-SYNTAX-0029",
+        Some("invalid_loop_header.missing_opening_brace"),
+    );
+}
 
-    for (source, reason, primary, label) in rows {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_scope_layout(&failure, source, reason, primary, label);
-    }
+#[test]
+fn rejects_retired_inclusive_range_marker_at_ampersand() {
+    let source = loop_fixture_source("loop 0 to &5 {}");
+    let failure = parse_single_file_ast_diagnostic(&source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0029",
+        Some("invalid_loop_header.removed_inclusive_range_marker"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .expect("the retired marker owns the primary span")
+        .resolve_with(ExtendedSpanBuilder::new().resolver_for(SourceId::COMPILATION_ROOT));
+    assert_eq!(&source[range.start() as usize..range.end() as usize], "&");
+}
+
+#[test]
+fn empty_loop_header_is_true_but_capture_only_header_has_no_source() {
+    let (ast, path_fork, string_table) = parse_loop_fixture("loop { loop { break }\n    break }");
+    let body = loop_function_body(&ast, &path_fork, &string_table);
+    let NodeKind::WhileLoop(condition, outer_body) = &body[0].kind else {
+        panic!("expected the omitted header to make a conditional loop");
+    };
+    let ExpressionOperationView::Constant(value) = expression_view(&ast, *condition).operation()
+    else {
+        panic!("expected a literal condition");
+    };
+    assert!(matches!(
+        ast.const_values.payload(value),
+        Some(ConstValuePayload::Bool(true))
+    ));
+    assert!(matches!(outer_body[0].kind, NodeKind::WhileLoop(_, _)));
+
+    assert_loop_fixture_diagnostic(
+        "loop |item| {}",
+        "MOTH-SYNTAX-0029",
+        Some("invalid_loop_header.missing_source_before_bindings"),
+    );
+}
+
+#[test]
+fn option_loop_retains_guard_and_capture_on_its_success_path() {
+    let (ast, path_fork, string_table) = parse_loop_fixture(
+        "maybe I32? = 2\nlimit = 3\nloop maybe\n    is |item| if\n        item < limit {\n    io.line([:[item]])\n    break\n}",
+    );
+    let body = loop_function_body(&ast, &path_fork, &string_table);
+    let NodeKind::WhileLoop(_, attempts) = &body[2].kind else {
+        panic!("expected a repeated predicate loop");
+    };
+    let NodeKind::Match {
+        arms,
+        default: Some(failure),
+        ..
+    } = &attempts[0].kind
+    else {
+        panic!("expected the option test to run once per loop attempt");
+    };
+    assert!(matches!(
+        arms[0].pattern,
+        MatchPattern::OptionPresentCapture { .. }
+    ));
+    assert_eq!(
+        expression_type_id(
+            &ast,
+            arms[0].guard.expect("the retained guard must survive")
+        ),
+        builtin_type_ids::BOOL,
+    );
+    assert!(matches!(arms[0].body[1].kind, NodeKind::Break));
+    assert!(matches!(failure[0].kind, NodeKind::Break));
+
+    assert_loop_fixture_diagnostic(
+        "maybe I32? = 2\nloop maybe is |item|, { break }",
+        "MOTH-SYNTAX-0030",
+        Some("invalid_statement_position.unexpected_comma"),
+    );
 }

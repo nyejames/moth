@@ -1,3 +1,6 @@
+//! Checks placement errors for standalone helpers and guards and the
+//! collection of folded entry fragments in source order.
+
 use super::*;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};
@@ -23,7 +26,7 @@ use rustc_hash::FxHashMap;
 #[test]
 fn standalone_insert_helper_value_is_rejected_after_composition() {
     let source = r#"
-value = [$in style: color: red;]
+value = [in style: color: red;]
 "#;
 
     let failure = parse_single_file_ast_diagnostic(source);
@@ -36,22 +39,25 @@ value = [$in style: color: red;]
 
 #[test]
 fn standalone_supplied_guard_value_is_rejected() {
-    let source = r#"
-value = [$supplied title: hi]
-"#;
-
-    let failure = parse_single_file_ast_diagnostic(source);
-    crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_context"),
-    );
+    for source in [
+        "value = [if from title: hi]\n",
+        "read {-> String:\n amount = 2\n return [if from title:[amount]] }\n",
+        "identity #{n I32 -> I32: return n}\nread {-> String:\n amount = 2\n return [if from title:[amount + identity(2)]] }\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0021",
+            Some("invalid_template_directive.wrong_context"),
+        );
+    }
 }
 
 #[test]
 fn runtime_fragment_root_supplied_guard_is_rejected() {
     let source = r#"
-~[$supplied title: hi]
+$runtime
+[if from title: hi]
 "#;
 
     let failure = parse_single_file_ast_diagnostic(source);
@@ -66,7 +72,7 @@ fn runtime_fragment_root_supplied_guard_is_rejected() {
 fn entry_root_supplied_guard_fragment_is_rejected_at_the_directive() {
     // A bare entry-file template is a const fragment, not a template body child, so its guard
     // must be rejected during fragment folding instead of being folded as ordinary content.
-    let source = "[$supplied title: hi]";
+    let source = "[if from title: hi]";
 
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = crate::compiler_frontend::tests::parse_support::assert_ast_diagnostic(
@@ -88,14 +94,14 @@ fn entry_root_supplied_guard_fragment_is_rejected_at_the_directive() {
     assert_eq!(
         (position.line + 1, position.column + 1),
         (1, 2),
-        "entry-root placement should point at the $supplied directive"
+        "entry-root placement should point at the if from directive"
     );
 }
 
 #[test]
 fn finalized_module_constants_materialize_const_templates_before_hir() {
     let source = r#"
-wrapper #= [:<div class="frame">[$slot]</div>]
+wrapper #= [:<div class="frame">[from]</div>]
 content #= [wrapper: [:Hello]]
 "#;
 

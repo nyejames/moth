@@ -1,7 +1,7 @@
-@types AccountId as LocalId, ACTIVE as LOCAL_ACTIVE
+@types 帳 as 地, 活 as 動
 
-hidden |maybe I32?| -> I32:
-    first = if maybe is |AccountId| then AccountId else 0
-    second = if maybe is |ACTIVE| then ACTIVE else 0
+hidden {maybe I32?  -> I32:
+    first = if maybe is |帳| then 帳 else 0
+    second = if maybe is |活| then 活 else 0
     return first + second
-;
+}

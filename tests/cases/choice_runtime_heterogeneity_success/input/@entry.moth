@@ -1,22 +1,22 @@
-Label = |
+Label = (
     text String,
-|
+)
 
-Button = |
+Button = (
     text String,
-|
+)
 
-Renderable ::
-    LabelItem | value Label |,
-    ButtonItem | value Button |,
-;
+Renderable = (:
+    LabelItem = ( value Label ),
+    ButtonItem = ( value Button ),
+)
 
-render |item Renderable| -> String:
-    if item is:
-        LabelItem(value as label) => return label.text
-        ButtonItem(value as button) => return button.text
-    ;
-;
+render {item Renderable  -> String:
+    if item {
+        case LabelItem |value as label|: return label.text
+        case ButtonItem |value as button|: return button.text
+    }
+}
 
 first = Renderable::LabelItem(Label("label"))
 second = Renderable::ButtonItem(Button("button"))

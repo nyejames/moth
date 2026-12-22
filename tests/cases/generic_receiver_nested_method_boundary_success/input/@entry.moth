@@ -2,4 +2,5 @@
 
 value = Box(42)
 
-~[: [value.label()]]
+$runtime
+[: [value.label()]]

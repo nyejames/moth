@@ -1,8 +1,8 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 ready #= Status::Ready
 
-if ready is:
-    Ready => io.line("choice_const_unit_success variant=Ready")
-    Busy => io.line("choice_const_unit_success variant=Busy")
-;
+if ready {
+    case Ready: io.line("choice_const_unit_success variant=Ready")
+    case Busy: io.line("choice_const_unit_success variant=Busy")
+}

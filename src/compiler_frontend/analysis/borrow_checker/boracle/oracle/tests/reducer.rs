@@ -220,6 +220,32 @@ fn boracle_reducer_preserves_nonzero_bounds_and_limit_reason_for_cyclic_seed() {
 }
 
 #[test]
+fn reduced_resultless_opaque_store_remains_inconclusive() {
+    let reduced = reduce_problem(
+        super::resultless_opaque_store_problem(),
+        OracleBounds::default(),
+    )
+    .expect("the opaque store fixture should reduce");
+    let [call] = reduced.problem.calls() else {
+        panic!("the opaque call must survive remapping")
+    };
+    assert!(call.opaque_stores);
+    assert!(reduced.fixture_skeleton().contains("opaque_stores: true"));
+    assert_eq!(
+        reduced.oracle_outcome(),
+        &OracleOutcomeIdentity::Inconclusive {
+            reason: super::OracleLimitReason::OpaqueCallStores { call: call.id },
+        },
+    );
+    let report = super::super::super::BoracleSolver::solve(&reduced.problem).unwrap();
+    assert!(
+        report
+            .conflicts_debug_dump()
+            .contains("Incomplete: call stores are not modelled")
+    );
+}
+
+#[test]
 fn boracle_reducer_can_make_progress_in_every_ordered_pass() {
     let mut fired = BTreeSet::new();
     let inputs = [
@@ -398,6 +424,62 @@ fn boracle_reducer_rejects_candidate_that_changes_class() {
 }
 
 #[test]
+fn reduction_remaps_capture_subject_after_removing_an_earlier_place() {
+    let mut fixture = super::Fixture::new(2);
+    let _unused = fixture.place(0, [ProjectionElem::Field(9)]);
+    let subject = fixture.place(0, []);
+    let field = fixture.place(0, [ProjectionElem::Field(0)]);
+    let capture = fixture.place(1, []);
+    fixture.parts.bindings[1].pattern_capture_subject = Some(subject);
+    fixture.fresh(subject);
+    fixture.alias(capture, field, AccessKind::Shared);
+    fixture.access(subject, UseKind::Write, true);
+    fixture.access(capture, UseKind::Read, false);
+    let reduced = reduce_problem(fixture.finish(), OracleBounds::default())
+        .expect("capture conflict should reduce");
+    let capture = reduced
+        .problem
+        .bindings()
+        .iter()
+        .find(|binding| binding.pattern_capture_subject.is_some())
+        .expect("the preserved capture conflict needs its subject dependency");
+    let remapped = capture.pattern_capture_subject.expect("capture subject");
+    let subject_place = &reduced.problem.places()[remapped.index()];
+    assert!(
+        subject_place.projections.is_empty(),
+        "the subject must not shift onto a field"
+    );
+    assert!(
+        !reduced
+            .problem
+            .places()
+            .iter()
+            .any(|place| { place.projections.as_ref() == [ProjectionElem::Field(9)] }),
+        "the unused earlier place should be removed"
+    );
+    assert_eq!(
+        oracle_outcome_identity(&reduced.problem, reduced.bounds),
+        OracleOutcomeIdentity::RuntimeConflict
+    );
+}
+
+#[test]
+fn fixture_skeleton_retains_capture_subject() {
+    let mut parts = problem_parts(&problem_with_unused_projection());
+    let subject = parts.places.last().expect("projected subject").id;
+    parts.bindings[1].pattern_capture_subject = Some(subject);
+    let problem = BorrowProblem::new(parts).expect("capture dependency should validate");
+    let skeleton = render_fixture_skeleton(&problem, OracleBounds::default());
+    assert!(
+        skeleton.contains(&format!(
+            "binding.pattern_capture_subject = Some(PlaceId::new({}))",
+            subject.raw()
+        )),
+        "replay must retain the capture's exact subject place"
+    );
+}
+
+#[test]
 fn boracle_reduced_fixture_skeleton_preserves_shape_and_cardinality() {
     let reduced = reduce_problem(dead_exclusive_alias_problem(), OracleBounds::default())
         .expect("hand-authored problem should reduce");
@@ -505,14 +587,14 @@ fn boracle_fixture_skeleton_renders_every_normalized_variant() {
     for expected in [
         "CfgEdge::new(BlockId::new(0), BlockId::new(8))",
         "Loan { id: LoanId::new(0), kind: AccessKind::Shared, issued_at: PointId::new(17), place: PlaceId::new(0), origins: vec![ValueOriginId::new(0)].into_boxed_slice(), holders: vec![PlaceId::new(0)].into_boxed_slice(), uses: vec![].into_boxed_slice(), kills: vec![PointId::new(18)].into_boxed_slice() }",
-        "Call { id: CallId::new(0), label: \"renderer-call\".to_string() }",
+        "Call { id: CallId::new(0), label: \"renderer-call\".to_string(), opaque_stores: false }",
         "Binding::new(BindingId::new(8), None, None, true, false, EventSource::none())",
-        "Call { id: CallId::new(1), label: \"renderer-alias-call\".to_string() }",
-        "Call { id: CallId::new(2), label: \"renderer-alias-params-call\".to_string() }",
-        "Call { id: CallId::new(3), label: \"renderer-summary-unknown-call\".to_string() }",
-        "Call { id: CallId::new(4), label: \"renderer-missing-summary-call\".to_string() }",
-        "Call { id: CallId::new(5), label: \"renderer-opaque-external-call\".to_string() }",
-        "Call { id: CallId::new(6), label: \"renderer-no-result-call\".to_string() }",
+        "Call { id: CallId::new(1), label: \"renderer-alias-call\".to_string(), opaque_stores: false }",
+        "Call { id: CallId::new(2), label: \"renderer-alias-params-call\".to_string(), opaque_stores: false }",
+        "Call { id: CallId::new(3), label: \"renderer-summary-unknown-call\".to_string(), opaque_stores: false }",
+        "Call { id: CallId::new(4), label: \"renderer-missing-summary-call\".to_string(), opaque_stores: false }",
+        "Call { id: CallId::new(5), label: \"renderer-opaque-external-call\".to_string(), opaque_stores: false }",
+        "Call { id: CallId::new(6), label: \"renderer-no-result-call\".to_string(), opaque_stores: false }",
         "Event::new(EventId::new(0), PointId::new(1), EventKind::Fresh { destination: BindingDestination::Define(PlaceId::new(0)), origin: ValueOriginId::new(0) }, EventSource::none()),",
         "Event::new(EventId::new(1), PointId::new(2), EventKind::Alias { source: PlaceId::new(0), destination: BindingDestination::Define(PlaceId::new(1)), origins: vec![ValueOriginId::new(0)].into_boxed_slice() }, EventSource::none()),",
         "Event::new(EventId::new(2), PointId::new(3), EventKind::AliasFromPlace { source: PlaceId::new(0), destination: BindingDestination::Update(PlaceId::new(2)) }, EventSource::none()),",
@@ -524,11 +606,11 @@ fn boracle_fixture_skeleton_renders_every_normalized_variant() {
         "Event::new(EventId::new(14), PointId::new(15), EventKind::Access { use_id: UseId::new(1) }, EventSource::none()),",
         "Event::new(EventId::new(16), PointId::new(17), EventKind::LoanIssue { loan: LoanId::new(0) }, EventSource::none()),",
         "Event::new(EventId::new(41), PointId::new(42), EventKind::Terminator { kind: TerminatorEventKind::Return }, EventSource::none()),",
-        "EventKind::CallArgument { call: CallId::new(0), index: 0, argument: CallArgument { place: PlaceId::new(0), access: AccessKind::Shared, use_id: UseId::new(0) } }",
-        "EventKind::CallEffect(CallEffect { call: CallId::new(0), arguments: vec![CallArgument { place: PlaceId::new(0), access: AccessKind::Shared, use_id: UseId::new(0) }].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(8)), origin: ValueOriginId::new(8) }].into_boxed_slice() })",
+        "EventKind::CallArgument { call: CallId::new(0), index: 0, argument: CallArgument { place: PlaceId::new(0), access: AccessKind::Shared, reserve_then_activate: false, use_id: UseId::new(0) } }",
+        "EventKind::CallEffect(CallEffect { call: CallId::new(0), arguments: vec![CallArgument { place: PlaceId::new(0), access: AccessKind::Shared, reserve_then_activate: false, use_id: UseId::new(0) }].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(8)), origin: ValueOriginId::new(8) }].into_boxed_slice() })",
         "Event::new(EventId::new(26), PointId::new(27), EventKind::CallEffect(CallEffect { call: CallId::new(1), arguments: vec![].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(9)), origin: ValueOriginId::new(9) }].into_boxed_slice() }), EventSource::none()),",
-        "Event::new(EventId::new(27), PointId::new(28), EventKind::CallArgument { call: CallId::new(2), index: 0, argument: CallArgument { place: PlaceId::new(0), access: AccessKind::Exclusive, use_id: UseId::new(3) } }, EventSource::none()),",
-        "Event::new(EventId::new(28), PointId::new(29), EventKind::CallEffect(CallEffect { call: CallId::new(2), arguments: vec![CallArgument { place: PlaceId::new(0), access: AccessKind::Exclusive, use_id: UseId::new(3) }].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(10)), origin: ValueOriginId::new(10) }].into_boxed_slice() }), EventSource::none()),",
+        "Event::new(EventId::new(27), PointId::new(28), EventKind::CallArgument { call: CallId::new(2), index: 0, argument: CallArgument { place: PlaceId::new(0), access: AccessKind::Exclusive, reserve_then_activate: false, use_id: UseId::new(3) } }, EventSource::none()),",
+        "Event::new(EventId::new(28), PointId::new(29), EventKind::CallEffect(CallEffect { call: CallId::new(2), arguments: vec![CallArgument { place: PlaceId::new(0), access: AccessKind::Exclusive, reserve_then_activate: false, use_id: UseId::new(3) }].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(10)), origin: ValueOriginId::new(10) }].into_boxed_slice() }), EventSource::none()),",
         "Event::new(EventId::new(29), PointId::new(30), EventKind::CallEffect(CallEffect { call: CallId::new(3), arguments: vec![].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(11)), origin: ValueOriginId::new(11) }].into_boxed_slice() }), EventSource::none()),",
         "Event::new(EventId::new(30), PointId::new(31), EventKind::CallEffect(CallEffect { call: CallId::new(4), arguments: vec![].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(12)), origin: ValueOriginId::new(12) }].into_boxed_slice() }), EventSource::none()),",
         "Event::new(EventId::new(31), PointId::new(32), EventKind::CallEffect(CallEffect { call: CallId::new(5), arguments: vec![].into_boxed_slice(), results: vec![CallResult { destination: BindingDestination::Define(PlaceId::new(13)), origin: ValueOriginId::new(13) }].into_boxed_slice() }), EventSource::none()),",
@@ -1128,6 +1210,7 @@ fn renderer_coverage_problem() -> BorrowProblem {
             argument: CallArgument {
                 place: PlaceId::new(0),
                 access: AccessKind::Shared,
+                reserve_then_activate: false,
                 use_id: UseId::new(0),
             },
         },
@@ -1139,6 +1222,7 @@ fn renderer_coverage_problem() -> BorrowProblem {
             arguments: vec![CallArgument {
                 place: PlaceId::new(0),
                 access: AccessKind::Shared,
+                reserve_then_activate: false,
                 use_id: UseId::new(0),
             }]
             .into_boxed_slice(),
@@ -1197,6 +1281,7 @@ fn renderer_coverage_problem() -> BorrowProblem {
     let alias_params_argument = CallArgument {
         place: PlaceId::new(0),
         access: AccessKind::Exclusive,
+        reserve_then_activate: false,
         use_id: UseId::new(3),
     };
     let alias_params_argument_point = renderer_event(
@@ -1373,30 +1458,37 @@ fn renderer_coverage_problem() -> BorrowProblem {
             Call {
                 id: CallId::new(0),
                 label: "renderer-call".to_string(),
+                opaque_stores: false,
             },
             Call {
                 id: CallId::new(1),
                 label: "renderer-alias-call".to_string(),
+                opaque_stores: false,
             },
             Call {
                 id: CallId::new(2),
                 label: "renderer-alias-params-call".to_string(),
+                opaque_stores: false,
             },
             Call {
                 id: CallId::new(3),
                 label: "renderer-summary-unknown-call".to_string(),
+                opaque_stores: false,
             },
             Call {
                 id: CallId::new(4),
                 label: "renderer-missing-summary-call".to_string(),
+                opaque_stores: false,
             },
             Call {
                 id: CallId::new(5),
                 label: "renderer-opaque-external-call".to_string(),
+                opaque_stores: false,
             },
             Call {
                 id: CallId::new(6),
                 label: "renderer-no-result-call".to_string(),
+                opaque_stores: false,
             },
         ],
         events,

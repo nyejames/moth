@@ -1,0 +1,89 @@
+@helpers as helpers
+@helpers imported_pattern
+
+card #= [:<h1>[from title]</h1><p>[from]</p>]
+pattern #= (nested = (title = [in title:local record]))
+folded #= [card:[pattern.nested.title -- projected insert
+]constant]
+
+local {body String  -> String:
+    insert #= [in title:function local]
+    return [card
+    :[insert
+    ][body]]
+}
+
+projected {body String  -> String:
+    return [card:[imported_pattern.title][body]]
+}
+
+qualified {body String  -> String:
+    return [card:[helpers.module_insert][body]]
+}
+
+defaulted {value String = [card:[helpers.module_insert]default] -> String:
+    return value
+}
+
+$safe_math
+inactive {  -> String:
+    $fast_math
+    if false {
+        insert #String = [in title:[1 + 2]]
+    }
+    return "selected"
+}
+
+$runtime
+[:[folded][local("local")][projected("projected")][qualified("qualified")][inactive()]]
+$runtime
+[card:[helpers.module_insert -- namespaced insert
+]fragment]
+
+row #String = [:[loop from cell [String] |item|:{[item]}][if from cell:{!}]]
+pair #String = [in cell:["<a>"]["<b>"]]
+plain #String = [in cell:["a"]["b"]]
+empty #String = [in cell:[if false:["X"]][""]]
+parts #= (pair = pair, plain = plain, empty = empty)
+inline #String = [row:[in cell:["<a>"]["<b>"]]]
+stored #String = [row:[pair]]
+projected_pair #String = [row:[parts.pair]]
+imported_pair_row #String = [row:[helpers.pair]]
+grouped #String = [row:[in cell:["<ab>"]]]
+formatted #String = [in cell, $md:["{x}"]]
+formatted_parts #= (cell = formatted)
+text #String = [:[from cell]]
+text_row #String = [:[from cell][if from cell:{!}]]
+render {a String, b String -> String:
+    return [text_row:[in cell:{<[a]>}][in cell:{<[b]>}]]
+}
+
+$runtime
+[:[inline]|[stored]|[projected_pair]|[imported_pair_row]|[render("a", "b")]|[grouped]]
+$runtime
+[:[row:[parts.plain]]|[row:[parts.empty]]]
+$runtime
+[:[text:[in cell, $md:["{x}"]]]|[text:[formatted]]|[text:[formatted_parts.cell]]]
+
+cell #String = [:[loop from cell [String] |item|:{[item]}]]
+conditional #String = [in cell:[:[if true:["a"]["b"]]]]
+twice #String = [in cell:[:[loop 0 to 2:["a"]["b"]]]]
+zero #String = [in cell, loop 0 to 0:["a"]]
+guarded #String = [in cell:[if from live:["<X>"]]]
+empty_guard #String = [in cell:[if from live:["<>"]]]
+controls #= (conditional = conditional, twice = twice, zero = zero, guarded = guarded, empty = empty_guard)
+relay #String = [cell:[controls.guarded]]
+relay_empty #String = [cell:[controls.empty]]
+relay_import #String = [cell:[helpers.guarded]]
+$runtime
+[:[cell:[in cell:[:[if true:["a"]["b"]]]]]|[cell:[controls.conditional]]|[cell:[in cell:[:[loop 0 to 2:["a"]["b"]]]]]|[cell:[controls.twice]]|[cell:[helpers.loop_pair]]|[cell:[controls.zero]]|[relay:[in live:]]|[relay_empty:[in live:]]|[relay_import:[in live:]]|[relay:]end]
+
+-- The explicit wrapper body declares lead for the next application, not for row.
+letter_frame #String = [:[from cell]]
+letter_part #String = [in cell:[:<[from lead = "D"]>X]]
+letters #= (part = letter_part)
+letter_at_run {letter String -> String:
+    return [[letter_frame:[letter_part]]:[in lead:[letter]]]
+}
+$runtime
+[:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]|[defaulted()]]

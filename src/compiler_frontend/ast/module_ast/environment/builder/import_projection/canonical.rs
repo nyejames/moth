@@ -96,8 +96,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         ))
                     })?;
                 let nominal_id = match self.type_environment.get(base_type_id) {
-                    Some(crate::compiler_frontend::datatypes::definitions::TypeDefinition::Struct(definition)) => definition.id,
-                    Some(crate::compiler_frontend::datatypes::definitions::TypeDefinition::Choice(definition)) => definition.id,
+                    Some(crate::compiler_frontend::datatypes::definitions::TypeDefinition::Custom(definition)) => definition.id,
                     _ => {
                         return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
                             "Imported canonical generic instance base did not resolve to a nominal type",
@@ -121,12 +120,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         parameter
                     ))
                 })?,
-
-            // The anonymous const-record marker interns back to this environment's one
-            // compile-time-only marker TypeId; it has no origin to resolve.
-            CanonicalTypeIdentity::AnonymousConstRecord => {
-                self.type_environment.anonymous_const_record_type()
-            }
         };
 
         self.type_environment

@@ -1,7 +1,7 @@
 @core/html table
 
 styled_table #= [table, $html:
-    <tr><td>[$slot]</td></tr>
+    [:<tr><td>[from]</td></tr>]
 ]
 
 [styled_table:

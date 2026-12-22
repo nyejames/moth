@@ -8,6 +8,7 @@
 //! This module reports `HirTransformation` infrastructure errors only. Normal
 //! user-facing source diagnostics must be produced before HIR validation runs.
 mod blocks;
+mod call_operands;
 mod channels;
 mod definitions;
 mod dominance;
@@ -58,6 +59,7 @@ struct HirValidator<'a> {
     local_block_by_id: FxHashMap<LocalId, BlockId>,
     field_types: FxHashMap<FieldId, TypeId>,
     field_owner: FxHashMap<FieldId, StructId>,
+    choice_field_owner: FxHashMap<FieldId, TypeId>,
     active_expression_rows: Vec<Cell<bool>>,
     // Reused by every expression walk: a walk takes the buffer and puts it back, so leaf rows
     // allocate nothing once the buffer has grown.
@@ -92,6 +94,7 @@ impl<'a> HirValidator<'a> {
             local_block_by_id: FxHashMap::default(),
             field_types: FxHashMap::default(),
             field_owner: FxHashMap::default(),
+            choice_field_owner: FxHashMap::default(),
             active_expression_rows: vec![Cell::new(false); expression_count],
             expression_frames: Cell::new(Vec::new()),
         }
@@ -119,6 +122,7 @@ impl<'a> HirValidator<'a> {
         // 4. Validate core HIR entities.
         self.validate_functions()?;
         self.validate_blocks()?;
+        self.validate_call_operands()?;
         self.validate_function_definitions()?;
 
         Ok(())

@@ -14,7 +14,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
     MothTemplateInputsShareNoCommonAncestorView, UnsupportedExternalExtensionView,
     UnsupportedSourceFileKindView,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::ConstRecordUsedAsValueView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidCompileTimePathView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidDependencyClauseView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
@@ -48,9 +47,6 @@ pub(crate) fn invalid_config_message(
                 "Duplicate config key found. Each config key must be unique.".to_owned()
             }
         }
-        InvalidConfigReason::ConfigImportUnsupported => {
-            "`@config.moth` is self-contained and does not support dependency clauses.".to_owned()
-        }
         InvalidConfigReason::FileValuePathUnsupported => {
             "`@config.moth` cannot use file-value paths. Config defines build inputs and has no output URL context.".to_owned()
         }
@@ -67,7 +63,7 @@ pub(crate) fn invalid_config_message(
             "`@config.moth` does not support trait incompatibility declarations. Use ordinary source files for trait metadata.".to_owned()
         }
         InvalidConfigReason::NamedTypeUnsupported => {
-            "`@config.moth` cannot project named structs, choices or type aliases as folded values. Declare record-valued helpers as anonymous const records first, then reference them by name.".to_owned()
+            "`@config.moth` cannot project named Custom Types or type aliases as folded values. Declare anonymous constant helpers first, then reference them by name.".to_owned()
         }
         InvalidConfigReason::MutableBindingUnsupported => {
             "`@config.moth` settings must be immutable constant declarations. Use `name #= value`.".to_owned()
@@ -577,6 +573,9 @@ pub(crate) fn invalid_compile_time_path_message(
         InvalidCompileTimePathReason::ProviderOwnedContentTarget => format!(
             "Compile-time path '{path_text}' resolves to a provider-owned source file. Provider-owned files supply imports and runtime assets, so they cannot be used as content values."
         ),
+        InvalidCompileTimePathReason::PackageLibraryPath => format!(
+            "Compile-time path '{path_text}' enters a package library. Use a file owned by this module or access the package through its public interface."
+        ),
     }
 }
 /// WHAT: renders a compile-time path error from the compact path, reason code and optional case facts.
@@ -634,8 +633,6 @@ pub(crate) fn invalid_path_message(path_kind: PathKind) -> &'static str {
     }
 }
 
-/// WHAT: renders the parser's invalid-path reason from its compact unit code.
-/// WHY: the path-kind helper owns the established wording for this family.
 pub(crate) fn render_invalid_path(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidPathView,
@@ -1001,8 +998,6 @@ pub(crate) fn dependency_namespace_used_as_value_message(
          Alternative: `@path content as {name}`",
     )
 }
-/// WHAT: renders a dependency namespace used as a value from its compact name fact.
-/// WHY: `dependency_namespace_used_as_value_message` interpolates the name throughout its text.
 pub(crate) fn render_dependency_namespace_used_as_value(
     _diagnostic: &DiagnosticView<'_>,
     facts: &DependencyNamespaceUsedAsValueView,
@@ -1013,29 +1008,6 @@ pub(crate) fn render_dependency_namespace_used_as_value(
             facts.record_name,
             context.string_table,
         ),
-        guidance: Vec::new(),
-    }
-}
-
-pub(crate) fn const_record_used_as_value_message(
-    record_name: StringId,
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let name = string_table.resolve(record_name);
-    format!(
-        "Records are compile-time field records and cannot be used as values.\n\
-         They are used to group named fields, module dependencies, and compile-time members.\n\
-         Access a field instead, for example `{name}.member`.",
-    )
-}
-
-pub(crate) fn render_const_record_used_as_value(
-    _diagnostic: &DiagnosticView<'_>,
-    facts: &ConstRecordUsedAsValueView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: const_record_used_as_value_message(facts.record_name, context.string_table),
         guidance: Vec::new(),
     }
 }
@@ -1081,8 +1053,6 @@ pub(crate) fn namespace_type_value_misuse_message(
         _ => format!("`{name}` cannot be used in this context."),
     }
 }
-/// WHAT: renders namespace type/value misuse from its name and usage-kind facts.
-/// WHY: `namespace_type_value_misuse_message` owns all six expected/found combinations.
 pub(crate) fn render_namespace_type_value_misuse(
     _diagnostic: &DiagnosticView<'_>,
     facts: &NamespaceTypeValueMisuseView,
@@ -1106,8 +1076,6 @@ pub(crate) fn nested_dependency_traversal_message() -> String {
     )
 }
 
-/// WHAT: renders the fixed nested dependency traversal message.
-/// WHY: its fixed message ignores the record-name fact that the typed row retains.
 pub(crate) fn render_nested_dependency_traversal(
     _diagnostic: &DiagnosticView<'_>,
     facts: &NestedDependencyTraversalView,
@@ -1173,18 +1141,80 @@ pub(crate) fn invalid_dependency_clause_message(
         InvalidDependencyClauseReason::ContinuationEnteredStatement => {
             "The comma continued the dependency clause, so this name was consumed as the next selected dependency name. Remove the comma to end the clause and start the following statement."
         }
+        InvalidDependencyClauseReason::BuildQualifierNotAllowed => {
+            "Build qualifiers are only accepted in top-level `@config.moth` dependency declarations."
+        }
+        InvalidDependencyClauseReason::ExpectedBuildQualifier => {
+            "Expected an exact ObVer build identifier immediately after `::`, for example `2027.2`."
+        }
+        InvalidDependencyClauseReason::ExternalPackageNameRequired => {
+            "A package declaration must name one whole external package, without a route, file extension or relative path."
+        }
+        InvalidDependencyClauseReason::ExternalPackageSelectionsNotAllowed => {
+            "An external package declaration cannot select members. Declare the whole package, optionally with `as <alias>`."
+        }
+        InvalidDependencyClauseReason::ReservedExternalPackageRoot => {
+            "External package names and aliases cannot use the reserved roots `core`, `builder` or `project`."
+        }
+        InvalidDependencyClauseReason::ReservedExternalPackageBindingName => {
+            "This name is reserved by Moth and cannot be used as an import root. Choose a non-reserved alias with `as`."
+        }
+        InvalidDependencyClauseReason::DuplicateExternalPackageRoot => {
+            "Two external package declarations expose the same import root. Give one of them a different alias."
+        }
+        InvalidDependencyClauseReason::DuplicateExternalPackageName => {
+            "An external package can be declared only once in a config file."
+        }
+        InvalidDependencyClauseReason::InvalidBuildYear => {
+            "An ObVer year must be four ASCII digits and cannot be `0000`."
+        }
+        InvalidDependencyClauseReason::InvalidBuildMonth => {
+            "An ObVer month must be two ASCII digits between `01` and `12`."
+        }
+        InvalidDependencyClauseReason::InvalidBuildDay => {
+            "The day must form a valid Gregorian date with the authored ObVer year and month."
+        }
+        InvalidDependencyClauseReason::InvalidBuildMinor => {
+            "Expected an ObVer minor counter after the date and a dot."
+        }
+        InvalidDependencyClauseReason::InvalidBuildMicro => {
+            "Expected an ObVer micro counter after the second dot."
+        }
+        InvalidDependencyClauseReason::BuildCounterLeadingZero => {
+            "ObVer minor and micro counters cannot have leading zeroes."
+        }
+        InvalidDependencyClauseReason::BuildCounterOutOfRange => {
+            "ObVer minor and micro counters must be between `0` and `999999`."
+        }
+        InvalidDependencyClauseReason::InvalidBuildLabelStart => {
+            "An ObVer label must start with a lowercase ASCII letter."
+        }
+        InvalidDependencyClauseReason::InvalidBuildLabelCharacter => {
+            "An ObVer label can contain only lowercase ASCII letters, digits and underscores."
+        }
+        InvalidDependencyClauseReason::InvalidBuildLabelUnderscore => {
+            "Single underscores may separate non-empty parts of an ObVer label."
+        }
     }
 }
-/// WHAT: renders an invalid dependency clause from its compact reason code.
-/// WHY: the row retains the clause kind; the message depends only on the reason.
 pub(crate) fn render_invalid_dependency_clause(
     _diagnostic: &DiagnosticView<'_>,
     facts: &InvalidDependencyClauseView,
-    _context: DiagnosticRenderContext<'_>,
+    context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
     let _ = facts.clause_kind;
     RenderedPayload {
-        message: invalid_dependency_clause_message(facts.reason).to_owned(),
+        message: match (facts.previous_build, facts.duplicate_build) {
+            (Some(previous), Some(duplicate)) => {
+                let previous = context.string_table.resolve(previous);
+                let duplicate = context.string_table.resolve(duplicate);
+                format!(
+                    "An external package can be declared only once in a config file. \
+                     The previous declaration requests `{previous}` and this one requests `{duplicate}`."
+                )
+            }
+            _ => invalid_dependency_clause_message(facts.reason).to_owned(),
+        },
         guidance: Vec::new(),
     }
 }
@@ -1196,8 +1226,6 @@ pub(crate) fn missing_import_target_message(
     format!("Cannot resolve dependency '{}'.", context.render_path(path))
 }
 
-/// WHAT: renders a missing import target from its compact facts.
-/// WHY: the record stores the path, which is everything the message needs.
 pub(crate) fn render_missing_import_target(
     _diagnostic: &DiagnosticView<'_>,
     facts: &MissingImportTargetView,

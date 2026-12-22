@@ -1,0 +1,2 @@
+test {value I32 -> Bool: return true}
+if [test({item: return [:raw {body}; =>]}):body] is "" { io.line(1) }

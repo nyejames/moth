@@ -1,6 +1,7 @@
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 value = identity[I32](42)
-~[: [value] ]
+$runtime
+[: [value] ]

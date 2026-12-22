@@ -17,11 +17,11 @@ fn source_expressions_and_nominal_construction_are_not_mon_calls() {
     let reference = "result = base";
     let template = "result = [:Hello[name]]";
     let call_literal = "value = measure(x = 1)";
-    let call_declarations = "measure |x I32| -> I32:\n    return x\n;\n\n";
+    let call_declarations = "measure {x I32  -> I32:\n    return x\n}\n\n";
     let call_source = concat!(
-        "measure |x I32| -> I32:\n",
+        "measure {x I32  -> I32:\n",
         "    return x\n",
-        ";\n\n",
+        "}\n\n",
         "data #= (value = 1)\n",
         "measure(x = 1)\n",
     );
@@ -69,19 +69,20 @@ fn source_expressions_and_nominal_construction_are_not_mon_calls() {
             )])),
             MonExpectation::Reject {
                 code: MonErrorCode::UnexpectedToken,
-                span: mon_span(template, "[", 1),
-                path: vec![PathSegment::Field("result".into())],
+                span: mon_span(template, ":", 1),
+                path: vec![PathSegment::Field("result".into()), PathSegment::Index(0)],
             },
         )
         .with_outcome_difference("literal-data-versus-source-syntax"),
         fixture(
             "qualified_nominal_constructor_is_record_data",
             "point = Point(x = 1)",
-            "Point = | x I32 |\n",
+            "Point = ( x I32 )\n",
             Schema::record(vec![Field::required(
                 "point",
-                SchemaType::Struct {
-                    name: "Point".into(),
+                SchemaType::Custom {
+                    name: Some("Point".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("x", SchemaType::I32)],
                 },
             )]),

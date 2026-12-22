@@ -1,18 +1,18 @@
-AlertLevel ::
+AlertLevel = (:
     Ok,
     Watch,
     Warning,
     Critical,
-;
+)
 
-format_level |level AlertLevel| -> String:
-    if level is:
-        Ok => return "ok"
-        Watch => return "watch"
-        Warning => io.line("warning")
-        Critical => return "critical"
-    ;
-;
+format_level {level AlertLevel  -> String:
+    if level {
+        case Ok: return "ok"
+        case Watch: return "watch"
+        case Warning: io.line("warning")
+        case Critical: return "critical"
+    }
+}
 
 message = format_level(AlertLevel::Warning)
 io.line([: [message]])

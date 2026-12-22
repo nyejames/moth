@@ -1,15 +1,17 @@
-pair |calls ~I32| -> String, I32:
+pair {calls ~I32  -> String, I32:
     ~calls += 1
     return "first-slot", 42
-;
+}
 
-forward |calls ~I32| -> String, I32:
+forward {calls ~I32  -> String, I32:
     return pair(~calls)
-;
+}
 
 
 
 calls ~= 0
-~[:before-forward calls=[calls]]
+$runtime
+[:before-forward calls=[calls]]
 label, number = forward(~calls)
-~[:after-forward label=[label] number=[number] calls=[calls]]
+$runtime
+[:after-forward label=[label] number=[number] calls=[calls]]

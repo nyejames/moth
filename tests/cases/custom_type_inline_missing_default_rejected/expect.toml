@@ -1,0 +1,11 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+message_contains = ["settings.bounds.width"]
+diagnostic_codes = ["MOTH-RULE-0054"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0054"
+path = "input/@entry.moth"
+line = 2
+column = 9

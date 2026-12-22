@@ -15,7 +15,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::parse_file_headers::RetainedDependencyClause;
-use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
 /// Result for provider-backed dependency resolution.
@@ -37,10 +36,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         file_visibility: &mut FileVisibility,
         registry: &mut VisibleNameRegistry,
         dependency: &RetainedDependencyClause,
-        source_file: &PathId,
     ) -> ProviderDependencyResult<Option<()>> {
-        let Some((resolved, remaining)) = self
-            .find_provider_resolution_from_retained_target(source_file, &dependency.dependency)?
+        let Some((resolved, remaining)) =
+            self.find_provider_resolution_from_retained_target(&dependency.dependency)?
         else {
             return Ok(None);
         };
@@ -103,7 +101,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     /// Look up the Stage 0 provider resolution for the exact retained prefix.
     pub(super) fn find_provider_resolution_from_retained_target(
         &self,
-        source_file: &PathId,
         dependency: &crate::compiler_frontend::headers::dependency_clause_syntax::RetainedDependencyPath,
     ) -> ProviderDependencyResult<Option<(ResolvedExternalImport, Vec<StringId>)>> {
         let Some(provider_target) = dependency.provider_target.as_ref() else {
@@ -121,14 +118,11 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             return Ok(None);
         };
 
-        let mut scratch = Vec::new();
-        let source_str =
-            self.path_fork
-                .render_portable(*source_file, self.string_table, &mut scratch);
-        let Some(entry) = self
-            .external_dependency_resolution_table
-            .get(&source_str, provider_target.raw_prefix())
-        else {
+        let Some(entry) = self.external_imports.get_for_source(
+            self.source_files,
+            dependency.dependency_shell_id.source,
+            provider_target.raw_prefix(),
+        ) else {
             return Ok(None);
         };
         Ok(Some((

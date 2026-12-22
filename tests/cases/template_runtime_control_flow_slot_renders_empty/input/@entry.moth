@@ -1,5 +1,4 @@
 show = true
 
-~[if show:
-    [$slot]
-]
+$runtime
+[[$raw:[if show:[from]]]:]

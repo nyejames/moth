@@ -8,71 +8,18 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, is_numeric_literal_destination_type_id,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RouteArgumentContext {
-    pub(crate) output_type: TypeId,
-    pub(crate) input_type: Option<TypeId>,
-}
-
-impl RouteArgumentContext {
-    pub(crate) fn matches_output_type(
-        self,
-        actual_output_type: TypeId,
-        type_environment: &TypeEnvironment,
-    ) -> bool {
-        self.output_type == actual_output_type
-            || type_environment.contains_generic_parameter(self.output_type)
-            || type_environment.contains_generic_parameter(actual_output_type)
-            || matches!(
-                (
-                    type_environment.get(actual_output_type),
-                    type_environment.get(self.output_type),
-                ),
-                (
-                    Some(TypeDefinition::Choice(actual_choice)),
-                    Some(TypeDefinition::GenericInstance(expected_instance)),
-                ) if actual_choice.generic_parameters.is_some()
-                    && type_environment.nominal_path_by_id(expected_instance.base)
-                        == Some(&actual_choice.path)
-            )
-    }
-
-    pub(crate) fn matches_input_type(
-        self,
-        actual_input_type: Option<TypeId>,
-        type_environment: &TypeEnvironment,
-    ) -> bool {
-        match (self.input_type, actual_input_type) {
-            (None, None) => true,
-            (Some(expected), Some(actual)) => {
-                expected == actual
-                    || type_environment.contains_generic_parameter(expected)
-                    || type_environment.contains_generic_parameter(actual)
-            }
-            (None, Some(_)) | (Some(_), None) => false,
-        }
-    }
-
-    pub(crate) fn matches_contract(
-        self,
-        actual_output_type: TypeId,
-        actual_input_type: Option<TypeId>,
-        type_environment: &TypeEnvironment,
-    ) -> bool {
-        self.matches_output_type(actual_output_type, type_environment)
-            && self.matches_input_type(actual_input_type, type_environment)
-    }
-}
 
 /// Policy that controls how the expression parser handles trailing tokens
 /// such as closing delimiters and recovery boundaries.
@@ -114,7 +61,7 @@ pub(crate) struct ExpressionParseResources<'a, 'env, 'tokens> {
 ///      implementation can operate on one named value instead of a long
 ///      argument list.
 /// WHY: `ExpectedType` and `CastTargetContext` intentionally stay separate:
-///      - `ExpectedType` is for context-sensitive literals (`none`, empty `{}`)
+///      - `ExpectedType` is for context-sensitive literals (`none`, `[]`, `[=]`)
 ///        so the parser can resolve types that would otherwise be ambiguous.
 ///      - `CastTargetContext` is for explicit `cast` target boundaries
 ///        supplied by typed receivers; it does not affect ordinary literal
@@ -127,6 +74,17 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     pub(crate) const_values: &'a mut ConstValueStore,
     pub(crate) expected_type: &'a mut ExpectedType,
     pub(crate) cast_target_context: &'a mut CastTargetContext,
+    /// Construction shape for a concrete argument, field or structural insert.
+    /// It does not supply numeric expression context or a cast target.
+    pub(crate) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
+    pub(crate) ordered_literal_receiver: Option<OrderedLiteralContext>,
+    /// Only an entire open operand can exchange output evidence with the head.
+    pub(crate) head_construction:
+        Option<&'a crate::compiler_frontend::ast::templates::tir::TemplateConstructionContext>,
+    pub(crate) structural_insert: Option<(
+        crate::compiler_frontend::ast::templates::tir::StructuralInsertOperand,
+        Option<&'a crate::compiler_frontend::ast::templates::tir::SlotIntakeCursor>,
+    )>,
     pub(crate) value_mode: &'a ValueMode,
     pub(crate) trailing_policy: ExpressionTrailingPolicy,
     /// Stop a named-only value before an adjacent `name = value` entry so the shared list owner
@@ -149,17 +107,9 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     /// WHY: a nested entry that swallowed enclosing structure must raise a non-owning deferral,
     ///      so no consumer can mistake a sub-fragment for a whole statement.
     pub(crate) numeric_deferral_owner: bool,
-    /// Whether this position retains eligible numeric fragments containing *any*
-    /// construction-only item.
-    ///
-    /// WHAT: an eligible origin boundary (an unannotated/annotated runtime declaration, or the
-    ///       right-hand side owned by a pending mutation target) must keep raw literal arithmetic
-    ///       unresolved until the body root has recorded every permitted use.
-    /// WHY: a literal-only fragment has no unresolvable reference, so without this opt-in the
-    ///      evaluator would materialise it at the language default before a later exact receiver
-    ///      is known — the early default the bounded inference contract forbids.
-    pub(crate) retain_pending_numeric_fragment: bool,
-    pub(crate) route_argument_context: Option<RouteArgumentContext>,
+    pub(crate) numeric_retention: NumericFragmentRetention,
+    /// Only a whole structural contribution or constant initializer can retain an open helper.
+    pub(crate) stored_template_use: StoredTemplateUse,
     /// The receiving boundary this expression position reports for its own result.
     ///
     /// WHAT: a semantic mismatch context used only when the evaluator compares this expression's
@@ -170,6 +120,77 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     pub(crate) mismatch_context: TypeMismatchContext,
     pub(crate) string_table: &'a mut StringTable,
     pub(crate) path_fork: &'a mut PathInternerFork,
+}
+
+/// Which fragments to retain in addition to unfinished producers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NumericFragmentRetention {
+    UnresolvedOnly,
+    LiteralRecipe,
+    AllPending,
+}
+
+/// A pending slot supplies the member shape, never a type selected by its entries.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OrderedLiteralContext {
+    Ready(OrderedLiteralReceiver),
+    PendingMember(KnownShapeId),
+    /// An innermost direct use can receive the width, but not another bracket.
+    PendingScalar(KnownShapeId),
+}
+
+impl OrderedLiteralContext {
+    /// A fresh row can store as a member or splice as a sequence of members.
+    /// Only a collection member leaves another possible bracket level.
+    pub(crate) fn pending_entry(
+        scope: &ScopeContext,
+        member: KnownShapeId,
+    ) -> (KnownShapeId, Self) {
+        match scope.numeric_state().shape(member) {
+            KnownShape::Collection { element, .. } => (element, Self::PendingMember(element)),
+            _ => (member, Self::PendingScalar(member)),
+        }
+    }
+
+    pub(crate) fn accepts_bracket(&self) -> bool {
+        !matches!(self, Self::PendingScalar(_))
+    }
+}
+
+/// The possible types of a contribution, or of an entry while its collection is ambiguous.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OrderedLiteralReceiver {
+    pub(crate) store: TypeId,
+    pub(crate) splice: TypeId,
+    /// Marks only the literal receiving context selected by named slot intake.
+    pub(crate) named_slot: bool,
+}
+
+impl OrderedLiteralReceiver {
+    /// An empty contribution stores one empty member when possible. Only
+    /// a scalar member requires the empty sequence to splice instead.
+    pub(crate) fn empty_collection_target(self, types: &TypeEnvironment) -> TypeId {
+        if types.collection_shape(self.store).is_some() {
+            self.store
+        } else {
+            self.splice
+        }
+    }
+    pub(crate) fn numeric_literal_target(self, types: &TypeEnvironment) -> Option<TypeId> {
+        self.unique_literal_target(|type_id| is_numeric_literal_destination_type_id(type_id, types))
+    }
+
+    pub(super) fn optional_literal_target(self, types: &TypeEnvironment) -> Option<TypeId> {
+        self.unique_literal_target(|type_id| types.is_option(type_id))
+    }
+
+    fn unique_literal_target(self, matches: impl Fn(TypeId) -> bool) -> Option<TypeId> {
+        match (matches(self.store), matches(self.splice)) {
+            (true, false) => Some(self.store),
+            (false, true) => Some(self.splice),
+            _ => None,
+        }
+    }
 }
 
 impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
@@ -190,13 +211,17 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             const_values: resources.const_values,
             expected_type: resources.expected_type,
             cast_target_context: resources.cast_target_context,
+            construction_receiver: None,
+            ordered_literal_receiver: None,
+            head_construction: None,
+            structural_insert: None,
             value_mode: resources.value_mode,
             trailing_policy,
             stop_at_named_entry: false,
             stop_at_adjacent_operand: false,
             numeric_deferral_owner: false,
-            retain_pending_numeric_fragment: false,
-            route_argument_context: None,
+            numeric_retention: NumericFragmentRetention::UnresolvedOnly,
+            stored_template_use: StoredTemplateUse::ORDINARY,
             mismatch_context: TypeMismatchContext::General,
             string_table: resources.string_table,
             path_fork: resources.path_fork,
@@ -219,15 +244,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
     /// WHY: retypeable literal arithmetic must reach the body root unresolved when a later exact
     ///      receiver may select its single static type.
     pub(crate) fn with_retained_pending_numeric_fragment(mut self) -> Self {
-        self.retain_pending_numeric_fragment = true;
-        self
-    }
-
-    pub(crate) fn with_route_argument_context(
-        mut self,
-        route_argument_context: RouteArgumentContext,
-    ) -> Self {
-        self.route_argument_context = Some(route_argument_context);
+        self.numeric_retention = NumericFragmentRetention::AllPending;
         self
     }
 

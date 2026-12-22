@@ -11,11 +11,16 @@
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironmentRemapCache;
 use crate::compiler_frontend::module_compilation::artefact::Module;
+use crate::compiler_frontend::public_call_summary::CallAllocationAdmission;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
+use crate::compiler_frontend::public_call_summary::typed::lane::{
+    OrderedDescriptor, OrderedProvider,
+};
 use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathIdRemap;
 use crate::compiler_frontend::symbols::string_interning::StringIdRemap;
+use std::sync::Arc;
 /// One independently lowered concrete generic executable.
 ///
 /// The stable identity is stored beside, rather than rediscovered from, its HIR module.
@@ -87,6 +92,26 @@ pub(crate) struct CompletedGeneratedFunction {
     pub(crate) identity: GeneratedFunctionIdentity,
     pub(crate) summary: PublicCallSummary,
     pub(crate) sidecar: GeneratedFunctionSidecar,
+}
+
+impl CompletedGeneratedFunction {
+    pub(super) fn ordered_descriptor(&self) -> Option<&Arc<OrderedDescriptor>> {
+        let executable = &self.sidecar.module.executable;
+        let root = *executable
+            .hir
+            .function_ids_by_generated
+            .get(&self.identity)?;
+        executable.borrow_analysis.metadata.ordered_descriptor(root)
+    }
+
+    pub(super) fn ordered_void_helper(&self) -> Option<&Arc<()>> {
+        self.sidecar
+            .module
+            .executable
+            .hir
+            .ordered_void_helpers
+            .get(&self.identity)
+    }
 }
 
 /// Every generated function one successful module compilation completed.
@@ -191,6 +216,43 @@ pub(crate) fn validate_completed_generated_record(record: &CompletedGeneratedFun
             CompilerStage::ProjectBuildAssembly,
             "Generated function {:?} summary disagrees with its sidecar borrow summary",
             record.identity
+        );
+    }
+    let expected = record.ordered_descriptor();
+    if expected.is_some_and(|descriptor| {
+        !matches!(&descriptor.provider, OrderedProvider::Generated(provider) if provider == &record.identity)
+    }) {
+        crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "Generated allocation descriptor belongs to a different root than {:?}",
+            record.identity,
+        );
+    }
+    let facts = record.summary.return_alias.facts();
+    if expected.is_some() && facts.is_none() {
+        crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "Generated ordered callable {:?} still has pending facts",
+            record.identity,
+        );
+    }
+    if (expected.is_some()
+        || facts.is_some_and(|facts| {
+            facts.success.contains_ordered() || facts.error.contains_ordered()
+        }))
+        && let Err(error) = CallAllocationAdmission::new_with_ordered(
+            &record.summary.parameters,
+            facts,
+            None,
+            expected,
+        )
+        .and_then(|admission| admission.transition(Some(exact_summary)))
+    {
+        crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "Generated function {:?} has invalid allocation authority: {}",
+            record.identity,
+            error.message,
         );
     }
 }

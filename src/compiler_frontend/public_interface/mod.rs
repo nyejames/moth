@@ -1,11 +1,11 @@
-//! The one aggregate pre-HIR public-semantic handoff for a compiled module.
+//! Public-semantic projection and publication for a compiled module.
 //!
 //! WHAT: owns the [`PublicInterfaceDraftBuilder`] and the [`PublicInterfaceDraft`] it produces.
 //! The draft is the sole pre-HIR public-semantic handoff that crosses the semantic compilation
 //! boundary. It is declaration-centric: one [`PublicDeclarationRecord`] per stable
 //! [`OriginDeclarationId`], carrying a closed [`PublicDeclarationSemantics`] enum that
-//! distinguishes free functions, structs, choices, transparent aliases, constants and traits.
-//! Receiver methods are attached to their owning struct or choice record, not stored as a
+//! distinguishes free functions, Custom Types, transparent aliases, constants and traits.
+//! Receiver methods are attached to their owning Custom Type record, not stored as a
 //! top-level parallel vector. Direct and re-exported [`ExportBinding`] values remain distinct
 //! from declaration records so a public alias can change the consumer-facing name without
 //! changing the donor-owned semantic origin. Exported-name diagnostic spans are carried in
@@ -25,14 +25,10 @@
 //! These intermediates are consumed before the draft boundary: the draft stores only `Public*`
 //! semantic leaf types, stable export bindings and exact exported-name diagnostic spans.
 //! The transient projection indexes and the seed are destructured and dropped before the draft.
-//! No `DefinedPublic*` aggregate surface crosses orchestration.
 //!
-//! WHY: the compiler design overview and the recovery plan require one aggregate producer
-//! boundary with a declaration-centric shape instead of parallel `DefinedPublic*` fields that
-//! every later phase would have to rejoin. Keeping the projections behind one builder
-//! preserves their proven, total projection logic while ensuring only one draft crosses
-//! orchestration. Reusable evidence is the final step: it consumes the already-finalized
-//! receiver-method surface attached to each struct or choice declaration record, so the
+//! WHY: the compiler design overview requires one declaration-centric producer boundary,
+//! so later phases do not have to rejoin parallel aggregates. Reusable evidence is the final step: it consumes the already-finalized
+//! receiver-method surface attached to each Custom Type declaration record, so the
 //! evidence projection never iterates [`crate::compiler_frontend::ast::ReceiverMethodCatalog`] and never reconstructs a
 //! receiver-method origin. Stable receiver origins have one construction owner in
 //! `receiver_projection`; the per-binding projection carries those exact values into the draft
@@ -54,10 +50,14 @@
 //! - [`trait_projection`] owns the direct trait-requirement projection producing final
 //!   [`PublicTraitSemantics`] per binding.
 //! - [`evidence_projection`] owns the reusable evidence projection.
-//! - [`local_finalization`] owns the post-borrow-validation completed-phase join.
+//! - [`local_finalization`] joins borrow results into the completed local interface.
+//! - [`dependency_bindings`] owns provider registration and resolved dependency inputs.
+//! - [`interface_view`] indexes provider facts for binding.
+//! - [`interface_closure`] closes the local interface over referenced provider facts.
+//! - [`interface_validation`] validates the interface for publication.
 //!
 //! Boundary: the draft is private to compiler/build orchestration and never reaches backends.
-//! It is not the final `PublicSemanticInterface`.
+//! Local finalization consumes it, then closure produces the published `PublicSemanticInterface`.
 
 mod dependency_bindings;
 mod direct_projection;
@@ -90,19 +90,18 @@ pub(in crate::compiler_frontend) use export_projection::{
     build_public_source_trait_origin_index,
 };
 #[cfg(test)]
-pub(crate) use model::LocalPublicInterface;
-#[cfg(test)]
 pub(crate) use model::PublicExportDiagnosticProvenance;
 pub(crate) use model::{
-    ConcreteCallSummaryRecord, PublicCallableReturnContract, PublicChoiceSemantics,
-    PublicConstantSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicEvidenceRecord, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicGenericParameterSurface, PublicInterfaceDraft, PublicParameterContract,
-    PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicStructSemantics, PublicTraitParameterContract,
+    ConcreteCallSummaryRecord, PublicCallableReturnContract, PublicConstantSemantics,
+    PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
+    PublicEvidenceRecord, PublicFieldTypeSlot, PublicFunctionCategory, PublicFunctionSemantics,
+    PublicGenericParameterSurface, PublicInterfaceDraft, PublicParameterTypeSlot,
+    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
     PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
     TraitSurfaceTypeIdentity,
 };
+#[cfg(test)]
+pub(crate) use model::{LocalPublicInterface, PublicChoiceVariantSurface};
 pub(crate) use receiver_projection::CallableSeed;
 
 // Re-export items needed by focused child test modules. They remain confined to this module
@@ -117,8 +116,6 @@ pub(crate) use model::{
 };
 #[cfg(test)]
 pub(crate) use receiver_projection::CallableSeedKind;
-#[cfg(test)]
-pub(crate) use receiver_projection::build_callable_seed_table;
 #[cfg(test)]
 use receiver_projection::receiver_method_semantics_from_seed;
 #[cfg(test)]

@@ -1,62 +1,58 @@
-@docs_styles navbar, section, theme_head, sidebar, init_docs_sidebar
+@docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
 
-[$in title:["Documentation"]]
-[$in description:["Moth language, project and compiler documentation."]]
-[$in head:[theme_head]]
+[in title:["Documentation"]]
+[in description:["Moth language, project and compiler documentation."]]
+[in head:[theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Documentation
 
-    Welcome to Moth. Start with the project tool, learn the core language in order and drop into the focused pages when you need a precise rule.
+    Build @./getting-started/ (your first page) or open the
+    @./cheatsheet/ (language cheatsheet) for syntax and reserved names.
+    In each chapter, start with the examples and switch to the advanced
+    view for the full rules.
 
-    The @./progress (compiler progress matrix) tracks current language, compiler and backend coverage.
-    The @./progress/packages-and-builders (packages and builders progress matrix) tracks first-party
-    packages and project-builder capabilities.
+    ## Reading and writing Moth
 
-    ## Start here
+    1. @./language-overview/ (Language basics)
+    2. @./bindings/ (Values and bindings)
+    3. @./numbers/ (Numbers) and @./casts/ (Casts)
+    4. @./functions/ (Functions)
+    5. @./branching/ (Branching) and @./loops/ (Loops)
+    6. @./custom-types/ (Custom Types)
+    7. @./errors/ (Errors, options and assertions)
+    8. @./collections/ (Collections and maps)
+    9. @./templates/ (Templates) and @./template-directives/ (Template directives)
+    10. @./constants/ (Constants and compile-time behaviour)
 
-    1. @./getting-started (Getting Started)
-    2. @./language-overview (Language basics)
-    3. @./bindings (Values and bindings)
-    4. @./numbers (Numbers)
-    5. @./casts (Casts)
-    6. @./functions (Functions)
-    7. @./branching (Branching)
-    8. @./loops (Loops)
-    9. @./structs (Structs)
-    10. @./choices (Choices)
-    11. @./errors (Errors, options and assertions)
-    12. @./collections (Collections and maps)
-    13. @./templates (Templates)
-    14. @./constants (Constants and compile-time behaviour)
-    15. @./aliases (Aliases)
-    16. @./generics (Generics)
-    17. @./traits (Traits)
-    18. @./wiring (Wiring)
-    19. @./memory (Memory and lifetimes)
+    ## Sharing code and data
 
-    ## Projects and content
+    - Name a type with @./aliases/ (Aliases).
+    - Reuse an algorithm with @./generics/ (Generics) and @./traits/ (Traits).
+    - Pass behaviour with @./closures/ (Closures).
+    - Follow values through @./memory/ (Memory and lifetimes).
+    - Coordinate work with @./async/ (Channels and tasks).
+    - Require guarantees with @./directives/ (Directives and constraints).
 
-    - @./directives (Directives)
-    - @./project-structure (Project structure)
-    - @./packages (Packages and dependencies)
-    - @./packages/core (Core packages)
-    - @./resources (Resources and file values)
-    - @./moth-templates (Moth template files)
-    - @./markdown (Plain Markdown)
-    - @./mon (MON format)
-    - @./design-scope (Design scope)
+    ## Building projects
 
-    ## Moth Patterns
+    - @./project-structure/ (Project structure)
+    - @./packages/ (Packages and dependencies)
+    - @./packages/core/ (Core packages) and @./packages/builder/ (Builder packages)
+    - @./resources/ (Resources and file values)
+    - @./moth-templates/ (Moth template files) and @./markdown/ (Plain Markdown)
+    - @./mon/ (MON format)
+    - @./patterns/ (Moth Patterns)
+    - @./lappet/ (Lappet native runtime and packages)
 
-    - @./patterns/ (Moth Patterns): larger projects, reusable components and browser applications
+    ## Language and tool support
 
-    ## Quick reference
-
-    - @./cheatsheet (Language cheatsheet): the whole language surface on one page
+    See @./design-scope/ (Design scope) for the language's boundaries.
+    The progress matrices track @./progress/ (compiler support) and
+    @./progress/packages-and-builders/ (packages and builders).
 
     ## Compiler internals
 
@@ -67,8 +63,4 @@ init_docs_sidebar()!
     - @../developer-docs/memory-management (Memory management)
     - @../developer-docs/style-guide (Development standards)
 
-    ## Future design drafts
-
-    - @./async (Async)
-    - @./lappet (Lappet native runtime and package infrastructure)
 ]

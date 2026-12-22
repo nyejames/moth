@@ -1,7 +1,7 @@
 @builder/test/nested
 
-bad |value nested.tools.greet| -> I32:
+bad {value nested.tools.greet  -> I32:
     return 1
-;
+}
 
 io.line("ok")

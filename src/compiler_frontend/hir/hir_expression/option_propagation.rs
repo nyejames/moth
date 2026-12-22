@@ -9,9 +9,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::ExpressionView
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
-use crate::compiler_frontend::hir::expressions::{
-    HirExpressionKind, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX, ValueKind,
-};
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirVariantCarrier, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::statements::HirWriteTarget;
@@ -57,12 +55,10 @@ impl<'a> HirBuilder<'a> {
                 arms: vec![
                     HirMatchArm {
                         pattern: HirPattern::OptionPresent,
-                        guard: None,
                         body: present_block,
                     },
                     HirMatchArm {
                         pattern: HirPattern::OptionNone,
-                        guard: None,
                         body: none_block,
                     },
                 ],
@@ -78,11 +74,8 @@ impl<'a> HirBuilder<'a> {
             self.make_local_load_expression(option_local, option_type, &no_span, present_region)?;
         let present_value = self.make_expression(
             &no_span,
-            HirExpressionKind::VariantPayloadGet {
-                carrier: HirVariantCarrier::Option,
+            HirExpressionKind::OptionPayloadGet {
                 source: option_for_payload,
-                variant_index: OPTION_SOME_VARIANT_INDEX,
-                field_index: 0,
             },
             inner_type,
             ValueKind::RValue,

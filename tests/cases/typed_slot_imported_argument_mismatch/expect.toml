@@ -1,0 +1,18 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+# A positional mismatch through a facade alias labels the provider's slot.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/facade/provider/@mod.moth"
+line = 4

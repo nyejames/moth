@@ -8,7 +8,6 @@ use crate::compiler_frontend::ast::ast_nodes::{
 use crate::compiler_frontend::ast::expressions::expression::CollectionExpressionType;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOp;
 use crate::compiler_frontend::ast::expressions::expression_store::SuccessShape;
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueCatchBlock;
 use crate::compiler_frontend::ast::templates::template::Template;
@@ -116,26 +115,14 @@ fn invalid_string_expression(
     span: Option<SourceSpan>,
 ) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            TypeId(9999),
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, TypeId(9999), span, ValueMode::ImmutableOwned)
         .expect("fixture row")
         .id()
 }
 
 fn orphan_bool_expression(builder: &mut AstExpressionBuilder) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            TypeId(9999),
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, TypeId(9999), None, ValueMode::ImmutableOwned)
         .expect("fixture row")
         .id()
 }
@@ -216,19 +203,18 @@ fn expression_type_validation_walks_all_success_slots_and_the_error_channel() {
 fn owned_runtime_conditional_selector_type_ids_are_validated_before_inactive_elision() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
-    let mut strings = StringTable::new();
     let _path_fork = PathInternerFork::empty();
     let selectors = vec![
         TemplateBranchSelector::Bool(orphan_bool_expression(&mut expressions)),
-        TemplateBranchSelector::OptionPresentCapture {
+        TemplateBranchSelector::Pattern {
             scrutinee: expressions
                 .bool(&mut constants, true, None, ValueMode::ImmutableOwned)
                 .expect("fixture literal")
                 .id(),
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: strings.intern("value"),
                 binding_path: PathId::ROOT,
                 inner_type_id: TypeId(9999),
+                mutable: false,
                 span: None,
                 binding_span: None,
             }),
@@ -279,6 +265,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
     let mut constants = ConstValueStore::default();
     let slot_handoffs = vec![
         OwnedRuntimeSlotApplicationHandoff {
+            inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::DynamicExpression {
                 expression: orphan_bool_expression(&mut expressions),
                 span: None,
@@ -287,6 +274,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
             slot_sites: Vec::new(),
         },
         OwnedRuntimeSlotApplicationHandoff {
+            inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::Sequence {
                 children: Vec::new(),
                 span: None,
@@ -303,11 +291,11 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
                     }),
                     span: None,
                 },
-                renders_wrapper_unconditionally: false,
             }],
             slot_sites: Vec::new(),
         },
         OwnedRuntimeSlotApplicationHandoff {
+            inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::Sequence {
                 children: Vec::new(),
                 span: None,
@@ -316,6 +304,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
             slot_sites: vec![OwnedRuntimeSlotSite {
                 site: RuntimeSlotSiteId(0),
                 render_root: OwnedRuntimeTemplateNode::Loop {
+                    slot_source: None,
                     header: TemplateLoopHeader::Range {
                         bindings: Box::new(LoopBindings {
                             item: Some(orphan_declaration(&mut expressions)),
@@ -417,6 +406,7 @@ fn static_true_assertion_slot_handoff_is_validated_before_message_elision() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let slot_handoff = OwnedRuntimeSlotApplicationHandoff {
+        inherits_slot_plan: false,
         wrapper: OwnedRuntimeTemplateNode::DynamicExpression {
             expression: orphan_bool_expression(&mut expressions),
             span: None,
@@ -567,6 +557,7 @@ fn owned_runtime_loop_header_type_ids_are_validated_before_inactive_elision() {
     for header in headers {
         validate_owned_handoff_with_orphan_type_id(
             OwnedRuntimeTemplateNode::Loop {
+                slot_source: None,
                 header,
                 body: Box::new(OwnedRuntimeTemplateNode::Sequence {
                     children: Vec::new(),
@@ -676,7 +667,6 @@ fn template_with_dynamic_overlay(
     let context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     Template {
         tir_reference: TemplateTirReference {
@@ -811,7 +801,6 @@ fn finalized_template_with_site_overlay(
     let context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     Template {
         tir_reference: TemplateTirReference {
@@ -830,13 +819,7 @@ fn invalid_bool_expression(
     span: Option<SourceSpan>,
 ) -> ExprId {
     builder
-        .reference_with_type_id(
-            PathId::ROOT,
-            TypeId(9999),
-            span,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(PathId::ROOT, TypeId(9999), span, ValueMode::ImmutableOwned)
         .expect("fixture row")
         .id()
 }
@@ -992,7 +975,6 @@ fn bool_reference(expressions: &mut AstExpressionBuilder) -> ExprId {
             builtin_type_ids::BOOL,
             None,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("fixture leaf")
         .id()

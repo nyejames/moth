@@ -9,7 +9,7 @@
 //! donor-local AST data consumed before HIR; it never enters `ModuleSemanticResult`,
 //! `Module`, or a cross-module interface.
 
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::module_ast::environment::TopLevelDeclarationTable;
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodCatalog;
@@ -33,6 +33,7 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::traits::environment::{CoreTraitKind, TraitEnvironment};
 use crate::compiler_frontend::traits::ids::TraitId;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -57,19 +58,8 @@ pub(crate) enum ResolvedPublicTypeRootKind {
         evaluation: CallableEvaluation,
     },
 
-    /// Public nominal struct with its canonical `TypeId` and resolved field declarations.
-    ///
-    /// WHAT: carries the resolved field `Declaration` values so field defaults (compile-time
-    /// expressions in each `Declaration.value`) survive alongside the `TypeId` for later
-    /// default projection. Choice payload fields remain default-free and do not need a
-    /// retained declaration copy.
-    Struct {
-        type_id: TypeId,
-        fields: Vec<Declaration>,
-    },
-
-    /// Public nominal choice with its canonical `TypeId`.
-    Choice { type_id: TypeId },
+    /// All reachable field defaults are shared by path in the containing root table.
+    Custom { type_id: TypeId },
 
     /// Public transparent type alias with its completed target `TypeId`.
     ///
@@ -156,7 +146,7 @@ impl ResolvedTraitSourceFact {
 /// nominal receivers, selected in a separate pass so private method headers without `$export`
 /// are admitted by receiver ownership rather than their own export binding.
 /// `trait_source_facts` retains the resolved trait identity source facts needed by generic
-/// bounds on the exported free-function, struct/choice roots, and receiver methods, and by
+/// bounds on the exported free-function, Custom Type roots, and receiver methods, and by
 /// public trait incompatibility relations, so bound and incompatibility projection can resolve
 /// each local `TraitId` without the `TraitEnvironment`.
 /// WHY: the semantic orchestration consumes this immediately before HIR lowering. This
@@ -167,9 +157,25 @@ impl ResolvedTraitSourceFact {
 /// retained as transient donor-local AST data that never crosses the module result boundary.
 #[derive(Clone, Default)]
 pub(crate) struct ResolvedPublicTypeRootTable {
+    pub(crate) resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
+    pub(crate) choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     pub(crate) roots: Vec<ResolvedPublicTypeRoot>,
     pub(crate) receiver_methods: Vec<ReceiverMethodEntry>,
     pub(crate) trait_source_facts: FxHashMap<TraitId, ResolvedTraitSourceFact>,
+}
+
+impl ResolvedPublicTypeRootTable {
+    pub(crate) fn fields_for(&self, path: &PathId) -> &[Declaration] {
+        self.resolved_struct_fields_by_path
+            .get(path)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn variants_for(&self, path: &PathId) -> &[ChoiceVariant] {
+        self.choice_variant_shells_by_path
+            .get(path)
+            .map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Inputs required to build the resolved public type-root table.
@@ -181,7 +187,8 @@ pub(crate) struct ResolvedPublicTypeRootTable {
 /// inputs named makes that boundary easier to audit than a long positional list.
 pub(crate) struct BuildResolvedPublicTypeRootsInput<'a> {
     pub sorted_headers: &'a [Header],
-    pub resolved_struct_fields_by_path: &'a FxHashMap<PathId, Vec<Declaration>>,
+    pub resolved_struct_fields_by_path: &'a Rc<FxHashMap<PathId, Vec<Declaration>>>,
+    pub choice_variant_shells_by_path: &'a Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     pub resolved_function_signatures_by_path: &'a FxHashMap<PathId, ResolvedFunctionSignature>,
     pub nominal_type_ids_by_path: &'a FxHashMap<PathId, TypeId>,
     pub resolved_type_aliases_by_path: &'a FxHashMap<PathId, ResolvedTypeAlias>,
@@ -218,6 +225,7 @@ pub(crate) fn build_resolved_public_type_roots(
     let BuildResolvedPublicTypeRootsInput {
         sorted_headers,
         resolved_struct_fields_by_path,
+        choice_variant_shells_by_path,
         resolved_function_signatures_by_path,
         nominal_type_ids_by_path,
         resolved_type_aliases_by_path,
@@ -276,7 +284,7 @@ pub(crate) fn build_resolved_public_type_roots(
                 });
             }
 
-            HeaderKind::Struct { .. } => {
+            HeaderKind::Custom { .. } => {
                 let Some(&type_id) = nominal_type_ids_by_path.get(path) else {
                     return Err(missing_public_root_fact(
                         "active-root nominal type handle",
@@ -284,35 +292,17 @@ pub(crate) fn build_resolved_public_type_roots(
                         string_table,
                     ));
                 };
-                public_nominal_paths.insert(path.to_owned());
-                let fields = resolved_struct_fields_by_path
-                    .get(path)
-                    .cloned()
-                    .ok_or_else(|| {
-                        missing_public_root_fact(
-                            "active-root struct field declarations",
-                            path,
-                            string_table,
-                        )
-                    })?;
-                roots.push(ResolvedPublicTypeRoot {
-                    path: path.to_owned(),
-                    kind: ResolvedPublicTypeRootKind::Struct { type_id, fields },
-                });
-            }
-
-            HeaderKind::Choice { .. } => {
-                let Some(&type_id) = nominal_type_ids_by_path.get(path) else {
+                if !resolved_struct_fields_by_path.contains_key(path) {
                     return Err(missing_public_root_fact(
-                        "active-root nominal type handle",
+                        "struct field declarations",
                         path,
                         string_table,
                     ));
-                };
+                }
                 public_nominal_paths.insert(path.to_owned());
                 roots.push(ResolvedPublicTypeRoot {
                     path: path.to_owned(),
-                    kind: ResolvedPublicTypeRootKind::Choice { type_id },
+                    kind: ResolvedPublicTypeRootKind::Custom { type_id },
                 });
             }
 
@@ -352,7 +342,7 @@ pub(crate) fn build_resolved_public_type_roots(
             // `build_resolved_public_trait_roots` in the dedicated trait-roots owner.
             HeaderKind::Trait { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => {}
         }
@@ -406,7 +396,7 @@ pub(crate) fn build_resolved_public_type_roots(
                 });
             }
 
-            HeaderKind::Struct { .. } => {
+            HeaderKind::Custom { .. } => {
                 let Some(&type_id) = nominal_type_ids_by_path.get(path) else {
                     return Err(missing_public_root_fact(
                         "re-exported nominal type handle",
@@ -414,35 +404,17 @@ pub(crate) fn build_resolved_public_type_roots(
                         string_table,
                     ));
                 };
-                public_nominal_paths.insert(path.to_owned());
-                let fields = resolved_struct_fields_by_path
-                    .get(path)
-                    .cloned()
-                    .ok_or_else(|| {
-                        missing_public_root_fact(
-                            "re-exported struct field declarations",
-                            path,
-                            string_table,
-                        )
-                    })?;
-                roots.push(ResolvedPublicTypeRoot {
-                    path: path.to_owned(),
-                    kind: ResolvedPublicTypeRootKind::Struct { type_id, fields },
-                });
-            }
-
-            HeaderKind::Choice { .. } => {
-                let Some(&type_id) = nominal_type_ids_by_path.get(path) else {
+                if !resolved_struct_fields_by_path.contains_key(path) {
                     return Err(missing_public_root_fact(
-                        "re-exported nominal type handle",
+                        "struct field declarations",
                         path,
                         string_table,
                     ));
-                };
+                }
                 public_nominal_paths.insert(path.to_owned());
                 roots.push(ResolvedPublicTypeRoot {
                     path: path.to_owned(),
-                    kind: ResolvedPublicTypeRootKind::Choice { type_id },
+                    kind: ResolvedPublicTypeRootKind::Custom { type_id },
                 });
             }
 
@@ -481,7 +453,7 @@ pub(crate) fn build_resolved_public_type_roots(
             // Trait declarations, non-declaration headers and trait relations are not type roots.
             HeaderKind::Trait { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction
+            | HeaderKind::StartFunction { .. }
             | HeaderKind::TraitConformance { .. }
             | HeaderKind::TraitIncompatibility { .. } => {}
         }
@@ -546,6 +518,16 @@ pub(crate) fn build_resolved_public_type_roots(
     )?;
 
     Ok(ResolvedPublicTypeRootTable {
+        resolved_struct_fields_by_path: if public_nominal_paths.is_empty() {
+            Default::default()
+        } else {
+            Rc::clone(resolved_struct_fields_by_path)
+        },
+        choice_variant_shells_by_path: if public_nominal_paths.is_empty() {
+            Default::default()
+        } else {
+            Rc::clone(choice_variant_shells_by_path)
+        },
         roots,
         receiver_methods: receiver_method_entries,
         trait_source_facts,
@@ -553,7 +535,7 @@ pub(crate) fn build_resolved_public_type_roots(
 }
 
 /// Build the transient resolved trait identity source facts for generic bounds on exported
-/// free-function, struct/choice roots, and receiver methods.
+/// free-function, Custom Type roots, and receiver methods.
 ///
 /// WHAT: collects every local bound `TraitId` from the roots and from the receiver-method
 /// template lists, then classifies each through `ResolvedTraitSourceFact::classify`: a core
@@ -598,7 +580,7 @@ fn build_trait_source_facts(
 ///
 /// WHAT: gathers `TraitId`s from the `TypeEnvironment`'s `trait_bounds` for each root's
 /// canonical generic parameter list. Function roots carry their list ID directly;
-/// struct/choice roots resolve their list ID through the `TypeEnvironment` definition.
+/// Custom Type roots resolve their list ID through the `TypeEnvironment` definition.
 /// WHY: only the bounds on exported roots need stable trait identity projection; receiver-method
 /// template lists are not roots, so the caller supplies them.
 fn collect_bound_trait_ids_from_roots(
@@ -619,18 +601,7 @@ fn collect_bound_trait_ids_from_roots(
                     &mut bound_trait_ids,
                 )?;
             }
-            ResolvedPublicTypeRootKind::Struct { type_id, .. } => {
-                if let Some(list_id) =
-                    nominal_generic_parameter_list_id(type_environment, *type_id)?
-                {
-                    collect_bound_trait_ids_from_list(
-                        type_environment,
-                        list_id,
-                        &mut bound_trait_ids,
-                    )?;
-                }
-            }
-            ResolvedPublicTypeRootKind::Choice { type_id } => {
+            ResolvedPublicTypeRootKind::Custom { type_id } => {
                 if let Some(list_id) =
                     nominal_generic_parameter_list_id(type_environment, *type_id)?
                 {
@@ -695,8 +666,7 @@ fn nominal_generic_parameter_list_id(
     };
 
     Ok(match definition {
-        TypeDefinition::Struct(def) => def.generic_parameters,
-        TypeDefinition::Choice(def) => def.generic_parameters,
+        TypeDefinition::Custom(def) => def.generic_parameters,
         _ => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -728,7 +698,7 @@ fn is_active_root_public_declaration(header: &Header) -> bool {
 /// their methods are not retained by this table.
 fn nominal_receiver_path(receiver: &ReceiverKey) -> Option<&PathId> {
     match receiver {
-        ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => Some(path),
+        ReceiverKey::Custom(path) => Some(path),
         ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => None,
     }
 }

@@ -1,7 +1,7 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-render |value DISPLAY_TEXT| -> String:
+render {value DISPLAY_TEXT  -> String:
     return ""
-;
+}

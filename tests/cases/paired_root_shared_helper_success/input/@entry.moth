@@ -3,4 +3,5 @@
 label #= "normal"
 message = Message("normal-message")
 
-~[: [value] [message.label()] [label]]
+$runtime
+[: [value] [message.label()] [label]]

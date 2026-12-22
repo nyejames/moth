@@ -7,9 +7,7 @@
 
 use super::call_argument::{CallAccessMode, CallPassingMode};
 use super::expression_rpn::{ResolvedOperation, ResolvedOperationKind};
-use super::expression_types::{
-    CastHandling, ConstRecordState, FallibleExpressionHandling, ResolvedCastEvidence,
-};
+use super::expression_types::{CastHandling, FallibleExpressionHandling, ResolvedCastEvidence};
 use super::failure_facts::ExpressionFailureFacts;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::const_values::store::ConstValueId;
@@ -199,7 +197,6 @@ pub(crate) enum SuccessShape {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ExpressionClassification {
-    pub const_record_state: ConstRecordState,
     pub contains_regular_division: bool,
 }
 #[derive(Clone, Debug)]
@@ -226,6 +223,7 @@ pub(crate) struct ResolvedArgument<E = ExprId> {
     pub value: E,
     pub target_param: Option<StringId>,
     pub parameter_slot: Option<u32>,
+    pub authored_ordinal: Option<std::num::NonZeroU32>,
     pub access_mode: CallAccessMode,
     pub passing_mode: CallPassingMode,
     pub span: Option<SourceSpan>,
@@ -237,9 +235,10 @@ pub(crate) struct ResolvedArgument<E = ExprId> {
 pub(crate) struct ConstructorField<E = ExprId> {
     pub name: PathId,
     pub slot: u32,
+    pub authored_ordinal: Option<std::num::NonZeroU32>,
     pub value: E,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MapEntry<E = ExprId> {
     pub key: E,
     pub value: E,
@@ -253,6 +252,8 @@ pub(crate) struct ResolvedCall {
     /// WHY: const evaluation must recognise a required call without re-resolving the callee
     ///      through a scope that may no longer be available.
     pub evaluation: CallableEvaluation,
+    /// Callee access for a separate method receiver; slot-zero receivers use argument metadata.
+    pub receiver_access: Option<CallAccessMode>,
     pub arguments: ArgumentRange,
     pub handling: Option<HandlingId>,
     pub requires_external_float_validation: bool,
@@ -292,6 +293,7 @@ pub(crate) struct HandlingRecord {
 pub(crate) enum PlaceProjection<E = ExprId> {
     Field {
         field: StringId,
+        common_index: u32,
         result_type: TypeId,
     },
     Index {
@@ -317,10 +319,14 @@ pub(crate) struct PlaceRecord {
 pub(crate) enum ExpressionOp<E = ExprId> {
     Constant(ConstValueId),
     Reference(PathId),
+    /// Build-only omitted field default occupying its real constructor slot until declaration
+    /// completion substitutes the folded graph. Rejected before AST freeze / HIR.
+    PendingDefault(PathId),
     Copy(PlaceId),
     FieldAccess {
         base: E,
         field: StringId,
+        common_index: u32,
     },
     NumericUnary {
         operand: E,
@@ -386,11 +392,6 @@ pub(crate) enum ExpressionOp<E = ExprId> {
         tag: u32,
         fields: ConstructorFieldRange,
     },
-    RouteConstruct {
-        tag: u32,
-        fields: ConstructorFieldRange,
-        future_input: bool,
-    },
     ValueBlock(ValueBlockId),
     RuntimeTemplate(RuntimeTemplateId),
     RuntimeSlotApplication(RuntimeSlotApplicationId),
@@ -402,10 +403,16 @@ impl<E> ExpressionOp<E> {
         match self {
             Self::Constant(value) => ExpressionOp::Constant(value),
             Self::Reference(path) => ExpressionOp::Reference(path),
+            Self::PendingDefault(path) => ExpressionOp::PendingDefault(path),
             Self::Copy(place) => ExpressionOp::Copy(place),
-            Self::FieldAccess { base, field } => ExpressionOp::FieldAccess {
+            Self::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => ExpressionOp::FieldAccess {
                 base: map(base),
                 field,
+                common_index,
             },
             Self::NumericUnary { operand, facts } => ExpressionOp::NumericUnary {
                 operand: map(operand),
@@ -467,15 +474,6 @@ impl<E> ExpressionOp<E> {
             Self::Collection(range) => ExpressionOp::Collection(range),
             Self::Map(range) => ExpressionOp::Map(range),
             Self::Struct { fields } => ExpressionOp::Struct { fields },
-            Self::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            } => ExpressionOp::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            },
             Self::Choice { tag, fields } => ExpressionOp::Choice { tag, fields },
             Self::ValueBlock(block) => ExpressionOp::ValueBlock(block),
             Self::RuntimeTemplate(template) => ExpressionOp::RuntimeTemplate(template),
@@ -509,13 +507,13 @@ impl<E: Copy> ExpressionOp<E> {
             | Self::Coerce { value, .. } => visit(value),
             Self::Constant(_)
             | Self::Reference(_)
+            | Self::PendingDefault(_)
             | Self::Copy(_)
             | Self::Call(_)
             | Self::Collection(_)
             | Self::Map(_)
             | Self::Struct { .. }
             | Self::Choice { .. }
-            | Self::RouteConstruct { .. }
             | Self::ValueBlock(_)
             | Self::RuntimeTemplate(_)
             | Self::RuntimeSlotApplication(_)
@@ -1032,6 +1030,7 @@ append_range!(
         value: value.value.id(),
         target_param: value.target_param,
         parameter_slot: value.parameter_slot,
+        authored_ordinal: value.authored_ordinal,
         access_mode: value.access_mode,
         passing_mode: value.passing_mode,
         span: value.span,
@@ -1051,6 +1050,7 @@ append_range!(
     |value: ConstructorField<OwnedExpr>| ConstructorField {
         name: value.name,
         slot: value.slot,
+        authored_ordinal: value.authored_ordinal,
         value: value.value.id(),
     }
 );
@@ -1090,8 +1090,15 @@ append_range!(
         }
     },
     |value: PlaceProjection<OwnedExpr>| match value {
-        PlaceProjection::Field { field, result_type } =>
-            PlaceProjection::Field { field, result_type },
+        PlaceProjection::Field {
+            field,
+            common_index,
+            result_type,
+        } => PlaceProjection::Field {
+            field,
+            common_index,
+            result_type
+        },
         PlaceProjection::Index { index, result_type } => PlaceProjection::Index {
             index: index.id(),
             result_type
@@ -1402,7 +1409,9 @@ impl ExpressionStore {
             };
         }
         match operation {
-            ExpressionOp::Constant(_) | ExpressionOp::Reference(_) => (),
+            ExpressionOp::Constant(_)
+            | ExpressionOp::Reference(_)
+            | ExpressionOp::PendingDefault(_) => (),
             ExpressionOp::Copy(id) => {
                 let p = get!(places, id);
                 for projection in &self.projections[p.projections.bounds(self.projections.len())?] {
@@ -1485,9 +1494,7 @@ impl ExpressionStore {
                     visit(entry.value);
                 }
             }
-            ExpressionOp::Struct { fields }
-            | ExpressionOp::Choice { fields, .. }
-            | ExpressionOp::RouteConstruct { fields, .. } => {
+            ExpressionOp::Struct { fields } | ExpressionOp::Choice { fields, .. } => {
                 for field in
                     &self.constructor_fields[fields.bounds(self.constructor_fields.len())?]
                 {

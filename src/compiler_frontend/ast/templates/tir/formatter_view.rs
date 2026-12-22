@@ -83,6 +83,7 @@ struct FormatterStore<'store> {
     root: Option<TemplateIrId>,
     root_node_id: TemplateIrNodeId,
     head_node_count: usize,
+    might_have_slots: bool,
     phase: TemplateTirPhase,
     context: TemplateViewContext,
 }
@@ -151,8 +152,8 @@ impl FormatterStore<'_> {
 /// WHAT: walks the root node of a template already stored in `store`,
 ///       identifies contiguous body-eligible runs, and runs the shared
 ///       whitespace/formatter pipeline on each run. Opaque anchors (child
-///       templates, dynamic expressions) are preserved; head-origin content and
-///       structural nodes break runs and pass through unchanged.
+///       templates, dynamic expressions and supported slot anchors) are preserved;
+///       head-origin content and other structural nodes break runs.
 /// WHY: this keeps formatter behavior on the authoritative TIR representation.
 #[allow(
     clippy::too_many_arguments,
@@ -168,14 +169,18 @@ pub(crate) fn format_tir_template(
     style: &Style,
     string_table: &mut StringTable,
 ) -> Result<TirFormatterResult, TemplateError> {
-    let (root_node_id, head_node_count) = {
+    let (root_node_id, head_node_count, might_have_slots) = {
         let template = store.get_template(root).ok_or_else(|| {
             TemplateError::from(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!("TIR formatter view lost referenced template {}.", root),
             ))
         })?;
-        (template.root, template.summary.head_node_count as usize)
+        (
+            template.root,
+            template.summary.head_node_count as usize,
+            template.summary.has_slots(),
+        )
     };
 
     let mut formatter_store = FormatterStore {
@@ -185,6 +190,7 @@ pub(crate) fn format_tir_template(
         root: Some(root),
         root_node_id,
         head_node_count,
+        might_have_slots,
         phase,
         context,
     };
@@ -222,6 +228,7 @@ pub(crate) fn format_tir_body_node_root(
         root: owning_template,
         root_node_id: body_root,
         head_node_count: 0,
+        might_have_slots: true,
         phase,
         context,
     };
@@ -320,7 +327,7 @@ enum FormatterChildFact {
 /// traversal from a node kind, without cloning the entire node.
 fn extract_formatter_child_fact(kind: &TemplateIrNodeKind) -> FormatterChildFact {
     match kind {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => FormatterChildFact::ChildTemplate {
+        TemplateIrNodeKind::ChildTemplate { reference } => FormatterChildFact::ChildTemplate {
             reference: *reference,
         },
         TemplateIrNodeKind::Sequence { children } => FormatterChildFact::Sequence(children.clone()),
@@ -503,12 +510,7 @@ fn format_referenced_child_template(
     )?;
     let formatted_template_id = formatter_store
         .store
-        .push_structurally_derived_template(
-            template_ref,
-            result.root,
-            crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(
-            ),
-        )
+        .push_structurally_derived_template(template_ref, result.root)
         .map_err(TemplateError::from)?;
 
     Ok(Some(formatted_template_id))
@@ -537,13 +539,16 @@ enum FormatterNodeFact {
 
 /// Extracts the cheap structural facts needed for formatter dispatch from a
 /// node, without cloning the entire node.
-fn extract_formatter_node_fact(node: &TemplateIrNode) -> FormatterNodeFact {
+fn extract_formatter_node_fact(
+    node: &TemplateIrNode,
+    accepts_slot_anchors: bool,
+) -> FormatterNodeFact {
     match &node.kind {
         TemplateIrNodeKind::Sequence { children } => FormatterNodeFact::Sequence {
             children: children.clone(),
             span: node.span,
         },
-        _ if is_body_eligible_kind(&node.kind) => {
+        _ if is_body_eligible_kind(&node.kind, accepts_slot_anchors) => {
             FormatterNodeFact::BodyEligible { span: node.span }
         }
         _ => FormatterNodeFact::Passthrough,
@@ -569,7 +574,7 @@ fn format_tir_node(
         let node = formatter_store
             .effective_node(node_ref)
             .map_err(TemplateError::from)?;
-        extract_formatter_node_fact(node)
+        extract_formatter_node_fact(node, false)
     };
 
     match fact {
@@ -668,6 +673,13 @@ fn format_tir_sequence(
     let mut all_warnings = DiagnosticBag::new();
     let mut content_changed = false;
     let mut is_first_run = true;
+    let inline_slots = classify_inline_slot_anchors(
+        formatter_store,
+        children,
+        head_node_count,
+        formatter,
+        string_table,
+    )?;
 
     for (child_index, &child_id) in children.iter().enumerate() {
         let child_ref = child_id;
@@ -677,7 +689,10 @@ fn format_tir_sequence(
                 .map_err(TemplateError::from)?;
             ChildRunEligibility {
                 is_child_template: matches!(child.kind, TemplateIrNodeKind::ChildTemplate { .. }),
-                is_body_eligible: is_body_eligible_kind(&child.kind),
+                is_body_eligible: is_body_eligible_kind(
+                    &child.kind,
+                    inline_slots.get(child_index).copied().unwrap_or(false),
+                ),
             }
         };
 
@@ -747,17 +762,104 @@ fn format_tir_sequence(
     })
 }
 
+/// Ask the formatter which slot occurrences belong to an inline construct. Other
+/// structural nodes remain barriers, preserving the existing independent runs.
+fn classify_inline_slot_anchors(
+    formatter_store: &FormatterStore<'_>,
+    children: &[TemplateIrNodeId],
+    head_node_count: usize,
+    formatter: Option<&crate::compiler_frontend::ast::templates::template::Formatter>,
+    string_table: &StringTable,
+) -> Result<Vec<bool>, TemplateError> {
+    let Some(formatter) = formatter.filter(|formatter| {
+        formatter_store.might_have_slots && formatter.formatter.accepts_slot_anchors()
+    }) else {
+        return Ok(Vec::new());
+    };
+
+    let mut has_slot = false;
+    let mut has_backtick = false;
+    for &child_id in children.iter().skip(head_node_count) {
+        let node = formatter_store
+            .effective_node(child_id)
+            .map_err(TemplateError::from)?;
+        match &node.kind {
+            TemplateIrNodeKind::Slot { .. } => has_slot = true,
+            TemplateIrNodeKind::Text {
+                text,
+                origin: TemplateSegmentOrigin::Body,
+                ..
+            } => has_backtick |= string_table.resolve(*text).contains('`'),
+            _ => {}
+        }
+        if has_slot && has_backtick {
+            break;
+        }
+    }
+    if !has_slot || !has_backtick {
+        return Ok(Vec::new());
+    }
+
+    let mut inline_slots = vec![false; children.len()];
+    let mut pieces = Vec::new();
+    let mut classify = |pieces: Vec<FormatterInputPiece>| -> Result<(), TemplateError> {
+        if !pieces.is_empty() {
+            for anchor in formatter
+                .formatter
+                .inline_slot_anchors(FormatterInput { pieces }, string_table)?
+            {
+                // Classification IDs are absolute child positions, even after
+                // a head prefix or an intervening structural boundary.
+                let Some(slot) = inline_slots.get_mut(anchor.0) else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "formatter returned a slot outside its input sequence",
+                    )
+                    .into());
+                };
+                *slot = true;
+            }
+        }
+        Ok(())
+    };
+    for (index, &child_id) in children.iter().enumerate().skip(head_node_count) {
+        let node = formatter_store
+            .effective_node(child_id)
+            .map_err(TemplateError::from)?;
+        if !is_body_eligible_kind(&node.kind, true) {
+            classify(std::mem::take(&mut pieces))?;
+            continue;
+        }
+        let kind = match &node.kind {
+            TemplateIrNodeKind::Text { text, .. } => {
+                pieces.push(FormatterInputPiece::Text(FormatterTextPiece {
+                    text: *text,
+                    span: node.span,
+                }));
+                continue;
+            }
+            TemplateIrNodeKind::Slot { .. } => FormatterOpaqueKind::SlotBoundary,
+            _ => opaque_kind_for_kind(formatter_store, &node.kind).map_err(TemplateError::from)?,
+        };
+        pieces.push(FormatterInputPiece::Opaque(FormatterOpaquePiece {
+            id: FormatterAnchorId(index),
+            kind,
+        }));
+    }
+    classify(pieces)?;
+    Ok(inline_slots)
+}
+
 // -------------------------
 //  Run membership
 // -------------------------
 
 /// Returns true when a node kind can participate in a contiguous formatter run.
 ///
-/// WHAT: body text, body dynamic expressions, and opaque child templates are
-/// formatter-visible. Head-origin text/expressions and structural nodes break
-/// runs.
-/// WHY: head nodes and structural control flow aren't body-formatting input.
-fn is_body_eligible_kind(kind: &TemplateIrNodeKind) -> bool {
+/// Body text, body expressions and opaque child templates are formatter-visible.
+/// A formatter may also preserve a slot as an opaque anchor; other structural
+/// nodes and head-origin content still break runs.
+fn is_body_eligible_kind(kind: &TemplateIrNodeKind, accepts_slot_anchors: bool) -> bool {
     match kind {
         TemplateIrNodeKind::Text { origin, .. } => *origin == TemplateSegmentOrigin::Body,
 
@@ -767,19 +869,15 @@ fn is_body_eligible_kind(kind: &TemplateIrNodeKind) -> bool {
 
         TemplateIrNodeKind::ChildTemplate { .. } => true,
 
+        TemplateIrNodeKind::Slot { .. } => accepts_slot_anchors,
+
         _ => false,
     }
 }
 
-/// Returns true when a `ChildTemplate` TIR node references a head-expression
-/// insert child.
-///
-/// WHAT: a head-expression insert child has a TIR root that consists only of
-/// head-origin `Text` nodes. Such children are opaque expression anchors to the
-/// parent formatter, not sealed child-template boundaries, so they must be
-/// classified as `FormatterOpaqueKind::DynamicExpression`.
-/// WHY: markdown inline-code pairing must work across inserted scalar strings
-/// without opening body-bearing child templates to the parent formatter.
+/// A head-only text splice is an opaque expression anchor, even before its
+/// arguments complete. Parent Markdown code spans can cross those anchors
+/// but never a child template body.
 fn child_template_is_head_expression_insert_in_tir(
     formatter_store: &FormatterStore<'_>,
     reference: &TemplateTirChildReference,
@@ -798,16 +896,26 @@ fn child_template_is_head_expression_insert_in_tir(
         return Ok(false);
     }
 
+    let mut saw_head_text = false;
     for node_id in candidate_ids {
         let node = child_view.effective_node(*node_id)?;
 
         match &node.kind {
-            TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {}
+            TemplateIrNodeKind::Text { origin, .. } if *origin == TemplateSegmentOrigin::Head => {
+                saw_head_text = true;
+            }
+            TemplateIrNodeKind::DynamicExpression { .. }
+            | TemplateIrNodeKind::RetainedNumericIntake(_)
+                if node.is_head_text_operand =>
+            {
+                saw_head_text = true;
+            }
+            TemplateIrNodeKind::Provenance(_) => {}
             _ => return Ok(false),
         }
     }
 
-    Ok(true)
+    Ok(saw_head_text)
 }
 
 /// Classifies a body-eligible node kind into the opaque anchor kind used by the
@@ -815,7 +923,7 @@ fn child_template_is_head_expression_insert_in_tir(
 ///
 /// WHAT: child-template nodes become `ChildTemplate` anchors unless they are
 /// head-expression inserts, which become `DynamicExpression` anchors; body
-/// dynamic expressions become `DynamicExpression` anchors.
+/// dynamic expressions and permitted slots become `DynamicExpression` anchors.
 /// WHY: the `$md` inline-code pass distinguishes these two kinds without
 /// inspecting its content, and head-expression inserts must pair like direct
 /// dynamic-expression anchors. Accepting the kind directly avoids a repeated
@@ -825,14 +933,16 @@ fn opaque_kind_for_kind(
     kind: &TemplateIrNodeKind,
 ) -> Result<FormatterOpaqueKind, InfrastructureFailure> {
     match kind {
-        TemplateIrNodeKind::ChildTemplate { reference, .. } => {
+        TemplateIrNodeKind::ChildTemplate { reference } => {
             if child_template_is_head_expression_insert_in_tir(formatter_store, reference)? {
                 Ok(FormatterOpaqueKind::DynamicExpression)
             } else {
                 Ok(FormatterOpaqueKind::ChildTemplate)
             }
         }
-        TemplateIrNodeKind::DynamicExpression { .. } => Ok(FormatterOpaqueKind::DynamicExpression),
+        TemplateIrNodeKind::DynamicExpression { .. } | TemplateIrNodeKind::Slot { .. } => {
+            Ok(FormatterOpaqueKind::DynamicExpression)
+        }
 
         _ => crate::compiler_bug!(
             CompilerStage::AstConstruction,

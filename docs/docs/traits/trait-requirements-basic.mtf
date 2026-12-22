@@ -1,21 +1,22 @@
-Trait requirements describe the methods a conforming type must have. The receiver has a special name.
+A field requirement such as `text String` asks for a field on every value.
+A method requirement gives a signature without a body.
 
 ### `This` means the implementing type
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT must:
-        display |This| -> String
-    ;
+    DISPLAY_TEXT = {
+        display {This -> String},
+    }
 ]
 
-`This` is a placeholder for whatever type later declares conformance.
+`This` is a placeholder for the type being checked.
 
 ### Mutable receiver
 
 [codeblock, $code "moth":
-    RESETTABLE must:
-        reset |~This|
-    ;
+    RESETTABLE = {
+        reset {~This},
+    }
 ]
 
 `~This` means the method may mutate the receiver.
@@ -23,9 +24,9 @@ Trait requirements describe the methods a conforming type must have. The receive
 ### Named `This` parameters
 
 [codeblock, $code "moth":
-    SAME must:
-        equals |This, other This| -> Bool
-    ;
+    SAME = {
+        equals {This, other This -> Bool},
+    }
 ]
 
 When `This` is not the receiver, it must have a parameter name like `other This`.

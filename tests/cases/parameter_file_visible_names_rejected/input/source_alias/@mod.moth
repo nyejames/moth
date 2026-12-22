@@ -1,5 +1,5 @@
-parameter_binding |AccountId I32| -> I32:
-    return AccountId
-;
+parameter_binding {帳 I32  -> I32:
+    return 帳
+}
 
-AccountId as I32
+帳 as I32

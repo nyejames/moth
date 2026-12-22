@@ -66,12 +66,8 @@ impl<'store> TemplateIrBuilder<'store> {
         reference: TemplateTirChildReference,
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
-        let occurrence_id = self.store.next_child_template_occurrence_id();
         self.store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference,
-                occurrence_id,
-            },
+            TemplateIrNodeKind::ChildTemplate { reference },
             span,
         ))
     }
@@ -123,12 +119,11 @@ impl<'store> TemplateIrBuilder<'store> {
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
         let occurrence_id = self.store.next_slot_occurrence_id();
-        let placeholder =
-            TirSlotPlaceholder::with_wrapper_sets(key, occurrence_id, None, None, None, false);
+        let placeholder = TirSlotPlaceholder::new(key, occurrence_id, None);
         self.push_tir_slot_placeholder_node(placeholder, span)
     }
 
-    /// Pushes an unresolved `$supplied` guard node.
+    /// Pushes an unresolved `if from` guard node.
     ///
     /// WHAT: records the receiving slot key and the guard body node, which must be the
     ///       `ChildTemplate` edge of the guard's own template.
@@ -152,14 +147,7 @@ impl<'store> TemplateIrBuilder<'store> {
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
         let occurrence_id = self.store.next_slot_occurrence_id();
-        let placeholder = TirSlotPlaceholder::with_wrapper_sets(
-            key,
-            occurrence_id,
-            Some(default),
-            None,
-            None,
-            false,
-        );
+        let placeholder = TirSlotPlaceholder::new(key, occurrence_id, Some(default));
         self.push_tir_slot_placeholder_node(placeholder, span)
     }
 
@@ -205,6 +193,7 @@ impl<'store> TemplateIrBuilder<'store> {
                 header_sites,
                 body,
                 aggregate_wrapper,
+                slot_source: None,
             },
             span,
         ))

@@ -48,14 +48,46 @@ fn malformed_schema_and_defaults_fail_during_preparation() {
 
     let duplicate_variant = Schema::record(vec![Field::required(
         "value",
-        SchemaType::Choice {
-            name: "Choice".into(),
+        SchemaType::Custom {
+            name: Some("Choice".into()),
+            fields: Vec::new(),
             variants: vec![Variant::unit("Same"), Variant::unit("Same")],
         },
     )])
     .prepare()
     .expect_err("choice variant names must be unique");
     assert_eq!(duplicate_variant.code, MonErrorCode::InvalidSchema);
+
+    let invalid_payload = |name, default| {
+        Schema::value(SchemaType::Custom {
+            name: None,
+            fields: vec![Field::required("serial", SchemaType::I32)],
+            variants: vec![Variant::payload(
+                "Ready",
+                vec![Field::with_default(name, SchemaType::I32, default)],
+            )],
+        })
+        .prepare()
+        .expect_err("validate every declaration before selecting a variant")
+    };
+    let collision = invalid_payload("serial", Value::I32(1));
+    assert_eq!(collision.code, MonErrorCode::DuplicateField);
+    assert_eq!(
+        collision.path,
+        [
+            PathSegment::Variant("Ready".into()),
+            PathSegment::Field("serial".into())
+        ]
+    );
+    let bad_default = invalid_payload("count", Value::U32(1));
+    assert_eq!(bad_default.code, MonErrorCode::InvalidDefault);
+    assert_eq!(
+        bad_default.path,
+        [
+            PathSegment::Variant("Ready".into()),
+            PathSegment::Field("count".into())
+        ]
+    );
 }
 
 #[test]
@@ -162,14 +194,15 @@ fn preparation_rejects_malformed_and_reserved_names_in_schema_shapes() {
     let invalid_schemas = vec![
         (
             "reserved root field",
-            Schema::record(vec![Field::required("__LoOp", SchemaType::I32)]),
+            Schema::record(vec![Field::required("_WHEN", SchemaType::I32)]),
         ),
         (
             "fixed-width nominal name",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Struct {
-                    name: "_U64".into(),
+                SchemaType::Custom {
+                    name: Some("_U64".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("inner", SchemaType::I32)],
                 },
             )]),
@@ -178,8 +211,9 @@ fn preparation_rejects_malformed_and_reserved_names_in_schema_shapes() {
             "Dec-family choice name",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "dec01".into(),
+                SchemaType::Custom {
+                    name: Some("dec01".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit("Ready")],
                 },
             )]),
@@ -188,8 +222,9 @@ fn preparation_rejects_malformed_and_reserved_names_in_schema_shapes() {
             "Dec-family variant",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::unit("dec257")],
                 },
             )]),
@@ -207,8 +242,9 @@ fn preparation_rejects_malformed_and_reserved_names_in_schema_shapes() {
             "choice payload field",
             Schema::record(vec![Field::required(
                 "value",
-                SchemaType::Choice {
-                    name: "Theme".into(),
+                SchemaType::Custom {
+                    name: Some("Theme".into()),
+                    fields: Vec::new(),
                     variants: vec![Variant::payload(
                         "Ready",
                         vec![Field::required("none", SchemaType::I32)],
@@ -251,7 +287,7 @@ fn reserved_schema_field_names_are_charged_before_their_diagnostic() {
 
 #[test]
 fn preparation_charges_each_schema_name_exactly_once() {
-    // outer + a + c + T + V + p = 10 name bytes across a nested record and a choice payload.
+    // outer + a + c + T + id + V + p + W = 13 bytes. Both variants share id.
     let schema_with_budget = |max_decoded_bytes| {
         Schema::record(vec![
             Field::required(
@@ -262,12 +298,13 @@ fn preparation_charges_each_schema_name_exactly_once() {
             ),
             Field::required(
                 "c",
-                SchemaType::Choice {
-                    name: "T".into(),
-                    variants: vec![Variant::payload(
-                        "V",
-                        vec![Field::required("p", SchemaType::I32)],
-                    )],
+                SchemaType::Custom {
+                    name: Some("T".into()),
+                    fields: vec![Field::required("id", SchemaType::I32)],
+                    variants: vec![
+                        Variant::payload("V", vec![Field::required("p", SchemaType::I32)]),
+                        Variant::unit("W"),
+                    ],
                 },
             ),
         ])
@@ -277,8 +314,8 @@ fn preparation_charges_each_schema_name_exactly_once() {
         })
         .prepare()
     };
-    assert!(schema_with_budget(10).is_ok());
-    let error = schema_with_budget(9).expect_err("one byte below the name total must fail");
+    assert!(schema_with_budget(13).is_ok());
+    let error = schema_with_budget(12).expect_err("one byte below the name total must fail");
     assert_eq!(error.code, MonErrorCode::DecodedBudget);
 }
 
@@ -302,8 +339,9 @@ fn defaults_reject_reserved_names_with_the_invalid_default_projection() {
         ]
     );
 
-    let choice_type = SchemaType::Choice {
-        name: "Theme".into(),
+    let choice_type = SchemaType::Custom {
+        name: Some("Theme".into()),
+        fields: Vec::new(),
         variants: vec![
             Variant::unit("Ready"),
             Variant::payload("Payload", vec![Field::required("value", SchemaType::I32)]),
@@ -333,12 +371,12 @@ fn defaults_reject_reserved_names_with_the_invalid_default_projection() {
             Value::Choice {
                 qualifier: None,
                 variant: "Payload".into(),
-                fields: vec![("none".into(), Value::I32(1))],
+                fields: vec![("_Case".into(), Value::I32(1))],
             },
             vec![
                 PathSegment::Field("choice".into()),
                 PathSegment::Variant("Payload".into()),
-                PathSegment::Field("none".into()),
+                PathSegment::Field("_Case".into()),
             ],
         ),
     ];

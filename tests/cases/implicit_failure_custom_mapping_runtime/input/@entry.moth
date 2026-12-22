@@ -1,25 +1,26 @@
-GeometryError = |
+GeometryError = (
     detail String,
     cause U32,
-|
+)
 
-area |width I32, height I32| -> I32, GeometryError!:
-    result = width * height catch |err|:
+area {width I32, height I32  -> I32, GeometryError!:
+    result = width * height catch |err| {
         return! GeometryError("area overflow", err.code)
-    ;
+    }
     return result
-;
-measure |width I32, height I32, seen ~String| -> I32:
-    value = area(width, height) catch |geo|:
+}
+measure {width I32, height I32, seen ~String  -> I32:
+    value = area(width, height) catch |geo| {
         ~seen = [: [geo.detail] [geo.cause]]
         then 0 - 1
-    ;
+    }
     return value
-;
+}
 big_seen ~= ""
 big = measure(70000, 70000, ~big_seen)
 big_report = copy big_seen
 small_seen ~= ""
 small = measure(6, 7, ~small_seen)
 small_report = copy small_seen
-~[: mapped big=[big] report=[big_report] small=[small] clean=[small_report]]
+$runtime
+[: mapped big=[big] report=[big_report] small=[small] clean=[small_report]]

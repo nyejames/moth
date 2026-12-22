@@ -1,0 +1,3 @@
+run {: { if true { io.line("inline nested scope ready") } } }
+
+run()

@@ -4,6 +4,6 @@ $export
 @status Status
 
 $export
-make_ready || -> Status:
+make_ready {  -> Status:
     return Status::Ready
-;
+}

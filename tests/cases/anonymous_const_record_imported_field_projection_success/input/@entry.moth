@@ -1,3 +1,6 @@
 @values labels
 
+-- Imported const-record roots retain their selected folded value through explicit copy.
+copied = copy labels.inner.x
 io.line([: imported-first=[labels.first] imported-nested=[labels.inner.x]])
+io.line([: imported-copy=[copied]])

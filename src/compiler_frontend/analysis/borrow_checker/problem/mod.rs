@@ -27,7 +27,7 @@ mod tests;
 #[allow(unused_imports)]
 pub(crate) use bindings::Binding;
 #[allow(unused_imports)]
-pub(crate) use builder::from_hir;
+pub(crate) use builder::{ProblemExtractionError, from_hir};
 pub(crate) use control_flow::{CfgBlock, CfgEdge, ControlFlow, ProgramPoint};
 #[allow(unused_imports)]
 pub(crate) use events::{

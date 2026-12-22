@@ -1,9 +1,9 @@
-PrivateData = |
+PrivateData = (
     value String,
-|
+)
 
 $export
-PublicChoice ::
+PublicChoice = (:
     Ready,
-    Wrapped | data PrivateData |,
-;
+    Wrapped = ( data PrivateData ),
+)

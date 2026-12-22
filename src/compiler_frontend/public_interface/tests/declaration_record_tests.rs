@@ -12,9 +12,10 @@
 //! WHY: these are projection invariants owned by `compiler_frontend::public_interface`, so
 //! they own a focused test beside the module rather than an end-to-end case.
 
+use super::super::receiver_projection::{CallableSeedLookup, build_callable_seed_table};
 use super::super::{
     DirectExportSeed, PublicDeclarationRecord, PublicInterfaceDraftBuilder,
-    PublicInterfaceDraftBuilderInput, build_callable_seed_table,
+    PublicInterfaceDraftBuilderInput,
 };
 use super::test_support::{path, receiver_entry, register_struct};
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
@@ -41,8 +42,7 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition, FieldDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -51,9 +51,9 @@ use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnCon
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::public_interface::{
-    CallableSeed, CallableSeedKind, PublicCallableReturnContract, PublicDeclarationSemantics,
-    PublicFunctionCategory, PublicGenericParameterSurface, PublicInterfaceDraftBuildFailure,
-    PublicStructSemantics,
+    CallableSeed, CallableSeedKind, PublicCallableReturnContract, PublicCustomSemantics,
+    PublicDeclarationSemantics, PublicFunctionCategory, PublicGenericParameterSurface,
+    PublicInterfaceDraftBuildFailure,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModuleRootRole, OriginConstantId, OriginDeclarationId, OriginFunctionId,
@@ -91,7 +91,7 @@ fn struct_origin(name: &str) -> OriginTypeId {
     OriginTypeId::new(
         active_module_origin(),
         name.to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     )
 }
 
@@ -99,7 +99,7 @@ fn imported_struct_origin(name: &str) -> OriginTypeId {
     OriginTypeId::new(
         module_origin("imports"),
         name.to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     )
 }
 
@@ -107,7 +107,7 @@ fn choice_origin(name: &str) -> OriginTypeId {
     OriginTypeId::new(
         active_module_origin(),
         name.to_owned(),
-        OriginTypeCategory::Choice,
+        OriginTypeCategory::Custom,
     )
 }
 
@@ -139,7 +139,6 @@ fn param_declaration(
         value_mode: ValueMode::default(),
         default: None,
         binding_span: None,
-        contract: crate::compiler_frontend::ast::statements::functions::ParameterContract::Value,
     }
 }
 
@@ -197,13 +196,29 @@ fn free_function_signature(
     }
 }
 
+struct FixtureRoot {
+    root: ResolvedPublicTypeRoot,
+    fields: Vec<Declaration>,
+    variants: Vec<crate::compiler_frontend::ast::ast_nodes::ChoiceVariant>,
+}
+
+impl From<ResolvedPublicTypeRoot> for FixtureRoot {
+    fn from(root: ResolvedPublicTypeRoot) -> Self {
+        Self {
+            root,
+            fields: Vec::new(),
+            variants: Vec::new(),
+        }
+    }
+}
+
 fn function_root(
     name: &str,
     signature: FunctionSignature,
     generic_parameter_list_id: Option<GenericParameterListId>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> ResolvedPublicTypeRoot {
+) -> FixtureRoot {
     ResolvedPublicTypeRoot {
         path: path(name, string_table, path_fork),
         kind: ResolvedPublicTypeRootKind::Function {
@@ -212,6 +227,7 @@ fn function_root(
             evaluation: CallableEvaluation::Runtime,
         },
     }
+    .into()
 }
 
 fn struct_root(
@@ -220,22 +236,31 @@ fn struct_root(
     fields: Vec<Declaration>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> ResolvedPublicTypeRoot {
-    ResolvedPublicTypeRoot {
-        path: path(name, string_table, path_fork),
-        kind: ResolvedPublicTypeRootKind::Struct { type_id, fields },
+) -> FixtureRoot {
+    FixtureRoot {
+        root: ResolvedPublicTypeRoot {
+            path: path(name, string_table, path_fork),
+            kind: ResolvedPublicTypeRootKind::Custom { type_id },
+        },
+        fields,
+        variants: Vec::new(),
     }
 }
 
 fn choice_root(
     name: &str,
     type_id: TypeId,
+    variants: Vec<crate::compiler_frontend::ast::ast_nodes::ChoiceVariant>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> ResolvedPublicTypeRoot {
-    ResolvedPublicTypeRoot {
-        path: path(name, string_table, path_fork),
-        kind: ResolvedPublicTypeRootKind::Choice { type_id },
+) -> FixtureRoot {
+    FixtureRoot {
+        root: ResolvedPublicTypeRoot {
+            path: path(name, string_table, path_fork),
+            kind: ResolvedPublicTypeRootKind::Custom { type_id },
+        },
+        fields: Vec::new(),
+        variants,
     }
 }
 
@@ -244,11 +269,12 @@ fn constant_root(
     type_id: TypeId,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> ResolvedPublicTypeRoot {
+) -> FixtureRoot {
     ResolvedPublicTypeRoot {
         path: path(name, string_table, path_fork),
         kind: ResolvedPublicTypeRootKind::Constant { type_id },
     }
+    .into()
 }
 
 fn export_binding(name: &str, origin: OriginDeclarationId) -> ExportBinding {
@@ -276,16 +302,17 @@ fn register_choice(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
     name: &str,
-    variants: Box<[ChoiceVariantDefinition]>,
+    variants: Box<[CustomVariantDefinition]>,
     generic_parameters: Option<GenericParameterListId>,
     path_fork: &mut PathInternerFork,
 ) -> (NominalTypeId, TypeId) {
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
+        fields: Box::new([]),
         variants,
         generic_parameters,
     })
@@ -297,33 +324,24 @@ fn register_struct_at_path(
     fields: Box<[FieldDefinition]>,
     generic_parameters: Option<GenericParameterListId>,
 ) -> (NominalTypeId, TypeId) {
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields,
         generic_parameters,
-        const_record: false,
+        variants: Box::new([]),
     })
-}
-
-fn unit_variant(name: &str, string_table: &mut StringTable) -> ChoiceVariantDefinition {
-    ChoiceVariantDefinition {
-        name: string_table.intern(name),
-        tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Unit,
-        span: None,
-    }
 }
 
 fn record_variant(
     name: &str,
     fields: Box<[FieldDefinition]>,
     string_table: &mut StringTable,
-) -> ChoiceVariantDefinition {
-    ChoiceVariantDefinition {
+) -> CustomVariantDefinition {
+    CustomVariantDefinition {
         name: string_table.intern(name),
         tag: 0,
-        payload: ChoiceVariantPayloadDefinition::Record { fields },
+        payload: fields,
         span: None,
     }
 }
@@ -367,14 +385,26 @@ fn register_param_list_with_bounds(
 }
 
 fn root_table(
-    roots: Vec<ResolvedPublicTypeRoot>,
+    roots: Vec<FixtureRoot>,
     receiver_methods: Vec<ReceiverMethodEntry>,
     trait_source_facts: FxHashMap<TraitId, crate::compiler_frontend::ast::ResolvedTraitSourceFact>,
 ) -> ResolvedPublicTypeRootTable {
+    let mut fields = FxHashMap::default();
+    let mut variants = FxHashMap::default();
+    let roots = roots
+        .into_iter()
+        .map(|fixture| {
+            fields.insert(fixture.root.path, fixture.fields);
+            variants.insert(fixture.root.path, fixture.variants);
+            fixture.root
+        })
+        .collect();
     ResolvedPublicTypeRootTable {
         roots,
         receiver_methods,
         trait_source_facts,
+        resolved_struct_fields_by_path: Rc::new(fields),
+        choice_variant_shells_by_path: Rc::new(variants),
     }
 }
 
@@ -390,7 +420,7 @@ struct DraftRefs<'a> {
 }
 
 fn build_draft(
-    roots: Vec<ResolvedPublicTypeRoot>,
+    roots: Vec<FixtureRoot>,
     receiver_methods: Vec<ReceiverMethodEntry>,
     bindings: Vec<ExportBinding>,
     trait_source_facts: FxHashMap<TraitId, crate::compiler_frontend::ast::ResolvedTraitSourceFact>,
@@ -407,7 +437,7 @@ fn build_draft(
 }
 
 fn build_draft_with_constants(
-    roots: Vec<ResolvedPublicTypeRoot>,
+    roots: Vec<FixtureRoot>,
     receiver_methods: Vec<ReceiverMethodEntry>,
     bindings: Vec<ExportBinding>,
     trait_source_facts: FxHashMap<TraitId, crate::compiler_frontend::ast::ResolvedTraitSourceFact>,
@@ -421,6 +451,7 @@ fn build_draft_with_constants(
         trait_roots: Vec::new(),
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
@@ -511,7 +542,7 @@ fn free_fn_binding_and_root(
     name: &str,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> (ExportBinding, ResolvedPublicTypeRoot) {
+) -> (ExportBinding, FixtureRoot) {
     let root = ResolvedPublicTypeRoot {
         path: path(name, string_table, path_fork),
         kind: ResolvedPublicTypeRootKind::Function {
@@ -527,7 +558,7 @@ fn free_fn_binding_and_root(
             name.to_owned(),
         )),
     );
-    (binding, root)
+    (binding, root.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -630,7 +661,22 @@ fn generic_choice_exposes_ordered_generic_parameter_identities() {
         &mut path_fork,
     );
 
-    let root = choice_root("Result", type_id, &mut string_table, &mut path_fork);
+    let root = choice_root(
+        "Result",
+        type_id,
+        vec![crate::compiler_frontend::ast::ast_nodes::ChoiceVariant {
+            id: string_table.intern("Pair"),
+            payload: crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload::Record {
+                fields: vec![
+                    field_declaration("first", first_type_id, &mut string_table, &mut path_fork),
+                    field_declaration("second", second_type_id, &mut string_table, &mut path_fork),
+                ],
+            },
+            span: None,
+        }],
+        &mut string_table,
+        &mut path_fork,
+    );
     let binding = export_binding("Result", OriginDeclarationId::Type(choice_origin("Result")));
     let nominal_map = nominal_origins_map(
         vec![("Result", choice_origin("Result"))],
@@ -1841,7 +1887,7 @@ fn project_struct_with_receiver_method(
 
     let mut entry = receiver_entry(
         path(method_name, string_table, path_fork),
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         FunctionSignature {
             parameters: vec![receiver_parameter],
             return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
@@ -1863,6 +1909,7 @@ fn project_struct_with_receiver_method(
         trait_roots: Vec::new(),
         trait_environment: Some(Rc::new(TraitEnvironment::new())),
         trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
+        callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
     let declarations = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
@@ -2002,7 +2049,7 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
                     None,
                 )),
             };
-            receiver_entry(method_path, ReceiverKey::Struct(receiver_path), signature)
+            receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature)
         };
     let entry_shapes = make_entry(tick_shapes_path, shapes_path, &mut string_table);
     let entry_imports = make_entry(tick_imports_path, imports_path, &mut string_table);
@@ -2023,8 +2070,11 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     )
     .expect("callable seed table should build");
 
@@ -2101,10 +2151,10 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
     // Two entries with the same exact stable receiver origin and method name.
     let entry_a = receiver_entry(
         method_path,
-        ReceiverKey::Struct(receiver_path),
+        ReceiverKey::Custom(receiver_path),
         signature.clone(),
     );
-    let entry_b = receiver_entry(method_path, ReceiverKey::Struct(receiver_path), signature);
+    let entry_b = receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature);
 
     let (helper_binding, helper_root) =
         free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
@@ -2120,8 +2170,11 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     );
     assert!(
         result.is_err(),
@@ -2156,12 +2209,12 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
     };
     let entry_alpha = receiver_entry(
         shared_method_path,
-        ReceiverKey::Struct(alpha_path),
+        ReceiverKey::Custom(alpha_path),
         signature.clone(),
     );
     let entry_beta = receiver_entry(
         shared_method_path,
-        ReceiverKey::Struct(beta_path),
+        ReceiverKey::Custom(beta_path),
         signature,
     );
 
@@ -2184,8 +2237,11 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
         &nominal_map,
         &table,
         &FxHashMap::default(),
-        &string_table,
-        &path_fork,
+        CallableSeedLookup {
+            strings: &string_table,
+            paths: &path_fork,
+            types: &env,
+        },
     );
     assert!(
         result.is_err(),
@@ -2196,117 +2252,6 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
     assert!(
         message.contains("duplicate public callable declaration path"),
         "expected a duplicate-path diagnostic, got: {message}"
-    );
-}
-
-#[test]
-fn struct_receiver_key_with_choice_origin_is_infrastructure_failure() {
-    let mut env = TypeEnvironment::new();
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let receiver_path = path("Counter", &mut string_table, &mut path_fork);
-    // The nominal is registered as a struct so the TypeEnvironment can resolve its path, but the
-    // public nominal origin index names it as a choice: the struct receiver key must disagree.
-    let (_nominal_id, _) = register_struct(
-        &mut env,
-        &mut string_table,
-        "Counter",
-        empty_fields(),
-        None,
-        &mut path_fork,
-    );
-    let nominal_map = nominal_origins_map(
-        vec![("Counter", choice_origin("Counter"))],
-        &mut string_table,
-        &mut path_fork,
-    );
-
-    let method_path = path("tick", &mut string_table, &mut path_fork);
-    let param = param_declaration("delta", int_id, &mut string_table, &mut path_fork);
-    let signature = FunctionSignature {
-        parameters: vec![param],
-        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
-            [int_id],
-            None,
-        )),
-    };
-    let entry = receiver_entry(method_path, ReceiverKey::Struct(receiver_path), signature);
-
-    let (helper_binding, helper_root) =
-        free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
-    let table = root_table(vec![helper_root], vec![entry], FxHashMap::default());
-
-    let result = build_callable_seed_table(
-        std::slice::from_ref(&helper_binding),
-        &active_module_origin(),
-        &nominal_map,
-        &table,
-        &FxHashMap::default(),
-        &string_table,
-        &path_fork,
-    );
-    assert!(
-        result.is_err(),
-        "a struct receiver key whose resolved nominal origin is a choice must be an InfrastructureFailure \
-         rather than a silent coercion"
-    );
-}
-
-#[test]
-fn choice_receiver_key_with_struct_origin_is_infrastructure_failure() {
-    let mut env = TypeEnvironment::new();
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    let receiver_path = path("Counter", &mut string_table, &mut path_fork);
-    // The nominal is registered as a choice so the TypeEnvironment can resolve its path, but the
-    // public nominal origin index names it as a struct: the choice receiver key must disagree.
-    let zero_variant = unit_variant("Zero", &mut string_table);
-    let (_nominal_id, _) = register_choice(
-        &mut env,
-        &mut string_table,
-        "Counter",
-        Box::new([zero_variant]),
-        None,
-        &mut path_fork,
-    );
-    let nominal_map = nominal_origins_map(
-        vec![("Counter", struct_origin("Counter"))],
-        &mut string_table,
-        &mut path_fork,
-    );
-
-    let method_path = path("tick", &mut string_table, &mut path_fork);
-    let param = param_declaration("delta", int_id, &mut string_table, &mut path_fork);
-    let signature = FunctionSignature {
-        parameters: vec![param],
-        return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
-            [int_id],
-            None,
-        )),
-    };
-    let entry = receiver_entry(method_path, ReceiverKey::Choice(receiver_path), signature);
-
-    let (helper_binding, helper_root) =
-        free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
-    let table = root_table(vec![helper_root], vec![entry], FxHashMap::default());
-
-    let result = build_callable_seed_table(
-        std::slice::from_ref(&helper_binding),
-        &active_module_origin(),
-        &nominal_map,
-        &table,
-        &FxHashMap::default(),
-        &string_table,
-        &path_fork,
-    );
-    assert!(
-        result.is_err(),
-        "a choice receiver key whose resolved nominal origin is a struct must be an InfrastructureFailure \
-         rather than a silent coercion"
     );
 }
 
@@ -2334,15 +2279,15 @@ fn declaration_function<'a>(
 fn declaration_struct<'a>(
     declarations: &'a [PublicDeclarationRecord],
     name: &str,
-) -> &'a PublicStructSemantics {
+) -> &'a PublicCustomSemantics {
     let record = declarations
         .iter()
         .find(|record| {
-            matches!(&record.semantics, PublicDeclarationSemantics::Struct(_))
+            matches!(&record.semantics, PublicDeclarationSemantics::Custom(_))
                 && origin_defining_name(&record.origin) == name
         })
         .unwrap_or_else(|| panic!("no struct declaration record named `{name}`"));
-    let PublicDeclarationSemantics::Struct(semantics) = &record.semantics else {
+    let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
         panic!("record `{name}` is not a struct");
     };
     semantics
@@ -2351,15 +2296,15 @@ fn declaration_struct<'a>(
 fn declaration_choice<'a>(
     declarations: &'a [PublicDeclarationRecord],
     name: &str,
-) -> &'a crate::compiler_frontend::public_interface::PublicChoiceSemantics {
+) -> &'a crate::compiler_frontend::public_interface::PublicCustomSemantics {
     let record = declarations
         .iter()
         .find(|record| {
-            matches!(&record.semantics, PublicDeclarationSemantics::Choice(_))
+            matches!(&record.semantics, PublicDeclarationSemantics::Custom(_))
                 && origin_defining_name(&record.origin) == name
         })
         .unwrap_or_else(|| panic!("no choice declaration record named `{name}`"));
-    let PublicDeclarationSemantics::Choice(semantics) = &record.semantics else {
+    let PublicDeclarationSemantics::Custom(semantics) = &record.semantics else {
         panic!("record `{name}` is not a choice");
     };
     semantics

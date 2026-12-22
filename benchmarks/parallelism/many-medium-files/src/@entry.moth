@@ -6,7 +6,8 @@
 @sections/zeta render_zeta
 @sections/eta render_eta
 
-~[:
+$runtime
+[:
     <main>
         [render_alpha()]
         [render_beta()]

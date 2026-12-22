@@ -1,0 +1,6 @@
+$config
+title_input #Text = "Moth"
+
+project #= (name = "alias_config")
+
+-- Bootstrap has no user-defined aliases. A user spelling is not a contract type.

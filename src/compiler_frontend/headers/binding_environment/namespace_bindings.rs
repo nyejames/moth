@@ -29,7 +29,9 @@ use crate::compiler_frontend::headers::types::DependencyBindingSyntax;
 use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::source_packages::match_package_prefix;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use moth_lexical::identifier::is_identifier;
@@ -599,6 +601,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         ensure_not_keyword_shadow_identifier(local_name, namespace_span, self.string_table)?;
+        validate_identifier_naming(
+            local_name,
+            namespace_span,
+            IdentifierNamingKind::ValueLike,
+            self.string_table,
+        )?;
 
         Ok(local_name)
     }
@@ -809,7 +817,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             })?;
         let provider_id = resolved_clause.provider;
         let provider_route = resolved_clause.route;
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, span)?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -850,24 +858,13 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             };
 
             match &declaration.semantics {
-                PublicDeclarationSemantics::Struct(structure) => {
+                PublicDeclarationSemantics::Custom(custom) => {
                     type_members
                         .insert(export_name, NamespaceTypeMember::SourceDeclaration(target));
                     self.register_imported_receiver_methods(
                         file_visibility,
                         &local_path,
-                        &structure.receiver_methods,
-                        provider_id,
-                        span,
-                    )?;
-                }
-                PublicDeclarationSemantics::Choice(choice) => {
-                    type_members
-                        .insert(export_name, NamespaceTypeMember::SourceDeclaration(target));
-                    self.register_imported_receiver_methods(
-                        file_visibility,
-                        &local_path,
-                        &choice.receiver_methods,
+                        &custom.receiver_methods,
                         provider_id,
                         span,
                     )?;
@@ -905,6 +902,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             self.environment
                 .imported_declarations_by_local_path
                 .insert(local_path, origin);
+            if let Some(span) = span {
+                self.environment
+                    .imported_declaration_spans_by_local_path
+                    .entry(local_path)
+                    .or_insert(span);
+            }
             return Ok(());
         }
 
@@ -1021,7 +1024,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             .get(symbol_path)
         {
             match kind {
-                GenericDeclarationKind::Struct | GenericDeclarationKind::Choice => {
+                GenericDeclarationKind::Custom => {
                     return SymbolKind::Type;
                 }
                 GenericDeclarationKind::Function => return SymbolKind::Value,

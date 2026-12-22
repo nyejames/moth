@@ -1,7 +1,7 @@
-Pair = |
+Pair = (
     x I32,
     y I32,
-|
+)
 
 pair ~= Pair(10, 20)
 

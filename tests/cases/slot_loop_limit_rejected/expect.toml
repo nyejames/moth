@@ -1,0 +1,24 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
+
+# Two elements fit the configured limit of two in both twins. A later third element
+# reports its own application, not the earlier one that fits.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.template_const_loop_expansion_limit_exceeded"
+path = "input/over_imported/@mod.moth"
+line = 4
+column = 34
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.template_const_loop_expansion_limit_exceeded"
+path = "input/over_local/@mod.moth"
+line = 4
+column = 31

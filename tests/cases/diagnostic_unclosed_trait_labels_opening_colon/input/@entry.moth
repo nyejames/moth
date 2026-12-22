@@ -1,2 +1,0 @@
-NAMED must:
-    name |~This| -> String

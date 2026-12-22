@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "ordinary=ordinary failure/0 generic=selected failure/3000000000 values=4,0,7,7,5,6"

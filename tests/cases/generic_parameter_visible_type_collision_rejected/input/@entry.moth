@@ -1,7 +1,7 @@
-Existing = |
+Existing = (
     value I32,
-|
+)
 
-Box type Existing = |
+Box type Existing = (
     value Existing,
-|
+)

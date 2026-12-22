@@ -13,7 +13,7 @@
 
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
-use crate::compiler_frontend::ast::templates::tir::ids::TemplateSlotPlanId;
+use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateSlotPlanId};
 use crate::compiler_frontend::ast::templates::tir::slot_plan::TemplateSlotSitePlan;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
@@ -105,6 +105,7 @@ pub(crate) struct TirCopyState {
     pub(crate) summary: TemplateIrSummary,
     current_depth: usize,
     pub(crate) runtime_slot_site_cursor: RuntimeSlotSiteCursor,
+    pub(crate) ordered_capture_remaps: FxHashMap<TemplateIrNodeId, TemplateIrNodeId>,
 }
 
 impl TirCopyState {
@@ -114,6 +115,7 @@ impl TirCopyState {
             summary: TemplateIrSummary::empty(),
             current_depth: 0,
             runtime_slot_site_cursor: RuntimeSlotSiteCursor::default(),
+            ordered_capture_remaps: FxHashMap::default(),
         }
     }
 
@@ -136,14 +138,8 @@ impl TirCopyState {
     }
 
     /// Records a slot placeholder.
-    pub(crate) fn record_slot(&mut self) {
-        self.summary.record_slot();
-        self.update_depth();
-    }
-
-    /// Records a control-flow node (branch or loop).
-    pub(crate) fn record_control_flow(&mut self) {
-        self.summary.record_control_flow();
+    pub(crate) fn record_slot(&mut self, closed: bool) {
+        self.summary.record_slot(closed);
         self.update_depth();
     }
 
@@ -171,7 +167,7 @@ impl TirCopyState {
         self.update_depth();
     }
 
-    /// Records a named `$in` contribution node.
+    /// Records a named `in` contribution node.
     pub(crate) fn record_insert_contribution(&mut self) {
         self.summary.record_insert_contribution();
         self.update_depth();
@@ -200,7 +196,7 @@ impl TirCopyState {
     }
 
     /// Bumps depth tracking for the current node.
-    fn update_depth(&mut self) {
+    pub(super) fn update_depth(&mut self) {
         if self.current_depth > self.summary.max_depth {
             self.summary.max_depth = self.current_depth;
         }

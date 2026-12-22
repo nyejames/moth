@@ -1,5 +1,4 @@
 [backends.html]
 mode = "success"
-warnings = "exact"
-warning_codes = ["MOTH-IMPORT-0003"]
+warnings = "forbid"
 rendered_output_contains = ["3.141592653589793"]

@@ -1,8 +1,8 @@
-card = [:
+card #= [:
     <section>
-        <h1>[$slot title]</h1>
-        <div>[$slot]</div>
-        <aside>[$slot aside]</aside>
+        <h1>[from title]</h1>
+        <div>[from]</div>
+        <aside>[from aside]</aside>
     </section>
 ]
 
@@ -11,7 +11,7 @@ maybe_title String? = "Priya"
 body = "runtime body"
 
 rendered = [card:
-    [$in title:
+    [in title:
         [if maybe_title is |title|:
             Hello [title]
         ]

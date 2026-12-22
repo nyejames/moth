@@ -14,7 +14,7 @@ use crate::compiler_frontend::module_compilation::ModuleCompilationContext;
 use crate::compiler_frontend::module_compilation::compile_module_for_boracle;
 
 use crate::builder_surface::BuilderSurface;
-use crate::compiler_frontend::FrontendBuildProfile;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureFailure,
@@ -87,11 +87,10 @@ use super::{
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "single-file compilation keeps configuration, profile, directives, mutable builder/string/source owners, extension, build-config inputs and mode separate"
+    reason = "single-file compilation keeps configuration, directives, mutable builder/string/source owners, extension, build-config inputs and mode separate"
 )]
 pub(crate) fn compile_single_file_frontend_with_inputs(
     config: &Config,
-    build_profile: FrontendBuildProfile,
     style_directives: &StyleDirectiveRegistry,
     builder_surface: &mut BuilderSurface,
     extension: &OsStr,
@@ -104,7 +103,6 @@ pub(crate) fn compile_single_file_frontend_with_inputs(
         let (string_table, mut warning_sink) = warning_owner.compiler_parts_mut();
         compile_single_file_frontend_with_target(
             config,
-            build_profile,
             style_directives,
             builder_surface,
             extension,
@@ -144,7 +142,6 @@ pub(crate) fn compile_single_file_frontend_with_inputs(
 #[cfg(feature = "boracle")]
 pub(crate) fn compile_single_file_boracle_frontend(
     config: &Config,
-    build_profile: FrontendBuildProfile,
     style_directives: &StyleDirectiveRegistry,
     builder_surface: &mut BuilderSurface,
     extension: &OsStr,
@@ -157,7 +154,6 @@ pub(crate) fn compile_single_file_boracle_frontend(
         let (string_table, mut warning_sink) = warning_owner.compiler_parts_mut();
         compile_single_file_frontend_with_target(
             config,
-            build_profile,
             style_directives,
             builder_surface,
             extension,
@@ -229,11 +225,10 @@ enum SingleFileFrontendTarget {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "single-file target compilation keeps configuration, profile, directives, mutable builder/string/source owners, extension, build-config inputs, mode, optional warning sink and target selector separate"
+    reason = "single-file target compilation keeps configuration, directives, mutable builder/string/source owners, extension, build-config inputs, mode, optional warning sink and target selector separate"
 )]
 fn compile_single_file_frontend_with_target(
     config: &Config,
-    build_profile: FrontendBuildProfile,
     style_directives: &StyleDirectiveRegistry,
     builder_surface: &mut BuilderSurface,
     extension: &OsStr,
@@ -337,6 +332,7 @@ fn compile_single_file_frontend_with_target(
     // from indexed facts and no separate package-root or package-tree scan remains.
     let source_package_indexes = build_source_package_boundary_indexes(
         &builder_surface.source_packages,
+        None,
         &builder_surface.source_file_kinds,
         &builder_surface.external_import_providers,
         string_table,
@@ -515,7 +511,6 @@ fn compile_single_file_frontend_with_target(
         let mut project_budget = ProjectDiagnosticBudget::from_config(config);
         let (completed_source_packages, transient_batches) = compile_source_package_inventories(
             config,
-            build_profile,
             style_directives,
             builder_surface,
             &external_packages,
@@ -636,7 +631,7 @@ fn compile_single_file_frontend_with_target(
             path_fork,
             source_byte_count,
         );
-        let (mut prepared, preparation_warnings) = prepare_result?;
+        let mut prepared = prepare_result?;
         attach_single_file_resolved_references(
             &mut prepared,
             source_files,
@@ -648,8 +643,11 @@ fn compile_single_file_frontend_with_target(
         let effective_project_fields =
             config_boundary::effective_project_fields(config, string_table)?;
         let direct_project_facts = config_boundary::input_contract_facts(&effective_project_fields);
-        let project_globals =
-            config_boundary::build_project_globals_interface(config, &effective_project_fields)?;
+        let project_globals = config_boundary::build_project_globals_interface(
+            config,
+            None,
+            &effective_project_fields,
+        )?;
         let fallback_span = None;
         let build_config_values = config_boundary::resolve_boundary_build_config(
             &source_facts,
@@ -662,12 +660,12 @@ fn compile_single_file_frontend_with_target(
         )?;
         let boundary_context = canonical::BoundaryCompilationContext::new(
             config,
-            build_profile,
             &project_path_resolver,
             Arc::clone(source_files),
             style_directives,
             &external_packages,
             builder_surface,
+            ExternalImportSourceOwner::MainProject,
             &completed_source_packages,
             build_config_values,
             source_facts,
@@ -706,7 +704,6 @@ fn compile_single_file_frontend_with_target(
                 .build_source_provider_dependencies(module_id, &prepared, None, None)?;
             let compile_context = ModuleCompilationContext {
                 options: config.frontend_options(),
-                build_profile,
                 project_path_resolver: Some(&project_path_resolver),
                 source_files,
                 style_directives,
@@ -716,6 +713,7 @@ fn compile_single_file_frontend_with_target(
                 build_config_values: boundary_context.build_config_values(),
                 external_dependency_resolution_table: &builder_surface
                     .external_dependency_resolution_table,
+                external_import_source_owner: ExternalImportSourceOwner::MainProject,
                 source_provider_dependencies: &source_provider_dependencies,
                 provider_materialisations: &provider_materialisations,
                 builder_runtime_packages: &builder_surface.builder_runtime_packages,
@@ -724,7 +722,6 @@ fn compile_single_file_frontend_with_target(
             let boracle_result = compile_module_for_boracle(
                 &compile_context,
                 prepared.semantic,
-                preparation_warnings,
                 generated_store.known_generated(),
                 #[cfg(feature = "timers")]
                 timing_module_context,
@@ -748,7 +745,6 @@ fn compile_single_file_frontend_with_target(
             string_table_base_len: base_len,
             path_base_len,
             prepared,
-            preparation_warnings,
             #[cfg(feature = "timers")]
             timing_module_key,
         };

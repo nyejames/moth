@@ -1,2 +1,3 @@
 @sub probe
-~[: ok]
+$runtime
+[: ok]

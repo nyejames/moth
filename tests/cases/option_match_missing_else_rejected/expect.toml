@@ -4,4 +4,4 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0050"]
-message_contains = ["Non-exhaustive optional-value match. Add `none =>` or `|name| =>` to cover all cases."]
+message_contains = ["Non-exhaustive optional-value match. Add `case none:` and a present-value capture arm (or `else`) to cover all cases."]

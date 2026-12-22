@@ -1,6 +1,7 @@
-list #= [:[$slot]]
-items = {1, 2}
+list #String = [:[from]]
+items = [1, 2]
 
-~[list loop items |item|:
+$runtime
+[list loop items |item|:
     [item]
 ]

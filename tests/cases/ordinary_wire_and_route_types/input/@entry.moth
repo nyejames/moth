@@ -1,0 +1,15 @@
+Route = (: Closed, Open = ( line Wire ))
+
+Wire = ( label String )
+
+render_route {route Route  -> String:
+    if route {
+        case Route::Open |line|: return line.label
+        case Closed: return "closed"
+    }
+}
+
+open_label = render_route(Route::Open(Wire("dispatch")))
+closed_label = render_route(Route::Closed)
+$runtime
+[:[open_label]/[closed_label]]

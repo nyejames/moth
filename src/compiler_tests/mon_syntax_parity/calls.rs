@@ -16,7 +16,7 @@ use super::support::{MonExpectation, SourceExpectation, assert_fixture, fixture}
 #[test]
 fn positional_then_named_call_arguments_keep_their_parameter_slots() {
     let _guard = lock_counter_test();
-    let source = "consume |first I32, second F64, third Dec2, fourth I32|:\n;\n\nconsume(10, fourth = 40, second = -0.0, third = 1.20)\n";
+    let source = "consume {first I32, second F64, third Dec2, fourth I32 :\n}\n\nconsume(10, fourth = 40, second = -0.0, third = 1.20)\n";
     let arguments = observe_start_body_call_arguments(source, "consume");
 
     assert_eq!(arguments.len(), 4);
@@ -59,9 +59,9 @@ fn positional_then_named_call_arguments_keep_their_parameter_slots() {
 fn ordinary_call_arguments_keep_values_across_layout_boundaries() {
     let _guard = lock_counter_test();
     let source = concat!(
-        "consume |first I32, second I32| -> I32:\n",
+        "consume {first I32, second I32  -> I32:\n",
         "    return first + second\n",
-        ";\n\n",
+        "}\n\n",
         "consume(\n",
         "    first\u{00a0}= \n",
         "        1,\n",
@@ -95,12 +95,13 @@ fn exact_int64_float32_and_dec2_source_values() {
     let fixture = fixture(
         "exact_int64_float32_and_dec2_source_values",
         "item = Holder(price = 1.20), value = 2147483648, rate = 0.1",
-        "Holder = | price Dec2 |\n",
+        "Holder = ( price Dec2 )\n",
         Schema::record(vec![
             Field::required(
                 "item",
-                SchemaType::Struct {
-                    name: "Holder".into(),
+                SchemaType::Custom {
+                    name: Some("Holder".into()),
+                    variants: Vec::new(),
                     fields: vec![Field::required("price", SchemaType::Decimal { scale: 2 })],
                 },
             ),
@@ -118,8 +119,8 @@ fn exact_int64_float32_and_dec2_source_values() {
         ])),
     )
     .with_source_override(concat!(
-        "Holder = | price Dec2 |\n",
-        "ExactValues = | item Holder, value I64, rate F32 |\n",
+        "Holder = ( price Dec2 )\n",
+        "ExactValues = ( item Holder, value I64, rate F32 )\n",
         "data = ExactValues(item = Holder(price = 1.20), value = 2147483648, rate = 0.1)\n",
     ))
     .with_source_nominal_type("", "ExactValues")

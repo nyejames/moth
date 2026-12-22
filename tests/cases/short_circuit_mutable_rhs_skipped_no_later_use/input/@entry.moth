@@ -1,11 +1,12 @@
 -- A skipped mutable RHS with no later use remains a legal positive path.
 
-rhs_skipped |calls ~I32| -> Bool:
+rhs_skipped {calls ~I32  -> Bool:
     ~calls = calls + 1
     return true
-;
+}
 
 lhs = false
 calls ~= 0
 value = lhs and rhs_skipped(~calls)
-~[:short_circuit_mutable_rhs_skipped_no_later_use value=[value] calls=[calls]]
+$runtime
+[:short_circuit_mutable_rhs_skipped_no_later_use value=[value] calls=[calls]]

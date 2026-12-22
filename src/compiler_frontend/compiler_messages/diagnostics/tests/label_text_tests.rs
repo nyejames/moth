@@ -56,7 +56,11 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
     extra: ExtraDataKind::None,
     labels: &[
         LabelMessageCode::PREVIOUS_DECLARATION,
+        LabelMessageCode::EARLIER_SELECTED_FIELD,
+        LabelMessageCode::EARLIER_CAPTURE_BINDING,
         LabelMessageCode::CONFLICTING_ACCESS,
+        LabelMessageCode::CONST_REFERENCE_ACQUIRED,
+        LabelMessageCode::CONST_INVALIDATING_WRITE,
         LabelMessageCode::VALUE_MOVED_HERE,
         LabelMessageCode::CONFIG_INPUT_ORIGIN,
         LabelMessageCode::TRAIT_REQUIREMENT_SITE,
@@ -76,8 +80,6 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
         LabelMessageCode::BUILTIN_WRITE_BACK_ORIGIN,
         LabelMessageCode::MISSING_EXPORT_DECLARATION,
         LabelMessageCode::EXTERNAL_IMPORT_SITE,
-        LabelMessageCode::SCOPE_OPENER_STARTS_HERE,
-        LabelMessageCode::EARLIER_SCOPE_OPENER_ON_LINE,
         LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS,
     ],
     render: None,
@@ -101,8 +103,24 @@ fn label_cases(
             "previous declaration here".to_owned(),
         ),
         (
+            LabelDraftMessage::EarlierSelectedField,
+            "field first selected here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::EarlierCaptureBinding,
+            "binding first used here".to_owned(),
+        ),
+        (
             LabelDraftMessage::ConflictingAccess,
             "earlier conflicting access here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::ConstReferenceAcquired,
+            "reference acquired here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::ConstInvalidatingWrite,
+            "invalidating write here".to_owned(),
         ),
         (
             LabelDraftMessage::ValueMovedHere,
@@ -145,7 +163,7 @@ fn label_cases(
         ),
         (
             LabelDraftMessage::InnerBlockCloser,
-            "this `;` closed the inner block".to_owned(),
+            "this `}` closed the inner block".to_owned(),
         ),
         (
             LabelDraftMessage::GenericInstantiationBodySite,
@@ -211,16 +229,8 @@ fn label_cases(
             "imported here".to_owned(),
         ),
         (
-            LabelDraftMessage::ScopeOpenerStartsHere,
-            "the scope opened here".to_owned(),
-        ),
-        (
-            LabelDraftMessage::EarlierScopeOpenerOnLine,
-            "a scope already opened on this line".to_owned(),
-        ),
-        (
             LabelDraftMessage::ScopeCloserBeforeThis,
-            "this `;` closed the scope".to_owned(),
+            "the scope closed here".to_owned(),
         ),
     ]
 }

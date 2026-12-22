@@ -17,7 +17,7 @@
 //! service consumes without preparing again or probing the filesystem. Source collection, scope
 //! policy and output packaging stay with the caller.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::ast::const_values::store::ConstValueVisit;
 use crate::compiler_frontend::ast::{
@@ -62,7 +62,7 @@ use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::{
-    CompilerFrontend, FrontendBuildProfile, FrontendFilePrepareContext, FrontendFilePrepareInput,
+    CompilerFrontend, FrontendFilePrepareContext, FrontendFilePrepareInput,
     FrontendFilePrepareSource,
 };
 
@@ -149,14 +149,6 @@ impl MothTemplateCompilationFailure {
         }
         InstallMode::Unfrozen
     }
-}
-
-fn infrastructure_failure_dropping_warnings(
-    error: InfrastructureFailure,
-    warnings: DiagnosticBag,
-) -> PreparedFailure {
-    drop(warnings);
-    PreparedFailure::from(error)
 }
 
 fn finish_source_span_builder(
@@ -316,23 +308,15 @@ pub(crate) fn compile_moth_template_source(
             }
         };
     let mut path_fork = source_builder.sources().fork_path_interner();
-    let mut preparation_warnings = DiagnosticBag::new();
-    for prepared_source in &mut all_prepared {
-        preparation_warnings.append(std::mem::take(&mut prepared_source.warnings));
-    }
-
     if bundle_input && direct_source_code.is_some() {
         let entry_source = source_builder
             .sources()
             .get_by_canonical_path(request.source_path)
             .map(|source| source.id);
-        let failure = infrastructure_failure_dropping_warnings(
-            InfrastructureFailure::internal(
-                CompilerStage::SourceLoading,
-                "Moth template file-value bundle must own the retained source text",
-            ),
-            preparation_warnings,
-        );
+        let failure = PreparedFailure::from(InfrastructureFailure::internal(
+            CompilerStage::SourceLoading,
+            "Moth template file-value bundle must own the retained source text",
+        ));
         return Err(finish_source_owner(
             failure,
             source_builder,
@@ -347,13 +331,10 @@ pub(crate) fn compile_moth_template_source(
     {
         Some(source_identity) => source_identity.id,
         None => {
-            let failure = infrastructure_failure_dropping_warnings(
-                InfrastructureFailure::internal(
-                    CompilerStage::SourceLoading,
-                    "Moth template source file table does not contain its own source",
-                ),
-                preparation_warnings,
-            );
+            let failure = PreparedFailure::from(InfrastructureFailure::internal(
+                CompilerStage::SourceLoading,
+                "Moth template source file table does not contain its own source",
+            ));
             return Err(finish_source_owner(
                 failure,
                 source_builder,
@@ -366,13 +347,10 @@ pub(crate) fn compile_moth_template_source(
         .first()
         .is_some_and(|prepared_entry| prepared_entry.file_id != entry_file_id)
     {
-        let failure = infrastructure_failure_dropping_warnings(
-            InfrastructureFailure::internal(
-                CompilerStage::SourceLoading,
-                "Moth template bundle entry does not match its registered source identity",
-            ),
-            preparation_warnings,
-        );
+        let failure = PreparedFailure::from(InfrastructureFailure::internal(
+            CompilerStage::SourceLoading,
+            "Moth template bundle entry does not match its registered source identity",
+        ));
         return Err(finish_source_owner(
             failure,
             source_builder,
@@ -382,13 +360,10 @@ pub(crate) fn compile_moth_template_source(
     }
     if !bundle_input {
         let Some(source_code) = direct_source_code.take() else {
-            let failure = infrastructure_failure_dropping_warnings(
-                InfrastructureFailure::internal(
-                    CompilerStage::SourceLoading,
-                    "Moth template source has no retained source text",
-                ),
-                preparation_warnings,
-            );
+            let failure = PreparedFailure::from(InfrastructureFailure::internal(
+                CompilerStage::SourceLoading,
+                "Moth template source has no retained source text",
+            ));
             return Err(finish_source_owner(
                 failure,
                 source_builder,
@@ -405,22 +380,14 @@ pub(crate) fn compile_moth_template_source(
                 entry_file_id,
                 &mut path_fork,
             ) {
-                Ok(draft) => {
-                    drop(preparation_warnings);
-                    PreparedFailure::capture_diagnosed(
-                        DiagnosticBag::from(draft),
-                        string_table.take_for_handoff(),
-                        None,
-                        Some(Arc::new(path_fork.shared_table())),
-                    )
-                }
-                Err(SourceDatabaseError::Infrastructure(error)) => {
-                    infrastructure_failure_dropping_warnings(error, preparation_warnings)
-                }
-                Err(error @ SourceDatabaseError::Capacity(_)) => {
-                    drop(preparation_warnings);
-                    PreparedFailure::from(error)
-                }
+                Ok(draft) => PreparedFailure::capture_diagnosed(
+                    DiagnosticBag::from(draft),
+                    string_table.take_for_handoff(),
+                    None,
+                    Some(Arc::new(path_fork.shared_table())),
+                ),
+                Err(SourceDatabaseError::Infrastructure(error)) => PreparedFailure::from(error),
+                Err(error @ SourceDatabaseError::Capacity(_)) => PreparedFailure::from(error),
             };
             return Err(finish_source_owner(
                 failure,
@@ -434,13 +401,10 @@ pub(crate) fn compile_moth_template_source(
         .retained_text(entry_file_id)
         .is_none()
     {
-        let failure = infrastructure_failure_dropping_warnings(
-            InfrastructureFailure::internal(
-                CompilerStage::SourceLoading,
-                "Moth template source has no retained source text",
-            ),
-            preparation_warnings,
-        );
+        let failure = PreparedFailure::from(InfrastructureFailure::internal(
+            CompilerStage::SourceLoading,
+            "Moth template source has no retained source text",
+        ));
         return Err(finish_source_owner(
             failure,
             source_builder,
@@ -475,13 +439,7 @@ pub(crate) fn compile_moth_template_source(
         let mut prepared = match outcome {
             Ok(prepared) => prepared,
             Err(FileFrontendPrepareFailure::Diagnosed(error)) => {
-                let FileFrontendPrepareError {
-                    warnings,
-                    diagnostic,
-                    ..
-                } = error;
-                drop(warnings);
-                drop(preparation_warnings);
+                let FileFrontendPrepareError { diagnostic } = error;
                 let failure = PreparedFailure::capture_diagnosed(
                     DiagnosticBag::from(diagnostic),
                     string_table.take_for_handoff(),
@@ -496,7 +454,7 @@ pub(crate) fn compile_moth_template_source(
                 ));
             }
             Err(FileFrontendPrepareFailure::Infrastructure(error)) => {
-                let failure = infrastructure_failure_dropping_warnings(error, preparation_warnings);
+                let failure = PreparedFailure::from(error);
                 return Err(finish_source_owner(
                     failure,
                     source_builder,
@@ -506,10 +464,9 @@ pub(crate) fn compile_moth_template_source(
             }
         };
         let freeze_result = prepared.freeze_path_syntax(string_table, &mut path_fork);
-        preparation_warnings.append(std::mem::take(&mut prepared.warnings));
         all_prepared.push(prepared);
         if let Err(error) = freeze_result {
-            let failure = infrastructure_failure_dropping_warnings(error, preparation_warnings);
+            let failure = PreparedFailure::from(error);
             return Err(finish_source_owner(
                 failure,
                 source_builder,
@@ -523,7 +480,7 @@ pub(crate) fn compile_moth_template_source(
         .iter()
         .find_map(|prepared_source| prepared_source.require_frozen_path_syntax().err())
     {
-        let failure = infrastructure_failure_dropping_warnings(error, preparation_warnings);
+        let failure = PreparedFailure::from(error);
         return Err(finish_source_owner(
             failure,
             source_builder,
@@ -542,7 +499,6 @@ pub(crate) fn compile_moth_template_source(
     ) {
         Ok(sorted) => sorted,
         Err(failure) => {
-            drop(preparation_warnings);
             return Err(finish_source_owner(
                 failure,
                 source_builder,
@@ -561,7 +517,6 @@ pub(crate) fn compile_moth_template_source(
         resolved_references,
         source_builder,
         module_origin,
-        preparation_warnings,
     );
 
     // AST folding is the final source-span producer; freeze its prepared sources before terminal finish.
@@ -657,7 +612,7 @@ fn order_template_headers(
     let bound_headers = bind_module_headers(
         prepared_syntax,
         &ExternalPackageRegistry::new(),
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(path_resolver),
         source_files,
@@ -710,7 +665,6 @@ fn fold_template_semantics(
     resolved_references: Option<ResolvedFileReferenceTable>,
     source_builder: SourceDatabaseBuilder,
     module_origin: Option<StableModuleOriginIdentity>,
-    prior_diagnostics: DiagnosticBag,
 ) -> TemplateSemanticOutcome {
     let module_resources = Rc::new(RefCell::new(ModuleResourceTable::new()));
     let frozen_identity_handle = module_origin
@@ -733,6 +687,7 @@ fn fold_template_semantics(
                 module_resources: Rc::clone(&module_resources),
                 qualified_reference_targets,
                 module_origin,
+                literal_domain: None,
                 public_source_trait_origins: Arc::default(),
                 frozen_identity_handle,
             })
@@ -755,10 +710,7 @@ fn fold_template_semantics(
             };
         }
     };
-    let mut warnings = prior_diagnostics;
-    for warning in ast.warnings.drain(..) {
-        warnings.push(warning);
-    }
+    let warnings = DiagnosticBag::from_diagnostics(std::mem::take(&mut ast.warnings));
     let warning_batch = if warnings.is_empty() {
         None
     } else {
@@ -871,7 +823,6 @@ fn fold_template_ast(
             string_table,
             path_fork,
             entry_dir: entry_scope,
-            build_profile: FrontendBuildProfile::Dev,
             file_value_resolution,
             config_resolution: None,
             build_config_values: Arc::new(Default::default()),

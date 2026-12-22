@@ -8,6 +8,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression::create_expression_with_trailing_newline_policy;
@@ -65,11 +66,19 @@ pub(crate) fn is_missing_produced_value_boundary(tag: TokenTag) -> bool {
         tag,
         TokenTag::ELSE
             | TokenTag::EOF
-            | TokenTag::END
+            | TokenTag::CASE
+            | TokenTag::WHEN
             | TokenTag::COMMA
             | TokenTag::CLOSE_PARENTHESIS
             | TokenTag::CLOSE_CURLY
+            | TokenTag::TEMPLATE_CLOSE
     )
+}
+
+/// Completed receiving slots are not parsed again if a later slot's directive waits.
+pub(crate) struct ProducedValuesFrame {
+    values: Vec<StatementExpression>,
+    position: usize,
 }
 
 /// Parses a fixed number of `then` fallback values for their authored receiving contract.
@@ -99,9 +108,18 @@ pub(crate) fn parse_retained_produced_values(
     let slot_expected_types = target.slot_expected_types();
     let arity = target.expected_value_count();
     let expression_context = context.new_child_expression(vec![]);
-    let mut values = Vec::with_capacity(arity);
+    let mut values = if let Some(DirectiveFrame::ProducedValues(frame)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::ProducedValues(_)))
+    {
+        token_stream.set_position(frame.position)?;
+        frame.values
+    } else {
+        Vec::with_capacity(arity)
+    };
 
-    for index in 0..arity {
+    while values.len() < arity {
+        let index = values.len();
+        let position = token_stream.position();
         let known_slot_type = slot_expected_types.get(index).copied().flatten();
         let mut expected_type = match known_slot_type {
             Some(slot_type_id) => {
@@ -149,6 +167,12 @@ pub(crate) fn parse_retained_produced_values(
             .map(|expression| expression.id())
         {
             Ok(expression) => StatementExpression::Built(expression),
+            Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::ProducedValues(Box::new(
+                    ProducedValuesFrame { values, position },
+                )));
+                return Err(ExpressionParseError::DirectiveOperand(wait));
+            }
             Err(error) => {
                 let deferral = error.take_numeric_deferral(
                     "a fallback value of a value-producing statement whose receiving site is not \
@@ -331,53 +355,99 @@ pub(crate) fn complete_retained_then_value<'env>(
         .into());
     }
 
-    let expectations: Vec<Option<ExpectedType>> = {
-        let services = completion.session_services();
-        effective_slot_types
-            .iter()
-            .map(|slot_type_id| {
-                slot_type_id.map(|slot_type_id| {
-                    parse_expectation_for_type_id(
-                        slot_type_id,
-                        services.type_interner.environment(),
-                    )
-                })
-            })
-            .collect()
-    };
+    finish_then(
+        ThenProgress {
+            expressions: Vec::with_capacity(values.len()),
+            remaining: values.into_iter(),
+            effective_slot_types,
+            receiver_kind,
+            span,
+            scope,
+        },
+        false,
+        completion,
+    )
+}
 
-    let mut expressions = Vec::with_capacity(values.len());
-    for (value, expectation) in values.into_iter().zip(expectations) {
-        let value = match value {
-            ThenValueSlot::Pending(value) => match (value, expectation) {
-                (StatementExpression::Built(expression), _) => {
-                    StatementExpression::Built(expression)
-                }
-                (StatementExpression::Retained(mut retained), Some(expectation)) => {
-                    // The resolved or known slot is this fallback's destination, so it carries the
-                    // same expectation the ordinary value-production boundary derives for that
-                    // receiver. Completion then runs through the ordinary statement-expression
-                    // owner, which applies the authored suffix and closes the handler's own
-                    // typed-error boundary.
-                    retained.expected = expectation;
-                    StatementExpression::Retained(retained)
-                }
-                // A genuinely inferred slot keeps the expectation the fallback was authored with:
-                // its type comes from the completed body through the owning block's result-type
-                // inference, never from a fabricated contract.
-                (StatementExpression::Retained(retained), None) => {
-                    StatementExpression::Retained(retained)
-                }
-            },
-            ThenValueSlot::Completed(expression) => StatementExpression::Built(expression),
-            ThenValueSlot::Taken => {
-                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
+pub(crate) struct ThenProgress {
+    expressions: Vec<ExprId>,
+    remaining: std::vec::IntoIter<ThenValueSlot>,
+    effective_slot_types: Vec<Option<TypeId>>,
+    receiver_kind: ValueReceiverKind,
+    span: Option<crate::compiler_frontend::source::SourceSpan>,
+    scope: crate::compiler_frontend::symbols::path_interner::PathId,
+}
+
+pub(crate) fn finish_then<'env>(
+    progress: ThenProgress,
+    mut resuming: bool,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<AstNode, ExpressionParseError> {
+    let ThenProgress {
+        mut expressions,
+        mut remaining,
+        effective_slot_types,
+        receiver_kind,
+        span,
+        scope,
+    } = progress;
+    loop {
+        let result = if resuming {
+            resuming = false;
+            completion.resume_template_operand()
+        } else if let Some(value) = remaining.next() {
+            let expectation = effective_slot_types[expressions.len()].map(|ty| {
+                parse_expectation_for_type_id(
+                    ty,
+                    completion.session_services().type_interner.environment(),
+                )
+            });
+            let value = match value {
+                ThenValueSlot::Pending(value) => match (value, expectation) {
+                    (StatementExpression::Built(expression), _) => {
+                        StatementExpression::Built(expression)
+                    }
+                    (StatementExpression::Retained(mut retained), Some(expectation)) => {
+                        // The resolved or known slot is this fallback's destination, so it carries the
+                        // same expectation the ordinary value-production boundary derives for that
+                        // receiver. Completion then runs through the ordinary statement-expression
+                        // owner, which applies the authored suffix and closes the handler's own
+                        // typed-error boundary.
+                        retained.expected = expectation;
+                        StatementExpression::Retained(retained)
+                    }
+                    // A genuinely inferred slot keeps the expectation the fallback was authored with:
+                    // its type comes from the completed body through the owning block's result-type
+                    // inference, never from a fabricated contract.
+                    (StatementExpression::Retained(retained), None) => {
+                        StatementExpression::Retained(retained)
+                    }
+                },
+                ThenValueSlot::Completed(expression) => StatementExpression::Built(expression),
+                ThenValueSlot::Taken => {
+                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
                     "a retained `then` value reached completion while a multi-bind producer still owned it",
                 )
                 .into());
-            }
+                }
+            };
+            completion.resolve_statement_expression(value)
+        } else {
+            break;
         };
-        expressions.push(completion.resolve_statement_expression(value)?.id());
+        if let Err(ExpressionParseError::DirectiveOperand(mut wait)) = result {
+            wait.frames
+                .push(DirectiveFrame::NumericThen(Box::new(ThenProgress {
+                    expressions,
+                    remaining,
+                    effective_slot_types,
+                    receiver_kind,
+                    span,
+                    scope,
+                })));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        expressions.push(result?.id());
     }
 
     let expressions = {

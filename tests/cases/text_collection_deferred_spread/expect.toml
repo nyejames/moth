@@ -1,0 +1,22 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_contains = ["./value.svg"]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = ["./donor/assets/value.svg/root/2", "Q/Z./donor/assets/value.svg"]
+
+[[backends.html.artifact_assertions]]
+path = "docs/index.html"
+kind = "html"
+must_contain = ["./donor/assets/value.svg/nested/2"]
+
+[[backends.html.artifact_assertions]]
+path = "donor/assets/value.svg"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "docs/donor/assets/value.svg"
+kind = "binary"

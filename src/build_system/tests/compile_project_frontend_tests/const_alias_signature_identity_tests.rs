@@ -34,7 +34,7 @@ fn repeated_const_import_alias_owns_alias_local_parameter_paths() {
         "$export\n@internal {provider_name}\n$export\n@internal {provider_name} as {alias_name}\n"
     );
     let provider_body = format!(
-        "{provider_name} #|prefix I32 = 7, value I32, suffix I32 = 3| -> I32:\n    return prefix * 100 + value * 10 + suffix\n;\n"
+        "{provider_name} #{{prefix I32 = 7, value I32, suffix I32 = 3  -> I32:\n    return prefix * 100 + value * 10 + suffix\n}}\n"
     );
 
     let compiled = compile_template_fixture(&[

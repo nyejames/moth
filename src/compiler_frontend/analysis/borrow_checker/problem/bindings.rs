@@ -3,7 +3,7 @@
 use crate::compiler_frontend::hir::ids::{LocalId, RegionId};
 
 use super::events::EventSource;
-use super::ids::BindingId;
+use super::ids::{BindingId, PlaceId};
 
 /// One binding visible to a normalized function problem.
 ///
@@ -17,6 +17,8 @@ pub(crate) struct Binding {
     pub(crate) region: Option<RegionId>,
     pub(crate) mutable: bool,
     pub(crate) compiler_temporary: bool,
+    /// Subject whose validity is required by this projected pattern capture.
+    pub(crate) pattern_capture_subject: Option<PlaceId>,
     pub(crate) source: EventSource,
 }
 
@@ -35,6 +37,7 @@ impl Binding {
             region,
             mutable,
             compiler_temporary,
+            pattern_capture_subject: None,
             source,
         }
     }

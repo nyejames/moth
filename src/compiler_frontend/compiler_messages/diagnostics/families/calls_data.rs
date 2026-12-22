@@ -38,6 +38,8 @@ unit_code! {
         DuplicateKnownKey = 2,
         MissingKeyExpression = 3,
         MissingValueExpression = 4,
+        BodyNotAllowed = 5,
+        SpreadNotAllowed = 6,
     }
 }
 
@@ -66,6 +68,8 @@ unit_code! {
         FunctionCall = 2,
         NonPlace = 3,
         MutableMarkerNotAllowed = 4,
+        NonCopyableType = 5,
+        GenericCopyNotGuaranteed = 6,
     }
 }
 
@@ -108,7 +112,6 @@ unit_code! {
     impl InvalidReceiverCallReason {
         CalledAsFreeFunction = 1,
         MustUseParentheses = 2,
-        ConstRecordNoRuntimeCalls = 3,
         MutableReceiverMissingMarker = 4,
         ImmutableReceiverMutableMethod = 5,
         NonPlaceReceiverMutableMethod = 6,
@@ -133,7 +136,7 @@ unit_code! {
         ExpectedNameAfterDot = 1,
         FieldNotMethod = 2,
         ChoicePayloadMutation = 3,
-        ChoicePayloadDeferred = 4,
+        ChoicePayloadProjection = 4,
         UnknownExternalMember = 5,
         UnknownMember = 6,
     }
@@ -169,12 +172,6 @@ unit_code! {
         NamedArgumentNotFound = 4,
         PositionalAfterNamed = 5,
         NamedArgumentsNotSupported = 6,
-        WireArgumentOrigin = 7,
-        WireArgumentMutableMarker = 8,
-        RouteArgumentNotDirect = 9,
-        RouteForwardingContractMismatch = 10,
-        RouteParameterRead = 11,
-        RouteInputFieldMismatch = 12,
         MutableAccessRequired = 13,
         MutableAccessNotAllowed = 14,
         MutableAccessOnNonPlace = 15,
@@ -194,14 +191,6 @@ impl InvalidCallShapeCode {
             InvalidCallShapeReason::NamedArgumentNotFound { .. } => Self::NamedArgumentNotFound,
             InvalidCallShapeReason::PositionalAfterNamed => Self::PositionalAfterNamed,
             InvalidCallShapeReason::NamedArgumentsNotSupported => Self::NamedArgumentsNotSupported,
-            InvalidCallShapeReason::WireArgumentOrigin => Self::WireArgumentOrigin,
-            InvalidCallShapeReason::WireArgumentMutableMarker => Self::WireArgumentMutableMarker,
-            InvalidCallShapeReason::RouteArgumentNotDirect => Self::RouteArgumentNotDirect,
-            InvalidCallShapeReason::RouteForwardingContractMismatch => {
-                Self::RouteForwardingContractMismatch
-            }
-            InvalidCallShapeReason::RouteParameterRead => Self::RouteParameterRead,
-            InvalidCallShapeReason::RouteInputFieldMismatch => Self::RouteInputFieldMismatch,
             InvalidCallShapeReason::MutableAccessRequired { .. } => Self::MutableAccessRequired,
             InvalidCallShapeReason::MutableAccessNotAllowed { .. } => Self::MutableAccessNotAllowed,
             InvalidCallShapeReason::MutableAccessOnNonPlace { .. } => Self::MutableAccessOnNonPlace,
@@ -226,8 +215,7 @@ unit_code! {
         CapacityOverflow = 6,
         InitializerExceedsFixedCapacity = 7,
         EmptyImmutableFixedCollection = 8,
-        ShorthandEmptyLiteralAmbiguous = 9,
-        ShorthandNonLiteralRhs = 10,
+        UnprovenFixedCapacity = 9,
     }
 }
 
@@ -245,13 +233,12 @@ impl InvalidCollectionTypeCode {
             InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { .. } => {
                 Self::InitializerExceedsFixedCapacity
             }
+            InvalidCollectionTypeReason::UnprovenFixedCapacity { .. } => {
+                Self::UnprovenFixedCapacity
+            }
             InvalidCollectionTypeReason::EmptyImmutableFixedCollection => {
                 Self::EmptyImmutableFixedCollection
             }
-            InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous => {
-                Self::ShorthandEmptyLiteralAmbiguous
-            }
-            InvalidCollectionTypeReason::ShorthandNonLiteralRhs => Self::ShorthandNonLiteralRhs,
         }
     }
 
@@ -260,6 +247,15 @@ impl InvalidCollectionTypeCode {
         capacity: Option<usize>,
         length: Option<usize>,
     ) -> InvalidCollectionTypeReason {
+        // The in-process family constructor always writes capacity for these two reasons.
+        let required_capacity = || {
+            capacity.unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::DiagnosticReporting,
+                    "collection capacity reason is missing its capacity fact"
+                )
+            })
+        };
         match self {
             Self::NegativeCapacity => InvalidCollectionTypeReason::NegativeCapacity,
             Self::ShorthandCapacityNotAllowed => {
@@ -271,17 +267,16 @@ impl InvalidCollectionTypeCode {
             Self::CapacityOverflow => InvalidCollectionTypeReason::CapacityOverflow,
             Self::InitializerExceedsFixedCapacity => {
                 InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
-                    capacity: capacity.expect("collection capacity code stores its capacity"),
-                    length: length.expect("collection capacity code stores its length"),
+                    capacity: required_capacity(),
+                    length,
                 }
             }
+            Self::UnprovenFixedCapacity => InvalidCollectionTypeReason::UnprovenFixedCapacity {
+                capacity: required_capacity(),
+            },
             Self::EmptyImmutableFixedCollection => {
                 InvalidCollectionTypeReason::EmptyImmutableFixedCollection
             }
-            Self::ShorthandEmptyLiteralAmbiguous => {
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous
-            }
-            Self::ShorthandNonLiteralRhs => InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
         }
     }
 }
@@ -528,8 +523,9 @@ pub(crate) fn invalid_collection_type(
     let code = InvalidCollectionTypeCode::of(&reason);
     let (capacity, length) = match reason {
         InvalidCollectionTypeReason::InitializerExceedsFixedCapacity { capacity, length } => {
-            (Some(capacity), Some(length))
+            (Some(capacity), length)
         }
+        InvalidCollectionTypeReason::UnprovenFixedCapacity { capacity } => (Some(capacity), None),
         _ => (None, None),
     };
     DiagnosticDraft::with_facts(&INVALID_COLLECTION_TYPE, span, |cursor| {
@@ -728,12 +724,6 @@ pub(crate) fn invalid_call_shape(
         ),
         InvalidCallShapeReason::PositionalAfterNamed
         | InvalidCallShapeReason::NamedArgumentsNotSupported
-        | InvalidCallShapeReason::WireArgumentOrigin
-        | InvalidCallShapeReason::WireArgumentMutableMarker
-        | InvalidCallShapeReason::RouteArgumentNotDirect
-        | InvalidCallShapeReason::RouteForwardingContractMismatch
-        | InvalidCallShapeReason::RouteParameterRead
-        | InvalidCallShapeReason::RouteInputFieldMismatch
         | InvalidCallShapeReason::NeverCallUsedAsValue
         | InvalidCallShapeReason::NeverCallHandled => (None, None, Vec::new()),
     };
@@ -808,7 +798,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid map literal",
         facts: [reason: UnitFact<InvalidMapLiteralReason>],
-        labels: [],
+        labels: [LabelMessageCode::EARLIER_MAP_KEY],
         extra: None,
         ctor: manual,
         reason_key: reason,
@@ -973,20 +963,6 @@ pub(crate) fn invalid_call_shape_reason(
         InvalidCallShapeCode::PositionalAfterNamed => InvalidCallShapeReason::PositionalAfterNamed,
         InvalidCallShapeCode::NamedArgumentsNotSupported => {
             InvalidCallShapeReason::NamedArgumentsNotSupported
-        }
-        InvalidCallShapeCode::WireArgumentOrigin => InvalidCallShapeReason::WireArgumentOrigin,
-        InvalidCallShapeCode::WireArgumentMutableMarker => {
-            InvalidCallShapeReason::WireArgumentMutableMarker
-        }
-        InvalidCallShapeCode::RouteArgumentNotDirect => {
-            InvalidCallShapeReason::RouteArgumentNotDirect
-        }
-        InvalidCallShapeCode::RouteForwardingContractMismatch => {
-            InvalidCallShapeReason::RouteForwardingContractMismatch
-        }
-        InvalidCallShapeCode::RouteParameterRead => InvalidCallShapeReason::RouteParameterRead,
-        InvalidCallShapeCode::RouteInputFieldMismatch => {
-            InvalidCallShapeReason::RouteInputFieldMismatch
         }
         InvalidCallShapeCode::MutableAccessRequired => {
             InvalidCallShapeReason::MutableAccessRequired {

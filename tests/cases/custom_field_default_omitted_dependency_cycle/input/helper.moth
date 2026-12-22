@@ -1,0 +1,3 @@
+@model Box
+extract #{box Box -> I32: return box.value}
+answer #I32 = extract(Box())

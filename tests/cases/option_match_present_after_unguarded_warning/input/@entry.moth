@@ -1,10 +1,10 @@
 value I32? = 5
 result ~= "unset"
 
-if value is:
-    |amount| => ~result = [:present=[amount]]
-    5 => ~result = "five"
-    none => ~result = "missing"
-;
+if value {
+    case |amount|: ~result = [:present=[amount]]
+    case 5: ~result = "five"
+    case none: ~result = "missing"
+}
 
 io.line([:option_match_present_after_unguarded_warning result=[result]])

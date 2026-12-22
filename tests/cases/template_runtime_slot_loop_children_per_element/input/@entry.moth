@@ -1,0 +1,20 @@
+list #String = [:
+    <ul>
+        [loop from [String] |item|:<li>[item]</li>]
+    </ul>
+]
+
+show = true
+first = "one"
+second = "two"
+
+rendered = [list:
+    [if show:
+        [first]
+    ]
+    [if show:
+        [second]
+    ]
+]
+
+io.line(rendered)

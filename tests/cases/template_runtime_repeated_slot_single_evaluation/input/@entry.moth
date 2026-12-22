@@ -1,22 +1,22 @@
-repeater = [:
+repeater #= [:
     <section>
-        <p class="first">[$slot item]</p>
-        <p class="second">[$slot item]</p>
-        [$slot]
+        <p class="first">[from item]</p>
+        <p class="second">[from item]</p>
+        [from]
     </section>
 ]
 
-mark_once |values ~{I32}| -> String:
+mark_once {values ~[I32]  -> String:
     ~values.push(1)
     count = values.length()
     return [:count=[count]]
-;
+}
 
 show = true
-values ~{I32} = {}
+values ~[I32] = []
 
 rendered = [repeater:
-    [$in item:
+    [in item:
         [if show:
             [mark_once(~values)]
         ]

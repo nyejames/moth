@@ -1,58 +1,72 @@
-Trait requirements describe the method shapes a conforming type must provide. The receiver is always `This` or `~This`.
+### Field requirements
 
-### Receiver syntax
+Write a field name followed by its concrete type, as in `position Position`.
+It must be a common field present on every value of the type. Even identical
+payload fields on every variant cannot supply it. The field type must
+match exactly after substitution and alias resolution. A callback-shaped
+head describes a method, so a callback field cannot be required directly.
+A field requirement has no default, access marker, `This` placeholder or
+execution constraint. The actual field can have a storage default.
+Ordinary access rules govern reading, writing and borrowing. Neither
+a getter nor a computed property provides storage.
 
-[codeblock, $code "moth":
-    RESETTABLE must:
-        reset |~This|
-    ;
-
-    COMPARABLE_WITH_SELF must:
-        same |This, other This| -> Bool
-        clone_value |This| -> This
-    ;
-]
-
-### Exact trait requirement contract
-
-- Requirement receivers use `This` or `~This`.
-- Lowercase `this` is source-method syntax and invalid in a requirement.
-- Bare `This` and `~This` are valid only as the first receiver parameter.
-- `This` is a shared receiver.
-- `~This` is a mutable receiver.
-- Direct non-receiver `This` parameters must be named, such as `other This`.
-- Direct return `This` is supported.
-- Composed `This` forms such as `This?`, `{This}` and `Box of This` are rejected in the Alpha surface.
-- `This` is trait-local and invalid outside trait declarations.
-- Requirements have no body.
-- Parameter names are not part of the later conformance shape.
-- Parameter access modes, types, return types and return channels are part of the shape.
-- The whole return contract is part of the shape. A requirement declared
-  `-> !` matches only another `-> !` contract. An ordinary return contract
-  does not match Never, and Never does not match an ordinary return.
-
-### Multiple requirements
-
-Multiple method requirements may appear in one trait. The current separator between requirements is a newline. Each requirement has no body and no standalone semicolon. The trait itself closes with a final semicolon, inline on the line containing its `must:` or alone on its own line. See @../language-overview/#blocks-and-statements (Blocks and statements).
+### Method receivers
 
 [codeblock, $code "moth":
-    NAMED must:
-        name |This| -> String
-        id |This| -> I32
-    ;
+    RESETTABLE = {
+        reset {~This},
+    }
+
+    COMPARABLE_WITH_SELF = {
+        same {This, other This -> Bool},
+        clone_value {This -> This},
+    }
 ]
 
-### Non-receiver `This`
+`This` stands for the type Moth is checking. Use `This` for a shared
+receiver and `~This` for a mutable receiver. Only the first parameter
+can omit its name. In a method body you refer to the receiver as `this`.
+
+The second trait above uses the same type for the receiver, the argument
+to `same` and the result of `clone_value`. Use `This` directly in these
+positions. You can't nest it inside `This?`, `["[This]"]` or `Box of This`,
+or use it outside a trait requirement. Separate members with commas.
+A trailing comma is optional.
+
+### What has to match?
+
+A requirement ends after its signature. It has no body. Moth compares
+the receiver, parameter types and access, ordered results and error
+channel. A Never contract (`-> !`) matches only Never. Names for named
+arguments come from the requirement, even if the method uses other names.
+
+A callback parameter has a nested signature with its own access,
+retention and guarantee rules. A callback stored in a field can't
+supply a method. See @#conformance (Conformance) for examples.
+
+### Execution guarantees
+
+A `must` constraint before the members applies to each required method.
+A method head can add its own constraints. The two sets combine. A field
+never receives an execution guarantee. A constrained trait needs at least
+one method.
 
 [codeblock, $code "moth":
-    SAME must:
-        equals |This, other This| -> Bool
-    ;
+    SAFE_LABEL = {
+        must NOT_FAIL,
+        text String,
+        display {This -> String},
+    }
 ]
 
-`This` as a non-receiver parameter must carry a name.
+The `display` method can satisfy `SAFE_LABEL` without declaring
+`must NOT_FAIL` if Moth can prove it. Stronger guarantees also qualify.
+A caller can rely on the guarantees in its limit. It can't assume more
+because one particular implementation offers more.
 
-### Concepts related to trait requirements
-
-- For trait declarations see @#trait-declarations (Trait declarations).
-- For conformance matching see @#conformance (Conformance).
+A method may repeat a trait-wide guarantee in its own head. Within a
+single list, each guarantee may appear only once. A trait-wide guarantee
+doesn't extend to unrelated methods or to a callback passed to a method.
+An implementation must accept every callback its requirement allows.
+See @../directives/#constraints (Execution constraints) and
+@../closures/ (Closures).

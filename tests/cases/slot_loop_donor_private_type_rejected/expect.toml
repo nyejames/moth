@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0082"]
+
+# A facade that stores a package wrapper without re-exporting its source type reports
+# the type in the donor package's own source, which displays package-relative.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+path = "input/cells/@mod.moth"
+line = 4
+column = 28

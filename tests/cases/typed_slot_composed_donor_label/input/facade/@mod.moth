@@ -1,0 +1,4 @@
+$export
+@provider deco
+$export
+outer #String = [:[deco:[in tone:[from tone]]][from]]

@@ -1,13 +1,14 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 
 status Status = Status::Ready
 label ~= "unset"
 
-if status is:
-    Ready => ~label = "ready"
-    Busy => ~label = "busy"
-;
+if status {
+    case Ready: ~label = "ready"
+    case Busy: ~label = "busy"
+}
 
 suffix ~= "-done"
-result = [label, suffix]
-~[:choice_match_wildcard_merge_continuation result=[result]]
+result String = [:[label][ suffix]]
+$runtime
+[:choice_match_wildcard_merge_continuation result=[result]]

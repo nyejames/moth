@@ -1,3 +1,4 @@
 v U8 = 1 + 2
 
-~[: u8 literal operator result=[v]]
+$runtime
+[: u8 literal operator result=[v]]

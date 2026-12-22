@@ -103,7 +103,9 @@ fn value_receiver_context(context: TypeMismatchContext) -> ValueReceiverContext 
         }
         TypeMismatchContext::Operator => ValueReceiverContext::OperatorOperand,
         TypeMismatchContext::Condition => ValueReceiverContext::Condition,
-        TypeMismatchContext::CollectionElement => ValueReceiverContext::CollectionElement,
+        TypeMismatchContext::CollectionElement | TypeMismatchContext::RoutedSlotLiteralEntry => {
+            ValueReceiverContext::CollectionElement
+        }
         TypeMismatchContext::MapKey => ValueReceiverContext::MapKey,
         TypeMismatchContext::MapValue => ValueReceiverContext::MapValue,
         TypeMismatchContext::CatchRecoveryCollectionElement => {

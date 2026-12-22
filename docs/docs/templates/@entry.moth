@@ -1,11 +1,9 @@
 @template-basics content as template_basics
 @template-basics-basic content as template_basics_basic
-@template-directives content as template_directives
-@template-directives-basic content as template_directives_basic
 @template-slots content as template_slots
 @template-slots-basic content as template_slots_basic
-@child-wrappers content as child_wrappers
-@child-wrappers-basic content as child_wrappers_basic
+@slot-loops content as slot_loops
+@slot-loops-basic content as slot_loops_basic
 @template-control-flow content as template_control_flow
 @template-control-flow-basic content as template_control_flow_basic
 @markdown-formatting content as markdown_formatting
@@ -16,34 +14,33 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Templates"]]
-[$in description:["Template strings, directives, slots, wrappers, control flow and Markdown in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Templates"]]
+[in description:["Build text and other collections with template bodies, slots, slot loops and control flow."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Templates
 
-    Templates form Moth's only string-composition system. Square brackets can
-    join short values, format Markdown or HTML and compose larger layouts with
-    slots, wrappers and control flow. Template `$` directives remain owned
-    here; the accepted general directive family is documented at
-    @../directives (Directives).
+    Use a template to put a name into a greeting, fill a card with content or
+    build a list in a loop. Text is a collection of characters. The same
+    brackets build collections of other types, and the same slot rules
+    let you compose both. See @../collections (Collections and maps).
 
-    Other languages often split this work across concatenation, interpolation
-    and a separate template language. Moth keeps one typed `String` result and
-    lets the compiler fold it when every input comes from compile time.
+    @#template-directives Find every formatter and structural form in
+    the @../template-directives (Template directives reference).
 ]
 
 [section:
     [doc_level:
-        [$in key:template-basics]
-        [$in title:Template basics]
-        [$in advanced:[template_basics]]
+        [in key:template-basics]
+        [in title:Template basics]
+        [in advanced:[template_basics]]
 
         [template_basics_basic]
     ]
@@ -51,19 +48,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:template-directives]
-        [$in title:Template directives]
-        [$in advanced:[template_directives]]
-
-        [template_directives_basic]
-    ]
-]
-
-[section:
-    [doc_level:
-        [$in key:template-slots]
-        [$in title:Template slots]
-        [$in advanced:[template_slots]]
+        [in key:template-slots]
+        [in title:Template slots]
+        [in advanced:[template_slots]]
 
         [template_slots_basic]
     ]
@@ -71,19 +58,19 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:child-wrappers]
-        [$in title:Child wrappers]
-        [$in advanced:[child_wrappers]]
+        [in key:slot-loops]
+        [in title:Slot loops]
+        [in advanced:[slot_loops]]
 
-        [child_wrappers_basic]
+        [slot_loops_basic]
     ]
 ]
 
 [section:
     [doc_level:
-        [$in key:template-control-flow]
-        [$in title:Template control flow]
-        [$in advanced:[template_control_flow]]
+        [in key:template-control-flow]
+        [in title:Template control flow]
+        [in advanced:[template_control_flow]]
 
         [template_control_flow_basic]
     ]
@@ -91,9 +78,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:markdown-formatting]
-        [$in title:Markdown formatting]
-        [$in advanced:[markdown_formatting]]
+        [in key:markdown-formatting]
+        [in title:Markdown formatting]
+        [in advanced:[markdown_formatting]]
 
         [markdown_formatting_basic]
     ]
@@ -101,9 +88,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../collections/]
-        [$in previous_title:Collections and maps]
-        [$in next_path:../constants/]
-        [$in next_title:Constants and compile-time behaviour]
+        [in previous_path:../collections/]
+        [in previous_title:Collections and maps]
+        [in next_path:../template-directives/]
+        [in next_title:Template directives]
     ]
 ]

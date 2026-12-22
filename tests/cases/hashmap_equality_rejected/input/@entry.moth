@@ -1,5 +1,6 @@
-scores ~{String = I32} = {"a" = 1}
-if scores is scores:
+scores ~[String = I32] = ["a" = 1]
+if scores is scores {
     io.line("same")
-;
-~[:test]
+}
+$runtime
+[:test]

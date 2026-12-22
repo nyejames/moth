@@ -1,0 +1,27 @@
+card #= [:[from 1]|[from]|[from 1]]
+
+body {seen ~String -> String:
+    ~seen = [:[seen]body/]
+    return "body"
+}
+
+fail_head {seen ~String -> String, Error!:
+    ~seen = [:[seen]head/]
+    return! Error("head failed", 1)
+}
+
+render_fallible {seen ~String, n I32 -> String, Error!:
+    return [card, fail_head(~seen)!, loop 0 to n |i|:[body(~seen)]]
+}
+
+caught {n I32 -> String:
+    seen ~= ""
+    rendered = render_fallible(~seen, n) catch {
+        ~seen = [:[seen]catch/]
+        then "caught"
+    }
+    return [:[rendered];[seen]]
+}
+
+$runtime
+[:[caught(1)]#[caught(0)]]

@@ -12,20 +12,20 @@
 
 pub(crate) mod binding_mode;
 pub(crate) mod build_config_contract;
-pub(crate) mod choice;
+pub(crate) mod custom_type;
 pub(crate) mod declaration_shell;
 pub(crate) mod generic_parameters;
-pub(crate) mod record_body;
 pub(crate) mod signature_members;
-pub(crate) mod r#struct;
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    templates, token_lexical,
+    choices_control_flow, templates, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::{
+    InvalidStatementPositionReason, InvalidTemplateDirectiveReason,
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
@@ -251,15 +251,25 @@ pub(crate) fn declaration_shell_token_error(
         return Ok(token_lexical::unexpected_end_of_file(None, span));
     };
 
+    // The structural template-head keywords name a slot, never a declaration member.
+    let template_head_keyword = match found.tag() {
+        TokenTag::FROM => Some(InvalidStatementPositionReason::FromOutsideTemplateHead),
+        TokenTag::IN => Some(InvalidStatementPositionReason::InOutsideTemplateHead),
+        _ => None,
+    };
+    if let Some(reason) = template_head_keyword {
+        return Ok(choices_control_flow::invalid_statement_position(
+            reason, span,
+        ));
+    }
+
     if found.tag() == TokenTag::STYLE_DIRECTIVE {
         let name_id = found.string_id();
         let directive_name = string_table.resolve(name_id);
         let style_directives = StyleDirectiveRegistry::built_ins();
         if let Some(spec) = style_directives.find(directive_name) {
             let reason = match spec.kind {
-                StyleDirectiveKind::SourceModifier { .. }
-                    if spec.contexts.allows_source_modifier() =>
-                {
+                StyleDirectiveKind::SourceModifier { .. } => {
                     InvalidTemplateDirectiveReason::WrongTarget
                 }
                 _ => InvalidTemplateDirectiveReason::WrongContext,

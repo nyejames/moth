@@ -1,0 +1,3 @@
+spell #String = [loop from [Char] |letter, index|:[index]=[letter];]
+$runtime
+[:[spell:[:hello]]]

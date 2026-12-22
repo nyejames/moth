@@ -1,6 +1,6 @@
 `@core/html` provides compile-time HTML markup helpers as a universal Core package with MothSource backing. It publishes through a directly contained `@package.moth`, and the compiler reads ordinary Moth source from `packages/core/html/@package.moth`. See @../../#package-origins-and-backing (Package origins and backing) for origin and backing rules.
 
-`@core/html` ships as a skeleton. Its exports cover common HTML tags, formatting helpers and table components. Basic style inserts belong to `@core/css`, while browser drawing stays in the builder-specific `@builder/web/canvas` package.
+The package exports common HTML tags, formatting helpers and table components. Basic style inserts belong to `@core/css`, while browser drawing stays in the builder-specific `@builder/web/canvas` package.
 
 ### The fixed template prelude
 
@@ -27,7 +27,54 @@ A qualified selection introduces no local binding, so it never collides with a p
 
 ### Exported constants
 
-All helpers are compile-time `#String` constants that produce HTML strings. They fold at compile time and produce no runtime code.
+The package declares its HTML helpers at compile time. A wrapper such as `h1` keeps its slots open until you apply it. An application whose inputs are known can fold to a string. A runtime fill can produce that string when the page runs.
+
+A bracket applies one receiving wrapper. Style inserts from `@core/css` are not receivers, so several can sit flat in the same head and fill the receiver's `style` slot in order.
+
+[codeblock, $code "moth":
+    @core/html h1, span, bold
+    @core/css center, larger, smaller
+
+    simple = [h1, center, larger:Build status]
+]
+
+A recurring group of utilities can be a reusable named insert. Collect the utilities through a small text wrapper and send the result to `style`. An inline `$css` insert works the same way.
+
+[codeblock, $code "moth":
+    style_text #String = [:[from style]]
+    banner #= [in style:[style_text, center, larger:]]
+    banner_css #= [in style, $css "inline": text-align: center; font-size: larger;]
+
+    heading = [h1, banner:Build status]
+]
+
+`heading` renders the same element as `simple`. Nest another receiving element explicitly, inside the body of the element that contains it. This also styles only part of the content.
+
+[codeblock, $code "moth":
+    detail = [h1, center:Build [span, smaller:experimental]]
+    strong = [h1, center:[bold:Build status]]
+
+    -- Invalid. Both names are receiving wrappers.
+    invalid = [h1, bold:Build status]
+]
+
+See @../../../patterns/components/ (HTML components) for reusable style inserts and runtime fills.
+
+#### Tables
+
+`table` takes its header row as the first loose contribution and one string for each remaining row. `th` and `td` make one cell for each string they receive, so separate children give separate cells and a list of strings gives one cell per member.
+
+[codeblock, $code "moth":
+    @core/html table, th, td
+
+    people = [table:
+        [th:[:Name][:Age]]
+        [td:[:Priya][:24]]
+        [td:[:Rob][:31]]
+    ]
+]
+
+Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single cell. To format values from records, prepare the strings with an ordinary loop and pass the list to `td`.
 
 #### HTML tags
 
@@ -59,7 +106,7 @@ All helpers are compile-time `#String` constants that produce HTML strings. They
 
     [td:
         [: `img`]
-        [: `<img>` with `src`, `alt` and `style` slots]
+        [: `<img>` with position 1 for `src`, the default slot for `alt` and a named `style` slot]
     ]
 
     [td:
@@ -122,17 +169,17 @@ All helpers are compile-time `#String` constants that produce HTML strings. They
 
     [td:
         [: `table`]
-        [: styled `<table>` with header and row slots]
+        [: styled `<table>` with a header row in position 1 and one row for each further string]
     ]
 
     [td:
         [: `th`]
-        [: `<th scope="col">` header cell]
+        [: one `<th scope="col">` header cell for each string]
     ]
 
     [td:
         [: `td`]
-        [: `<td>` data cell]
+        [: one `<td>` data cell for each string]
     ]
 ]
 
@@ -166,9 +213,11 @@ Supported aliases:
 
 [codeblock, $code "moth":
 [codeblock, $code "moth":
-    render |name String| -> String:
-        return ["Hello, ", name]
-    ;
+    render {
+        name String -> String
+    :
+        return [:Hello, [name]]
+    }
 ]
 ]
 
@@ -196,21 +245,11 @@ The `canvas` markup helper remains in `@core/html`. Drawing functions and opaque
     fill_rect(~context, 10.0, 10.0, 50.0, 50.0)
 ]
 
-### Backend behaviour
-
-The compile-time constants need no runtime assets. They fold into HTML strings during compilation.
-
-Calls to `@builder/web/canvas` emit JavaScript runtime assets when reachable. See @../../builder/canvas/ (@builder/web/canvas) for the runtime asset contract.
-
 ### Unsupported source forms
 
 - Direct symbol-path clauses such as `@core/html/p` face rejection. Use direct selections or a namespace clause.
 - `@core/html` exposes no runtime canvas types. `Canvas2d` comes from `@builder/web/canvas`.
 - Only compile-time constants are visible inside `.mtf` files. Functions and types require an explicit dependency clause in `.moth` files.
-
-### Deferred surfaces
-
-`@core/html` ships as a skeleton. Future expansions include richer semantic tag coverage and standard slots. Higher-level layouts, components and additional style systems belong in separate packages. See @../../../progress (progress matrix) for current status.
 
 ### Related concepts
 

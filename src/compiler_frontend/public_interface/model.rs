@@ -16,7 +16,9 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
+use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_call_summary::{PublicCallParameterAccess, PublicCallSummary};
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginFunctionId, PublicExportRoute,
@@ -25,34 +27,11 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::sync::Arc;
 
 // ===========================================================================
 //  Public semantic leaf vocabulary
 // ===========================================================================
-
-/// Contract that remains attached to one public callable parameter.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PublicParameterContract {
-    Value,
-    Wire,
-    Route {
-        input: Option<CanonicalTypeIdentity>,
-    },
-}
-
-impl PublicParameterContract {
-    /// Canonical identity this contract contributes beyond the parameter's own type.
-    ///
-    /// WHAT: returns the projected `Route` input, or `None` for every other contract.
-    /// WHY: one owner keeps public collectors, validators and projectors from re-deriving the
-    ///      same projection and silently skipping the Route input.
-    pub(crate) fn input_type_identity(&self) -> Option<&CanonicalTypeIdentity> {
-        match self {
-            PublicParameterContract::Route { input } => input.as_ref(),
-            PublicParameterContract::Value | PublicParameterContract::Wire => None,
-        }
-    }
-}
 
 /// One parameter slot in a public function or receiver-method semantic record.
 ///
@@ -63,7 +42,6 @@ impl PublicParameterContract {
 pub(crate) struct PublicParameterTypeSlot {
     pub(crate) name: Option<String>,
     pub(crate) type_identity: CanonicalTypeIdentity,
-    pub(crate) contract: PublicParameterContract,
     /// Source-level access selected by the resolved signature.
     ///
     /// WHAT: retains shared or mutable parameter access before HIR and borrow validation. This
@@ -78,22 +56,8 @@ pub(crate) struct PublicParameterTypeSlot {
     /// established function-signature and struct-default owners before finalization;
     /// finalization normalizes template payloads and synchronizes emitted declarations
     /// into the retained root table and receiver catalog. The receiver parameter itself
-    /// normally has no default and remains `None`. Choice payload fields remain
-    /// default-free.
+    /// normally has no default and remains `None`.
     pub(crate) folded_default: Option<PublicFoldedValue>,
-}
-
-impl PublicParameterTypeSlot {
-    /// Every canonical identity this slot's contract touches.
-    ///
-    /// WHAT: yields the slot's own type identity, then any contract-owned identity.
-    /// WHY: import origin collection, public closure enqueueing and projection must all see the
-    ///      Route input; this owner is the single traversal decision.
-    pub(crate) fn semantic_type_identities(
-        &self,
-    ) -> impl Iterator<Item = &CanonicalTypeIdentity> + '_ {
-        std::iter::once(&self.type_identity).chain(self.contract.input_type_identity())
-    }
 }
 
 /// One return slot in a public function or receiver-method semantic record.
@@ -126,7 +90,7 @@ pub(crate) enum PublicCallableReturnContract {
 /// declaration record.
 ///
 /// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicFunctionSemantics`], [`PublicStructSemantics`] and [`PublicChoiceSemantics`]. It
+/// [`PublicFunctionSemantics`] and [`PublicCustomSemantics`]. It
 /// pairs the stable [`ExportedGenericParameterIdentity`] (declaration owner + position +
 /// authored name, unchanged) with an ordered `Vec<CanonicalTraitIdentity>` resolved from the
 /// `TypeEnvironment`'s declaration-site `TraitId` bounds. The identity never carries bounds;
@@ -140,10 +104,7 @@ pub(crate) struct PublicGenericParameterSurface {
     pub(crate) bounds: Vec<CanonicalTraitIdentity>,
 }
 
-/// One field in a public struct semantic record or a choice-variant payload.
-///
-/// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicStructSemantics`] and [`PublicChoiceVariantSurface`].
+/// One common field or variant payload field in a public Custom Type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicFieldTypeSlot {
     pub(crate) name: String,
@@ -154,15 +115,11 @@ pub(crate) struct PublicFieldTypeSlot {
     /// [`PublicFoldedValue`]. Constant references are resolved and inlined by the
     /// established function-signature and struct-default owners before finalization;
     /// finalization normalizes template payloads and synchronizes emitted declarations
-    /// into the retained root table and receiver catalog. Choice payload fields remain
-    /// default-free.
+    /// into the retained root table and receiver catalog.
     pub(crate) folded_default: Option<PublicFoldedValue>,
 }
 
-/// One choice variant in a public choice semantic record.
-///
-/// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicChoiceSemantics`].
+/// One variant in a public Custom Type semantic record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicChoiceVariantSurface {
     pub(crate) name: String,
@@ -192,25 +149,6 @@ pub(crate) enum PublicTraitReceiverAccess {
     Mutable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PublicTraitParameterContract {
-    Value,
-    Wire,
-    Route {
-        input: Option<TraitSurfaceTypeIdentity>,
-    },
-}
-
-impl PublicTraitParameterContract {
-    /// Trait-surface identity this contract contributes beyond the parameter's own type.
-    pub(crate) fn input_type_identity(&self) -> Option<&TraitSurfaceTypeIdentity> {
-        match self {
-            PublicTraitParameterContract::Route { input } => input.as_ref(),
-            PublicTraitParameterContract::Value | PublicTraitParameterContract::Wire => None,
-        }
-    }
-}
-
 /// One non-receiver parameter in a trait requirement surface.
 ///
 /// `name` is the owned authored parameter name, or `None` when the source signature omits it.
@@ -219,19 +157,6 @@ pub(crate) struct PublicTraitRequirementParameter {
     pub(crate) name: Option<String>,
     pub(crate) value_mode: ValueMode,
     pub(crate) type_identity: TraitSurfaceTypeIdentity,
-    pub(crate) contract: PublicTraitParameterContract,
-}
-
-impl PublicTraitRequirementParameter {
-    /// Every trait-surface identity this requirement parameter touches.
-    ///
-    /// WHAT: yields the parameter's own type identity, then any contract-owned identity.
-    /// WHY: trait closure and validation must visit the same identities the surface publishes.
-    pub(crate) fn semantic_type_identities(
-        &self,
-    ) -> impl Iterator<Item = &TraitSurfaceTypeIdentity> + '_ {
-        std::iter::once(&self.type_identity).chain(self.contract.input_type_identity())
-    }
 }
 
 /// Whole return contract of one trait requirement surface.
@@ -267,17 +192,15 @@ pub(crate) struct PublicTraitRequirementSurface {
 
 /// The closed semantic category for one public declaration record.
 ///
-/// WHAT: a distinct variant per directly-defined public declaration category. Struct and choice
-/// are separate variants so nominal meaning is never implicit in empty field/variant vectors.
-/// Each variant carries only the semantic facts available for that declaration; folded constant
+/// WHAT: a distinct variant per directly-defined public declaration category. Each variant
+/// carries only the semantic facts available for that declaration; folded constant
 /// values are owned by the constant variant. The free-function variant carries an explicit
 /// callable category that distinguishes directly-defined concrete-local functions from
 /// generic-template declarations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PublicDeclarationSemantics {
     Function(PublicFunctionSemantics),
-    Struct(PublicStructSemantics),
-    Choice(PublicChoiceSemantics),
+    Custom(PublicCustomSemantics),
     TransparentAlias(PublicAliasSemantics),
     Constant(PublicConstantSemantics),
     Trait(PublicTraitSemantics),
@@ -339,7 +262,7 @@ pub(crate) struct PublicFunctionSemantics {
 
 /// The explicit callable category for one exported receiver method.
 ///
-/// WHAT: distinguishes a directly defined concrete-local receiver method, which receives exactly
+/// WHAT: distinguishes a directly defined non-generic method, whose runtime body receives exactly
 /// one concrete summary after borrow validation, from a generic-template receiver method, which
 /// is a declaration contract whose generated concrete summaries belong to sidecars. The generic
 /// variant carries the method's own generic parameter surfaces and bounds, as a generic free
@@ -350,8 +273,7 @@ pub(crate) struct PublicFunctionSemantics {
 /// nominal alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PublicReceiverMethodCategory {
-    /// A directly defined non-generic receiver method. Receives exactly one concrete summary
-    /// after borrow validation.
+    /// A directly defined non-generic receiver method. Only runtime methods have a borrow summary.
     ConcreteLocal,
     /// A generic-template receiver method. Never receives a base concrete summary.
     GenericTemplate(PublicGenericTemplateDescriptor),
@@ -364,24 +286,24 @@ pub(crate) struct PublicReceiverMethodSemantics {
     pub(crate) method_origin: OriginFunctionId,
     /// The callable category: concrete-local or generic-template.
     pub(crate) category: PublicReceiverMethodCategory,
+    pub(crate) evaluation: CallableEvaluation,
     pub(crate) parameters: Vec<PublicParameterTypeSlot>,
     pub(crate) return_contract: PublicCallableReturnContract,
 }
 
-/// The semantic facts for one exported nominal struct: generic parameters/bounds, fields and
-/// receiver methods attached to this struct's surface.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PublicStructSemantics {
-    pub(crate) generic_parameters: Vec<PublicGenericParameterSurface>,
-    pub(crate) fields: Vec<PublicFieldTypeSlot>,
-    pub(crate) receiver_methods: Vec<PublicReceiverMethodSemantics>,
+impl PublicReceiverMethodSemantics {
+    /// Concrete runtime methods have both a local HIR body and a published borrow summary.
+    pub(crate) fn has_concrete_runtime_body(&self) -> bool {
+        self.evaluation.has_runtime_body()
+            && matches!(self.category, PublicReceiverMethodCategory::ConcreteLocal)
+    }
 }
 
-/// The semantic facts for one exported nominal choice: generic parameters/bounds, variants and
-/// receiver methods attached to this choice's surface.
+/// The semantic facts for one exported nominal Custom Type.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PublicChoiceSemantics {
+pub(crate) struct PublicCustomSemantics {
     pub(crate) generic_parameters: Vec<PublicGenericParameterSurface>,
+    pub(crate) fields: Vec<PublicFieldTypeSlot>,
     pub(crate) variants: Vec<PublicChoiceVariantSurface>,
     pub(crate) receiver_methods: Vec<PublicReceiverMethodSemantics>,
 }
@@ -394,11 +316,22 @@ pub(crate) struct PublicAliasSemantics {
 
 /// The semantic facts for one exported constant: the canonical type identity and the owned
 /// fully folded value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicConstantSemantics {
     pub(crate) type_identity: CanonicalTypeIdentity,
     pub(crate) folded_value: PublicFoldedValue,
+    /// Diagnostic sites of each template in `folded_value`, in import order. They do not change
+    /// the semantic contract, so equality and fingerprints exclude them.
+    pub(crate) template_sites: Vec<PublicTemplateSites>,
 }
+
+impl PartialEq for PublicConstantSemantics {
+    fn eq(&self, other: &Self) -> bool {
+        self.type_identity == other.type_identity && self.folded_value == other.folded_value
+    }
+}
+
+impl Eq for PublicConstantSemantics {}
 
 /// The semantic facts for one exported trait: its ordered requirements with receiver access,
 /// parameter modes/types and return channels/types, plus the ordered, duplicate-free
@@ -413,8 +346,8 @@ pub(crate) struct PublicTraitSemantics {
 impl PublicTraitSemantics {
     /// Every concrete canonical identity a trait requirement names, in authored order.
     ///
-    /// WHAT: walks each requirement's parameter identities, including contract-owned ones, then
-    ///       its return identities, skipping `Self`, which names no nominal.
+    /// WHAT: walks each requirement's parameter and return identities, skipping `Self`,
+    ///       which names no nominal.
     /// WHY: the interface closure retains these identities and consumer nominal projection must
     ///      declare the nominals they name, so both read the trait surface through this one walk.
     pub(crate) fn concrete_type_identities(
@@ -426,7 +359,7 @@ impl PublicTraitSemantics {
                 let parameter_identities = requirement
                     .parameters
                     .iter()
-                    .flat_map(|parameter| parameter.semantic_type_identities());
+                    .map(|parameter| &parameter.type_identity);
                 let (return_success, return_error) = match &requirement.return_contract {
                     PublicTraitReturnContract::Returns { success, error } => {
                         (success.as_slice(), error.as_ref())
@@ -448,8 +381,8 @@ impl PublicTraitSemantics {
 /// WHAT: carries exactly one stable [`OriginDeclarationId`], the aggregate
 /// [`SyntheticInterfaceProvenance`] of all public semantic values owned by that declaration and
 /// its closed [`PublicDeclarationSemantics`]. The builder produces one record per stable origin in
-/// the deterministic export-binding order, with receiver methods deterministically attached to
-/// their owning struct or choice record.
+/// deterministic export-binding order, with receiver methods attached to their owning struct or
+/// choice record. Closure sorts the completed interface by declaration origin.
 ///
 /// Empty provenance means the declaration is portable. Provenance is a separate semantic fact from
 /// declaration/source identity: it is cloned unchanged when an imported declaration record is
@@ -518,7 +451,7 @@ pub(crate) struct PublicEvidenceRecord {
 /// diagnostic spans and donor-owned re-export origins are retained here.
 /// Folded constant values are owned by each constant declaration record. Reusable evidence is a
 /// separate collection, not a declaration variant. Concrete callable borrow summaries never enter
-/// the pre-HIR draft: [`finalize_after_borrow_validation`](Self::finalize_after_borrow_validation)
+/// the pre-HIR draft: [`finalize_after_borrow_validation_with_allowed_origins`](Self::finalize_after_borrow_validation_with_allowed_origins)
 /// consumes the draft and returns the completed [`LocalPublicInterface`] phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicInterfaceDraft {
@@ -580,7 +513,7 @@ pub(crate) struct ConcreteCallSummaryRecord {
 ///
 /// WHY: separating the pre-HIR draft from the completed phase removes same-type temporal mutation:
 /// the draft is built before borrow validation and carries only direct declaration facts, while
-/// this type is produced exactly once by [`PublicInterfaceDraft::finalize_after_borrow_validation`]
+/// this type is produced exactly once by [`PublicInterfaceDraft::finalize_after_borrow_validation_with_allowed_origins`]
 /// and carries exactly one summary record per concrete-local callable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LocalPublicInterface {
@@ -588,6 +521,7 @@ pub(crate) struct LocalPublicInterface {
     /// Exactly one record per concrete-local public callable, in stable-origin order. Generic
     /// declarations and private callables never appear here.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
+    pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
 /// Immutable semantic surface published to modules in later graph waves.
@@ -604,12 +538,29 @@ pub(crate) struct PublicSemanticInterface {
     pub(crate) export_bindings: Vec<ExportBinding>,
     pub(crate) export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
     pub(crate) binding_exports: Vec<PublicBindingExport>,
+    /// Sorted by declaration origin; `declaration` uses binary search.
     pub(crate) declarations: Vec<PublicDeclarationRecord>,
+    /// Sorted by canonical evidence identity.
     pub(crate) reusable_evidence: Vec<PublicEvidenceRecord>,
+    /// Sorted by callable origin.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
+    /// Qualified-only structural publications, sorted by callable origin for binary search.
+    pub(crate) ordered_call_descriptors: Vec<OrderedCallDescriptorRecord>,
 }
 
+pub(crate) type OrderedCallDescriptorRecord = (OriginFunctionId, Arc<OrderedDescriptor>);
+
 impl PublicSemanticInterface {
+    pub(crate) fn ordered_call_descriptor(
+        &self,
+        origin: &OriginFunctionId,
+    ) -> Option<&Arc<OrderedDescriptor>> {
+        self.ordered_call_descriptors
+            .binary_search_by(|(key, _)| key.cmp(origin))
+            .ok()
+            .map(|index| &self.ordered_call_descriptors[index].1)
+    }
+
     pub(crate) fn declaration(
         &self,
         origin: &OriginDeclarationId,

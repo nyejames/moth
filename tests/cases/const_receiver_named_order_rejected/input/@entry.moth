@@ -1,0 +1,24 @@
+Point = (x I32)
+
+first_failure #{  -> I32:
+    assert(false, "first parameter")
+    return 0
+}
+
+second_failure #{  -> I32:
+    assert(false, "second parameter, authored first")
+    return 0
+}
+
+combine #{this Point, first I32, second I32  -> I32:
+    return this.x + first + second
+}
+
+result #I32 = Point(1).combine(second = second_failure() + Point(1).measure(items()), first = first_failure())
+capacity #I32 = 1
+items #{  -> [capacity I32]: return [0] }
+measure #{this Point, values [capacity I32] -> I32:
+    return values.length()
+}
+$runtime
+[:result=[result]]

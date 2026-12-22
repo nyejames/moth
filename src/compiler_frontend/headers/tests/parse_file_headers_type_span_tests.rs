@@ -13,18 +13,18 @@ fn parsed_type_and_capacity_spans_retain_exact_ranges_after_remapping_and_rebind
 NamedAlias as {long_named}\n\
 QualifiedAlias as {long_qualified}.Child\n\
 AppliedAlias as {long_generic} of Child, String\n\
-CollectionAlias as {{Child}}\n\
-FixedLiteralAlias as {{7 Child}}\n\
-FixedNameAlias as {{{long_capacity} Child}}\n\
-MapAlias as {{Key = Value}}\n\
-NestedAlias as {{Key = {{Child}}}}\n\
+CollectionAlias as [Child]\n\
+FixedLiteralAlias as [7 Child]\n\
+FixedNameAlias as [{long_capacity} Child]\n\
+MapAlias as [Key = Value]\n\
+NestedAlias as [Key = [Child]]\n\
 OptionalAlias as Child?\n\
 BoolAlias as Bool\n\
 IntAlias as I32\n\
 FloatAlias as F64\n\
 StringAlias as String\n\
 CharAlias as Char\n\
-INFERRED #= 1\n"
+inferred #= 1\n"
     );
     let canonical = PathBuf::from("parsed-type-spans.moth");
     let mut strings = StringTable::new();
@@ -68,10 +68,6 @@ INFERRED #= 1\n"
         &mut spans,
     )
     .expect("parsed type headers should prepare");
-    assert!(
-        prepared.warnings.as_slice().is_empty(),
-        "warning-free preparation must not add diagnostic span rows"
-    );
     assert_eq!(
         spans.len(),
         tokenizer_extended_span_count,
@@ -116,20 +112,20 @@ INFERRED #= 1\n"
         long_generic.clone(),
         "Child".to_owned(),
         "String".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
         "7".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
         long_capacity.clone(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Key".to_owned(),
         "Value".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Key".to_owned(),
-        "{".to_owned(),
+        "[".to_owned(),
         "Child".to_owned(),
         "?".to_owned(),
         "Child".to_owned(),
@@ -256,19 +252,19 @@ fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_reb
     let named_trait_name = format!("NAMED_{}", "N".repeat(1100));
     let source = format!(
         "-- é🦋\n\
-{display_trait_name} must:\n\
-;\n\
-{named_trait_name} must:\n\
-;\n\
-render_value type {parameter_name} is {display_trait_name} and {named_trait_name} |value {parameter_name}| -> String:\n\
+{display_trait_name} = {{\n\
+}}\n\
+{named_trait_name} = {{\n\
+}}\n\
+render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
     return \"ok\"\n\
-;\n\
-Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = |\n\
+}}\n\
+Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = (\n\
     value {parameter_name},\n\
-|\n\
-State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
-    Ready | value {parameter_name} |,\n\
-;\n"
+)\n\
+State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\n\
+    Ready = (value {parameter_name}),\n\
+)\n"
     );
     let canonical = PathBuf::from("generic-anchor-spans.moth");
     let mut strings = StringTable::new();
@@ -313,10 +309,6 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
         &mut spans,
     )
     .expect("generic headers should prepare");
-    assert!(
-        prepared.warnings.as_slice().is_empty(),
-        "valid generic names should not add warning spans"
-    );
     assert_eq!(
         spans.len(),
         tokenizer_extended_span_count,
@@ -331,12 +323,13 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} ::\n\
                 HeaderKind::Function {
                     generic_parameters, ..
                 } => (0, generic_parameters),
-                HeaderKind::Struct {
-                    generic_parameters, ..
-                } => (1, generic_parameters),
-                HeaderKind::Choice {
-                    generic_parameters, ..
-                } => (2, generic_parameters),
+                HeaderKind::Custom {
+                    generic_parameters,
+                    members,
+                } => (
+                    if members.variants.is_empty() { 1 } else { 2 },
+                    generic_parameters,
+                ),
                 _ => continue,
             };
             if generic_parameters.parameters.is_empty() {

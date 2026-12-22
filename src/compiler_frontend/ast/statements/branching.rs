@@ -1,17 +1,14 @@
-//! Match and if/else branching AST construction.
+//! Braced conditionals, subject matches and ordered predicate decisions.
 //!
-//! WHAT: parses `if`/`else` conditionals and `if value is:` match statements into AST branch and
-//! match nodes, or retains the exact authored pieces as numeric-dependent constructs while a
-//! subject, pattern, guard or nested body still awaits the body root's selected types.
-//! WHY: this module owns statement body parsing and final `NodeKind::Match` construction, while
-//! shared match helpers provide reusable header parsing and exhaustiveness validation for later
-//! template control-flow work.
+//! Bodies share their enclosing numeric domain. This owner publishes ordinary `If` and `Match`
+//! nodes or retains the authored positions for completion. An ordered decision places each next
+//! predicate on the preceding false edge, so existing guard and exit semantics apply unchanged.
 
-use crate::ast_log;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, IfBranchMetadata, MatchExhaustiveness, NodeKind,
 };
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, OwnedExpr,
@@ -21,30 +18,33 @@ use crate::compiler_frontend::ast::generic_functions::{
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredExpressionCompletion,
-    DeferredIf, DeferredMatch, DeferredMatchArm, NumericContinuation, StatementExpression,
+    DeferredIf, DeferredMatch, DeferredMatchArm, NumericContinuation, PendingOptionPattern,
+    StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::{
     ParsedBody, parse_function_body_statements,
 };
 use crate::compiler_frontend::ast::statements::condition_validation::ensure_match_guard_condition;
-use crate::compiler_frontend::ast::statements::diagnostics::{
-    current_token_index, last_child_closer_span, nested_scope_opener_error,
-    scope_closer_layout_error, scope_opening_at,
+use crate::compiler_frontend::ast::statements::diagnostics::scope_opening_at;
+use crate::compiler_frontend::ast::statements::if_headers::{
+    IfHeaderShape, ParsedPredicateHeader, PredicateReceiver, classify_braced_if,
+    decision_header_boundary, expected_opening_brace, parse_match_subject, parse_predicate,
+    predicate_subject,
 };
-use crate::compiler_frontend::ast::statements::if_headers::{ParsedIfHeader, parse_if_header};
 use crate::compiler_frontend::ast::statements::match_arm_boundaries::{
-    current_token_starts_match_arm_header, token_index_has_top_level_fat_arrow,
+    advance_to_arm_boundary, consume_arm_colon, missing_arm_colon, require_line_initial_arm,
 };
 use crate::compiler_frontend::ast::statements::match_exhaustiveness::{
     MatchArmCoverageTracker, MatchExhaustivenessCheck, MatchExhaustivenessSubject,
     enforce_match_exhaustiveness,
 };
 use crate::compiler_frontend::ast::statements::match_headers::{
-    ParsedMatchArmHeader, parse_match_arm_header, retained_match_subject,
+    ParsedMatchArmHeader, parse_match_arm_header,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
-    MatchArm, MatchSubject, ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
-    finish_pending_option_pattern, finish_retained_pattern,
+    MatchArm, MatchPattern, MatchSubject, RelationalPatternOp,
+    ensure_pattern_compatible_with_subject, finish_pending_choice_pattern,
+    finish_pending_option_pattern, finish_retained_pattern, wrap_option_present_value,
 };
 use crate::compiler_frontend::ast::statements::value_production::types::ActiveValueProductionTarget;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -56,9 +56,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, InvalidControlFlowStatementReason, InvalidMatchArmReason, SourceScopeConstruct,
-    ValueReceiverContext,
+    AstCapacityResource, DiagnosticBag, InvalidControlFlowStatementReason, InvalidMatchArmReason,
+    SourceScopeConstruct, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
@@ -68,7 +69,8 @@ use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenTag};
+use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 /// Branches recursively parse function bodies, so retained-data failures travel to the module
 /// emission boundary instead of being recast as authored control-flow diagnostics.
@@ -100,14 +102,6 @@ impl MatchBody {
                 Self { draft, scope }
             }
             ParsedBody::Draft(draft) => Self { draft, scope },
-        }
-    }
-
-    /// An authored-empty body (the implicit `else` of a single-predicate option capture).
-    fn empty(scope: PathId) -> Self {
-        Self {
-            draft: BodyDraft::new(),
-            scope,
         }
     }
 
@@ -186,13 +180,6 @@ impl ParsedMatchArm {
     }
 }
 
-struct OptionPresentCaptureBranch {
-    scrutinee: StatementExpression,
-    pattern: DeferredArmPattern,
-    then_context: ScopeContext,
-    header_span: Option<SourceSpan>,
-}
-
 /// Parsed match block payload shared by statement and value-producing matches.
 ///
 /// WHAT: either the fully materialised match (subject expression, ready arms and bodies) or the
@@ -243,57 +230,10 @@ pub(crate) enum DeferredMatchBodyReceiver<'a> {
     Own(Option<&'a [crate::compiler_frontend::datatypes::ids::TypeId]>),
 }
 
-/// Peek at the index and tag of the next non-newline token without advancing.
-///
-/// Restores the entry position before returning, including the not-found path.
-fn peek_next_non_newline(token_stream: &mut AstCursor) -> Option<(usize, TokenTag)> {
-    let resume = token_stream.position();
-    token_stream.advance();
-    let mut found = None;
-    while !token_stream.is_at_end() {
-        if token_stream.current_tag() != TokenTag::NEWLINE {
-            found = Some((token_stream.position(), token_stream.current_tag()));
-            break;
-        }
-        token_stream.advance();
-    }
-    token_stream
-        .set_position(resume)
-        .expect("peek resume stays inside the active parser view");
-    found
-}
-
-fn reject_same_line_else_if(token_stream: &AstCursor) -> BranchingResult<()> {
-    let else_span = Some(token_stream.current_span());
-    let Some(next_tag) = token_stream.peek_next_tag() else {
-        return Ok(());
-    };
-
-    // Statement `else if` is deliberately not a branch-chain syntax. A nested
-    // `if` remains available as the first statement inside a separate `else` body.
-    if next_tag == TokenTag::IF {
-        return Err(branching_error(
-            choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::ElseIfUnsupported,
-                else_span,
-            ),
-        ));
-    }
-
-    Ok(())
-}
-
-/// Parse an `if` statement or an `if <subject> is:` match statement.
-///
-/// WHAT: detects single-predicate option matches (`if option is |name|:`) before falling back to
-/// normal `if`/`else` parsing or statement-style match parsing, and pushes either the finished
-/// node or one retained construct into the caller's body draft.
-/// WHY: the single-predicate and statement-match shapes share the `if` keyword, so this entry
-/// point disambiguates them early based on token lookahead; a retained condition, body or nested
-/// statement keeps the authored pieces until the body root completes them.
+/// Dispatches a statement `if` once, before applying any Bool expectation.
 #[allow(
     clippy::too_many_arguments,
-    reason = "if statement construction keeps the token stream, scope, mutable interner/builder/constant/warning/string/path state and the caller's body draft as separate borrows"
+    reason = "statement control flow shares the body parser's state and its authored draft"
 )]
 pub fn create_branch(
     token_stream: &mut AstCursor,
@@ -306,139 +246,124 @@ pub fn create_branch(
     path_fork: &mut PathInternerFork,
     draft: &mut BodyDraft,
 ) -> BranchingResult<()> {
-    let header_span = token_stream
-        .previous_span()
-        .or_else(|| Some(token_stream.current_span()));
-    let parsed_header = parse_if_header(
+    let header_span = token_stream.previous_span();
+    let boundary = decision_header_boundary(
+        token_stream,
+        &[
+            TokenTag::OPEN_CURLY,
+            TokenTag::CATCH,
+            TokenTag::NEWLINE,
+            TokenTag::COLON,
+            TokenTag::EOF,
+        ],
+    )?;
+    let Some((opening_index, TokenTag::OPEN_CURLY)) = boundary else {
+        let span = boundary
+            .and_then(|(index, _)| token_stream.span_at(index))
+            .unwrap_or_else(|| token_stream.current_span());
+        return Err(expected_opening_brace(span));
+    };
+    let shape = classify_braced_if(token_stream, opening_index)?;
+    match shape {
+        IfHeaderShape::Readiness => {
+            let opening_span = token_stream.current_span();
+            token_stream.advance();
+            token_stream.skip_newlines();
+            require_line_initial_arm(token_stream)?;
+            return crate::compiler_frontend::ast::statements::channels::parse_readiness_selection(
+                token_stream,
+                &context,
+                string_table,
+                opening_span,
+            );
+        }
+        IfHeaderShape::Ordered => {
+            let ordered = parse_ordered_decision(
+                token_stream,
+                &context,
+                type_interner,
+                expression_builder,
+                const_values,
+                warnings,
+                None,
+                string_table,
+                path_fork,
+            )?;
+            let branches = ordered.lower(&context, header_span)?;
+            draft.entries.extend(branches.draft.entries);
+            return Ok(());
+        }
+        IfHeaderShape::SubjectMatch => {
+            let parsed = parse_match_block(
+                token_stream,
+                &context,
+                type_interner,
+                expression_builder,
+                const_values,
+                warnings,
+                None,
+                string_table,
+                path_fork,
+            )?;
+            return publish_match(parsed, header_span, &context, draft);
+        }
+        IfHeaderShape::Binary => {}
+    }
+
+    let binary = parse_binary_decision(
         token_stream,
         &context,
         type_interner,
         expression_builder,
         const_values,
+        warnings,
+        None,
         string_table,
         path_fork,
     )?;
+    publish_binary_decision(binary, header_span, &context, context.scope, draft)
+}
 
-    let condition = match parsed_header {
-        ParsedIfHeader::OptionPresentCapture {
-            scrutinee,
-            pattern,
-            then_context,
-        } => {
-            return create_option_present_capture_branch(
-                OptionPresentCaptureBranch {
-                    scrutinee,
-                    pattern,
-                    then_context,
-                    header_span,
-                },
-                token_stream,
-                &context,
-                type_interner,
-                expression_builder,
-                const_values,
-                warnings,
-                string_table,
-                path_fork,
-                draft,
-            );
+fn publish_binary_decision(
+    binary: ParsedBinaryDecision,
+    header_span: Option<SourceSpan>,
+    context: &ScopeContext,
+    match_scope: PathId,
+    draft: &mut BodyDraft,
+) -> BranchingResult<()> {
+    let ParsedBinaryDecision {
+        predicate,
+        then_body,
+        else_body,
+        requests,
+    } = binary;
+    let condition = match predicate {
+        ParsedPredicateHeader::Bool(condition) => condition,
+        ParsedPredicateHeader::Pattern(predicate) => {
+            let irrefutable =
+                predicate.guard.is_none() && predicate.pattern.is_irrefutable_common();
+            let default = match else_body {
+                Some(else_body) => Some(else_body),
+                None if irrefutable => None,
+                None => Some(DeferredBody {
+                    draft: BodyDraft::new(),
+                    scope: context.scope,
+                }),
+            };
+            let parsed = build_predicate_match(
+                predicate.scrutinee,
+                predicate.pattern,
+                predicate.guard,
+                then_body,
+                default,
+                match_scope,
+            )?;
+            return publish_match(parsed, header_span, context, draft);
         }
-        ParsedIfHeader::MatchStyle { scrutinee } => {
-            return create_match_node(
-                scrutinee,
-                header_span,
-                token_stream,
-                &context,
-                type_interner,
-                expression_builder,
-                const_values,
-                warnings,
-                string_table,
-                path_fork,
-                draft,
-            );
-        }
-        ParsedIfHeader::BoolCondition { condition } => condition,
     };
-
-    ast_log!("Creating If Statement");
-    if token_stream.current_tag() != TokenTag::COLON {
-        return Err(branching_error(
-            choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
-                Some(token_stream.current_span()),
-            ),
-        ));
-    }
-    // One `;` closes the whole `if`/`else` structure, so both bodies report the same opener. A
-    // nested opener may not share the enclosing scope's opening line.
-    let opening = scope_opening_at(
-        token_stream,
-        token_stream.position(),
-        SourceScopeConstruct::IfBlock,
-    )?;
-    if let Some(diagnostic) = nested_scope_opener_error(token_stream, &context, opening) {
-        return Err(branching_error(diagnostic));
-    }
-    token_stream.advance();
-
-    // Both bodies publish provisional generic requests into the shared sink. Finalisation owns
-    // selection, so retain the exact parser boundaries without rescanning calls later.
-    let then_request_start = context.generic_request_checkpoint();
-    let mut then_context =
-        context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
-    then_context.enclosing_opener = Some(opening);
-    let then_scope = then_context.scope;
-    let then_body = MatchBody::from_parsed(
-        parse_function_body_statements(
-            token_stream,
-            then_context,
-            Some(opening),
-            type_interner,
-            expression_builder,
-            const_values,
-            warnings,
-            string_table,
-            path_fork,
-        )?,
-        then_scope,
-    );
-    let then_request_end = context.generic_request_checkpoint();
-
-    let (else_body, else_scope) = if token_stream.current_tag() == TokenTag::ELSE {
-        reject_same_line_else_if(token_stream)?;
-        // The `else` token introduces the terminal body, so the final `;` may share its line. The
-        // label still names the colon that opened the construct.
-        let else_opening = opening.at_site(current_token_index(token_stream)?);
-        token_stream.advance();
-        let mut else_context =
-            context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
-        else_context.enclosing_opener = Some(opening);
-        let else_scope = else_context.scope;
-        let else_body = MatchBody::from_parsed(
-            parse_function_body_statements(
-                token_stream,
-                else_context,
-                Some(else_opening),
-                type_interner,
-                expression_builder,
-                const_values,
-                warnings,
-                string_table,
-                path_fork,
-            )?,
-            else_scope,
-        );
-        (Some(else_body), Some(else_scope))
-    } else {
-        (None, None)
-    };
-    let else_request_end = context.generic_request_checkpoint();
-
-    let request_ranges = IfGenericRequestRanges {
-        then_branch: GenericRequestRange::new(then_request_start, then_request_end),
-        else_branch: GenericRequestRange::new(then_request_end, else_request_end),
-    };
+    let then_scope = then_body.scope;
+    let else_scope = else_body.as_ref().map(|body| body.scope);
+    let request_ranges = requests.ranges();
 
     #[cfg(feature = "benchmark_counters")]
     add_ast_counter(
@@ -447,20 +372,22 @@ pub fn create_branch(
     );
 
     if matches!(&condition, StatementExpression::Retained(_))
-        || then_body.has_pending()
-        || else_body.as_ref().is_some_and(MatchBody::has_pending)
+        || then_body.draft.has_pending()
+        || else_body
+            .as_ref()
+            .is_some_and(|body| body.draft.has_pending())
     {
         let deferred = DeferredIf {
             condition,
-            then_body: then_body.into_deferred(),
-            else_body: else_body.map(MatchBody::into_deferred),
+            then_body,
+            else_body,
             span: header_span,
             scope: then_scope,
             then_scope,
             else_scope,
-            generic_request_start: then_request_start,
-            then_request_end,
-            else_request_end,
+            generic_request_start: requests.then_start,
+            then_request_end: requests.then_end,
+            else_request_end: requests.else_end,
         };
         let continuation = context.register_numeric_continuation(
             NumericContinuation::Construct(Box::new(DeferredConstruct::If(Box::new(deferred)))),
@@ -476,9 +403,9 @@ pub fn create_branch(
         )
         .into());
     };
-    let then_block = then_body.into_nodes("an if then branch")?;
+    let then_block = then_body.draft.into_nodes_for_host("an if then branch")?;
     let else_block = match else_body {
-        Some(body) => Some(body.into_nodes("an if else branch")?),
+        Some(body) => Some(body.draft.into_nodes_for_host("an if else branch")?),
         None => None,
     };
 
@@ -495,204 +422,326 @@ pub fn create_branch(
     Ok(())
 }
 
+pub(crate) struct ParsedBinaryDecision {
+    pub(crate) predicate: ParsedPredicateHeader,
+    pub(crate) then_body: DeferredBody,
+    pub(crate) else_body: Option<DeferredBody>,
+    pub(crate) requests: BranchRequests,
+}
+
+pub(crate) struct BranchRequests {
+    then_start: usize,
+    then_end: usize,
+    else_end: usize,
+}
+
+impl BranchRequests {
+    pub(crate) fn ranges(&self) -> IfGenericRequestRanges {
+        IfGenericRequestRanges {
+            then_branch: GenericRequestRange::new(self.then_start, self.then_end),
+            else_branch: GenericRequestRange::new(self.then_end, self.else_end),
+        }
+    }
+}
+
+pub(crate) enum DecisionWait {
+    Binary(BinaryWait),
+    Match(MatchWait),
+    MatchBody(MatchArmBodyWait),
+    Ordered(OrderedWait),
+    OrderedBody(OrderedArmBodyWait),
+}
+
+pub(crate) struct MatchWait {
+    scrutinee: StatementExpression,
+    opening: ScopeOpening,
+    scope: ScopeContext<()>,
+    position: usize,
+    arms: Vec<ParsedMatchArm>,
+    else_block: Option<MatchBody>,
+    coverage_tracker: MatchArmCoverageTracker,
+    warnings: DiagnosticBag,
+}
+
+pub(crate) struct MatchArmBodyWait {
+    pattern: DeferredArmPattern,
+    guard: Option<StatementExpression>,
+    scope: ScopeContext<()>,
+    matched_choice_variant: Option<StringId>,
+    pattern_span: Option<SourceSpan>,
+    colon_span: SourceSpan,
+    position: usize,
+}
+
+pub(crate) struct OrderedWait {
+    opening: ScopeOpening,
+    scope: ScopeContext<()>,
+    position: usize,
+    arms: Vec<OrderedArm>,
+    fallback: Option<DeferredBody>,
+    warnings: DiagnosticBag,
+}
+
+pub(crate) struct OrderedArmBodyWait {
+    predicate: ParsedPredicateHeader<ScopeContext<()>>,
+    colon_span: SourceSpan,
+    then_request_start: usize,
+    position: usize,
+}
+
+pub(crate) struct BinaryWait {
+    predicate: ParsedPredicateHeader<ScopeContext<()>>,
+    opening: ScopeOpening,
+    position: usize,
+    then_start: usize,
+    phase: BinaryPhase,
+    warnings: DiagnosticBag,
+}
+
+enum BinaryPhase {
+    Then,
+    Else {
+        then_body: DeferredBody,
+        then_end: usize,
+    },
+}
+
+/// A binary decision uses one brace pair, with sibling lexical scopes. Its parsed predicate and
+/// completed sibling survive mandatory declaration waits in either body.
 #[allow(
     clippy::too_many_arguments,
-    reason = "single-predicate capture construction keeps the parsed header, token stream, scope, mutable interner/builder/constant/warning/string/path state and the caller's body draft as separate borrows"
+    reason = "binary control flow shares body parser state and the receiver's result target"
 )]
-fn create_option_present_capture_branch(
-    parsed_header: OptionPresentCaptureBranch,
+pub(crate) fn parse_binary_decision(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     warnings: &mut DiagnosticBag,
+    active_value_target: Option<ActiveValueProductionTarget>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-    draft: &mut BodyDraft,
-) -> BranchingResult<()> {
-    let OptionPresentCaptureBranch {
-        scrutinee,
-        pattern,
-        then_context,
-        header_span,
-    } = parsed_header;
-
-    if token_stream.current_tag() != TokenTag::COLON {
-        return Err(branching_error(
-            choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
-                Some(token_stream.current_span()),
-            ),
-        ));
-    }
-    let opening = scope_opening_at(
-        token_stream,
-        token_stream.position(),
-        SourceScopeConstruct::IfBlock,
-    )?;
-    if let Some(diagnostic) = nested_scope_opener_error(token_stream, context, opening) {
-        return Err(branching_error(diagnostic));
-    }
-    token_stream.advance();
-    let mut body_context =
-        then_context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
-    body_context.enclosing_opener = Some(opening);
-    let body_scope = body_context.scope;
-    let body = MatchBody::from_parsed(
-        parse_function_body_statements(
-            token_stream,
-            body_context,
-            Some(opening),
-            type_interner,
-            expression_builder,
-            const_values,
-            warnings,
-            string_table,
-            path_fork,
-        )?,
-        body_scope,
-    );
-
-    let else_body = if token_stream.current_tag() == TokenTag::ELSE {
-        reject_same_line_else_if(token_stream)?;
-        // The `else` token introduces the terminal body, so the final `;` may share its line.
-        let else_opening = opening.at_site(current_token_index(token_stream)?);
-        token_stream.advance();
-        let mut else_context =
-            context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
-        else_context.enclosing_opener = Some(opening);
-        let else_scope = else_context.scope;
-        Some(MatchBody::from_parsed(
-            parse_function_body_statements(
+) -> BranchingResult<ParsedBinaryDecision> {
+    let if_span = token_stream.previous_span();
+    let saved = context.directive_frame_if(|frame| {
+        matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::Binary(_)))
+    });
+    let (predicate, opening, then_start, phase) =
+        if let Some(DirectiveFrame::Decision(saved)) = saved {
+            let DecisionWait::Binary(saved) = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            token_stream.set_position(saved.position)?;
+            warnings.append(saved.warnings);
+            (
+                saved.predicate.map_scope(|scope| scope.resume(context)),
+                saved.opening,
+                saved.then_start,
+                saved.phase,
+            )
+        } else {
+            let receiver = if active_value_target.is_some() {
+                PredicateReceiver::Value
+            } else {
+                PredicateReceiver::Ordinary
+            };
+            let predicate = parse_predicate(
                 token_stream,
-                else_context,
-                Some(else_opening),
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                &[TokenTag::OPEN_CURLY],
+                receiver,
+                string_table,
+                path_fork,
+            )?;
+            let opening = consume_decision_open(token_stream, SourceScopeConstruct::IfBlock)?;
+            (
+                predicate,
+                opening,
+                context.generic_request_checkpoint(),
+                BinaryPhase::Then,
+            )
+        };
+
+    let (then_body, then_end) = match phase {
+        BinaryPhase::Then => {
+            let position = token_stream.position();
+            let then_parent = match &predicate {
+                ParsedPredicateHeader::Bool(_) => context,
+                ParsedPredicateHeader::Pattern(pattern) => &pattern.arm_scope,
+            };
+            let then_context = new_binary_body_context(
+                then_parent,
+                active_value_target.as_ref(),
+                string_table,
+                path_fork,
+            )?;
+            let parsed = parse_scoped_body(
+                token_stream,
+                then_context,
+                opening,
                 type_interner,
                 expression_builder,
                 const_values,
                 warnings,
                 string_table,
                 path_fork,
-            )?,
-            else_scope,
-        ))
-    } else {
-        None
-    };
-
-    // Single-predicate option match without `else` gets an implicit empty default
-    // so the `none` case silently falls through, consistent with `if` statement semantics.
-    let default_body = else_body.unwrap_or_else(|| MatchBody::empty(context.scope));
-    let has_pending = body.has_pending() || default_body.has_pending();
-
-    match (scrutinee, pattern) {
-        (StatementExpression::Built(scrutinee), DeferredArmPattern::Ready(pattern))
-            if !has_pending =>
-        {
-            let body = body.into_nodes("a single-predicate capture then branch")?;
-            let default = default_body.into_nodes("a single-predicate capture else branch")?;
-
-            draft.push_node(AstNode {
-                kind: NodeKind::Match {
-                    scrutinee,
-                    arms: vec![MatchArm {
-                        pattern,
-                        guard: None,
-                        body,
-                    }],
-                    default: Some(default),
-                    exhaustiveness: MatchExhaustiveness::HasDefault,
-                },
-                span: header_span,
-                scope: context.scope,
-            });
-            Ok(())
+            );
+            let body = match parsed {
+                Ok(body) => body,
+                Err(error) => {
+                    return DirectiveFrame::retain(Err(error), || {
+                        DirectiveFrame::Decision(Box::new(DecisionWait::Binary(BinaryWait {
+                            predicate: predicate.map_scope(|scope| scope.suspend()),
+                            opening,
+                            position,
+                            then_start,
+                            phase: BinaryPhase::Then,
+                            warnings: std::mem::take(warnings),
+                        })))
+                    });
+                }
+            };
+            let then_end = context.generic_request_checkpoint();
+            if token_stream.current_tag() == TokenTag::CLOSE_CURLY && active_value_target.is_some()
+            {
+                return Err(choices_control_flow::invalid_control_flow_statement(
+                    InvalidControlFlowStatementReason::ValueIfMissingElse,
+                    if_span,
+                )
+                .into());
+            }
+            if token_stream.current_tag() != TokenTag::ELSE {
+                consume_decision_close(token_stream, opening)?;
+                return Ok(ParsedBinaryDecision {
+                    predicate,
+                    then_body: body.into_deferred(),
+                    else_body: None,
+                    requests: BranchRequests {
+                        then_start,
+                        then_end,
+                        else_end: then_end,
+                    },
+                });
+            }
+            consume_else(token_stream)?;
+            (body.into_deferred(), then_end)
         }
-        (scrutinee, pattern) => push_deferred_option_capture(
-            scrutinee,
-            pattern,
-            body,
-            default_body,
-            header_span,
-            context,
-            draft,
-        ),
-    }
-}
-
-/// Registers a statement option capture as one deferred match continuation.
-///
-/// WHAT: keeps the authored subject, pattern and bodies together until the body root selects
-/// the numeric origin they reference.
-/// WHY: a retained subject, a pending pattern or a pending body has no selected type here, so the
-/// capture cannot publish a `NodeKind::Match` yet.
-fn push_deferred_option_capture(
-    scrutinee: StatementExpression,
-    pattern: DeferredArmPattern,
-    body: MatchBody,
-    default_body: MatchBody,
-    header_span: Option<SourceSpan>,
-    context: &ScopeContext,
-    draft: &mut BodyDraft,
-) -> BranchingResult<()> {
-    let deferred = DeferredMatch {
-        scrutinee,
-        arms: vec![DeferredMatchArm {
-            pattern,
-            guard: None,
-            body: body.into_deferred(),
-        }],
-        default: Some(default_body.into_deferred()),
-        exhaustiveness: MatchExhaustiveness::HasDefault,
-        span: header_span,
-        scope: context.scope,
-        // The default follows the single authored arm, so no arm sits after the boundary.
-        else_arm_index: Some(1),
+        BinaryPhase::Else {
+            then_body,
+            then_end,
+        } => (then_body, then_end),
     };
-    let continuation = context.register_numeric_continuation(NumericContinuation::Construct(
-        Box::new(DeferredConstruct::Match(Box::new(deferred))),
-    ))?;
-    draft.push_pending(continuation);
-    Ok(())
-}
 
-/// Parse a complete `if <subject> is:` match statement into a draft position.
-///
-/// WHAT: delegates the shared block parse and pushes either the finished `NodeKind::Match` or one
-/// retained construct into the caller's body draft.
-/// WHY: a statement match whose subject, pattern, guard or body still awaits the body root keeps
-/// the authored pieces instead of publishing nodes with unresolved numeric origins.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "match node construction keeps the subject, header span, token stream, scope, mutable interner/builder/constant/warning/string/path state and the caller's body draft as separate borrows"
-)]
-fn create_match_node(
-    scrutinee: StatementExpression,
-    header_span: Option<SourceSpan>,
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    warnings: &mut DiagnosticBag,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    draft: &mut BodyDraft,
-) -> BranchingResult<()> {
-    let parsed_match = parse_match_block(
-        scrutinee,
-        token_stream,
+    let position = token_stream.position();
+    let else_context = new_binary_body_context(
         context,
+        active_value_target.as_ref(),
+        string_table,
+        path_fork,
+    )?;
+    let parsed = parse_scoped_body(
+        token_stream,
+        else_context,
+        opening,
         type_interner,
         expression_builder,
         const_values,
         warnings,
-        None,
         string_table,
         path_fork,
-    )?;
+    );
+    let else_body = match parsed {
+        Ok(body) => body.into_deferred(),
+        Err(error) => {
+            return DirectiveFrame::retain(Err(error), || {
+                DirectiveFrame::Decision(Box::new(DecisionWait::Binary(BinaryWait {
+                    predicate: predicate.map_scope(|scope| scope.suspend()),
+                    opening,
+                    position,
+                    then_start,
+                    phase: BinaryPhase::Else {
+                        then_body,
+                        then_end,
+                    },
+                    warnings: std::mem::take(warnings),
+                })))
+            });
+        }
+    };
+    let else_end = context.generic_request_checkpoint();
+    consume_decision_close(token_stream, opening)?;
+    Ok(ParsedBinaryDecision {
+        predicate,
+        then_body,
+        else_body: Some(else_body),
+        requests: BranchRequests {
+            then_start,
+            then_end,
+            else_end,
+        },
+    })
+}
 
+fn new_binary_body_context(
+    parent: &ScopeContext,
+    target: Option<&ActiveValueProductionTarget>,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> BranchingResult<ScopeContext> {
+    if let Some(scope) = parent.suspended_statement_scope() {
+        return Ok(scope);
+    }
+    let mut child = parent.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
+    if let Some(target) = target {
+        child.active_value_target = Some(target.clone());
+    }
+    Ok(child)
+}
+
+pub(crate) fn build_predicate_match(
+    scrutinee: StatementExpression,
+    pattern: DeferredArmPattern,
+    guard: Option<StatementExpression>,
+    body: DeferredBody,
+    default: Option<DeferredBody>,
+    scope: PathId,
+) -> BranchingResult<ParsedMatchBlock> {
+    let exhaustiveness = if default.is_some() {
+        MatchExhaustiveness::HasDefault
+    } else {
+        MatchExhaustiveness::ExhaustiveChoice
+    };
+    build_parsed_match_block(
+        scrutinee,
+        vec![ParsedMatchArm {
+            pattern,
+            guard,
+            body: MatchBody {
+                draft: body.draft,
+                scope: body.scope,
+            },
+            matched_choice_variant: None,
+            pattern_span: None,
+        }],
+        default.map(|default| MatchBody {
+            draft: default.draft,
+            scope: default.scope,
+        }),
+        exhaustiveness,
+        scope,
+    )
+}
+
+fn publish_match(
+    parsed_match: ParsedMatchBlock,
+    header_span: Option<SourceSpan>,
+    context: &ScopeContext,
+    draft: &mut BodyDraft,
+) -> BranchingResult<()> {
     match parsed_match {
         ParsedMatchBlock::Ready(ready) => {
             draft.push_node(AstNode {
@@ -718,7 +767,7 @@ fn create_match_node(
     Ok(())
 }
 
-/// Parse the shared contents of a full `if <subject> is:` match block.
+/// Parse the shared contents of a full `if subject { case ... }` match block.
 ///
 /// WHAT: validates arm syntax, captures, guards, duplicate/unreachable arms, and exhaustiveness,
 /// then returns either the fully materialised payload or the retained record.
@@ -730,7 +779,6 @@ fn create_match_node(
     reason = "match block parsing keeps the subject, token stream, scope, mutable interner/builder/constant/warning/string/path state, and optional value target as separate borrows"
 )]
 pub(crate) fn parse_match_block(
-    scrutinee: StatementExpression,
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -741,202 +789,59 @@ pub(crate) fn parse_match_block(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> BranchingResult<ParsedMatchBlock> {
-    ast_log!("Creating Match Statement");
-
-    if token_stream.current_tag() != TokenTag::COLON {
-        return Err(branching_error(
-            choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
-                Some(token_stream.current_span()),
-            ),
-        ));
-    }
-
-    let opening = scope_opening_at(
-        token_stream,
-        token_stream.position(),
-        SourceScopeConstruct::MatchBlock,
-    )?;
-    if let Some(diagnostic) = nested_scope_opener_error(token_stream, context, opening) {
-        return Err(branching_error(diagnostic));
-    }
-
-    token_stream.advance();
-    // The parameter, not an inherited catch/value-branch target, decides whether this
-    // full match is a statement match. `create_match_node` passes `None`; a value
-    // receiver passes `Some`.
+    // The receiver, not an inherited target, determines this construct's body contract.
     let is_statement_match = active_value_target.is_none();
-    let mut match_context =
-        context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
-    // Arm bodies and the terminal `else` body still open inside the match's own scope.
-    match_context.enclosing_opener = Some(opening);
-    if let Some(active_value_target) = active_value_target {
-        match_context.active_value_target = Some(active_value_target);
-    }
-
-    // A retained subject classifies through the shared retained operand owner: a concrete type
-    // names its subject type, and a retained generic choice names its variants from its declared
-    // owner so its arms parse before the subject resolves. Any other pending numeric subject
-    // materialises its patterns once the selected type exists.
-    let subject = match &scrutinee {
-        StatementExpression::Built(scrutinee) => MatchSubject::Known(
-            expression_builder
-                .view(*scrutinee)?
-                .require_single(ValueReceiverContext::MatchScrutinee)?,
-        ),
-        StatementExpression::Retained(retained) => retained_match_subject(
-            &match_context,
-            type_interner.environment(),
-            &retained.items,
-            expression_builder,
-        ),
-    };
-
-    let mut arms: Vec<ParsedMatchArm> = Vec::new();
-    let mut else_block: Option<MatchBody> = None;
-    // The authored arm index of the `else` arm, retained so completion can reproduce the
-    // unreachable-arm policy for exactly the arms parse did not already report.
-    let mut else_arm_index: Option<usize> = None;
-    let mut seen_else = false;
-    let mut coverage_tracker = MatchArmCoverageTracker::default();
-    // The `=>` of the most recent arm. The terminal arm introduces the body whose `;` closes the
-    // match, so that closer may share the arrow's physical line.
-    let mut terminal_arm_site: Option<TokenIndex> = None;
-
-    // ----------------------------
-    //  Parse match arms
-    // ----------------------------
-    loop {
-        token_stream.skip_newlines();
-
-        match token_stream.current_tag() {
-            TokenTag::END => {
-                let next = peek_next_non_newline(token_stream);
-                let semicolon_separates_same_level_arms = !seen_else
-                    && next.is_some_and(|(index, tag)| {
-                        tag == TokenTag::ELSE
-                            || token_index_has_top_level_fat_arrow(token_stream, index)
-                    });
-
-                if semicolon_separates_same_level_arms {
-                    return Err(branching_error(choices_control_flow::invalid_match_arm(
-                        InvalidMatchArmReason::SemicolonDelimiter,
-                        Some(token_stream.current_span()),
-                    )));
-                }
-                // The match's `;` is AST-owned. Its effective opening site is the terminal arm's
-                // `=>` when one exists, because that arm introduced the final body.
-                let closer_opening =
-                    terminal_arm_site.map_or(opening, |site| opening.at_site(site));
-                if let Some(diagnostic) = scope_closer_layout_error(token_stream, closer_opening) {
-                    return Err(branching_error(diagnostic));
-                }
-                token_stream.advance();
-                break;
+    let saved = context.directive_frame_if(|frame| {
+        matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::Match(_)))
+    });
+    let (scrutinee, opening, match_context, mut arms, mut else_block, mut coverage_tracker) =
+        if let Some(DirectiveFrame::Decision(saved)) = saved {
+            let DecisionWait::Match(saved) = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            token_stream.set_position(saved.position)?;
+            warnings.append(saved.warnings);
+            (
+                saved.scrutinee,
+                saved.opening,
+                saved.scope.resume(context),
+                saved.arms,
+                saved.else_block,
+                saved.coverage_tracker,
+            )
+        } else {
+            let scrutinee = parse_match_subject(
+                token_stream,
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            )?;
+            let opening = consume_decision_open(token_stream, SourceScopeConstruct::MatchBlock)?;
+            let mut scope =
+                context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
+            if let Some(target) = active_value_target {
+                scope.active_value_target = Some(target);
             }
+            (
+                scrutinee,
+                opening,
+                scope,
+                Vec::new(),
+                None,
+                MatchArmCoverageTracker::default(),
+            )
+        };
 
-            TokenTag::EOF => {
-                // The last `;` after the match opener closed the innermost child scope. The
-                // match is the innermost open scope at this point, so the label is exact.
-                let inner_closer = last_child_closer_span(token_stream, opening.opener);
-                let diagnostic = token_lexical::unclosed_source_scope(
-                    opening.construct,
-                    Some(token_stream.current_span()),
-                    opening.label_span,
-                    inner_closer,
-                );
-                return Err(branching_error(diagnostic));
-            }
-
-            TokenTag::ELSE => {
-                if arms.is_empty() {
-                    return Err(branching_error(
-                        choices_control_flow::invalid_control_flow_statement(
-                            InvalidControlFlowStatementReason::CaseRequiredBeforeElse,
-                            Some(token_stream.current_span()),
-                        ),
-                    ));
-                }
-
-                if seen_else {
-                    return Err(branching_error(
-                        choices_control_flow::invalid_control_flow_statement(
-                            InvalidControlFlowStatementReason::DuplicateElseArm,
-                            Some(token_stream.current_span()),
-                        ),
-                    ));
-                }
-                seen_else = true;
-                else_arm_index = Some(arms.len());
-
-                let (else_arm_body, else_arrow_site) = parse_else_arm(
-                    token_stream,
-                    &match_context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    warnings,
-                    is_statement_match,
-                    string_table,
-                    path_fork,
-                )?;
-                terminal_arm_site = Some(else_arrow_site);
-                else_block = Some(else_arm_body);
-            }
-
-            // Normal pattern arm or malformed header — delegate to dedicated parsing.
-            _ => {
-                if let Some(candidate) = current_token_starts_match_arm_header(token_stream) {
-                    debug_assert_eq!(candidate.start_index, token_stream.position());
-                    debug_assert!(candidate.arrow_index > candidate.start_index);
-                    let (parsed, arrow_site) = parse_match_arm(
-                        &subject,
-                        token_stream,
-                        &match_context,
-                        type_interner,
-                        expression_builder,
-                        const_values,
-                        warnings,
-                        is_statement_match,
-                        string_table,
-                        path_fork,
-                    )?;
-                    terminal_arm_site = Some(arrow_site);
-
-                    if seen_else {
-                        warnings.push(choices_control_flow::unreachable_match_arm(
-                            parsed.pattern_span,
-                        ));
-                    } else {
-                        let coverage = coverage_tracker.record_deferred_arm(
-                            &parsed.pattern,
-                            parsed.guard.is_some(),
-                            parsed.matched_choice_variant,
-                            const_values,
-                        );
-
-                        if coverage.unreachable {
-                            warnings.push(choices_control_flow::unreachable_match_arm(
-                                parsed.pattern_span,
-                            ));
-                        }
-                    }
-                    arms.push(parsed);
-                    continue;
-                }
-
-                return Err(branching_error(choices_control_flow::invalid_match_arm(
-                    InvalidMatchArmReason::ExpectedArmHeader,
-                    Some(token_stream.current_span()),
-                )));
-            }
-        }
-    }
-
-    // ----------------------------
-    //  Enforce exhaustiveness and build the payload
-    // ----------------------------
-    let exhaustiveness_subject = match (&scrutinee, subject) {
+    let subject = predicate_subject(
+        &scrutinee,
+        &match_context,
+        type_interner,
+        expression_builder,
+    )?;
+    let exhaustiveness_subject = match (&scrutinee, &subject) {
         (StatementExpression::Built(scrutinee), _) => {
             let scrutinee_view = expression_builder.view(*scrutinee)?;
             MatchExhaustivenessSubject::Known {
@@ -946,7 +851,7 @@ pub(crate) fn parse_match_block(
         }
         (StatementExpression::Retained(fragment), MatchSubject::Known(type_id)) => {
             MatchExhaustivenessSubject::Known {
-                type_id,
+                type_id: *type_id,
                 span: fragment.span,
             }
         }
@@ -967,6 +872,96 @@ pub(crate) fn parse_match_block(
             }
         }
     };
+    loop {
+        token_stream.skip_newlines();
+        let position = token_stream.position();
+        let arm = match token_stream.current_tag() {
+            TokenTag::CLOSE_CURLY | TokenTag::EOF => {
+                consume_decision_close(token_stream, opening)?;
+                break;
+            }
+            TokenTag::CASE => {
+                let arm_span = begin_case(token_stream, else_block.is_some())?;
+                parse_match_arm(
+                    &subject,
+                    &scrutinee,
+                    token_stream,
+                    &match_context,
+                    opening,
+                    arm_span,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    warnings,
+                    is_statement_match,
+                    string_table,
+                    path_fork,
+                )
+                .map(MatchArmBody::Case)
+            }
+            TokenTag::ELSE => {
+                let arm_span = token_stream.current_span();
+                require_final_else(token_stream, arms.is_empty(), else_block.is_some())?;
+                let arm_context = new_match_arm_body_context(
+                    &match_context,
+                    is_statement_match,
+                    string_table,
+                    path_fork,
+                )?;
+                parse_scoped_body(
+                    token_stream,
+                    arm_context,
+                    opening,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    warnings,
+                    string_table,
+                    path_fork,
+                )
+                .map(|body| MatchArmBody::Else(body, arm_span))
+            }
+            TokenTag::WHEN => return Err(mixed_arms(token_stream)),
+            _ => return Err(expected_arm(token_stream)),
+        };
+        match arm {
+            Ok(MatchArmBody::Case(parsed)) => {
+                let coverage = coverage_tracker.record_deferred_arm(
+                    &parsed.pattern,
+                    parsed.guard.is_some(),
+                    parsed.matched_choice_variant,
+                    const_values,
+                );
+                if coverage.unreachable {
+                    warnings.push(choices_control_flow::unreachable_match_arm(
+                        parsed.pattern_span,
+                    ));
+                }
+                arms.push(parsed);
+            }
+            Ok(MatchArmBody::Else(body, span)) => {
+                if !is_statement_match && body.is_empty() {
+                    return Err(empty_value_fallback(span));
+                }
+                else_block = Some(body);
+            }
+            Err(error) => {
+                return DirectiveFrame::retain(Err(error), || {
+                    DirectiveFrame::Decision(Box::new(DecisionWait::Match(MatchWait {
+                        scrutinee,
+                        opening,
+                        scope: match_context.suspend(),
+                        position,
+                        arms,
+                        else_block,
+                        coverage_tracker,
+                        warnings: std::mem::take(warnings),
+                    })))
+                });
+            }
+        }
+    }
+
     enforce_match_exhaustiveness(MatchExhaustivenessCheck {
         subject: exhaustiveness_subject,
         has_default: else_block.is_some(),
@@ -984,10 +979,14 @@ pub(crate) fn parse_match_block(
         scrutinee,
         arms,
         else_block,
-        else_arm_index,
         exhaustiveness,
         match_context.scope,
     )
+}
+
+enum MatchArmBody {
+    Case(ParsedMatchArm),
+    Else(MatchBody, SourceSpan),
 }
 
 /// Publish a parsed match block, or retain it while any authored position awaits completion.
@@ -1000,7 +999,6 @@ fn build_parsed_match_block(
     scrutinee: StatementExpression,
     arms: Vec<ParsedMatchArm>,
     else_block: Option<MatchBody>,
-    else_arm_index: Option<usize>,
     exhaustiveness: MatchExhaustiveness,
     scope: PathId,
 ) -> BranchingResult<ParsedMatchBlock> {
@@ -1022,7 +1020,6 @@ fn build_parsed_match_block(
             exhaustiveness,
             span: None,
             scope,
-            else_arm_index,
         })));
     }
 
@@ -1072,210 +1069,547 @@ pub(crate) fn resume_deferred_match<'env>(
         exhaustiveness,
         span,
         scope: _,
-        else_arm_index,
     } = deferred;
-
-    let scrutinee = completion.resolve_statement_expression(scrutinee)?;
-    let subject_type = {
-        let services = completion.session_services();
-        let subject_view = services.expression_builder.view_owned(scrutinee)?;
-        subject_view.require_single(ValueReceiverContext::MatchScrutinee)?
-    };
-
-    // Parse-time coverage already reported every pattern whose value existed then. A retained
-    // pattern's exact scalar only exists after the subject selection above, so the duplicate rule
-    // runs here over exactly those arms, in authored order. Arms at or after the authored `else`
-    // were already reported unreachable while parsing and stay out of this pass so no arm is
-    // reported twice.
-    let mut resumed_coverage = MatchArmCoverageTracker::default();
-
-    let mut resolved_arms = Vec::with_capacity(arms.len());
-    for (arm_index, arm) in arms.into_iter().enumerate() {
-        let DeferredMatchArm {
-            pattern,
-            guard,
-            body,
-        } = arm;
-        let pattern_was_retained = matches!(&pattern, DeferredArmPattern::Retained(_));
-
-        let pattern = match pattern {
-            DeferredArmPattern::Ready(pattern) => {
-                // A pattern authored before the subject resolved still needs its authored
-                // compatibility check against the subject's selected exact type.
-                let services = completion.session_services();
-                ensure_pattern_compatible_with_subject(
-                    &pattern,
-                    subject_type,
-                    services.type_interner.environment(),
-                )?;
-                pattern
-            }
-            DeferredArmPattern::PendingChoice(pending) => {
-                // The subject instance is selected now, so each captured field takes its payload
-                // type from that instance's variant view.
-                let services = completion.session_services();
-                finish_pending_choice_pattern(
-                    pending,
-                    subject_type,
-                    services.type_interner.environment(),
-                )?
-            }
-            DeferredArmPattern::PendingOption(pending) => {
-                // The optional's inner type is selected now, so a retained value or capture takes
-                // its numeric type from the selected subject.
-                finish_pending_option_pattern(pending, subject_type, completion)?
-            }
-            DeferredArmPattern::Retained(retained) => {
-                // A pattern value is typed by the match subject, which is only selected now.
-                let value = completion.resolve_fragment(
-                    retained.value.items,
-                    ExpectedType::NumericLiteral(subject_type),
-                    &retained.value.value_mode,
-                )?;
-                let services = completion.session_services();
-                let value_view = services.expression_builder.view_owned(value)?;
-                finish_retained_pattern(retained.relational, value_view)?
-            }
-        };
-
-        let guard = match guard {
-            Some(guard) => {
-                let guard = completion.resolve_statement_expression(guard)?;
-                let services = completion.session_services();
-                let guard_view = services.expression_builder.view_owned(guard)?;
-                ensure_match_guard_condition(guard_view, services.type_interner.environment())?;
-                Some(guard)
-            }
-            None => None,
-        };
-
-        if pattern_was_retained && else_arm_index.is_none_or(|else_index| arm_index < else_index) {
-            // Choice-variant dedupe and option facts were decided at parse; only the literal
-            // duplicate rule needs the materialised value.
-            let services = completion.session_services();
-            let coverage =
-                resumed_coverage.record_arm(&pattern, guard.is_some(), None, services.const_values);
-            if coverage.unreachable {
-                let services = completion.session_services();
-                services
-                    .context
-                    .emit_warning(choices_control_flow::unreachable_match_arm(pattern.span()));
-            }
-        }
-
-        let body = match body_receiver {
-            DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body)?,
-            DeferredMatchBodyReceiver::Own(expectations) => {
-                completion.resolve_deferred_body_with_expectations(body, expectations)?
-            }
-        };
-        resolved_arms.push(MatchArm {
-            pattern,
-            guard: guard.map(OwnedExpr::id),
-            body,
-        });
-    }
-
-    let default = match default {
-        Some(body) => Some(match body_receiver {
-            DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body)?,
-            DeferredMatchBodyReceiver::Own(expectations) => {
-                completion.resolve_deferred_body_with_expectations(body, expectations)?
-            }
-        }),
-        None => None,
-    };
-
-    Ok(ResumedMatchBlock {
-        scrutinee: scrutinee.id(),
-        arms: resolved_arms,
+    let frame = NumericMatchFrame {
+        arms: arms.into_iter(),
         default,
         exhaustiveness,
         span,
-    })
+        resolved_arms: Vec::new(),
+        coverage: MatchArmCoverageTracker::default(),
+        phase: NumericMatchPhase::Subject,
+    };
+    let result = completion.resolve_statement_expression(scrutinee);
+    let progress = continue_match_result(frame, result, body_receiver, completion)?;
+    drive_match(progress, body_receiver, completion)
 }
 
-/// Parse the terminal `else => <body>` arm.
-///
-/// WHAT: returns the parsed body and the canonical index of the `=>` that introduced it.
-/// WHY: the final `;` may share the terminal arm's line, so the match closer needs that arrow as
-///      its effective opening site.
+/// Only the unfinished position and already completed authored arms survive a wait.
+pub(crate) struct NumericMatchFrame {
+    arms: std::vec::IntoIter<DeferredMatchArm>,
+    default: Option<DeferredBody>,
+    exhaustiveness: MatchExhaustiveness,
+    span: Option<SourceSpan>,
+    resolved_arms: Vec<MatchArm>,
+    coverage: MatchArmCoverageTracker,
+    phase: NumericMatchPhase,
+}
+
+struct PendingArm {
+    scrutinee: OwnedExpr,
+    subject_type: TypeId,
+    pattern: MatchPattern,
+    body: DeferredBody,
+    retained: bool,
+}
+
+enum NumericMatchPhase {
+    Subject,
+    Pattern {
+        scrutinee: OwnedExpr,
+        subject_type: TypeId,
+        relational: Option<RelationalPatternOp>,
+        option_inner: Option<TypeId>,
+        guard: Option<StatementExpression>,
+        body: DeferredBody,
+        retained: bool,
+    },
+    Guard(PendingArm),
+    Body {
+        scrutinee: OwnedExpr,
+        subject_type: TypeId,
+        pattern: MatchPattern,
+        guard: Option<OwnedExpr>,
+    },
+    Default {
+        scrutinee: OwnedExpr,
+    },
+}
+
+pub(crate) fn continue_deferred_match<'env>(
+    frame: NumericMatchFrame,
+    body_receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<ResumedMatchBlock, ExpressionParseError> {
+    let progress = match &frame.phase {
+        NumericMatchPhase::Subject | NumericMatchPhase::Guard(_) => {
+            let result = completion.resume_template_operand();
+            continue_match_result(frame, result, body_receiver, completion)
+        }
+        NumericMatchPhase::Pattern { .. } => {
+            let result = completion.resume_fragment();
+            continue_match_result(frame, result, body_receiver, completion)
+        }
+        NumericMatchPhase::Body { .. } | NumericMatchPhase::Default { .. } => {
+            let result = match body_receiver {
+                DeferredMatchBodyReceiver::Inherit => completion.resume_deferred_body(),
+                DeferredMatchBodyReceiver::Own(expectations) => {
+                    completion.resume_deferred_body_with_expectations(expectations)
+                }
+            };
+            continue_match_body(frame, result)
+        }
+    }?;
+    drive_match(progress, body_receiver, completion)
+}
+
+#[allow(
+    clippy::large_enum_variant,
+    reason = "move the in-flight match between arms without a heap allocation per arm"
+)]
+enum MatchProgress {
+    Next(NumericMatchFrame, OwnedExpr, TypeId),
+    Finished(ResumedMatchBlock),
+}
+
+fn drive_match<'env>(
+    mut progress: MatchProgress,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<ResumedMatchBlock, ExpressionParseError> {
+    loop {
+        match progress {
+            MatchProgress::Next(frame, scrutinee, subject_type) => {
+                progress = advance_match(frame, scrutinee, subject_type, receiver, completion)?;
+            }
+            MatchProgress::Finished(result) => return Ok(result),
+        }
+    }
+}
+
+fn retain_match<T>(
+    result: Result<T, ExpressionParseError>,
+    frame: NumericMatchFrame,
+) -> Result<(T, NumericMatchFrame), ExpressionParseError> {
+    match result {
+        Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+            wait.frames
+                .push(DirectiveFrame::NumericMatch(Box::new(frame)));
+            Err(ExpressionParseError::DirectiveOperand(wait))
+        }
+        result => Ok((result?, frame)),
+    }
+}
+
+fn continue_match_result<'env>(
+    frame: NumericMatchFrame,
+    result: Result<OwnedExpr, ExpressionParseError>,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let (value, mut frame) = retain_match(result, frame)?;
+    match std::mem::replace(&mut frame.phase, NumericMatchPhase::Subject) {
+        NumericMatchPhase::Subject => {
+            let subject_type = completion
+                .session_services()
+                .expression_builder
+                .view_owned(value)?
+                .require_single(ValueReceiverContext::MatchScrutinee)?;
+            Ok(MatchProgress::Next(frame, value, subject_type))
+        }
+        NumericMatchPhase::Pattern {
+            scrutinee,
+            subject_type,
+            relational,
+            option_inner,
+            guard,
+            body,
+            retained,
+        } => {
+            let services = completion.session_services();
+            let pattern = finish_retained_pattern(
+                relational,
+                services.expression_builder.view_owned(value)?,
+            )?;
+            let pattern = if let Some(inner) = option_inner {
+                wrap_option_present_value(pattern, inner, services.type_interner.environment())?
+            } else {
+                pattern
+            };
+            finish_match_pattern(
+                frame,
+                PendingArm {
+                    scrutinee,
+                    subject_type,
+                    pattern,
+                    body,
+                    retained,
+                },
+                guard,
+                receiver,
+                completion,
+            )
+        }
+        NumericMatchPhase::Guard(arm) => {
+            let services = completion.session_services();
+            ensure_match_guard_condition(
+                services.expression_builder.view_owned(value)?,
+                services.type_interner.environment(),
+            )?;
+            finish_match_guard(frame, arm, Some(value), receiver, completion)
+        }
+        _ => Err(DirectiveFrame::wrong_owner().into()),
+    }
+}
+
+fn advance_match<'env>(
+    mut frame: NumericMatchFrame,
+    scrutinee: OwnedExpr,
+    subject_type: TypeId,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    if let Some(DeferredMatchArm {
+        pattern,
+        guard,
+        body,
+    }) = frame.arms.next()
+    {
+        let retained = matches!(&pattern, DeferredArmPattern::Retained(_));
+        let (draft, option_inner) = match pattern {
+            DeferredArmPattern::Retained(draft) => (draft, None),
+            DeferredArmPattern::PendingOption(PendingOptionPattern::RetainedValue(draft)) => {
+                let inner = completion
+                    .session_services()
+                    .type_interner
+                    .environment()
+                    .option_inner_type(subject_type)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "pending option arm finished against a non-option subject",
+                        )
+                    })?;
+                (draft, Some(inner))
+            }
+            other => {
+                let pattern = match other {
+                    DeferredArmPattern::Ready(pattern) => pattern,
+                    DeferredArmPattern::PendingChoice(pending) => finish_pending_choice_pattern(
+                        pending,
+                        subject_type,
+                        completion.session_services().type_interner.environment(),
+                    )?,
+                    DeferredArmPattern::PendingOption(pending) => {
+                        finish_pending_option_pattern(pending, subject_type, completion)?
+                    }
+                    DeferredArmPattern::Retained(_) => {
+                        return Err(DirectiveFrame::wrong_owner().into());
+                    }
+                };
+                return finish_match_pattern(
+                    frame,
+                    PendingArm {
+                        scrutinee,
+                        subject_type,
+                        pattern,
+                        body,
+                        retained,
+                    },
+                    guard,
+                    receiver,
+                    completion,
+                );
+            }
+        };
+        let expected = ExpectedType::NumericLiteral(option_inner.unwrap_or(subject_type));
+        let result =
+            completion.resolve_fragment(draft.value.items, expected, &draft.value.value_mode);
+        frame.phase = NumericMatchPhase::Pattern {
+            scrutinee,
+            subject_type,
+            relational: draft.relational,
+            option_inner,
+            guard,
+            body,
+            retained,
+        };
+        continue_match_result(frame, result, receiver, completion)
+    } else if let Some(body) = frame.default.take() {
+        let result = match receiver {
+            DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body),
+            DeferredMatchBodyReceiver::Own(expectations) => {
+                completion.resolve_deferred_body_with_expectations(body, expectations)
+            }
+        };
+        frame.phase = NumericMatchPhase::Default { scrutinee };
+        continue_match_body(frame, result)
+    } else {
+        Ok(MatchProgress::Finished(ResumedMatchBlock {
+            scrutinee: scrutinee.id(),
+            arms: frame.resolved_arms,
+            default: None,
+            exhaustiveness: frame.exhaustiveness,
+            span: frame.span,
+        }))
+    }
+}
+
+fn finish_match_pattern<'env>(
+    mut frame: NumericMatchFrame,
+    arm: PendingArm,
+    guard: Option<StatementExpression>,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let services = completion.session_services();
+    ensure_pattern_compatible_with_subject(
+        &arm.pattern,
+        arm.subject_type,
+        services.type_interner.environment(),
+    )?;
+    if let Some(guard) = guard {
+        let result = completion.resolve_statement_expression(guard);
+        frame.phase = NumericMatchPhase::Guard(arm);
+        continue_match_result(frame, result, receiver, completion)
+    } else {
+        finish_match_guard(frame, arm, None, receiver, completion)
+    }
+}
+
+fn finish_match_guard<'env>(
+    mut frame: NumericMatchFrame,
+    arm: PendingArm,
+    guard: Option<OwnedExpr>,
+    receiver: DeferredMatchBodyReceiver<'_>,
+    completion: &mut impl DeferredExpressionCompletion<'env>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let PendingArm {
+        scrutinee,
+        subject_type,
+        pattern,
+        body,
+        retained,
+    } = arm;
+    if retained {
+        let services = completion.session_services();
+        if frame
+            .coverage
+            .record_arm(&pattern, guard.is_some(), None, services.const_values)
+            .unreachable
+        {
+            services
+                .context
+                .emit_warning(choices_control_flow::unreachable_match_arm(pattern.span()));
+        }
+    }
+    let result = match receiver {
+        DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body),
+        DeferredMatchBodyReceiver::Own(expectations) => {
+            completion.resolve_deferred_body_with_expectations(body, expectations)
+        }
+    };
+    frame.phase = NumericMatchPhase::Body {
+        scrutinee,
+        subject_type,
+        pattern,
+        guard,
+    };
+    continue_match_body(frame, result)
+}
+
+fn continue_match_body(
+    frame: NumericMatchFrame,
+    result: Result<Vec<AstNode>, ExpressionParseError>,
+) -> Result<MatchProgress, ExpressionParseError> {
+    let (body, mut frame) = retain_match(result, frame)?;
+    match std::mem::replace(&mut frame.phase, NumericMatchPhase::Subject) {
+        NumericMatchPhase::Body {
+            scrutinee,
+            subject_type,
+            pattern,
+            guard,
+        } => {
+            frame.resolved_arms.push(MatchArm {
+                pattern,
+                guard: guard.map(OwnedExpr::id),
+                body,
+            });
+            Ok(MatchProgress::Next(frame, scrutinee, subject_type))
+        }
+        NumericMatchPhase::Default { scrutinee } => {
+            Ok(MatchProgress::Finished(ResumedMatchBlock {
+                scrutinee: scrutinee.id(),
+                arms: frame.resolved_arms,
+                default: Some(body),
+                exhaustiveness: frame.exhaustiveness,
+                span: frame.span,
+            }))
+        }
+        _ => Err(DirectiveFrame::wrong_owner().into()),
+    }
+}
+
+pub(crate) fn consume_decision_open(
+    token_stream: &mut AstCursor,
+    construct: SourceScopeConstruct,
+) -> BranchingResult<ScopeOpening> {
+    if token_stream.current_tag() != TokenTag::OPEN_CURLY {
+        return Err(expected_opening_brace(token_stream.current_span()));
+    }
+    let opening = scope_opening_at(token_stream, token_stream.position(), construct)?;
+    token_stream.advance();
+    Ok(opening)
+}
+
+pub(crate) fn consume_decision_close(
+    token_stream: &mut AstCursor,
+    opening: ScopeOpening,
+) -> BranchingResult<()> {
+    match token_stream.current_tag() {
+        TokenTag::CLOSE_CURLY => {
+            token_stream.advance();
+            Ok(())
+        }
+        TokenTag::EOF => Err(branching_error(token_lexical::unclosed_source_scope(
+            opening.construct,
+            Some(token_stream.current_span()),
+            opening.label_span,
+            None,
+        ))),
+        TokenTag::WHEN => Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::WhenArmRequiresSubjectlessIf,
+            Some(token_stream.current_span()),
+        )
+        .into()),
+        TokenTag::ELSE => Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::DuplicateElseArm,
+            Some(token_stream.current_span()),
+        )
+        .into()),
+        _ => Err(expected_arm(token_stream)),
+    }
+}
+
+pub(crate) fn consume_else(token_stream: &mut AstCursor) -> BranchingResult<()> {
+    require_line_initial_arm(token_stream)?;
+    let arm_span = token_stream.current_span();
+    if token_stream.peek_next_tag() == Some(TokenTag::IF) {
+        return Err(choices_control_flow::invalid_control_flow_statement(
+            InvalidControlFlowStatementReason::ElseIfUnsupported,
+            Some(arm_span),
+        )
+        .into());
+    }
+    token_stream.advance();
+    consume_arm_colon(token_stream, arm_span)
+}
+
+fn require_final_else(
+    token_stream: &mut AstCursor,
+    first_arm_missing: bool,
+    seen_else: bool,
+) -> BranchingResult<()> {
+    if first_arm_missing || seen_else {
+        let reason = if first_arm_missing {
+            InvalidControlFlowStatementReason::CaseRequiredBeforeElse
+        } else {
+            InvalidControlFlowStatementReason::DuplicateElseArm
+        };
+        return Err(choices_control_flow::invalid_control_flow_statement(
+            reason,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
+    consume_else(token_stream)
+}
+
+fn begin_case(token_stream: &mut AstCursor, seen_else: bool) -> BranchingResult<SourceSpan> {
+    require_line_initial_arm(token_stream)?;
+    let arm_span = token_stream.current_span();
+    if seen_else {
+        return Err(choices_control_flow::invalid_match_arm(
+            InvalidMatchArmReason::ArmAfterElse,
+            Some(arm_span),
+        )
+        .into());
+    }
+    token_stream.advance();
+    if token_stream.current_tag() == TokenTag::COLON {
+        return Err(choices_control_flow::invalid_match_arm(
+            InvalidMatchArmReason::ExpectedArmHeader,
+            Some(arm_span),
+        )
+        .into());
+    }
+    if decision_header_boundary(token_stream, &[TokenTag::COLON, TokenTag::CATCH])?.is_none() {
+        advance_to_arm_boundary(token_stream)?;
+        return Err(missing_arm_colon(arm_span));
+    }
+    Ok(arm_span)
+}
+
+fn mixed_arms(token_stream: &AstCursor) -> ExpressionParseError {
+    choices_control_flow::invalid_match_arm(
+        InvalidMatchArmReason::MixedCaseAndWhen,
+        Some(token_stream.current_span()),
+    )
+    .into()
+}
+
+fn expected_arm(token_stream: &AstCursor) -> ExpressionParseError {
+    choices_control_flow::invalid_match_arm(
+        InvalidMatchArmReason::ExpectedArmHeader,
+        Some(token_stream.current_span()),
+    )
+    .into()
+}
+
+fn empty_arm_body(span: SourceSpan) -> ExpressionParseError {
+    choices_control_flow::invalid_match_arm(InvalidMatchArmReason::MissingBody, Some(span)).into()
+}
+
+fn empty_value_fallback(span: SourceSpan) -> ExpressionParseError {
+    choices_control_flow::invalid_control_flow_statement(
+        InvalidControlFlowStatementReason::ValueIfBranchFallsThrough,
+        Some(span),
+    )
+    .into()
+}
+
 #[allow(
     clippy::too_many_arguments,
-    reason = "else arm parsing keeps the token stream, scope, mutable interner/builder/constant/warning/string/path state as separate borrows"
+    reason = "nested body parsing shares the enclosing body's parser state"
 )]
-fn parse_else_arm(
+fn parse_scoped_body(
     token_stream: &mut AstCursor,
-    match_context: &ScopeContext,
+    scope_context: ScopeContext,
+    opening: ScopeOpening,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     warnings: &mut DiagnosticBag,
-    is_statement_match: bool,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> BranchingResult<(MatchBody, TokenIndex)> {
-    token_stream.advance();
-    token_stream.skip_newlines();
-
-    if token_stream.current_tag() == TokenTag::ARROW {
-        return Err(branching_error(choices_control_flow::invalid_match_arm(
-            InvalidMatchArmReason::InvalidArrow,
-            Some(token_stream.current_span()),
-        )));
-    }
-
-    if token_stream.current_tag() != TokenTag::FAT_ARROW {
-        return Err(branching_error(
-            choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::ExpectedFatArrow,
-                Some(token_stream.current_span()),
-            ),
-        ));
-    }
-    let arrow_site = current_token_index(token_stream)?;
-
-    token_stream.advance();
-    let arm_context =
-        new_match_arm_body_context(match_context, is_statement_match, string_table, path_fork)?;
-    let arm_scope = arm_context.scope;
-    let body = MatchBody::from_parsed(
-        parse_function_body_statements(
-            token_stream,
-            arm_context,
-            None,
-            type_interner,
-            expression_builder,
-            const_values,
-            warnings,
-            string_table,
-            path_fork,
-        )?,
-        arm_scope,
-    );
-    Ok((body, arrow_site))
+) -> BranchingResult<MatchBody> {
+    let scope = scope_context.scope;
+    let body = parse_function_body_statements(
+        token_stream,
+        scope_context,
+        Some(opening),
+        type_interner,
+        expression_builder,
+        const_values,
+        warnings,
+        string_table,
+        path_fork,
+    )?;
+    Ok(MatchBody::from_parsed(body, scope))
 }
 
-/// Parse a single `<pattern> => <body>` arm.
-///
-/// WHAT: delegates reusable pattern/guard parsing to `match_headers`, then validates the statement
-/// `=>` separator and parses the arm body into its retained-capable representation.
-/// WHY: `branching.rs` stays the owner of statement body parsing while template
-/// match work can reuse the same header parser without entering this path.
-///
-/// Returns the parsed arm and the canonical index of its `=>`, which the match closer uses as the
-/// effective opening site when this arm is terminal.
-///
-/// ENTRY INVARIANT: the token stream is already positioned at the first token of the
-/// pattern; this function does not advance before parsing.
+/// Parse one full-match arm; the already consumed `case` fixes this depth even on an invalid header.
 #[allow(
     clippy::too_many_arguments,
-    reason = "match arm parsing keeps the subject, token stream, scope, mutable interner/builder/constant/warning/string/path state as separate borrows"
+    reason = "the selected subject, arm boundary and body parser state are independent inputs"
 )]
 fn parse_match_arm(
     subject: &MatchSubject,
+    subject_expression: &StatementExpression,
     token_stream: &mut AstCursor,
     match_context: &ScopeContext,
+    opening: ScopeOpening,
+    arm_span: SourceSpan,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
@@ -1283,72 +1617,424 @@ fn parse_match_arm(
     is_statement_match: bool,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> BranchingResult<(ParsedMatchArm, TokenIndex)> {
+) -> BranchingResult<ParsedMatchArm> {
+    let saved = match_context.directive_frame_if(|frame| {
+        matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::MatchBody(_)))
+    });
+    let (header, colon_span) = if let Some(DirectiveFrame::Decision(saved)) = saved {
+        let DecisionWait::MatchBody(saved) = *saved else {
+            return Err(DirectiveFrame::wrong_owner().into());
+        };
+        token_stream.set_position(saved.position)?;
+        (
+            ParsedMatchArmHeader {
+                pattern: saved.pattern,
+                guard: saved.guard,
+                arm_scope: saved.scope.resume(match_context),
+                matched_choice_variant: saved.matched_choice_variant,
+                pattern_span: saved.pattern_span,
+            },
+            saved.colon_span,
+        )
+    } else {
+        // The arm header owns its capture identities. A sibling may reuse the same name.
+        let arm_context =
+            match_context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
+        let header = parse_match_arm_header(
+            subject,
+            subject_expression,
+            token_stream,
+            &arm_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            &[TokenTag::COLON],
+            string_table,
+            path_fork,
+        )?;
+        let colon_span = token_stream.current_span();
+        consume_arm_colon(token_stream, arm_span)?;
+        (header, colon_span)
+    };
     let ParsedMatchArmHeader {
         pattern,
         guard,
         arm_scope,
         matched_choice_variant,
         pattern_span,
-    } = parse_match_arm_header(
-        subject,
+    } = header;
+    let position = token_stream.position();
+    let body_context =
+        new_match_arm_body_context(&arm_scope, is_statement_match, string_table, path_fork)?;
+    let body = match parse_scoped_body(
         token_stream,
-        match_context,
+        body_context,
+        opening,
         type_interner,
         expression_builder,
         const_values,
-        &[TokenTag::FAT_ARROW],
+        warnings,
         string_table,
         path_fork,
-    )?;
-
-    if token_stream.current_tag() != TokenTag::FAT_ARROW {
-        return Err(branching_error(
-            choices_control_flow::invalid_control_flow_statement(
-                InvalidControlFlowStatementReason::ExpectedFatArrow,
-                Some(token_stream.current_span()),
-            ),
-        ));
+    ) {
+        Ok(body) => body,
+        Err(error) => {
+            return DirectiveFrame::retain(Err(error), || {
+                DirectiveFrame::Decision(Box::new(DecisionWait::MatchBody(MatchArmBodyWait {
+                    pattern,
+                    guard,
+                    scope: arm_scope.suspend(),
+                    matched_choice_variant,
+                    pattern_span,
+                    colon_span,
+                    position,
+                })))
+            });
+        }
+    };
+    if body.is_empty() {
+        return Err(empty_arm_body(colon_span));
     }
 
-    let arrow_span = Some(token_stream.current_span());
-    let arrow_site = current_token_index(token_stream)?;
-    token_stream.advance();
-    let arm_body_context =
-        new_match_arm_body_context(&arm_scope, is_statement_match, string_table, path_fork)?;
-    let arm_body_scope = arm_body_context.scope;
-    let body = MatchBody::from_parsed(
-        parse_function_body_statements(
-            token_stream,
-            arm_body_context,
-            None,
-            type_interner,
-            expression_builder,
-            const_values,
-            warnings,
-            string_table,
-            path_fork,
-        )?,
-        arm_body_scope,
-    );
+    Ok(ParsedMatchArm {
+        pattern,
+        guard,
+        body,
+        matched_choice_variant,
+        pattern_span,
+    })
+}
 
-    if is_statement_match && body.is_empty() {
-        return Err(branching_error(choices_control_flow::invalid_match_arm(
-            InvalidMatchArmReason::MissingBody,
-            arrow_span,
-        )));
+/// Ordered subjects are independent. Only entering a false edge can evaluate the next
+/// subject, and only entering a success body makes that arm's bindings available.
+pub(crate) struct OrderedDecision {
+    arms: Vec<OrderedArm>,
+    fallback: DeferredBody,
+    request_end: usize,
+}
+
+pub(crate) struct OrderedArm {
+    pub(crate) predicate: ParsedPredicateHeader,
+    pub(crate) body: DeferredBody,
+    span: SourceSpan,
+    remaining_scope: PathId,
+    then_request_start: usize,
+    then_request_end: usize,
+}
+
+impl OrderedDecision {
+    /// The value receiver uses the existing outer `If` / `Match` value expression. Its nested
+    /// false edges are ordinary statements using that same value target.
+    pub(crate) fn into_first(
+        self,
+        context: &ScopeContext,
+    ) -> BranchingResult<(ParsedBinaryDecision, PathId)> {
+        let mut arms = self.arms.into_iter();
+        let first = arms.next().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "ordered predicate dispatch admitted no case arm",
+            )
+        })?;
+        let mut tail = self.fallback;
+        for arm in arms.rev() {
+            let span = Some(arm.span);
+            tail = arm.lower(tail, self.request_end, span, context)?;
+        }
+        let scope = first.remaining_scope;
+        Ok((first.into_binary(tail, self.request_end), scope))
     }
 
-    Ok((
-        ParsedMatchArm {
-            pattern,
-            guard,
-            body,
-            matched_choice_variant,
-            pattern_span,
-        },
-        arrow_site,
-    ))
+    fn lower(
+        self,
+        context: &ScopeContext,
+        span: Option<SourceSpan>,
+    ) -> BranchingResult<DeferredBody> {
+        let (binary, scope) = self.into_first(context)?;
+        let mut draft = BodyDraft::new();
+        publish_binary_decision(binary, span, context, scope, &mut draft)?;
+        Ok(DeferredBody { draft, scope })
+    }
+}
+
+impl OrderedArm {
+    fn into_binary(self, tail: DeferredBody, request_end: usize) -> ParsedBinaryDecision {
+        ParsedBinaryDecision {
+            predicate: self.predicate,
+            then_body: self.body,
+            else_body: Some(tail),
+            requests: BranchRequests {
+                then_start: self.then_request_start,
+                then_end: self.then_request_end,
+                else_end: request_end,
+            },
+        }
+    }
+
+    fn lower(
+        self,
+        tail: DeferredBody,
+        request_end: usize,
+        span: Option<SourceSpan>,
+        context: &ScopeContext,
+    ) -> BranchingResult<DeferredBody> {
+        let scope = self.remaining_scope;
+        let binary = self.into_binary(tail, request_end);
+        let mut draft = BodyDraft::new();
+        publish_binary_decision(binary, span, context, scope, &mut draft)?;
+        Ok(DeferredBody { draft, scope })
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "ordered decisions share the body parser's state and optional receiving target"
+)]
+pub(crate) fn parse_ordered_decision(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    warnings: &mut DiagnosticBag,
+    active_value_target: Option<ActiveValueProductionTarget>,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> BranchingResult<OrderedDecision> {
+    let is_statement = active_value_target.is_none();
+    let saved = context.directive_frame_if(|frame| {
+        matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::Ordered(_)))
+    });
+    let (opening, mut decision_context, mut arms, mut fallback) =
+        if let Some(DirectiveFrame::Decision(saved)) = saved {
+            let DecisionWait::Ordered(saved) = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            token_stream.set_position(saved.position)?;
+            warnings.append(saved.warnings);
+            (
+                saved.opening,
+                saved.scope.resume(context),
+                saved.arms,
+                saved.fallback,
+            )
+        } else {
+            let opening = consume_decision_open(token_stream, SourceScopeConstruct::MatchBlock)?;
+            let mut scope =
+                context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
+            if let Some(target) = active_value_target {
+                scope.active_value_target = Some(target);
+            }
+            (opening, scope, Vec::new(), None)
+        };
+    loop {
+        token_stream.skip_newlines();
+        let position = token_stream.position();
+        let arm = match token_stream.current_tag() {
+            TokenTag::CASE => {
+                let arm_span = begin_case(token_stream, fallback.is_some())?;
+                // A flat list becomes nested false edges. Bound the resulting tree before
+                // construction: visitors and destruction both consume native stack. Derive
+                // depth from the completed prefix so resuming this case never charges twice.
+                const MAX_ORDERED_DEPTH: usize = 64;
+                decision_context.ordered_depth = context.ordered_depth + arms.len() + 1;
+                if decision_context.ordered_depth > MAX_ORDERED_DEPTH {
+                    return Err(branching_error(token_lexical::compiler_capacity_exceeded(
+                        AstCapacityResource::OrderedDecisionDepth,
+                        Some(arm_span),
+                    )));
+                }
+                parse_ordered_arm(
+                    token_stream,
+                    &decision_context,
+                    opening,
+                    arm_span,
+                    is_statement,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    warnings,
+                    string_table,
+                    path_fork,
+                )
+                .map(OrderedArmBody::Case)
+            }
+            TokenTag::ELSE => {
+                let arm_span = token_stream.current_span();
+                require_final_else(token_stream, arms.is_empty(), fallback.is_some())?;
+                let body_context = new_match_arm_body_context(
+                    &decision_context,
+                    is_statement,
+                    string_table,
+                    path_fork,
+                )?;
+                parse_scoped_body(
+                    token_stream,
+                    body_context,
+                    opening,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    warnings,
+                    string_table,
+                    path_fork,
+                )
+                .map(|body| OrderedArmBody::Else(body, arm_span))
+            }
+            TokenTag::CLOSE_CURLY => {
+                let Some(fallback) = fallback else {
+                    return Err(choices_control_flow::invalid_control_flow_statement(
+                        InvalidControlFlowStatementReason::OrderedDecisionMissingElse,
+                        Some(token_stream.current_span()),
+                    )
+                    .into());
+                };
+                consume_decision_close(token_stream, opening)?;
+                return Ok(OrderedDecision {
+                    arms,
+                    fallback,
+                    request_end: context.generic_request_checkpoint(),
+                });
+            }
+            TokenTag::EOF => {
+                return Err(branching_error(token_lexical::unclosed_source_scope(
+                    opening.construct,
+                    Some(token_stream.current_span()),
+                    opening.label_span,
+                    None,
+                )));
+            }
+            TokenTag::WHEN => return Err(mixed_arms(token_stream)),
+            _ => return Err(expected_arm(token_stream)),
+        };
+        match arm {
+            Ok(OrderedArmBody::Case(arm)) => arms.push(arm),
+            Ok(OrderedArmBody::Else(body, span)) => {
+                if !is_statement && body.is_empty() {
+                    return Err(empty_value_fallback(span));
+                }
+                fallback = Some(body.into_deferred());
+            }
+            Err(error) => {
+                return DirectiveFrame::retain(Err(error), || {
+                    DirectiveFrame::Decision(Box::new(DecisionWait::Ordered(OrderedWait {
+                        opening,
+                        scope: decision_context.suspend(),
+                        position,
+                        arms,
+                        fallback,
+                        warnings: std::mem::take(warnings),
+                    })))
+                });
+            }
+        }
+    }
+}
+
+enum OrderedArmBody {
+    Case(OrderedArm),
+    Else(MatchBody, SourceSpan),
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the case boundary and body receiving mode are independent inputs"
+)]
+fn parse_ordered_arm(
+    token_stream: &mut AstCursor,
+    decision_context: &ScopeContext,
+    opening: ScopeOpening,
+    arm_span: SourceSpan,
+    is_statement: bool,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    warnings: &mut DiagnosticBag,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> BranchingResult<OrderedArm> {
+    let saved = decision_context.directive_frame_if(|frame| {
+        matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::OrderedBody(_)))
+    });
+    let (predicate, colon_span, then_request_start) =
+        if let Some(DirectiveFrame::Decision(saved)) = saved {
+            let DecisionWait::OrderedBody(saved) = *saved else {
+                return Err(DirectiveFrame::wrong_owner().into());
+            };
+            token_stream.set_position(saved.position)?;
+            (
+                saved
+                    .predicate
+                    .map_scope(|scope| scope.resume(decision_context)),
+                saved.colon_span,
+                saved.then_request_start,
+            )
+        } else {
+            let predicate = parse_predicate(
+                token_stream,
+                decision_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                &[TokenTag::COLON],
+                PredicateReceiver::Ordinary,
+                string_table,
+                path_fork,
+            )?;
+            let colon_span = token_stream.current_span();
+            consume_arm_colon(token_stream, arm_span)?;
+            (
+                predicate,
+                colon_span,
+                decision_context.generic_request_checkpoint(),
+            )
+        };
+    let position = token_stream.position();
+    let attempt_scope = match &predicate {
+        ParsedPredicateHeader::Bool(_) => decision_context,
+        ParsedPredicateHeader::Pattern(pattern) => &pattern.arm_scope,
+    };
+    let body_context =
+        new_match_arm_body_context(attempt_scope, is_statement, string_table, path_fork)?;
+    let body = match parse_scoped_body(
+        token_stream,
+        body_context,
+        opening,
+        type_interner,
+        expression_builder,
+        const_values,
+        warnings,
+        string_table,
+        path_fork,
+    ) {
+        Ok(body) => body,
+        Err(error) => {
+            return DirectiveFrame::retain(Err(error), || {
+                DirectiveFrame::Decision(Box::new(DecisionWait::OrderedBody(OrderedArmBodyWait {
+                    predicate: predicate.map_scope(|scope| scope.suspend()),
+                    colon_span,
+                    then_request_start,
+                    position,
+                })))
+            });
+        }
+    };
+    if body.is_empty() {
+        return Err(empty_arm_body(colon_span));
+    }
+    let then_request_end = decision_context.generic_request_checkpoint();
+    // A false-edge scope contains the next test, not its successful capture bindings.
+    let remaining_scope = decision_context
+        .new_child_control_flow(ContextKind::Branch, string_table, path_fork)?
+        .scope;
+    Ok(OrderedArm {
+        predicate,
+        body: body.into_deferred(),
+        span: arm_span,
+        remaining_scope,
+        then_request_start,
+        then_request_end,
+    })
 }
 
 fn new_match_arm_body_context(
@@ -1357,6 +2043,9 @@ fn new_match_arm_body_context(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<ScopeContext, crate::compiler_frontend::compiler_messages::DiagnosticDraft> {
+    if let Some(scope) = match_context.suspended_statement_scope() {
+        return Ok(scope);
+    }
     let active_value_target = match_context.active_value_target.clone();
     let mut arm_context =
         match_context.new_child_control_flow(ContextKind::MatchArm, string_table, path_fork)?;

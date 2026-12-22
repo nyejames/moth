@@ -1,9 +1,9 @@
 -- U64 equality above the signed range under the I64/U64 domain: choice
 -- payloads, optional wrapping and scalar comparison all stay exact where
 -- a signed reinterpretation would fail.
-Holder ::
-    Single | value U64 |,
-;
+Holder = (:
+    Single = ( value U64 ),
+)
 
 chosen Holder = Holder::Single(18446744073709551615)
 same = chosen is Holder::Single(18446744073709551615)
@@ -19,4 +19,5 @@ just_above_signed U64 = 9223372036854775807
 optional_same = maybe_huge is huge
 optional_different = maybe_huge is just_above_signed
 
-~[:uint_int64_choice_equality same=[same] different=[different] above_signed=[above_signed] above_not_max=[above_not_max] optional_same=[optional_same] optional_different=[optional_different]]
+$runtime
+[:uint_int64_choice_equality same=[same] different=[different] above_signed=[above_signed] above_not_max=[above_not_max] optional_same=[optional_same] optional_different=[optional_different]]

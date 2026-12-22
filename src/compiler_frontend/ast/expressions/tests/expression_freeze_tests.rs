@@ -3,6 +3,7 @@ use super::*;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallPassingMode};
+use crate::compiler_frontend::ast::expressions::expression_rewrite::promote_replacement;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ConstructorField, ExprId, ExpressionOp, HandlingId, HandlingRecord,
     MapEntry, OwnedExpr, PlaceId, PlaceProjection, PlaceRecord, ResolvedArgument, ResolvedCall,
@@ -164,12 +165,12 @@ fn mostly_folded_producers_release_payloads_and_preserve_same_typed_slot_values(
     // The unused generic's validation graph leaves freeze roots, while same-typed folded
     // result slots deliberately have different values to expose a remapping swap.
     let (ast, paths, strings) = parse_single_file_ast(
-        "identity type T |value T| -> T:\n\
+        "identity type T {value T  -> T:\n\
              return value\n\
-         ;\n\
-         pair || -> I32, I32:\n\
+         }\n\
+         pair {  -> I32, I32:\n\
              return ((1 + 2) * (3 + 4)) + (5 * 6), ((9 - 3) * 2) + (7 - 4)\n\
-         ;\n",
+         }\n",
     );
     let body = function_body_by_name(&ast, &paths, &strings, "pair");
     let NodeKind::Return(values) = &body[0].kind else {
@@ -282,6 +283,39 @@ fn reachable_template_fails_without_rewriting_caller_roots() {
         places: Vec::new(),
     };
     assert!(builder.freeze(&mut roots).is_err());
+    assert_eq!(roots.expressions, vec![parent.id()]);
+}
+
+#[test]
+fn freeze_rejects_pending_field_default_inside_a_completed_struct() {
+    let mut builder = AstExpressionBuilder::new().unwrap();
+    let pending = builder
+        .pending_default(PathId::ROOT, builtin_type_ids::BOOL, None)
+        .expect("pending default leaf");
+    let fields = builder
+        .append_constructor_fields(
+            vec![ConstructorField {
+                name: PathId::ROOT,
+                authored_ordinal: None,
+                slot: 0,
+                value: pending,
+            }],
+            None,
+        )
+        .expect("struct fields");
+    let parent = row(&mut builder, ExpressionOp::Struct { fields });
+    let mut roots = Roots {
+        expressions: vec![parent.id()],
+        places: Vec::new(),
+    };
+    let error = builder
+        .freeze(&mut roots)
+        .expect_err("pending field default must be rejected before freeze");
+    assert!(
+        error.message().contains("pending field default"),
+        "unexpected freeze error: {}",
+        error.message()
+    );
     assert_eq!(roots.expressions, vec![parent.id()]);
 }
 
@@ -502,6 +536,7 @@ fn call_arguments_constructor_fields_and_handling_side_ids_move_once() {
         value,
         target_param: None,
         parameter_slot: None,
+        authored_ordinal: None,
         access_mode: CallAccessMode::Shared,
         passing_mode: CallPassingMode::Shared,
         span: None,
@@ -529,6 +564,7 @@ fn call_arguments_constructor_fields_and_handling_side_ids_move_once() {
     let make_call = |arguments| ResolvedCall {
         target: ResolvedCallableTarget::Function(PathId::ROOT),
         evaluation: CallableEvaluation::Runtime,
+        receiver_access: Some(CallAccessMode::Mutable),
         arguments,
         handling: Some(handling),
         requires_external_float_validation: true,
@@ -548,11 +584,18 @@ fn call_arguments_constructor_fields_and_handling_side_ids_move_once() {
             call,
         },
     );
+    let snapshot = builder
+        .view_owned(call_root)
+        .expect("method call view")
+        .to_owned_completed_input(&builder)
+        .expect("method call snapshot");
+    let call_root = promote_replacement(&mut builder, snapshot).expect("reassembled method call");
     builder
         .append_constructor_fields(
             vec![ConstructorField {
                 name: PathId::ROOT,
                 slot: 0,
+                authored_ordinal: None,
                 value: leaf,
             }],
             None,
@@ -563,6 +606,7 @@ fn call_arguments_constructor_fields_and_handling_side_ids_move_once() {
             vec![ConstructorField {
                 name: PathId::ROOT,
                 slot: 2,
+                authored_ordinal: None,
                 value: call_root,
             }],
             None,
@@ -578,6 +622,10 @@ fn call_arguments_constructor_fields_and_handling_side_ids_move_once() {
     assert_eq!(store.arguments[0].value, ExprId::at(0));
     assert_eq!(store.arguments[0].parameter_slot, None);
     assert_eq!(store.calls.len(), 1);
+    assert_eq!(
+        store.calls[0].receiver_access,
+        Some(CallAccessMode::Mutable)
+    );
     assert_eq!(store.calls[0].arguments.start, 0);
     assert_eq!(store.calls[0].handling, Some(HandlingId::at(0)));
     assert!(store.calls[0].requires_external_float_validation);

@@ -28,7 +28,6 @@ use crate::compiler_frontend::ast::ast_nodes::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
-use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
@@ -40,7 +39,7 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     FileRole, Header, HeaderKind, RetainedDependencyClause,
 };
 use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
-use crate::compiler_frontend::headers::types::DependencySelection;
+use crate::compiler_frontend::headers::types::{DependencySelection, RequiredDependency};
 use crate::compiler_frontend::source::{SourceDatabase, SourceId, SourceSlot, SourceSpan};
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -130,8 +129,7 @@ pub(crate) struct ModuleRootBoundary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GenericDeclarationKind {
     Function,
-    Struct,
-    Choice,
+    Custom,
 }
 
 /// Dense module-local identity assigned when Stage 3 finalises declaration order.
@@ -164,8 +162,7 @@ pub(crate) struct OrderedSemanticDeclaration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OrderedSemanticDeclarationKind {
     TypeAlias,
-    Struct,
-    Choice,
+    Custom,
     Constant,
     Trait,
     Function,
@@ -265,7 +262,7 @@ pub(crate) struct ModuleSymbols {
     pub(crate) builtin_visible_symbol_paths: FxHashSet<PathId>,
     pub(crate) builtin_struct_ast_nodes: Vec<AstNode>,
     pub(crate) resolved_struct_fields_by_path: FxHashMap<PathId, Vec<Declaration>>,
-    pub(crate) struct_source_by_path: FxHashMap<PathId, PathId>,
+    pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
     pub(crate) folded_defaults_by_field_path: FxHashMap<PathId, PublicFoldedValue>,
 
     // Receiver-method paths detected during header parsing.
@@ -275,6 +272,9 @@ pub(crate) struct ModuleSymbols {
     // WHY: header stage needs to distinguish receiver methods from ordinary functions for
     //      namespace-record shape and direct-selection dependency routing without re-resolving signatures.
     pub(crate) receiver_method_paths: FxHashSet<PathId>,
+    /// Hard Stage 3 prerequisites keyed by declaration or const parameter-default slot.
+    /// Typed call demands separately schedule callable bodies and omitted defaults.
+    pub(crate) const_declaration_prerequisites: Option<FxHashMap<PathId, Vec<RequiredDependency>>>,
     // Best-effort receiver type name from the parsed signature.
     // WHY: binding a struct also binds same-surface methods for that struct only. The header
     //      stage has not resolved semantic receiver types yet, but the parsed receiver name is
@@ -435,9 +435,10 @@ impl ModuleSymbols {
             builtin_visible_symbol_paths: FxHashSet::default(),
             builtin_struct_ast_nodes: Vec::new(),
             resolved_struct_fields_by_path: FxHashMap::default(),
-            struct_source_by_path: FxHashMap::default(),
+            nominal_source_by_path: FxHashMap::default(),
             folded_defaults_by_field_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
+            const_declaration_prerequisites: None,
             receiver_method_receiver_names: FxHashMap::default(),
             type_alias_paths: FxHashSet::default(),
             nominal_type_paths: FxHashSet::default(),
@@ -460,10 +461,7 @@ impl ModuleSymbols {
     /// WHY: declarations must be in the same topological order as the sorted headers so that
     /// all AST passes see dependencies before dependents. The order-independent maps were already
     /// built during `prepare_header_syntax`; only these ordered records require sorted input.
-    pub(crate) fn build_sorted_declarations(
-        &mut self,
-        sorted_headers: &[Header],
-    ) -> Result<(), DiagnosticDraft> {
+    pub(crate) fn build_sorted_declarations(&mut self, sorted_headers: &[Header]) {
         self.ordered_semantic_declarations.clear();
         self.compiler_owned_declarations.clear();
 
@@ -487,7 +485,6 @@ impl ModuleSymbols {
         // Append staged builtin declarations after all user-defined declarations.
         self.compiler_owned_declarations
             .append(&mut self.builtin_declarations);
-        Ok(())
     }
 }
 
@@ -496,13 +493,12 @@ fn ordered_semantic_declaration_kind(
 ) -> Option<OrderedSemanticDeclarationKind> {
     match header_kind {
         HeaderKind::TypeAlias { .. } => Some(OrderedSemanticDeclarationKind::TypeAlias),
-        HeaderKind::Struct { .. } => Some(OrderedSemanticDeclarationKind::Struct),
-        HeaderKind::Choice { .. } => Some(OrderedSemanticDeclarationKind::Choice),
+        HeaderKind::Custom { .. } => Some(OrderedSemanticDeclarationKind::Custom),
         HeaderKind::Constant { .. } => Some(OrderedSemanticDeclarationKind::Constant),
         HeaderKind::Trait { .. } => Some(OrderedSemanticDeclarationKind::Trait),
         HeaderKind::Function { .. } => Some(OrderedSemanticDeclarationKind::Function),
         HeaderKind::ConstTemplate { .. }
-        | HeaderKind::StartFunction
+        | HeaderKind::StartFunction { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => None,
     }
@@ -524,25 +520,16 @@ fn declaration_from_header(header: &Header) -> Option<Declaration> {
             declaration,
             header.name_span,
         )),
-        HeaderKind::Struct { .. } => Some(Declaration {
+        HeaderKind::Custom { .. } => Some(Declaration {
             id: header.declaration_path,
             type_id: builtin_type_ids::NONE,
             type_syntax: None,
             value_mode: ValueMode::ImmutableReference,
-            value: DeclarationValue::Shell(DeclarationShell::Struct),
+            value: DeclarationValue::Shell(DeclarationShell::Custom),
             binding_span: header.name_span,
             config_contract: None,
         }),
-        HeaderKind::Choice { .. } => Some(Declaration {
-            id: header.declaration_path,
-            type_id: builtin_type_ids::NONE,
-            type_syntax: None,
-            value_mode: ValueMode::ImmutableReference,
-            value: DeclarationValue::Shell(DeclarationShell::Choice),
-            binding_span: header.name_span,
-            config_contract: None,
-        }),
-        HeaderKind::StartFunction => {
+        HeaderKind::StartFunction { .. } => {
             // The implicit entry is a typed AST node and a HIR-owned function, never a source
             // declaration. It owns no declaration path, symbol registration or binding surface.
             None
@@ -565,7 +552,6 @@ fn constant_declaration_placeholder(
     // references. Environment-owned annotations wait for AST type resolution.
     let type_id = match semantic_type {
         ParsedTypeRef::BuiltinBool { .. } => builtin_type_ids::BOOL,
-        ParsedTypeRef::BuiltinString { .. } => builtin_type_ids::STRING,
         ParsedTypeRef::BuiltinChar { .. } => builtin_type_ids::CHAR,
         ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => builtin_type_ids::fixed_scalar(scalar),
         _ => builtin_type_ids::NONE,

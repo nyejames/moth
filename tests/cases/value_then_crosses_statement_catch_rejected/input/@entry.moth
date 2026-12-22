@@ -1,13 +1,13 @@
-can_error || -> Error!:
+can_error {  -> Error!:
     return! Error("bad")
-;
+}
 
-value = if true:
-    can_error() catch:
+value = if true {
+    can_error() catch {
         then 1
-    ;
-else
+    }
+else:
     then 0
-;
+}
 
 io.line([: [value]])

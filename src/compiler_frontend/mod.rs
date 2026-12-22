@@ -51,6 +51,7 @@ pub(crate) mod build_config;
 pub(crate) mod builder_root_slots;
 pub(crate) mod builtins;
 pub(crate) mod canonical_type_identity;
+pub(crate) mod folded_template;
 pub(crate) mod folded_value;
 pub(crate) mod instrumentation;
 pub(crate) mod keywords;
@@ -109,12 +110,6 @@ pub(crate) use pipeline::{
 pub enum Flag {
     Release,
     HtmlWasm,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrontendBuildProfile {
-    Dev,
-    Release,
 }
 
 #[cfg(test)]

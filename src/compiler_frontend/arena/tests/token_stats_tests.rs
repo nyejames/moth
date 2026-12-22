@@ -57,16 +57,13 @@ fn simple_expression_classification() {
 #[test]
 fn template_tokens_are_classified() {
     let (stats, _string_table) = tokenize_source("t = [: hello ]");
-    assert!(
-        stats.template_markers >= 3,
-        "expected template markers, got {}",
-        stats.template_markers
-    );
+    assert_eq!(stats.template_markers, 1);
 }
 
 #[test]
-fn collection_delimiters_count_curly_braces_and_commas() {
-    let (stats, _string_table) = tokenize_source("values = {1, 2, 3}");
+fn collection_delimiters_count_brackets_and_commas() {
+    let (stats, _string_table) = tokenize_source("values = [1, 2, 3]");
 
     assert_eq!(stats.map_or_collection_delimiters, 4);
+    assert_eq!(stats.template_markers, 0);
 }

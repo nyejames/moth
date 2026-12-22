@@ -2,11 +2,11 @@ $export
 @intro content as intro_content
 
 $export
-LocalCard = |
+LocalCard = (
     title String,
-|
+)
 
 $export
-render_local || -> String:
+render_local {  -> String:
     return "runtime"
-;
+}

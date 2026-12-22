@@ -1,0 +1,4 @@
+text = "Hi"
+item = text.get(1) catch then '?'
+$runtime
+[:[item]]

@@ -16,9 +16,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, StructTypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
@@ -38,9 +36,9 @@ use crate::compiler_frontend::hir::functions::{
     HirFunction, HirFunctionOrigin, HirFunctionReturnContract,
 };
 use crate::compiler_frontend::hir::ids::{
-    BlockId, ChoiceId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
+    BlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
 };
-use crate::compiler_frontend::hir::module::{HirChoice, HirModule};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{
     HirFastStoreConversion, HirNumericOp, HirNumericOperands, NumericFailureMode,
 };
@@ -106,7 +104,6 @@ pub(super) struct TypeIds {
     pub(super) option_i32: TypeId,
     pub(super) error: TypeId,
     pub(super) input_handle: TypeId,
-    pub(super) choice_unit: TypeId,
     pub(super) collection_i32: TypeId,
     pub(super) map_string_i32: TypeId,
 }
@@ -178,12 +175,12 @@ pub(super) fn fixture_error_type(type_environment: &mut TypeEnvironment) -> Type
         return error_type_id;
     }
 
-    let (_, error_type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, error_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: PathId::ROOT,
-        fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        fields: Box::new([]),
+        variants: Box::new([]),
     });
     type_environment
         .register_canonical_identity(error_identity, error_type_id)
@@ -193,7 +190,7 @@ pub(super) fn fixture_error_type(type_environment: &mut TypeEnvironment) -> Type
 
 /// Registers the type surface this backend's tests exercise.
 ///
-/// Deliberately local to each backend: the JS lane registers option, choice, collection, map,
+/// Deliberately local to each backend: the JS lane registers option, collection, map,
 /// builtin Error and IO-input-handle types that the Wasm lane does not support, so the two
 /// `TypeIds` shapes are not equivalent and must not be merged.
 pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
@@ -211,14 +208,6 @@ pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
         Box::new([i32]),
     );
 
-    let choice_def = ChoiceTypeDefinition {
-        id: NominalTypeId(0), // overwritten by register_nominal_choice
-        path: PathId::ROOT,
-        variants: Box::new([]),
-        generic_parameters: None,
-    };
-    let (_, choice_unit) = env.register_nominal_choice(choice_def);
-
     let collection_i32 = env.intern_collection(i32, None);
     let map_string_i32 = env.intern_map(string, i32);
     let error = fixture_error_type(&mut env);
@@ -234,7 +223,6 @@ pub(super) fn build_type_environment() -> (TypeEnvironment, TypeIds) {
             option_i32,
             error,
             input_handle,
-            choice_unit,
             collection_i32,
             map_string_i32,
         },
@@ -310,7 +298,7 @@ pub(super) fn append_string_pieces(
 /// `function_name` is a backend-naming stand-in: production entries are nameless, so the
 /// compiler-owned entry reaches this lane through `start_function` alone.
 ///
-/// Deliberately local to each backend: the two signatures and their naming, region and choice
+/// Deliberately local to each backend: the two signatures and their naming and region
 /// seeding differ, so this is not the same operation under one name. Only the HIR node
 /// constructors are shared, from `compiler_frontend::tests::hir_fixture_support`.
 pub(super) fn build_module(
@@ -333,12 +321,6 @@ pub(super) fn build_module(
         .function_provenance
         .insert(function_id, Default::default());
     module.regions = vec![HirRegion::lexical(RegionId(0), None)];
-    module.choices = vec![HirChoice {
-        id: ChoiceId(0),
-        frontend_type_id: TypeId(0),
-        variants: vec![],
-    }];
-
     module
         .function_origins
         .insert(function_id, HirFunctionOrigin::EntryStart);
@@ -479,7 +461,7 @@ pub(super) fn lower_minimal_map_module(function_name: &str) -> String {
     .source
 }
 
-pub(super) fn default_config() -> JsLoweringConfig {
+pub(super) fn default_config() -> JsLoweringConfig<'static> {
     JsLoweringConfig::direct_js(false)
 }
 
@@ -489,7 +471,7 @@ pub(super) fn default_config() -> JsLoweringConfig {
 ///       then lowers through the standard configuration.
 /// WHY: fixtures differ only in their statement, locals and return shape, so one lowering tail
 ///      keeps the generated module scaffolding from drifting between them.
-fn lower_single_entry_module(
+pub(super) fn lower_single_entry_module(
     type_environment: TypeEnvironment,
     expressions: HirExpressionStore,
     block: HirBlock,

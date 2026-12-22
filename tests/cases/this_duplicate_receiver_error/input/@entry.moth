@@ -1,11 +1,11 @@
-First = |
+First = (
     value I32,
-|
+)
 
-Second = |
+Second = (
     value F64,
-|
+)
 
-bad |this First, this Second|:
+bad {this First, this Second :
     return 0
-;
+}

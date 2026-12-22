@@ -2,39 +2,40 @@
 @directives-basic content as directives_basic
 @constraints content as constraints
 @docs_styles navbar,
+    codeblock,
     section,
     language_theme_head,
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Directives"]]
-[$in description:["General compiler directives in Moth, including the template-head form, the source-modifier form, configuration, numeric constraints, builder slots and shared operand rules."]]
-[$in head:[language_theme_head]]
+[in title:["Directives and constraints"]]
+[in description:["Publish names, select arithmetic behaviour and require execution guarantees with must."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
-    # Directives
+    # Directives and constraints
 
-    `$` introduces a registered compiler directive. Template-head directives
-    already use this marker. The accepted source-modifier family adds next-construct
-    modifiers such as `$config` and later compiler-owned forms. HTML document
-    metadata uses direct const inserts in `@entry.moth` through builder slots.
+    A directive changes how Moth treats a piece of code. A constraint
+    asks Moth to prove something about it. For example, `$fast_math`
+    makes byte addition wrap. With `must NOT_FAIL`, Moth also checks
+    that the function can't let an error escape or reach a trap.
 
-    Template directives are implemented. The `$config` source modifier is
-    delivered for typed build inputs; later compiler-owned source forms remain
-    accepted design. No root-purpose directive exists: `@entry.moth` owns entry
-    eligibility, and `$entry` and `$page` are not source syntax.
+    For directives written inside brackets, see
+    @../template-directives (Template directives). For HTML page metadata, see
+    @../project-structure/#entry-config (Entry metadata and builder slots).
 ]
 
 [section:
     [doc_level:
-        [$in key:directive-pages]
-        [$in title:Directives]
-        [$in advanced:[directives]]
+        [in key:directive-pages]
+        [in title:Source directives]
+        [in advanced:[directives]]
 
         [directives_basic]
     ]
@@ -42,19 +43,41 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:constraints]
-        [$in title:Numeric constraints]
-        [$in advanced:[constraints]]
+        [in key:constraints]
+        [in title:Execution constraints]
+        [in advanced:[constraints]]
 
-        [$md: `$fast_math`, `$safe_math` and `$infallible` refine numeric behaviour on a function or complete statement. Ordinary checked arithmetic stays the default. Choose Advanced for placement, meanings, proof policy, external evidence and examples.]
+        [$md:
+            [codeblock, $code "moth":
+                $fast_math
+                increment {
+                    must NOT_FAIL,
+                    value U8 -> U8
+                :
+                    return value + 1
+                }
+            ]
+
+            `increment(255)` returns zero. Remove `$fast_math` and the
+            addition can overflow. Moth then rejects the function because
+            the error could escape.
+
+            - `must NOT_FAIL` rules out escaping errors and reachable traps.
+            - `must NOT_USE_FAST_MATH` rules out fast arithmetic, including in callees.
+            - `must NOT_SUSPEND` rules out waiting, including when joining child tasks.
+
+            Put constraints first in a callable's head. For a single runtime
+            statement, put either of the first two constraints on its own
+            line above it. A constraint never changes how the code runs.
+        ]
     ]
 ]
 
 [section:
     [doc_pager:
-        [$in previous_path:../templates/]
-        [$in previous_title:Templates]
-        [$in next_path:../project-structure/]
-        [$in next_title:Project structure]
+        [in previous_path:../memory/]
+        [in previous_title:Memory and lifetimes]
+        [in next_path:../project-structure/]
+        [in next_title:Project structure]
     ]
 ]

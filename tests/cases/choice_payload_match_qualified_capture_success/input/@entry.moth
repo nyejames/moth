@@ -1,13 +1,13 @@
-Response ::
+Response = (:
     Success,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)
 
 r = Response::Err("bad")
 
-if r is:
-    Response::Err(message) => io.line([: match-qualified-capture=[message]])
-    Response::Success => io.line("ok")
-;
+if r {
+    case Response::Err |message|: io.line([: match-qualified-capture=[message]])
+    case Response::Success: io.line("ok")
+}

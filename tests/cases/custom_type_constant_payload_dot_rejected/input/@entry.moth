@@ -1,0 +1,3 @@
+Response = (code I32 : Failed = (message String))
+failure #= Response::Failed(1, "bad")
+leaked #= failure.message

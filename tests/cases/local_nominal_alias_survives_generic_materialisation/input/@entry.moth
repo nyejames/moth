@@ -1,18 +1,37 @@
 TaskId as I32
 
-Task = |
+Task = (
     id TaskId,
-|
+    settings = (limits = (attempts I32 = 4)),
+)
 
-TaskList as {Task}
+TaskList as [Task]
 MaybeTask as Task?
+TaskView as Task
 
-identity type T |value T| -> T:
+Signal type T = (label String = "ready" : Ready, Data = (value T))
+
+pick type T {marker T, signal Signal of I32 -> String:
+    return signal.label
+}
+
+outer type T {marker T -> String:
+    return pick(marker, ::Ready())
+}
+
+make_task type T {value T, id TaskId -> TaskView:
+    return Task(id, settings = (limits = ()))
+}
+
+identity type T {value T  -> T:
     return value
-;
+}
 
 task = Task(identity(1))
-list TaskList = {task}
+list TaskList = [task]
 maybe MaybeTask = none
+generated = make_task("unused", 2)
+late_label = outer("marker")
 
-~[: [task.id]|[list.length()]]
+$runtime
+[: [task.id]|[list.length()]|[generated.id]|[generated.settings.limits.attempts]|[late_label]]

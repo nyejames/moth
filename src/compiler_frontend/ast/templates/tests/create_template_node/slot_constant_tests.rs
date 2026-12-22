@@ -1,3 +1,6 @@
+//! Tests when an open slot wrapper remains a compile-time template and
+//! when a reference in its head or body requires runtime evaluation.
+
 use super::*;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -103,7 +106,7 @@ fn slot_wrappers_remain_compile_time_templates_until_filled() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[: before [$slot] after]",
+        "[: before [from] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -126,7 +129,6 @@ fn slot_wrappers_remain_compile_time_templates_until_filled() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -182,7 +184,7 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
         .expect("test path fits");
 
     let wrapper_file_tokens = template_tokens_from_source(
-        "[:<link rel=\"icon\" href=\"[$slot favicon]\"><style>[$slot css]</style>]",
+        "[:<link rel=\"icon\" href=\"[from favicon]\"><style>[from css]</style>]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -204,7 +206,6 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
         &wrapper_context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -223,7 +224,7 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
     )];
 
     let file_tokens = template_tokens_from_source(
-        "[header]",
+        "[header:]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -246,7 +247,6 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -264,7 +264,7 @@ fn folding_nested_wrapper_constant_with_unfilled_named_slots_renders_empty_strin
     assert!(rendered.contains("rel=\"icon\""));
     assert!(rendered.contains("href=\"\""));
     assert!(rendered.contains("<style></style>"));
-    assert!(!rendered.contains("$slot"));
+    assert!(!rendered.contains("from"));
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn wrapper_templates_with_runtime_references_are_not_compile_time_constants() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[value: before [$slot] after]",
+        "[..value: before [from] after]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -303,7 +303,6 @@ fn wrapper_templates_with_runtime_references_are_not_compile_time_constants() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -411,7 +410,7 @@ fn constant_context_template_head_with_constant_references_folds_to_string_slice
         &style_directives,
     );
     let file_tokens = template_tokens_from_source(
-        "[const_before, const_after]",
+        "[..const_before, ..const_after:[\"\"]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -425,7 +424,8 @@ fn constant_context_template_head_with_constant_references_folds_to_string_slice
     token_stream
         .set_position(file_tokens.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let mut expected_type = ExpectedType::Infer;
+    let mut expected_type =
+        ExpectedType::Known(crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING);
 
     let expression = create_expression_for_test(
         &mut token_stream,
@@ -462,7 +462,7 @@ fn non_constant_context_template_head_keeps_runtime_template() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[value]",
+        "[..value:[\"\"]]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -484,7 +484,8 @@ fn non_constant_context_template_head_keeps_runtime_template() {
     token_stream
         .set_position(file_tokens.opener_index)
         .expect("test token stream position must remain in canonical range");
-    let mut expected_type = ExpectedType::Infer;
+    let mut expected_type =
+        ExpectedType::Known(crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING);
 
     let expression = create_expression_for_test(
         &mut token_stream,
@@ -539,7 +540,6 @@ fn assert_slot_is_tir_only_and_const(source: &str, slot_name: &str) {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -582,10 +582,10 @@ fn assert_slot_is_tir_only_and_const(source: &str, slot_name: &str) {
 
 #[test]
 fn default_slot_is_recorded_in_tir_and_const() {
-    assert_slot_is_tir_only_and_const("[: before [$slot] after]", "default");
+    assert_slot_is_tir_only_and_const("[: before [from] after]", "default");
 }
 
 #[test]
 fn named_slot_is_recorded_in_tir_and_const() {
-    assert_slot_is_tir_only_and_const("[: before [$slot name] after]", "named");
+    assert_slot_is_tir_only_and_const("[: before [from name] after]", "named");
 }

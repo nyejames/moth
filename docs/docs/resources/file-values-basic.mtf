@@ -1,52 +1,32 @@
-Write a file path where you would write any other value, and you get a `String` back.
+### A link, an article or the original text?
 
 [codeblock, $code "moth":
-    logo    #= @assets/logo.svg
-    intro   #= @docs/intro.mtf
+    download #= @posts/hello.mtf
+    article #= @posts/hello.mtf::Content
+    source #= @posts/hello.mtf::Utf8
+    data #= @posts/hello.mtf::Bytes
+
+    [..article]
+    [$html:<a href="[download]">Download the original</a>]
 ]
 
-`logo` is the link to your image. `intro` is the text of your Moth template file. Both are ordinary strings.
+`article` contains HTML. `source` contains the text you wrote, including
+the Markdown. `data` holds the original bytes. Only the link asks the
+builder to publish the file itself.
 
-### Putting a file in a template
+### Reading more than one detail
 
 [codeblock, $code "moth":
-    image #= [$html:
-        <img src="[@assets/logo.svg]" alt="Moth">
-    ]
+    post #= @posts/hello.mtf::File(Content, Url)
+    name #= post.metadata.stem
 ]
 
-`image` is a normal `String`. You can compose it, store it in a constant, pass it to a function and return it, exactly like any other string.
+`name` is `"hello"`. Use `post.content` or `post.url` with an option
+check. You didn't request `post.bytes`, so it holds `none`.
 
-### The compiler writes the URL
+### Where the link points
 
-You never write the output path yourself. The builder decides where the file is emitted, then writes the link from the page that contains it.
-
-The same logo becomes `./assets/logo.svg` on the home page and `../../assets/logo.svg` on a page two folders deep. That is why the compiler holds on to which file you meant instead of turning the path into text straight away.
-
-### Content files give you their content
-
-A `.mtf` or `.md` path gives you what the file says, not where it lives.
-
-[codeblock, $code "moth":
-    license #= @legal/license.md
-
-    footer #= [$html:
-        <footer>[license]</footer>
-    ]
-]
-
-A `.moth` path gives you nothing: source files hold declarations, and declarations are brought in with a dependency clause.
-
-[codeblock, $code "moth":
-    @helpers build_value
-]
-
-### Unused files still count
-
-A file path is a build dependency wherever you write it, even in a constant nothing reads. The compiler checks it exists and watches it for changes.
-
-Reaching the output is separate. A file that no page ends up using is never copied into your site.
-
-A direct root builder slot can use the same resource-bearing `String`, for
-example for `favicon`. It remains ordinary module-relative resource use, not a
-page URL or a `.moth` file value.
+The builder writes links from the page that uses them. A logo can appear
+as `./assets/logo.svg` on the home page and `../../assets/logo.svg` two
+folders deeper. Moth checks that the original file exists even if no page
+uses it.

@@ -1,11 +1,8 @@
-//! Missing-source loading for Stage 0 discovery.
+//! Load content sources absent from the synthetic single-file traversal cache.
 //!
-//! WHAT: `load_missing_sources` runs serially below `STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES`.
-//!       Larger batches use `load_missing_sources_parallel`, which runs on Rayon.
-//!       Both paths sort results by `missing_source_load_input_index`.
-//! WHY:  small projects and mostly-cached modules stay serial, while markdown-heavy modules
-//!       overlap filesystem reads. `Stage0SerialSourceLoadCount` and
-//!       `Stage0ParallelSourceLoadCount` record which path ran.
+//! Batches below `STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES` run serially. Batches at or above it
+//! use Rayon. Both order results by their input indices for finalization. Indexed directory and
+//! package discovery load through `SelectedSourceTextMap`.
 use super::*;
 pub(super) fn load_missing_sources(
     missing_sources: Vec<MissingSourceFile>,

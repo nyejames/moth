@@ -1,5 +1,10 @@
+//! Exercises project and package discovery through frontend compilation,
+//! including which roots run and which source owns a package diagnostic.
+
 use super::*;
+use crate::build_system::BuildProfile;
 use crate::build_system::backend_build_context::BackendBuildContext;
+use crate::build_system::build::{BuildResult, FileKind};
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::create_project_modules_tests::successful_compilation_value;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
@@ -12,12 +17,13 @@ use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::CompileTimeEvaluationErrorView;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::IdentifierNamingConventionView;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::MalformedCssTemplateView;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReport;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureSource,
 };
@@ -36,14 +42,147 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
+fn check_only_oversized_selected_source(package: bool) {
+    use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
+
+    let _limit = ForcedSourceSnapshotLimitGuard::new(64 * 1024);
+    let packages: &[RegisteredPackageFixture<'_>] = if package {
+        &[(
+            "builder/test/audit_test",
+            PackageOrigin::Builder,
+            &[("@package.moth", "$export\nvalue #= 1\n")],
+        )]
+    } else {
+        &[]
+    };
+    let entry = if package {
+        "@builder/test/audit_test value\n$runtime\n[:[value]]\n"
+    } else {
+        "[:entry]\n"
+    };
+    let (temporary, roots) =
+        write_registered_packages_project(packages, entry, "src/@entry.moth", &[]);
+    let owner = if package {
+        &roots[0]
+    } else {
+        &temporary.path().join("src")
+    };
+    fs::write(
+        owner.join("orphan.moth"),
+        "first #= @small.mtf\nbody #= @large.mtf\n",
+    )
+    .expect("write check-only source");
+    fs::write(owner.join("small.mtf"), "[:small]\n").expect("write valid selected sibling");
+    fs::write(owner.join("large.mtf"), "\n".repeat(128 * 1024))
+        .expect("write oversized selected content");
+
+    let mut surface = BuilderSurface::with_mandatory_core();
+    if package {
+        surface
+            .source_packages
+            .register_filesystem_root(
+                "builder/test/audit_test",
+                roots[0].clone(),
+                PackageOrigin::Builder,
+            )
+            .expect("register package");
+    }
+    let mut config = Config::new(temporary.path().join("src"));
+    config.project_name = "docs".to_owned();
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    let mut source_files = None;
+    let mut source_builder = None;
+    let result = compile_project_frontend_with_inputs(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut surface,
+        &mut warning_owner,
+        &mut source_files,
+        &mut source_builder,
+        Default::default(),
+        &BuildConfigInputSet::new(),
+        FrontendCompilationMode::Check,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let rendered = reports
+        .iter()
+        .map(|(report, diagnostic)| {
+            (
+                diagnostic.descriptor().code,
+                terse::format_terse_diagnostic_view(
+                    diagnostic,
+                    DiagnosticRenderContext::for_report(report),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered.len(),
+        1,
+        "expected only the capacity diagnosis: {rendered:?}"
+    );
+    assert_eq!(rendered[0].0, "MOTH-SYNTAX-0036");
+    assert!(rendered[0].1.contains("large.mtf"), "{rendered:?}");
+}
+
+#[test]
+fn project_check_only_oversized_selected_source_is_diagnosed() {
+    check_only_oversized_selected_source(false);
+}
+
+#[test]
+fn package_check_only_oversized_selected_source_is_diagnosed() {
+    check_only_oversized_selected_source(true);
+}
+
+#[test]
+fn project_discovery_oversized_selected_source_is_diagnosed() {
+    use crate::compiler_frontend::source::ForcedSourceSnapshotLimitGuard;
+
+    let _limit = ForcedSourceSnapshotLimitGuard::new(64 * 1024);
+    let oversized = "\n".repeat(128 * 1024);
+    let result = compile_fixture_result(
+        &[
+            (
+                "@entry.moth",
+                "first #= @small.mtf\nbody #= @large.mtf\n$runtime\n[:entry]\n",
+            ),
+            ("small.mtf", "[:small]\n"),
+            ("large.mtf", &oversized),
+        ],
+        false,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let rendered = reports
+        .iter()
+        .map(|(report, diagnostic)| {
+            (
+                diagnostic.descriptor().code,
+                terse::format_terse_diagnostic_view(
+                    diagnostic,
+                    DiagnosticRenderContext::for_report(report),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered.len(),
+        1,
+        "expected only the capacity diagnosis: {rendered:?}"
+    );
+    assert_eq!(rendered[0].0, "MOTH-SYNTAX-0036");
+    assert!(rendered[0].1.contains("large.mtf"), "{rendered:?}");
+}
+
 #[test]
 fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_single_file() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let default_line = "limit #I32 = 2147483648";
     let package_source = format!(
-        "$config\n{default_line}\n@builder/test/warnpkg value\n$export\nrun || -> I32:\n    return 1\n;\n"
+        "$config\n{default_line}\n@builder/test/warnpkg value\n$export\nrun {{  -> I32:\n    return 1\n}}\n"
     );
-    let warning_package_source = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value is:\n    \"one\" => ~result = \"one\"\n    \"one\" => ~result = \"one\"\n    else => ~result = \"other\"\n;\n";
+    let warning_package_source = "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value {\n    case \"one\": ~result = \"one\"\n    case \"one\": ~result = \"one\"\n    else: ~result = \"other\"\n}\n";
     let consumer_source = "@builder/test/broken run\nvalue = run()\n";
 
     for (entry_mode, direct_file) in [("ordinary direct file", true), ("directory", false)] {
@@ -99,7 +238,6 @@ fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_s
 
         let result = compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -163,7 +301,7 @@ fn source_package_config_inputs_are_isolated_from_project_inputs() {
     .expect("should write project source contract");
     fs::write(
         package.join("@package.moth"),
-        "$config\nenabled #Bool\n$export\nhelper || -> I32:\n    return 2\n;\n",
+        "$config\nenabled #Bool\n$export\nhelper {  -> I32:\n    return 2\n}\n",
     )
     .expect("should write source-package contract");
 
@@ -188,13 +326,13 @@ fn source_package_config_inputs_are_isolated_from_project_inputs() {
 
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     );
@@ -331,7 +469,6 @@ pub(super) fn compile_registered_packages_project_with_damaged_sources(
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -497,7 +634,7 @@ fn registered_support_only_package_compiles_its_external_surface() {
     let frontend = successful_compilation_value(compile_registered_package_project(
         "builder/test/supportpkg",
         &[("@package.moth", "$export\nsupport_label #= \"support\"\n")],
-        "@builder/test/supportpkg support_label\n~[:[support_label]]\n",
+        "@builder/test/supportpkg support_label\n$runtime\n[:[support_label]]\n",
     ));
     assert_eq!(
         frontend.source_packages.len(),
@@ -550,7 +687,7 @@ fn registered_triple_root_package_keeps_its_entry_dormant() {
             ),
             ("@entry.moth", "package_runtime ~= 1\n"),
         ],
-        "@builder/test/triplepkg support_label\n@builder/test/triplepkg/widgets support_value\n\n~[:[support_label] [support_value]]\n",
+        "@builder/test/triplepkg support_label\n@builder/test/triplepkg/widgets support_value\n\n$runtime\n[:[support_label] [support_value]]\n",
     ));
     assert_eq!(frontend.source_packages.len(), 3);
     let package = frontend
@@ -737,15 +874,18 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         first_package.join("@package.moth"),
-        "$export\nfirst || -> I32:\n    return missing_first_package_value\n;\n",
+        "$export\nfirst {  -> I32:\n    return missing_first_package_value\n}\n",
     )
     .expect("should write first diagnosed package");
     fs::write(
         second_package.join("@package.moth"),
-        "$export\nsecond || -> I32:\n    return missing_second_package_value\n;\n",
+        "$export\nsecond {  -> I32:\n    return missing_second_package_value\n}\n",
     )
     .expect("should write second diagnosed package");
 
+    let expected_paths = [&first_package, &second_package].map(|root| {
+        fs::canonicalize(root.join("@package.moth")).expect("should resolve package source")
+    });
     let mut config = Config::new(dir.clone());
     let style_directives = StyleDirectiveRegistry::built_ins();
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
@@ -766,7 +906,6 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
 
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -774,33 +913,21 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     );
     let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
 
-    let errors = reports
+    let mut diagnosed_paths = reports
         .iter_severity(DiagnosticSeverity::Error)
-        .collect::<Vec<_>>();
-    assert!(
-        errors.len() >= 2,
-        "both diagnosed source packages should retain their errors"
-    );
-    let diagnosed_paths = errors
-        .iter()
-        .filter_map(|(report, view)| {
-            DiagnosticRenderContext::for_report(report)
+        .map(|(report, view)| {
+            let position = DiagnosticRenderContext::for_report(report)
                 .site_position(view.primary_site())
-                .map(|position| position.path)
+                .expect("package diagnostic should retain its source location");
+            assert_eq!(position.path, PathBuf::from("@package.moth"));
+            position
+                .host_path
+                .expect("package diagnostic should retain its physical source")
+                .to_path_buf()
         })
         .collect::<Vec<_>>();
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/first/@package.moth")),
-        "first package diagnostic should be retained: {diagnosed_paths:?}"
-    );
-    assert!(
-        diagnosed_paths
-            .iter()
-            .any(|path| path.ends_with("packages/builder/test/second/@package.moth")),
-        "later independent package should still compile: {diagnosed_paths:?}"
-    );
+    diagnosed_paths.sort_unstable();
+    assert_eq!(diagnosed_paths, expected_paths);
 }
 
 #[test]
@@ -826,12 +953,12 @@ fn project_consumers_blocked_by_diagnosed_source_package_are_not_infrastructure_
     .expect("should write blocked project consumer");
     fs::write(
         package.join("@package.moth"),
-        "$export\nrun || -> I32:\n    return missing_package_value\n;\n",
+        "$export\nrun {  -> I32:\n    return missing_package_value\n}\n",
     )
     .expect("should write diagnosed source package");
     fs::write(
         warning_package.join("@package.moth"),
-        "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return result\n}\n",
     )
     .expect("should write successful warning package");
 
@@ -860,7 +987,6 @@ fn project_consumers_blocked_by_diagnosed_source_package_are_not_infrastructure_
 
         let result = compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -953,12 +1079,12 @@ fn same_module_generated_sidecars_rebuild_const_templates_in_their_fresh_store()
     .expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
-        r#"shell #= [:<span>[$slot]</span>]
-unused_insert #= [$in unused: unused]
+        r#"shell #= [:<span>[from]</span>]
+unused_insert #= [in unused: unused]
 
-wrap type T |value T| -> String:
+wrap type T {value T  -> String:
     return [shell: generated]
-;
+}
 
 result = wrap(42)
 io.line(result)
@@ -974,7 +1100,6 @@ io.line(result)
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -1013,26 +1138,26 @@ fn generated_sidecar_refreshes_active_base_public_summary() {
     .expect("should write config");
     fs::write(
         dir.join("impl.moth"),
-        r#"seed_helper type T |value ~I32, marker T| -> I32:
+        r#"seed_helper type T {value ~I32, marker T  -> I32:
     ~value = 2
     return value
-;
+}
 
-public_helper |value ~I32| -> I32:
+public_helper {value ~I32  -> I32:
     return seed_helper(~value, "seed")
-;
+}
 
-mutating_helper type T |value ~I32, marker T| -> I32:
+mutating_helper type T {value ~I32, marker T  -> I32:
     return public_helper(~value)
-;
+}
 
-caller type T |value ~I32, marker T| -> I32:
+caller type T {value ~I32, marker T  -> I32:
     return mutating_helper(~value, marker)
-;
+}
 
-independent type T |value T| -> T:
+independent type T {value T  -> T:
     return value
-;
+}
 "#,
     )
     .expect("should write shared generic declarations");
@@ -1066,7 +1191,6 @@ independent_result I32 = independent(42)
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut BuilderSurface::with_mandatory_core(),
@@ -1095,9 +1219,10 @@ independent_result I32 = independent(42)
         // compiles.
         assert_eq!(counter_value("convergence_initial_base_borrow_passes"), 3.0);
         assert_eq!(counter_value("convergence_base_borrow_passes"), 2.0);
-        // Four materialisation passes, then rechecks only for `mutating_helper` and `caller`,
-        // whose direct callee summaries widen. `seed_helper` and `independent` keep their
-        // materialisation reports because convergence installs no changed summary into them.
+        // Four final diagnostic transfers, plus the two allocation refreshes with newly
+        // reachable lanes: `mutating_helper` receives `public_helper`, then `caller` receives
+        // `mutating_helper`. Installing a proved unreachable callee in place of Pending
+        // does not change allocation transfer; later mutation-only refreshes do not count.
         assert_eq!(
             counter_value("convergence_generated_sidecar_borrow_passes"),
             6.0
@@ -1378,16 +1503,16 @@ enum LaneFixture {
 #[test]
 fn published_link_facts_follow_private_failure_lane_rewrites() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let generic_identity = "identity type T |value T| -> T:\n    return value\n;\n\n";
+    let generic_identity = "identity type T {value T  -> T:\n    return value\n}\n\n";
     for (fixture, page, support) in [
         // A fallible private chain gets a builtin-Error lane.
         (
             LaneFixture::InstallsLane,
-            "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\n\
-             safe_product |left I32, right I32| -> I32, Error!:\n    return multiply(left, right)\n;\n\n\
+            "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n\
+             safe_product {left I32, right I32  -> I32, Error!:\n    return multiply(left, right)\n}\n\n\
              product = safe_product(6, 7) catch then 0\n\
              same I32 = identity(product)\n\
-             ~[: product=[same]]\n",
+             $runtime\n[: product=[same]]\n",
             None,
         ),
         // I8 + U8 into I16 has a full-domain contained result range, so it is proven safe without
@@ -1401,7 +1526,7 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
             "left I8 = -128\n\
              right U8 = 255\n\
              same I16 = identity(left) + right catch then 0\n\
-             ~[: same=[same]]\n",
+             $runtime\n[: same=[same]]\n",
             None,
         ),
         // Every page has an entry whose provisional error carrier is narrowed, so only an
@@ -1409,8 +1534,8 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
         // no catch to record and no fallible private function to give a lane.
         (
             LaneFixture::Unchanged,
-            "@utils pass_through\nsame I32 = pass_through(42)\n~[: same=[same]]\n",
-            Some("$export\npass_through |value I32| -> I32:\n    return identity(value)\n;\n"),
+            "@utils pass_through\nsame I32 = pass_through(42)\n$runtime\n[: same=[same]]\n",
+            Some("$export\npass_through {value I32  -> I32:\n    return identity(value)\n}\n"),
         ),
         // The sidecar's failure lane splits at the trapping `seed + 1`, moving the authored
         // `small + 1` Add Invoke into an appended success block. That Add still proves from the
@@ -1421,10 +1546,10 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
         // operations must actually have become Invokes.
         (
             LaneFixture::RewritesSidecarProofs,
-            "compute type T |value T, seed I32| -> I32:\n    a I32 = seed + 1\n    small U16 = 5\n    incremented I16 = cast small + 1 catch then 0\n    return cast incremented\n;\n\n\
+            "compute type T {value T, seed I32  -> I32:\n    a I32 = seed + 1\n    small U16 = 5\n    incremented I16 = cast small + 1 catch then 0\n    return cast incremented\n}\n\n\
              marker I32 = 1\n\
              result I32 = compute(marker, 1) catch then 0\n\
-             ~[: result=[result]]\n",
+             $runtime\n[: result=[result]]\n",
             None,
         ),
     ] {
@@ -1456,7 +1581,6 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
         let frontend = super::super::create_project_modules_tests::successful_compilation_value(
             compile_project_frontend(
                 &mut config,
-                BuildProfile::Dev,
                 None,
                 &style_directives,
                 &mut BuilderSurface::with_mandatory_core(),
@@ -1550,7 +1674,6 @@ fn compile_single_api_facade_project(
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -1575,7 +1698,6 @@ fn compile_single_page_project(page: &str) -> CompilationResult<ProjectFrontendC
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -1605,7 +1727,7 @@ fn pruned_fallback_map_leaves_no_runtime_map_demand() {
     // publication. Its map literal and `.length` must leave no map demand in the link facts.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "value = 1 + 2 catch:\n    fallback_map = {1 = 2}\n    then fallback_map.length\n;\n~[: value=[value]]\n",
+            "value = 1 + 2 catch {\n    fallback_map = [1 = 2]\n    then fallback_map.length\n}\n$runtime\n[: value=[value]]\n",
         ),
     );
 
@@ -1632,9 +1754,9 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     // reach the probe, which shows that the pruned absence above is not an empty probe.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "risky |value I32| -> I32, Error!:\n    return value\n;\n\n\
-         value = risky(1) catch:\n    fallback_map = {1 = 2}\n    then fallback_map.length\n;\n\
-         ~[: value=[value]]\n",
+            "risky {value I32  -> I32, Error!:\n    return value\n}\n\n\
+         value = risky(1) catch {\n    fallback_map = [1 = 2]\n    then fallback_map.length\n}\n\
+         $runtime\n[: value=[value]]\n",
         ),
     );
 
@@ -1647,6 +1769,48 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     assert!(
         saw_map_demand,
         "a live fallback map must stay visible to the published probe"
+    );
+}
+
+#[test]
+fn folded_join_links_the_generated_identity_to_its_runtime_sidecar() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/const_runtime_generated_identity_disjoint_success/input/@entry.moth"
+    ));
+    let frontend = super::super::create_project_modules_tests::successful_compilation_value(
+        compile_single_page_project(source),
+    );
+    assert!(frontend.project.diagnosed.is_empty());
+    assert!(frontend.project.blocked.is_empty());
+    let target = frontend
+        .project
+        .successful_module_views()
+        .flat_map(|module| module.link_facts.functions.direct_call_targets())
+        .find_map(|target| match target {
+            CallTarget::Generated(identity)
+                if identity.declaration().defining_name() == "identity" =>
+            {
+                Some(identity)
+            }
+            _ => None,
+        })
+        .expect("the runtime consumer must link its generated identity");
+    let sidecar = frontend
+        .project
+        .generated
+        .sidecars()
+        .find(|sidecar| &sidecar.identity == target.as_ref())
+        .expect("the generated consumer target must have a compiled sidecar");
+    assert!(
+        sidecar
+            .module
+            .executable
+            .hir
+            .function_ids_by_generated
+            .contains_key(target.as_ref()),
+        "the linked sidecar must supply the exact generated runtime target"
     );
 }
 
@@ -1696,12 +1860,12 @@ fn static_if_duplicate_identity_request_publishes_one_canonical_sidecar() {
     fs::write(
         dir.join("src/@entry.moth"),
         "enabled #= false\n\
-         identity type T |value T| -> T:\n    return value\n;\n\n\
-         read_u64 |value U64| -> U64:\n    return value\n;\n\n\
+         identity type T {value T  -> T:\n    return value\n}\n\n\
+         read_u64 {value U64  -> U64:\n    return value\n}\n\n\
          result ~U64 = 0\n\
-         if enabled:\n    inactive = identity(1)\n    ~result = read_u64(inactive)\n\
-         else\n    first = identity(2)\n    second = identity(3)\n    ~result = read_u64(first)\n    ~result = read_u64(second)\n;\n\
-         ~[: result=[result]]\n",
+         if enabled {\n    inactive = identity(1)\n    ~result = read_u64(inactive)\n\
+         else:\n    first = identity(2)\n    second = identity(3)\n    ~result = read_u64(first)\n    ~result = read_u64(second)\n}\n\
+         $runtime\n[: result=[result]]\n",
     )
     .expect("should write page");
 
@@ -1711,7 +1875,6 @@ fn static_if_duplicate_identity_request_publishes_one_canonical_sidecar() {
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut BuilderSurface::with_mandatory_core(),
@@ -1809,15 +1972,15 @@ fn inactive_static_if_retained_method_on_concrete_field_publishes_no_request() {
     fs::write(
         dir.join("src/@entry.moth"),
         "enabled #= false\n\
-         Packet type T = | value T |\n\
-         Outer type T = | value T, packet Packet of I32 |\n\n\
-         get type A |this Packet of A| -> A:\n    return this.value\n;\n\n\
-         peek type A |this Packet of A| -> A:\n    return this.value\n;\n\n\
-         make_outer type T |value T| -> Outer of T:\n    packet Packet of I32 = Packet(7)\n    return Outer(value, packet)\n;\n\n\
+         Packet type T = ( value T )\n\
+         Outer type T = ( value T, packet Packet of I32 )\n\n\
+         get type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
+         peek type A {this Packet of A  -> A:\n    return this.value\n}\n\n\
+         make_outer type T {value T  -> Outer of T:\n    packet Packet of I32 = Packet(7)\n    return Outer(value, packet)\n}\n\n\
          active ~I32 = 0\n\
-         if enabled:\n    ~active = make_outer(1).packet.peek()\n\
-         else\n    ~active = make_outer(2).packet.get()\n;\n\
-         ~[: value=[active]]\n",
+         if enabled {\n    ~active = make_outer(1).packet.peek()\n\
+         else:\n    ~active = make_outer(2).packet.get()\n}\n\
+         $runtime\n[: value=[active]]\n",
     )
     .expect("should write page");
 
@@ -1827,7 +1990,6 @@ fn inactive_static_if_retained_method_on_concrete_field_publishes_no_request() {
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut BuilderSurface::with_mandatory_core(),
@@ -1898,15 +2060,15 @@ fn valid_identity_request_before_failed_concrete_body_publishes_nothing() {
     // earlier valid `identity<U64>` request must roll back with the failed transaction.
     fs::write(
         dir.join("src/@entry.moth"),
-        "identity type T |value T| -> T:\n    return value\n;\n\n\
-         inner type U |text String, result U| -> U:\n    return result\n;\n\n\
-         outer type T |value T| -> T:\n    return inner(value, value)\n;\n\n\
-         read_u64 |value U64| -> U64:\n    return value\n;\n\n\
+        "identity type T {value T  -> T:\n    return value\n}\n\n\
+         inner type U {text String, result U  -> U:\n    return result\n}\n\n\
+         outer type T {value T  -> T:\n    return inner(value, value)\n}\n\n\
+         read_u64 {value U64  -> U64:\n    return value\n}\n\n\
          ready = identity(4294967296)\n\
          first = read_u64(ready)\n\
          bad = outer(4294967297)\n\
          second = read_u64(bad)\n\
-         ~[: second=[second]]\n",
+         $runtime\n[: second=[second]]\n",
     )
     .expect("should write page");
 
@@ -1915,7 +2077,6 @@ fn valid_identity_request_before_failed_concrete_body_publishes_nothing() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -1974,7 +2135,7 @@ fn generated_materialisation_preserves_exact_request_span_in_recursive_diagnosti
     .expect("should write config");
     fs::write(
         dir.join("src/helpers.moth"),
-        format!("{function_name} type T |value T| -> T:\n    return {function_name}(value)\n;\n"),
+        format!("{function_name} type T {{value T  -> T:\n    return {function_name}(value)\n}}\n"),
     )
     .expect("should write generic helper");
     let entry_source =
@@ -1987,7 +2148,6 @@ fn generated_materialisation_preserves_exact_request_span_in_recursive_diagnosti
     let _path_fork = PathInternerFork::empty();
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -2059,7 +2219,7 @@ html #= ()\n",
     )
     .expect("should write config");
     let package_source = format!(
-        "{inner_name} type U |text String, result U| -> U:\n    return result\n;\n\n$export\n{function_name} type T |{parameter_name} T| -> I32:\n    if \"one\" is:\n        \"one\" => return 1\n        \"one\" => return 1\n        else => return 1\n    ;\n    return {inner_name}({parameter_name}, 1)\n;\n",
+        "{inner_name} type U {{text String, result U  -> U:\n    return result\n}}\n\n$export\n{function_name} type T {{{parameter_name} T  -> I32:\n    if \"one\" {{\n        case \"one\": return 1\n        case \"one\": return 1\n        else: return 1\n    }}\n    return {inner_name}({parameter_name}, 1)\n}}\n",
     );
     let project_source =
         format!("@builder/test/pkg {function_name}\nvalue I32 = {function_name}(1)\n");
@@ -2077,13 +2237,13 @@ html #= ()\n",
         .expect("test source root should register");
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -2224,14 +2384,14 @@ fn imported_nested_generic_materialisation_preserves_call_site_identity_with_col
     .expect("should write config");
     fs::write(
         &package_path,
-        r#"inner type U |text String, value U| -> U:
+        r#"inner type U {text String, value U  -> U:
     return text
-;
+}
 
 $export
-outer type T |value T| -> T:
+outer type T {value T  -> T:
     return inner("prefix", value)
-;
+}
 "#,
     )
     .expect("should write nested generic package source");
@@ -2252,13 +2412,13 @@ outer type T |value T| -> T:
         .expect("test source root should register");
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -2306,6 +2466,81 @@ outer type T |value T| -> T:
 }
 
 #[test]
+fn nested_generic_budget_refusal_uses_requester_identity_with_colliding_sources() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().expect("create project");
+    let package = tempfile::tempdir().expect("create package");
+    let project_path = project.path().join("src/@entry.moth");
+    let package_path = package.path().join("@package.moth");
+    fs::create_dir_all(project.path().join("src")).expect("create source directory");
+    fs::write(
+        project.path().join("@config.moth"),
+        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+    )
+    .expect("write config");
+    fs::write(
+        &package_path,
+        "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\ninner type U {value U -> U:\n    count = items.length()\n    return value\n}\n$export\nouter type T {value T -> T:\n    return inner(value)\n}\n$export\nmarker #I32 = 1\n",
+    ).expect("write package");
+    let compile = |entry: &str| {
+        fs::write(&project_path, entry).expect("write requester");
+        let mut config = Config::new(project.path().join("src"));
+        config.const_execution_limits.max_attempt_memory_bytes = 16 << 10;
+        let mut surface = BuilderSurface::with_mandatory_core();
+        surface
+            .source_packages
+            .register_filesystem_root(
+                "builder/test/pkg",
+                package.path().to_path_buf(),
+                PackageOrigin::Builder,
+            )
+            .expect("register package");
+        let mut warnings = BoundaryAccumulator::with_root_string_table(StringTable::new());
+        compile_project_frontend_with_inputs(
+            &mut config,
+            None,
+            &StyleDirectiveRegistry::built_ins(),
+            &mut surface,
+            &mut warnings,
+            &mut None,
+            &mut None,
+            Default::default(),
+            &BuildConfigInputSet::new(),
+            FrontendCompilationMode::Canonical,
+        )
+    };
+    successful_compilation_value(compile("@builder/test/pkg marker\n"));
+    let result = compile("@builder/test/pkg outer\nvalue I32 = outer(1)\n");
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let project_path = fs::canonicalize(project_path).expect("canonical project");
+    let package_path = fs::canonicalize(package_path).expect("canonical package");
+    let (report, view) = reports
+        .iter()
+        .find(|(report, view)| {
+            view.descriptor().code == "MOTH-RULE-0053"
+                && DiagnosticRenderContext::for_report(report)
+                    .site_position(view.primary_site())
+                    .is_some_and(|position| position.host_path == Some(package_path.as_path()))
+        })
+        .expect("nested budget refusal must name the package-owned inner call");
+    let crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef::Foreign {
+        span,
+        ..
+    } = view.primary_site()
+    else {
+        panic!("nested requester must carry its frozen source identity");
+    };
+    let colliding = report
+        .context()
+        .get(span.source())
+        .expect("colliding project source");
+    assert_eq!(
+        colliding.canonical_os_path.as_deref(),
+        Some(project_path.as_path())
+    );
+}
+
+#[test]
 fn generated_sidecars_reconstruct_complete_generic_nominal_members() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
@@ -2318,31 +2553,31 @@ fn generated_sidecars_reconstruct_complete_generic_nominal_members() {
     .expect("should write config");
     fs::write(
         dir.join("provider/@mod.moth"),
-        r#"identity type T |value T| -> T:
+        r#"identity type T {value T  -> T:
     return value
-;
+}
 
 $export
-forward type T |value T| -> T:
+forward type T {value T  -> T:
     return identity(value)
-;
+}
 "#,
     )
     .expect("should write provider");
     fs::write(
         dir.join("types.moth"),
-        r#"Box type T = |
+        r#"Box type T = (
     value T,
-|
+)
 
-Maybe type T ::
-    Some | value T |,
+Maybe type T = (:
+    Some = ( value T ),
     Empty,
-;
+)
 
-PrivateBox type T = |
+PrivateBox type T = (
     value T,
-|
+)
 "#,
     )
     .expect("should write shared nominal declarations");
@@ -2374,7 +2609,6 @@ same_private_box PrivateBox of Bool = forward(private_box)
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -2458,9 +2692,7 @@ same_private_box PrivateBox of Bool = forward(private_box)
                     warning_owner.string_table().resolve(variants[1].name),
                     "Empty"
                 );
-                let ChoiceVariantPayloadDefinition::Record { fields } = &variants[0].payload else {
-                    panic!("Some should retain its record payload");
-                };
+                let fields = &variants[0].payload;
                 assert_eq!(fields.len(), 1);
                 assert_eq!(
                     sidecar
@@ -2472,10 +2704,7 @@ same_private_box PrivateBox of Bool = forward(private_box)
                     Some("value")
                 );
                 assert_eq!(fields[0].type_id, builtin_type_ids::STRING);
-                assert!(matches!(
-                    variants[1].payload,
-                    ChoiceVariantPayloadDefinition::Unit
-                ));
+                assert!(variants[1].payload.is_empty());
             }
             name if name.ends_with("PrivateBox") => {
                 saw_private_box = true;
@@ -2516,26 +2745,26 @@ fn requester_public_receiver_evidence_preserves_independent_declaration_bounds()
     fs::write(
         source_root.join("provider/@mod.moth"),
         r#"$export
-LEFT_TEXT must:
-    left_text |This| -> String
-;
+LEFT_TEXT = {
+    left_text {This -> String}
+}
 $export
-RIGHT_TEXT must:
-    right_text |This| -> String
-;
+RIGHT_TEXT = {
+    right_text {This -> String}
+}
 $export
-FIRST_TEXT must:
-    first_text |This| -> String
-;
+FIRST_TEXT = {
+    first_text {This -> String}
+}
 $export
-SECOND_TEXT must:
-    second_text |This| -> String
-;
+SECOND_TEXT = {
+    second_text {This -> String}
+}
 
 $export
-combine type T is FIRST_TEXT and SECOND_TEXT |value T| -> String:
+combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:
     return [:[value.first_text()]/[value.second_text()]]
-;
+}
 "#,
     )
     .expect("should write two-bound generic provider");
@@ -2543,23 +2772,23 @@ combine type T is FIRST_TEXT and SECOND_TEXT |value T| -> String:
         source_root.join("impl.moth"),
         r#"@provider LEFT_TEXT, RIGHT_TEXT, FIRST_TEXT, SECOND_TEXT
 
-Label = |text String|
-Box type T = |value T|
+Label = (text String)
+Box type T = (value T)
 
-left_text |this Label| -> String:
+left_text {this Label  -> String:
     return [:left=[this.text]]
-;
-right_text |this Label| -> String:
+}
+right_text {this Label  -> String:
     return [:right=[this.text]]
-;
+}
 Label must LEFT_TEXT, RIGHT_TEXT
 
-first_text type T is LEFT_TEXT |this Box of T| -> String:
+first_text type T is LEFT_TEXT {this Box of T  -> String:
     return this.value.left_text()
-;
-second_text type T is RIGHT_TEXT |this Box of T| -> String:
+}
+second_text type T is RIGHT_TEXT {this Box of T  -> String:
     return this.value.right_text()
-;
+}
 Box must FIRST_TEXT, SECOND_TEXT
 "#,
     )
@@ -2575,7 +2804,8 @@ Box must FIRST_TEXT, SECOND_TEXT
 @impl Label, Box
 
 result = combine(Box(Label("payload")))
-~[:result=[result]]
+$runtime
+[:result=[result]]
 "#,
     )
     .expect("should write requester-owned public generic evidence");
@@ -2585,7 +2815,6 @@ result = combine(Box(Label("payload")))
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &StyleDirectiveRegistry::built_ins(),
             &mut BuilderSurface::with_mandatory_core(),
@@ -2700,14 +2929,14 @@ fn generated_sidecars_remap_inherited_nominals_after_multi_module_publication() 
     fs::write(
         dir.join("provider/@mod.moth"),
         r#"$export
-RemoteMarker = |
+RemoteMarker = (
     value I32,
-|
+)
 
 $export
-seed || -> I32:
+seed {  -> I32:
     return 1
-;
+}
 "#,
     )
     .expect("should write provider");
@@ -2715,15 +2944,15 @@ seed || -> I32:
         dir.join("@entry.moth"),
         r#"@provider seed, RemoteMarker as LocalMarker
 
-inner type T |marker LocalMarker, value T| -> T:
+inner type T {marker LocalMarker, value T  -> T:
     unused I32 = seed()
     marker_value I32 = marker.value
     return value
-;
+}
 
-outer type T |marker LocalMarker, value T| -> T:
+outer type T {marker LocalMarker, value T  -> T:
     return inner(marker, value)
-;
+}
 
 result String = outer(LocalMarker(1), "trigger")
 "#,
@@ -2738,7 +2967,6 @@ result String = outer(LocalMarker(1), "trigger")
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut BuilderSurface::with_mandatory_core(),
@@ -2858,19 +3086,19 @@ fn generated_sidecars_reconstruct_hidden_facade_nominal_closure() {
     fs::write(
         dir.join("facade/provider/@mod.moth"),
         r#"$export
-Hidden = |
+Hidden = (
     value I32,
-|
+)
 
 $export
-Wrapper = |
+Wrapper = (
     hidden Hidden,
-|
+)
 
 $export
-make || -> Wrapper:
+make {  -> Wrapper:
     return Wrapper(Hidden(42))
-;
+}
 "#,
     )
     .expect("should write provider");
@@ -2884,9 +3112,9 @@ make || -> Wrapper:
     fs::write(
         dir.join("generics/@mod.moth"),
         r#"$export
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 "#,
     )
     .expect("should write generic provider");
@@ -2908,7 +3136,6 @@ wrapped Wrapper = identity(make())
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -2966,14 +3193,14 @@ fn implicit_failure_generated_private_helper_facts_survive_materialisation_and_c
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\
-         product type T |marker T, left I32, right I32| -> I32:\n\
-             return multiply(left, right)\n;\n\
-         safe_product type T |marker T, left I32, right I32| -> I32, Error!:\n\
-             return multiply(left, right)\n;\n\
-         use_product |left I32, right I32| -> I32:\n    return product(0, left, right)\n;\n\
-         use_safe_product |left I32, right I32| -> I32, Error!:\n\
-             return safe_product(0, left, right)!\n;\n\
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\
+         product type T {marker T, left I32, right I32  -> I32:\n\
+             return multiply(left, right)\n}\n\
+         safe_product type T {marker T, left I32, right I32  -> I32, Error!:\n\
+             return multiply(left, right)\n}\n\
+         use_product {left I32, right I32  -> I32:\n    return product(0, left, right)\n}\n\
+         use_safe_product {left I32, right I32  -> I32, Error!:\n\
+             return safe_product(0, left, right)!\n}\n\
          result = use_product(2, 3)\n",
     )
     .expect("should write private generic helper source");
@@ -2985,7 +3212,6 @@ fn implicit_failure_generated_private_helper_facts_survive_materialisation_and_c
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -3053,21 +3279,21 @@ fn implicit_failure_later_generated_request_reuses_converged_private_helper_summ
     .expect("should write config");
     fs::write(
         helper.join("@mod.moth"),
-        r#"multiply |left I32, right I32| -> I32:
+        r#"multiply {left I32, right I32  -> I32:
     return left * right
-;
+}
 
 $export
-product type T |marker T, left I32, right I32| -> I32, Error!:
+product type T {marker T, left I32, right I32  -> I32, Error!:
     return multiply(left, right)
-;
+}
 "#,
     )
     .expect("should write uninstantiated public generic and private helper");
     fs::write(
         src.join("@entry.moth"),
         "@helper product\n\
-         use_product || -> I32, Error!:\n    return product(0, 2, 3)!\n;\n\
+         use_product {  -> I32, Error!:\n    return product(0, 2, 3)!\n}\n\
          result = use_product() catch then 0\n",
     )
     .expect("should write later generated requester");
@@ -3079,7 +3305,6 @@ product type T |marker T, left I32, right I32| -> I32, Error!:
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_project_frontend(
             &mut config,
-            BuildProfile::Dev,
             None,
             &style_directives,
             &mut frontend_surface,
@@ -3195,6 +3420,92 @@ product type T |marker T, left I32, right I32| -> I32, Error!:
     );
 }
 
+#[test]
+fn later_materialisation_admits_frozen_private_ordered_authority() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().unwrap();
+    let src = project.path().join("src");
+    let helper = src.join("helper");
+    fs::create_dir_all(&helper).unwrap();
+    fs::write(
+        project.path().join("@config.moth"),
+        "project #= (\n    name = \"ordered-private-reuse\",\n)\nhtml #= ()\n",
+    )
+    .unwrap();
+    fs::write(
+        helper.join("@mod.moth"),
+        r#"
+$export
+Leaf = (n I32)
+$export
+Pair = (left Leaf, right Leaf)
+writer {pair ~Pair  -> I32:
+    ~pair.right.n = 17
+    ~pair.left.n = 23
+    return 1
+}
+$export
+later type T {marker T, pair ~Pair  -> I32:
+    return writer(~pair)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("@entry.moth"),
+        r#"
+@helper Leaf, Pair, later
+pair ~= Pair(Leaf(0), Leaf(0))
+result = later(0, ~pair)
+"#,
+    )
+    .unwrap();
+    let frontend = successful_compilation_value(compile_later_request_rejection(project.path()));
+    assert!(!frontend.has_diagnosed_or_blocked());
+    let (module, identity, writer) = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find_map(|artefact| {
+            artefact
+                .module
+                .executable
+                .hir
+                .function_ids_by_private_origin
+                .iter()
+                .find(|(identity, _)| identity.defining_name() == "writer")
+                .map(|(identity, id)| (&artefact.module, identity, *id))
+        })
+        .expect("the private writer is retained from the declaring module");
+    let expected = module
+        .executable
+        .borrow_analysis
+        .metadata
+        .ordered_descriptor(writer)
+        .expect("the writer qualified independently of later materialisation");
+    let frozen = module.metadata.materialisation_context.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        frozen.private_callable_descriptor(identity).unwrap(),
+        expected
+    ));
+    let target = CallTarget::ModulePrivate(identity.clone());
+    let mut generated = frontend.project.generated.sidecars();
+    let hir = &generated
+        .next()
+        .expect("later is instantiated by the entry module")
+        .module
+        .executable
+        .hir;
+    assert!(generated.next().is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        &hir.ordered_call_descriptors[&target],
+        expected
+    ));
+    assert_eq!(
+        &hir.module_private_call_summaries[identity],
+        frozen.private_callable_summary(identity).unwrap(),
+    );
+}
+
 // A later generated request cannot leak escaping implicit failure through a missing or custom
 // error slot. Dormant validation of the declaring template rejects it before publication, so the
 // requesting transaction never materialises the instantiation.
@@ -3207,7 +3518,6 @@ fn compile_later_request_rejection(
     let mut frontend_surface = BuilderSurface::with_mandatory_core();
     compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -3319,7 +3629,7 @@ fn assert_later_request_rejected(declaring_source: &str, requester_source: &str,
 fn implicit_failure_later_generated_request_rejects_exported_function_without_error_slot() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     assert_later_request_rejected(
-        "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\n$export\nproduct type T |marker T, left I32, right I32| -> I32:\n    return multiply(left, right)\n;\n",
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n$export\nproduct type T {marker T, left I32, right I32  -> I32:\n    return multiply(left, right)\n}\n",
         "@helper product\nresult = product(0, 2, 3)\n",
         "invalid_fallible_handling.unhandled_builtin_failure_in_exported_function",
     );
@@ -3329,7 +3639,7 @@ fn implicit_failure_later_generated_request_rejects_exported_function_without_er
 fn implicit_failure_later_generated_request_rejects_custom_error_function() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     assert_later_request_rejected(
-        "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\n$export\nFailure = |\n    message String,\n|\n\n$export\nproduct type T |marker T, left I32, right I32| -> I32, Failure!:\n    return multiply(left, right)\n;\n",
+        "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\n$export\nFailure = (\n    message String,\n)\n\n$export\nproduct type T {marker T, left I32, right I32  -> I32, Failure!:\n    return multiply(left, right)\n}\n",
         "@helper product\nresult = product(0, 2, 3) catch then 0\n",
         "invalid_fallible_handling.unhandled_builtin_failure_in_custom_error_function",
     );
@@ -3357,11 +3667,11 @@ fn implicit_failure_private_helper_infallible_to_fallible_changes_exported_calle
     // The `$export` declarations are byte-identical in both versions: only the private helper
     // body changes. Every public signature text stays the same; only the private
     // helper's semantic failure summary widens from infallible to fallible.
-    const EXPORT_BLOCK: &str = "$export\nproduct type T |marker T, left I32, right I32| -> I32:\n    return double(left)\n;\n";
+    const EXPORT_BLOCK: &str = "$export\nproduct type T {marker T, left I32, right I32  -> I32:\n    return double(left)\n}\n";
     let infallible_source =
-        format!("double |value I32| -> I32:\n    return value\n;\n\n{EXPORT_BLOCK}");
+        format!("double {{value I32  -> I32:\n    return value\n}}\n\n{EXPORT_BLOCK}");
     let fallible_source =
-        format!("double |value I32| -> I32:\n    return value * value\n;\n\n{EXPORT_BLOCK}");
+        format!("double {{value I32  -> I32:\n    return value * value\n}}\n\n{EXPORT_BLOCK}");
     assert_ne!(infallible_source, fallible_source);
     assert_eq!(
         infallible_source.len() + " * value".len(),
@@ -3373,7 +3683,7 @@ fn implicit_failure_private_helper_infallible_to_fallible_changes_exported_calle
     fs::write(
         src.join("@entry.moth"),
         "@helper product\n\
-         use_product || -> I32:\n    return product(0, 2, 3)\n;\n\
+         use_product {  -> I32:\n    return product(0, 2, 3)\n}\n\
          result = use_product()\n",
     )
     .expect("should write requester");
@@ -3485,15 +3795,15 @@ fn exported_private_chain_witness_rendering_is_stable_across_repeated_compilatio
         "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
     )
     .expect("should write config");
-    const CHAIN_TAIL: &str = "multiply |left I32, right I32| -> I32:\n    return left * right\n;\n\
-         first |left I32, right I32| -> I32:\n    return multiply(left, right)\n;\n\
-         second |left I32, right I32| -> I32:\n    return first(left, right)\n;\n\
-         third |left I32, right I32| -> I32:\n    return second(left, right)\n;\n\
-         fourth |left I32, right I32| -> I32:\n    return third(left, right)\n;\n";
-    const UNRELATED_A: &str = "unrelated_a || -> I32:\n    return 1\n;\n";
-    const UNRELATED_B: &str = "unrelated_b || -> I32:\n    return 2\n;\n";
+    const CHAIN_TAIL: &str = "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\
+         first {left I32, right I32  -> I32:\n    return multiply(left, right)\n}\n\
+         second {left I32, right I32  -> I32:\n    return first(left, right)\n}\n\
+         third {left I32, right I32  -> I32:\n    return second(left, right)\n}\n\
+         fourth {left I32, right I32  -> I32:\n    return third(left, right)\n}\n";
+    const UNRELATED_A: &str = "unrelated_a {  -> I32:\n    return 1\n}\n";
+    const UNRELATED_B: &str = "unrelated_b {  -> I32:\n    return 2\n}\n";
     const PRODUCT: &str =
-        "product |left I32, right I32| -> I32:\n    return fourth(left, right)\n;\n";
+        "product {left I32, right I32  -> I32:\n    return fourth(left, right)\n}\n";
     fn write_chain(src: &std::path::Path, unrelated_first: &str, unrelated_second: &str) {
         fs::write(
             src.join("chain.moth"),
@@ -3582,7 +3892,7 @@ fn source_package_warning_staged_by_frontend_outcome() {
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
-        "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n",
+        "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return result\n}\n",
     )
     .expect("should write warning package facade");
 
@@ -3597,7 +3907,6 @@ fn source_package_warning_staged_by_frontend_outcome() {
         .expect("test source root should register");
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -3707,7 +4016,7 @@ fn successful_source_package_warning_uses_package_snapshot_for_colliding_logical
     .expect("should write config");
 
     let project_text = "project_snapshot = 1\n";
-    let package_text = "$export\nwarn || -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value is:\n        \"one\" => ~result = \"one\"\n        \"one\" => ~result = \"one\"\n        else => ~result = \"other\"\n    ;\n    return result\n;\n";
+    let package_text = "$export\nwarn {  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return result\n}\n";
     fs::write(project_source_root.join("@entry.moth"), project_text)
         .expect("should write project entry module");
     fs::write(package_root.join("@package.moth"), package_text)
@@ -3760,7 +4069,7 @@ fn successful_source_package_warning_uses_package_snapshot_for_colliding_logical
     let rendered = render_compilation_result_html(&result, &project_root);
 
     assert!(
-        rendered.contains("&quot;one&quot; =&gt; ~result = &quot;one&quot;"),
+        rendered.contains("case &quot;one&quot;: ~result = &quot;one&quot;"),
         "the package warning should render the package snapshot: {rendered}"
     );
     assert!(
@@ -3803,13 +4112,13 @@ fn source_package_diagnostic_uses_package_snapshot_for_colliding_logical_path() 
 
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut None,
         &mut None,
+        Default::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -3876,7 +4185,6 @@ fn compile_paired_root_fixture(case: &str) -> ProjectFrontendCompilation {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -3964,15 +4272,15 @@ fn paired_root_publishes_one_artifact_one_helper_body_and_two_interfaces() {
         &compile_inline_root_fixture(&[
             (
                 "@entry.moth",
-                "@shared label\n\nsupport_label #= \"entry-local\"\n\n~[: [label()]]\n",
+                "@shared label\n\nsupport_label #= \"entry-local\"\n\n$runtime\n[: [label()]]\n",
             ),
             (
                 "@package.moth",
-                "@shared label\n\n$export\nsupport_label || -> String:\n    return label()\n;\n",
+                "@shared label\n\n$export\nsupport_label {  -> String:\n    return label()\n}\n",
             ),
             (
                 "shared.moth",
-                "label || -> String:\n    return \"entry-support\"\n;\n",
+                "label {  -> String:\n    return \"entry-support\"\n}\n",
             ),
         ]),
         &[(ModuleRootRole::Support, &["support_label"])],
@@ -3984,19 +4292,19 @@ fn paired_root_publishes_one_artifact_one_helper_body_and_two_interfaces() {
         &compile_inline_root_fixture(&[
             (
                 "@entry.moth",
-                "@shared label\n\nnormal_label #= \"entry-normal\"\nsupport_label #= \"entry-support\"\n\n~[: [label()]]\n",
+                "@shared label\n\nnormal_label #= \"entry-normal\"\nsupport_label #= \"entry-support\"\n\n$runtime\n[: [label()]]\n",
             ),
             (
                 "@mod.moth",
-                "@shared label\n\n$export\nnormal_label || -> String:\n    return label()\n;\n",
+                "@shared label\n\n$export\nnormal_label {  -> String:\n    return label()\n}\n",
             ),
             (
                 "@package.moth",
-                "@shared label\n\n$export\nsupport_label || -> String:\n    return label()\n;\n",
+                "@shared label\n\n$export\nsupport_label {  -> String:\n    return label()\n}\n",
             ),
             (
                 "shared.moth",
-                "label || -> String:\n    return \"triple\"\n;\n",
+                "label {  -> String:\n    return \"triple\"\n}\n",
             ),
         ]),
         &[
@@ -4032,7 +4340,6 @@ fn compile_inline_root_fixture(files: &[(&str, &str)]) -> ProjectFrontendCompila
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut BuilderSurface::with_mandatory_core(),
@@ -4191,7 +4498,7 @@ fn paired_root_private_declarations_keep_their_surface_origins() {
 }
 
 #[test]
-fn paired_root_facade_warning_remaps_through_cached_adoption() {
+fn paired_root_facade_warning_retains_its_source_and_string_facts() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let temporary_directory = tempfile::tempdir().expect("should create temporary directory");
     let project_root = temporary_directory.path().to_path_buf();
@@ -4203,14 +4510,13 @@ fn paired_root_facade_warning_remaps_through_cached_adoption() {
     )
     .expect("should write config");
     fs::write(source_root.join("@entry.moth"), "[:entry]\n").expect("should write entry");
-    // The normal facade interns `normal_only` before the support facade's `mixedCase` warning is
-    // adopted. Without the warning remap, the support warning's StringId resolves to the normal
-    // facade's identifier text.
+    // A CSS warning in the support facade retains its own property-name fact after the normal
+    // facade has populated the shared string domain.
     fs::write(source_root.join("@mod.moth"), "normal_only #= 1\n")
         .expect("should write normal facade");
     fs::write(
         source_root.join("@package.moth"),
-        "mixedCase #= 2\nSupport_type :: bad_variant;\n",
+        "style #= [$css: .a { 123: red; }]\n",
     )
     .expect("should write support facade");
 
@@ -4220,7 +4526,6 @@ fn paired_root_facade_warning_remaps_through_cached_adoption() {
     let mut frontend_surface = BuilderSurface::with_mandatory_core();
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -4254,25 +4559,33 @@ fn paired_root_facade_warning_remaps_through_cached_adoption() {
         } => warnings
             .iter_severity(DiagnosticSeverity::Warning)
             .filter_map(|(report, view)| {
-                let facts = view.family_view::<IdentifierNamingConventionView>()?;
-                Some(report.context().strings().resolve(facts.name).to_owned())
+                let facts = view.family_view::<MalformedCssTemplateView>()?;
+                let property = facts.property_name?;
+                let position = DiagnosticRenderContext::for_report(report)
+                    .site_position(view.primary_site())
+                    .expect("CSS warning must retain its authored position");
+                assert!(
+                    position.path.ends_with("@package.moth"),
+                    "CSS warning should belong to the support facade"
+                );
+                Some(report.context().strings().resolve(property).to_owned())
             })
             .collect::<Vec<_>>(),
         _ => Vec::new(),
     };
     assert!(
-        warning_names.iter().any(|name| name == "mixedCase"),
-        "the adopted warning should resolve the support facade identifier: {warning_names:?}"
+        warning_names.iter().any(|name| name == "123"),
+        "the warning should resolve the support facade property name: {warning_names:?}"
     );
     assert!(
         !warning_names.iter().any(|name| name == "normal_only"),
-        "the adopted warning must not resolve through the normal facade string delta: {warning_names:?}"
+        "the warning must not resolve through the normal facade string delta: {warning_names:?}"
     );
     let rendered_result: crate::projects::CompilationResult<()> = Ok(warning_outcome);
     let rendered = render_compilation_result_html(&rendered_result, &project_root);
     assert!(
-        rendered.contains("&#39;mixedCase&#39;"),
-        "the rendered adopted warning should show the remapped identifier: {rendered}"
+        rendered.contains("Invalid property name &#39;123&#39;"),
+        "the rendered warning should show the quoted support facade property name: {rendered}"
     );
 }
 
@@ -4288,10 +4601,10 @@ fn registered_const_package_source(route: Option<&str>) -> String {
         None => "$export\n".to_owned(),
     };
     format!(
-        "{export}decorate #|label String| -> String:\n    return [:decorated:[label]]\n;\n\n\
-         {export}nullary #|| -> I32:\n    return 7\n;\n\n\
-         {export}with_helper #|value I32| -> I32:\n    return private_add(value)\n;\n\n\
-         private_add #|value I32| -> I32:\n    return value + 1\n;\n"
+        "{export}decorate #{{label String  -> String:\n    return [:decorated:[label]]\n}}\n\n\
+         {export}nullary #{{  -> I32:\n    return 7\n}}\n\n\
+         {export}with_helper #{{value I32  -> I32:\n    return private_add(value)\n}}\n\n\
+         private_add #{{value I32  -> I32:\n    return value + 1\n}}\n"
     )
 }
 
@@ -4304,7 +4617,7 @@ fn registered_package_const_functions_fold_through_every_selection_route() {
     let call_rows = "decorated #String = decorate(\"label\")\n\
                       null_value #I32 = nullary()\n\
                       helped #I32 = with_helper(4)\n\n\
-                      ~[:decorated=[decorated] null_value=[null_value] helped=[helped]]\n";
+                      $runtime\n[:decorated=[decorated] null_value=[null_value] helped=[helped]]\n";
     let expected = "decorated=decorated:label null_value=7 helped=5";
 
     // Direct selection: root facade names bind without an alias.
@@ -4332,7 +4645,7 @@ fn registered_package_const_functions_fold_through_every_selection_route() {
          decorated #String = f(\"label\")\n\
          null_value #I32 = zero()\n\
          helped #I32 = plus_one(4)\n\n\
-         ~[:decorated=[decorated] null_value=[null_value] helped=[helped]]\n"
+         $runtime\n[:decorated=[decorated] null_value=[null_value] helped=[helped]]\n"
     );
     let renamed = render_registered_packages_html(
         &[(
@@ -4376,10 +4689,10 @@ fn registered_package_nullary_const_function_folds_its_published_body() {
             PackageOrigin::Builder,
             &[(
                 "@package.moth",
-                "$export\nzero #|| -> I32:\n    return 7\n;\n",
+                "$export\nzero #{  -> I32:\n    return 7\n}\n",
             )],
         )],
-        "@builder/test/nullarypkg zero\n\nvalue #I32 = zero()\n~[:value=[value]]\n",
+        "@builder/test/nullarypkg zero\n\nvalue #I32 = zero()\n$runtime\n[:value=[value]]\n",
     );
     assert_eq!(
         output, "value=7",
@@ -4400,8 +4713,8 @@ fn two_registered_packages_publish_distinct_const_function_bodies() {
                 PackageOrigin::Builder,
                 &[(
                     "@package.moth",
-                    "$export\ndecorate #|value I32| -> I32:\n    return private_offset(value)\n;\n\
-                     private_offset #|value I32| -> I32:\n    return value + 10\n;\n",
+                    "$export\ndecorate #{value I32  -> I32:\n    return private_offset(value)\n}\n\
+                     private_offset #{value I32  -> I32:\n    return value + 10\n}\n",
                 )],
             ),
             (
@@ -4409,8 +4722,8 @@ fn two_registered_packages_publish_distinct_const_function_bodies() {
                 PackageOrigin::Builder,
                 &[(
                     "@package.moth",
-                    "$export\ndecorate #|value I32| -> I32:\n    return private_offset(value)\n;\n\
-                     private_offset #|value I32| -> I32:\n    return value * 2\n;\n",
+                    "$export\ndecorate #{value I32  -> I32:\n    return private_offset(value)\n}\n\
+                     private_offset #{value I32  -> I32:\n    return value * 2\n}\n",
                 )],
             ),
         ],
@@ -4418,7 +4731,7 @@ fn two_registered_packages_publish_distinct_const_function_bodies() {
          @builder/test/rightpkg decorate as right_decorate\n\n\
          left #I32 = left_decorate(2)\n\
          right #I32 = right_decorate(3)\n\n\
-         ~[:left=[left] right=[right]]\n",
+         $runtime\n[:left=[left] right=[right]]\n",
     );
     assert_eq!(
         output, "left=12 right=6",
@@ -4439,7 +4752,7 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
                 &[(
                     "@package.moth",
                     "marker #I32 = 10\n\n\
-                     $export\nanswer type T |value T| -> I32:\n    return marker\n;\n",
+                     $export\nanswer type T {value T  -> I32:\n    return marker\n}\n",
                 )],
             ),
             (
@@ -4448,13 +4761,13 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
                 &[(
                     "@package.moth",
                     "marker #I32 = 2\n\n\
-                     $export\nanswer type T |value T| -> I32:\n    return marker\n;\n",
+                     $export\nanswer type T {value T  -> I32:\n    return marker\n}\n",
                 )],
             ),
         ],
         "@builder/test/genericleft answer as left_answer\n\
          @builder/test/genericright answer as right_answer\n\n\
-         ~[:left=[left_answer(\"x\")] right=[right_answer(\"x\")]]\n",
+         $runtime\n[:left=[left_answer(\"x\")] right=[right_answer(\"x\")]]\n",
     );
     assert_eq!(
         output, "left=10 right=2",
@@ -4462,23 +4775,121 @@ fn two_registered_packages_materialise_distinct_generic_bodies() {
     );
 }
 
-/// A public generic that imports a routed registered-package const function must fold that call
-/// when a different module instantiates the generic.
-///
-/// WHY: import projection recovers the const signature from the completed package registry during
-///      generated materialisation; without the registry the required call survives into HIR.
+#[test]
+fn private_same_named_const_sites_in_distinct_helpers_remain_distinct() {
+    let output = render_registered_packages_html(
+        &[(
+            "builder/test/private_sites",
+            PackageOrigin::Builder,
+            &[
+                (
+                    "@package.moth",
+                    "$export\n@first first_count\n$export\n@second second_count\n",
+                ),
+                (
+                    "first.moth",
+                    "settings #= (count = 1)\nfirst_count { -> I32:\n    return settings.count\n}\n",
+                ),
+                (
+                    "second.moth",
+                    "settings #= (count = 2)\nsecond_count { -> I32:\n    return settings.count\n}\n",
+                ),
+            ],
+        )],
+        "@builder/test/private_sites first_count, second_count\n$runtime\n[:[first_count()],[second_count()]]\n",
+    );
+    assert_eq!(output, "1,2");
+}
+
+#[test]
+fn generated_generic_reconstructs_subset_of_imported_const_sites() {
+    let output = render_registered_packages_html(
+        &[
+            (
+                "builder/test/site_values",
+                PackageOrigin::Builder,
+                &[(
+                    "@package.moth",
+                    "$export\na #= (count = 1)\n$export\nb #= (count = 2)\n$export\nc #= (count = 3)\n",
+                )][..],
+            ),
+            (
+                "builder/test/site_generic",
+                PackageOrigin::Builder,
+                &[(
+                    "@package.moth",
+                    "@builder/test/site_values a, b, c\n$export\nsum type T {value T -> I32:\n    return b.count + c.count\n}\n",
+                )][..],
+            ),
+        ],
+        "@builder/test/site_generic sum\n$runtime\n[:[sum(\"x\")]]\n",
+    );
+    assert_eq!(output, "5");
+}
+
+#[test]
+fn imported_generic_uses_its_private_free_const_helper() {
+    let output = render_registered_packages_html(
+        &[(
+            "builder/test/private_generic_const",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "Box = (value I32)\n\
+                 shared #I32 = 6\n\
+                 read_value #{box Box -> I32: return box.value + shared}\n\
+                 $export\n\
+                 read type Item {unused Item -> I32: return read_value(Box(shared))}\n",
+            )],
+        )],
+        "@builder/test/private_generic_const read\n\
+         read_value #{value I32 -> I32: return value}\n\
+         $runtime\n\
+         [:donor=[read(1)] consumer=[read_value(9)]]\n",
+    );
+    assert_eq!(output, "donor=12 consumer=9");
+}
+
+#[test]
+fn imported_generic_uses_namespace_private_const_helper() {
+    let output = render_registered_packages_html(
+        &[(
+            "builder/test/namespace_generic_const",
+            PackageOrigin::Builder,
+            &[
+                (
+                    "@package.moth",
+                    "@helpers as util\n\
+                     read_value #{value I32 -> I32: return value + 10}\n\
+                     $export\n\
+                     read type Item {unused Item -> I32: return util.read_value(6)}\n",
+                ),
+                (
+                    "helpers.moth",
+                    "read_value #{value I32 -> I32: return value + 1}\n",
+                ),
+            ],
+        )],
+        "@builder/test/namespace_generic_const read\n\
+         $runtime\n\
+         [:answer=[read(1)]]\n",
+    );
+    assert_eq!(output, "answer=7");
+}
+
+/// A public generic can fold a routed const import after cross-module materialisation.
 #[test]
 fn registered_package_generic_folds_a_routed_const_import_across_modules() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const CONST_SOURCE: &str = "$export @forms\n\
-         add_one #|value I32| -> I32:\n\
+         add_one #{value I32  -> I32:\n\
              return value + 1\n\
-         ;\n";
+         }\n";
     const GENERIC_SOURCE: &str = "@builder/test/constleaf/forms add_one\n\n\
          $export\n\
-         describe type T |value T| -> I32:\n\
+         describe type T {value T  -> I32:\n\
              return add_one(5)\n\
-         ;\n";
+         }\n";
     let output = render_registered_packages_html(
         &[
             (
@@ -4493,7 +4904,7 @@ fn registered_package_generic_folds_a_routed_const_import_across_modules() {
             ),
         ],
         "@builder/test/genericconst describe\n\
-         ~[:[describe(\"x\")]]\n",
+         $runtime\n[:[describe(\"x\")]]\n",
     );
     assert_eq!(
         output, "6",
@@ -4504,8 +4915,9 @@ fn registered_package_generic_folds_a_routed_const_import_across_modules() {
 #[test]
 fn registered_package_const_reparse_does_not_reemit_authored_warnings() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let package_source = "$export\ndecorate #|label String| -> String:\n    output ~= 0\n    loop 0 to 2 |BadName|:\n        ~output += 1\n    ;\n    return [: [label] [output] ]\n;\n";
-    let entry = "@builder/test/warnpkg decorate\nvalue #String = decorate(\"x\")\n~[:[value]]\n";
+    let package_source = "$export\ndecorate #{label String  -> String:\n    value ~= \"hello\"\n    result ~= \"unset\"\n    if value {\n        case \"one\": ~result = \"one\"\n        case \"one\": ~result = \"one\"\n        else: ~result = \"other\"\n    }\n    return [:[label] [result]]\n}\n";
+    let entry =
+        "@builder/test/warnpkg decorate\nvalue #String = decorate(\"x\")\n$runtime\n[:[value]]\n";
     // The package root sits beside the project root, not below it. A package below the project
     // root is also discovered as a project-local support module, and that second authored copy
     // would report its own warning before the const reparse runs.
@@ -4555,11 +4967,11 @@ fn registered_package_const_reparse_does_not_reemit_authored_warnings() {
     };
     let warning_sites = warnings
         .iter_severity(DiagnosticSeverity::Warning)
-        .filter(|(_, view)| view.descriptor().code == "MOTH-RULE-0021")
+        .filter(|(_, view)| view.descriptor().code == "MOTH-RULE-0022")
         .map(|(report, view)| {
             let position = DiagnosticRenderContext::for_report(report)
                 .site_position(view.primary_site())
-                .expect("the entity naming warning must retain its authored site");
+                .expect("the unreachable arm warning must retain its authored site");
             (
                 portable_path_text(&position.path),
                 position.start.line,
@@ -4578,9 +4990,8 @@ fn registered_package_const_reparse_does_not_reemit_authored_warnings() {
         warning_sites[0]
     );
     assert_eq!(
-        (warning_sites[0].1, warning_sites[0].2),
-        (3, 17),
-        "the warning must retain the loop binding's package position"
+        warning_sites[0].1, 6,
+        "the warning must retain the duplicate arm's package line"
     );
 }
 
@@ -4591,9 +5002,9 @@ fn registered_package_const_argument_mismatch_reports_an_ordinary_diagnostic() {
         "builder/test/constpkg",
         &[(
             "@package.moth",
-            "$export\ndecorate #|label String| -> String:\n    return label\n;\n",
+            "$export\ndecorate #{label String  -> String:\n    return label\n}\n",
         )],
-        "@builder/test/constpkg decorate\nresult #String = decorate(1)\n~[:[result]]\n",
+        "@builder/test/constpkg decorate\nresult #String = decorate(1)\n$runtime\n[:[result]]\n",
     );
     let reports = match &result {
         Ok(CompilationOutcome::Diagnosed(reports)) => reports,
@@ -4639,14 +5050,14 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     fs::write(project_root.join("@config.moth"), config_text).expect("should write project config");
     fs::write(
         project_root.join("@package.moth"),
-        "$export\ntweak #|value I32| -> I32:\n    return value + 1\n;\n",
+        "$export\ntweak #{value I32  -> I32:\n    return value + 1\n}\n",
     )
     .expect("should write project package facade");
     fs::write(project_root.join("@entry.moth"), "value = 1\n")
         .expect("should write project entry without imports");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\ntweak #|value I32| -> I32:\n    return value + 2\n;\n",
+        "$export\ntweak #{value I32  -> I32:\n    return value + 2\n}\n",
     )
     .expect("should write registered package facade");
 
@@ -4665,13 +5076,13 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     };
     let mut source_builder = Some(SourceDatabaseBuilder::new(SourceDatabase::empty()));
     let mut string_table = StringTable::new();
-    let validated_output_settings = match load_project_config(
+    let loaded = match load_project_config(
         &mut config,
         &services,
         &mut source_builder,
         &mut string_table,
     ) {
-        Ok(settings) => settings,
+        Ok(loaded) => loaded,
         Err(_) => panic!("the real config bootstrap should parse the project name"),
     };
     assert_eq!(config.project_name, "tools");
@@ -4683,13 +5094,13 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     let mut project_source_files = None;
     let result = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
-        validated_output_settings.as_ref(),
+        loaded.outputs.as_ref(),
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     );
@@ -4752,9 +5163,9 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
 #[test]
 fn registered_package_const_import_chain_folds_under_dev_and_release() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const LEAF_SOURCE: &str = "$export\ninner #|value I32| -> I32:\n    return value * 3\n;\n";
+    const LEAF_SOURCE: &str = "$export\ninner #{value I32  -> I32:\n    return value * 3\n}\n";
     const MIDDLE_SOURCE: &str = "@builder/test/leafpkg inner as leaf\n\
-         $export\nouter #|value I32| -> I32:\n    return leaf(value) + 2\n;\n";
+         $export\nouter #{value I32  -> I32:\n    return leaf(value) + 2\n}\n";
     let packages = [
         (
             "builder/test/leafpkg",
@@ -4767,7 +5178,7 @@ fn registered_package_const_import_chain_folds_under_dev_and_release() {
             &[("@package.moth", MIDDLE_SOURCE)][..],
         ),
     ];
-    let entry = "@builder/test/middlepkg outer\nresult #I32 = outer(4)\n~[:[result]]\n";
+    let entry = "@builder/test/middlepkg outer\nresult #I32 = outer(4)\n$runtime\n[:[result]]\n";
     for flags in [&[][..], &[crate::compiler_frontend::Flag::Release][..]] {
         let rendered = render_registered_packages_html_with_flags(&packages, entry, flags);
         assert_eq!(
@@ -4780,7 +5191,7 @@ fn registered_package_const_import_chain_folds_under_dev_and_release() {
 #[test]
 fn registered_package_const_reexport_folds_under_dev_and_release() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const LEAF_SOURCE: &str = "$export\ninner #|value I32| -> I32:\n    return value * 3\n;\n";
+    const LEAF_SOURCE: &str = "$export\ninner #{value I32  -> I32:\n    return value * 3\n}\n";
     const RE_EXPORT_SOURCE: &str = "$export\n@builder/test/leafpkg inner as leaf\n";
     let packages = [
         (
@@ -4794,7 +5205,7 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
             &[("@package.moth", RE_EXPORT_SOURCE)][..],
         ),
     ];
-    let entry = "@builder/test/reexportpkg leaf\nresult #I32 = leaf(4)\n~[:[result]]\n";
+    let entry = "@builder/test/reexportpkg leaf\nresult #I32 = leaf(4)\n$runtime\n[:[result]]\n";
     for flags in [&[][..], &[crate::compiler_frontend::Flag::Release][..]] {
         let rendered = render_registered_packages_html_with_flags(&packages, entry, flags);
         assert_eq!(
@@ -4803,6 +5214,98 @@ fn registered_package_const_reexport_folds_under_dev_and_release() {
         );
     }
 }
+
+#[test]
+fn registered_package_const_reexport_preserves_hidden_mismatch_origins() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let packages = [
+        (
+            "builder/test/leafpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\nleft #= (count = 1)\n$export\nright #= (count = 1)\n",
+            )][..],
+        ),
+        (
+            "builder/test/reexportpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\n@builder/test/leafpkg left as first, right as second\n",
+            )][..],
+        ),
+    ];
+    let result = compile_registered_packages_project(
+        &packages,
+        "@builder/test/reexportpkg first, second\nvalue ~= first\n~value = second\n",
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    assert!(
+        reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .any(|(_, view)| view.descriptor().code == "MOTH-TYPE-0001")
+    );
+    let messages = terse::format_terse_compilation_result(&result);
+    assert!(
+        messages.iter().any(|message| message.contains("leafpkg")
+            && message.contains("left")
+            && message.contains("right")),
+        "re-exported mismatches must retain both defining origins: {messages:?}"
+    );
+
+    let packages = [
+        (
+            "builder/test/leafpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\nLeft type T = (child = (value T))\n$export\nRight type T = (child = (value T))\n",
+            )][..],
+        ),
+        (
+            "builder/test/reexportpkg",
+            PackageOrigin::Builder,
+            &[(
+                "@package.moth",
+                "$export\n@builder/test/leafpkg Left, Right\n",
+            )][..],
+        ),
+    ];
+    let result = compile_registered_packages_project(
+        &packages,
+        "@builder/test/reexportpkg Left, Right\nleft Left of I32 = Left(child = (value = 1))\nright Right of I32 = Right(child = (value = 1))\nvalue ~= left.child\n~value = right.child\n",
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    assert!(
+        reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .any(|(_, view)| view.descriptor().code == "MOTH-TYPE-0001")
+    );
+    let messages = terse::format_terse_compilation_result(&result);
+    assert!(
+        messages.iter().any(|message| message.contains("Left.child")
+            && message.contains("Right.child")
+            && message.contains("I32")),
+        "substituted children retain their distinct canonical base routes: {messages:?}"
+    );
+}
+
+// Keep this occurrence identical to the short service test's in-memory template.
+const ROUTED_CONST_SITE_TEMPLATE: &str = "[@builder/test/routepkg/forms decorate(\"label\")]\n";
+const ROUTED_CONST_SITE_PACKAGE: &str = r#"helper #{  -> I32:
+    values ~= [1]
+    view = copy values
+    ~values.push(2)
+    return view.length()
+}
+
+$export @forms
+decorate #{label String  -> String:
+    count = helper()
+    return [:decorated:[label]:[count]]
+}
+"#;
 
 #[test]
 fn routed_registered_const_call_folds_from_nested_check_only_content() {
@@ -4822,22 +5325,24 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         .expect("should write canonically reached entry");
     fs::write(
         src.join("orphan.moth"),
-        "@builder/test/routepkg/forms decorate as Decorate\n\
-         value #String = Decorate(\"orphan\")\n\
-         body #= @intro.mtf\n",
+        "@builder/test/routepkg/forms decorate as decorate_alias\n\
+         value #String = decorate_alias(\"orphan\")\n\
+         body #= @intro.mtf\n\
+         warning_probe {:\n\
+         value_for_warning ~= \"hello\"\n\
+         result_for_warning ~= \"unset\"\n\
+         if value_for_warning {\n\
+             case \"one\": ~result_for_warning = \"one\"\n\
+             case \"one\": ~result_for_warning = \"one\"\n\
+             else: ~result_for_warning = \"other\"\n\
+         }\n}\n",
     )
     .expect("should write check-only consumer");
-    fs::write(
-        src.join("intro.mtf"),
-        "[@builder/test/routepkg/forms decorate(\"label\")]\n",
-    )
-    .expect("should write routed package selection");
+    fs::write(src.join("intro.mtf"), ROUTED_CONST_SITE_TEMPLATE)
+        .expect("should write routed package selection");
     fs::write(
         package_root.join("@package.moth"),
-        "$export @forms\n\
-         decorate #|label String| -> String:\n\
-             return [:decorated:[label]]\n\
-         ;\n",
+        ROUTED_CONST_SITE_PACKAGE,
     )
     .expect("should write routed package facade");
 
@@ -4859,13 +5364,13 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
     let build_config_inputs = BuildConfigInputSet::new();
     let frontend = successful_compilation_value(compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Check,
     ));
@@ -4874,9 +5379,8 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         .finish_successful_warnings(frontend)
         .expect("check-only success warnings should freeze")
     {
-        CompilationOutcome::Success { warnings, .. } => {
-            warnings.expect("the orphan package-alias warning must survive as a successful warning")
-        }
+        CompilationOutcome::Success { warnings, .. } => warnings
+            .expect("the orphan's unreachable-arm warning must survive as a successful warning"),
         CompilationOutcome::Diagnosed(_) => {
             panic!("the check-only route const call must not diagnose a missing provider body")
         }
@@ -4886,9 +5390,238 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         .map(|(_, view)| view.descriptor().code)
         .collect::<Vec<_>>();
     assert!(
-        warning_codes.contains(&"MOTH-IMPORT-0003"),
-        "Check mode must compile the orphan's package-alias binding: {warning_codes:?}"
+        warning_codes.contains(&"MOTH-RULE-0022"),
+        "Check mode must compile the orphan's warning-producing body: {warning_codes:?}"
     );
+}
+
+/// Check the production assembly before delegating to the ordinary HTML backend.
+struct ConstSiteHtmlBuilder(RegisteredPackagesHtmlBuilder);
+
+impl BackendBuilder for ConstSiteHtmlBuilder {
+    type Error = std::convert::Infallible;
+
+    fn frontend_surface(&self) -> BuilderSurface {
+        self.0.frontend_surface()
+    }
+
+    fn validate_project_config(
+        &self,
+        config: &Config,
+        strings: &mut DiagnosticStringBuilder<'_>,
+    ) -> Result<(), ProjectConfigError> {
+        self.0.validate_project_config(config, strings)
+    }
+
+    fn build_backend(
+        &self,
+        compilation: ProjectCompilation,
+        config: &Config,
+        build_profile: BuildProfile,
+        flags: &[crate::compiler_frontend::Flag],
+        context: &mut BackendBuildContext<'_>,
+    ) -> Result<Project, crate::build_system::build::BackendInvocationFailure<Self::Error>> {
+        let entries = compilation.entries();
+        let [entry] = entries.as_slice() else {
+            panic!("the const-site fixture should have one entry");
+        };
+        let fragments = &entry
+            .module
+            .metadata
+            .entry
+            .as_ref()
+            .expect("the entry must retain its folded fragments")
+            .const_top_level_fragments;
+        let folded = fragments
+            .iter()
+            .map(|fragment| match &fragment.value {
+                OwnedFoldedString::Text(text) => text.trim(),
+                other => panic!("expected a textual fragment, got {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            folded,
+            [
+                "fragment=decorated:fragment:1",
+                "routed=<p>decorated:label:1</p>"
+            ],
+            "both sites must be folded before {flags:?} backend lowering"
+        );
+        assert!(
+            entry.linked_modules.is_empty()
+                && entry
+                    .reachability
+                    .reachable_cross_module_functions
+                    .is_empty()
+                && entry
+                    .reachability
+                    .reachable_module_private_functions
+                    .is_empty()
+                && entry.reachability.reachable_generated_functions.is_empty()
+                && entry
+                    .module
+                    .link_facts
+                    .functions
+                    .local_call_edges()
+                    .next()
+                    .is_none(),
+            "the const-only package calls must not become {flags:?} runtime links"
+        );
+        self.0
+            .build_backend(compilation, config, build_profile, flags, context)
+    }
+}
+
+fn build_const_site_project(
+    root: &Path,
+    package_root: &Path,
+    flags: &[crate::compiler_frontend::Flag],
+) -> CompilationResult<BuildResult> {
+    let builder = ConstSiteHtmlBuilder(RegisteredPackagesHtmlBuilder {
+        packages: vec![(
+            "builder/test/routepkg".to_owned(),
+            package_root.to_path_buf(),
+        )],
+    });
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    build_project(
+        &builder,
+        root.to_str()
+            .expect("temporary project path should be UTF-8"),
+        flags,
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {})
+}
+
+#[test]
+fn registered_const_fragment_and_routed_template_fold_or_diagnose_in_both_profiles() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let valid = write_project_fixture(&[
+        (
+            "src/@entry.moth",
+            "@builder/test/routepkg/forms decorate\n\
+             body #= @intro.mtf\n\
+             [:fragment=[decorate(\"fragment\")]]\n\
+             [:routed=[body]]\n",
+        ),
+        ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
+    ]);
+    // Both consumers keep their source syntax; only the provider-private acquisition changes
+    // from an independent copy to an alias invalidated by the subsequent write.
+    let stale_package = ROUTED_CONST_SITE_PACKAGE.replace("copy values", "values");
+    let [valid_package, stale_package] =
+        [ROUTED_CONST_SITE_PACKAGE, &stale_package].map(|source| {
+            let package = tempfile::tempdir().expect("should create a separate package root");
+            fs::write(package.path().join("@package.moth"), source)
+                .expect("should write the package facade");
+            package
+        });
+    let donor = stale_package
+        .path()
+        .join("@package.moth")
+        .canonicalize()
+        .unwrap();
+    let stale_fragment = write_project_fixture(&[(
+        "src/@entry.moth",
+        "@builder/test/routepkg/forms decorate\n[:fragment=[decorate(\"fragment\")]]\n",
+    )]);
+    let stale_template = write_project_fixture(&[
+        ("src/@entry.moth", "body #= @intro.mtf\n[:routed=[body]]\n"),
+        ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
+    ]);
+
+    for flags in [&[][..], &[crate::compiler_frontend::Flag::Release][..]] {
+        let built = successful_compilation_value(build_const_site_project(
+            valid.path(),
+            valid_package.path(),
+            flags,
+        ));
+        let entry_page = built
+            .project
+            .entry_page_rel
+            .as_deref()
+            .expect("the const-only build must have an entry page");
+        let html = built
+            .project
+            .output_files
+            .iter()
+            .filter(|file| file.relative_output_path() == entry_page)
+            .find_map(|file| match file.file_kind() {
+                FileKind::Html(text) => Some(text),
+                _ => None,
+            })
+            .expect("the const-only entry must emit an HTML page");
+        assert_eq!(html.matches("fragment=decorated:fragment:1").count(), 1);
+        assert_eq!(html.matches("routed=<p>decorated:label:1</p>").count(), 1);
+
+        for (fixture, consumer) in [
+            (&stale_fragment, ("src/@entry.moth", 1, 12, 20)),
+            (&stale_template, ("src/intro.mtf", 0, 30, 38)),
+        ] {
+            let root = fixture
+                .path()
+                .canonicalize()
+                .expect("canonical fixture root");
+            let result = build_const_site_project(&root, stale_package.path(), flags);
+            let reports = match result {
+                Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+                Ok(CompilationOutcome::Success { .. }) => panic!("stale package call folded"),
+                Err(failures) => panic!("stale package call failed infrastructure: {failures:?}"),
+            };
+            let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+            let (report, view) = errors.next().expect("the stale const call must diagnose");
+            assert_eq!(view.descriptor().code, "MOTH-BORROW-0010");
+            assert_eq!(
+                view.reason_key(),
+                Some("invalid_const_access.invalidated_reference")
+            );
+            assert!(errors.next().is_none(), "expected only the stale access");
+
+            let context = DiagnosticRenderContext::for_report(report);
+            let site = |site| {
+                let position = context
+                    .site_position(site)
+                    .expect("authored diagnostic site");
+                let path = position.host_path.expect("retained canonical file");
+                assert_eq!(position.start.line, position.end.line);
+                (
+                    path,
+                    position.start.line,
+                    position.start.column,
+                    position.end.column,
+                )
+            };
+            let donor = donor.as_path();
+            assert_eq!(site(view.primary_site()), (donor, 4, 11, 15));
+            let labels = view
+                .durable_labels()
+                .map(|label| {
+                    let kind = match label.message {
+                        DurableLabelMessage::ConstReferenceAcquired => "acquisition",
+                        DurableLabelMessage::ConstInvalidatingWrite => "write",
+                        DurableLabelMessage::ConstCallSite => "call",
+                        other => panic!("unexpected stale-access label: {other:?}"),
+                    };
+                    assert!(label.spanned);
+                    (kind, site(label.site))
+                })
+                .collect::<Vec<_>>();
+            let (file, line, start, end) = consumer;
+            let consumer_path = root.join(file);
+            assert_eq!(
+                labels,
+                [
+                    ("acquisition", (donor, 2, 9, 10)),
+                    ("write", (donor, 3, 12, 16)),
+                    ("call", (donor, 9, 12, 18)),
+                    ("call", (consumer_path.as_path(), line, start, end)),
+                ],
+                "stale access must keep its donor and consumer sites under {flags:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -4900,15 +5633,15 @@ fn single_file_const_functions_fold_local_and_registered_package_bodies() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nscale #|value I32| -> I32:\n    return value * 7\n;\n",
+        "$export\nscale #{value I32  -> I32:\n    return value * 7\n}\n",
     )
     .expect("should write package const function");
     fs::write(
         &entry,
         "@builder/test/singleconst scale as package_scale\n\
-         local_scale #|value I32| -> I32:\n\
+         local_scale #{value I32  -> I32:\n\
              return value * 2\n\
-         ;\n\
+         }\n\
          local_result #I32 = local_scale(21)\n\
          package_result #I32 = package_scale(6)\n\
          result #I32 = local_result + package_result\n\
@@ -4930,7 +5663,6 @@ fn single_file_const_functions_fold_local_and_registered_package_bodies() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -4957,7 +5689,7 @@ fn registered_package_const_chain_mounts_only_selected_closure_paths() {
     .expect("should write project config");
     fs::write(
         src.join("@entry.moth"),
-        "@builder/test/chain4 next as chain\nvalue #I32 = chain(0)\n~[:[value]]\n",
+        "@builder/test/chain4 next as chain\nvalue #I32 = chain(0)\n$runtime\n[:[value]]\n",
     )
     .expect("should write project entry");
 
@@ -4968,11 +5700,11 @@ fn registered_package_const_chain_mounts_only_selected_closure_paths() {
         let package_root = temp.path().join(format!("chain{index}"));
         fs::create_dir_all(&package_root).expect("should create package root");
         let source = if index == 0 {
-            "$export\nnext #|value I32| -> I32:\n    return value + 10\n;\n".to_owned()
+            "$export\nnext #{value I32  -> I32:\n    return value + 10\n}\n".to_owned()
         } else {
             format!(
                 "@builder/test/chain{} next as previous\n\
-                 $export\nnext #|value I32| -> I32:\n    return previous(value) + 1\n;\n",
+                 $export\nnext #{{value I32  -> I32:\n    return previous(value) + 1\n}}\n",
                 index - 1
             )
         };
@@ -4989,7 +5721,6 @@ fn registered_package_const_chain_mounts_only_selected_closure_paths() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let frontend = successful_compilation_value(compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -5009,9 +5740,9 @@ fn registered_package_const_assertion_keeps_the_package_source_site() {
         "builder/test/assertpkg",
         &[(
             "@package.moth",
-            "$export\nfail #|value I32| -> I32:\n    assert(value > 0, \"package assertion\")\n    return value\n;\n",
+            "$export\nfail #{value I32  -> I32:\n    assert(value > 0, \"package assertion\")\n    return value\n}\n",
         )],
-        "@builder/test/assertpkg fail\nvalue #I32 = fail(0)\n~[:[value]]\n",
+        "@builder/test/assertpkg fail\nvalue #I32 = fail(0)\n$runtime\n[:[value]]\n",
     );
     let reports = match &result {
         Ok(CompilationOutcome::Diagnosed(reports)) => reports,
@@ -5061,9 +5792,9 @@ fn nested_registered_package_const_failure_keeps_each_call_site_owner() {
         "builder/test/nestedpkg",
         &[(
             "@package.moth",
-            "$export\nouter #|value I32| -> I32:\n    return helper(value)\n;\nhelper #|value I32| -> I32:\n    assert(value > 0, \"nested package assertion\")\n    return value\n;\n",
+            "$export\nouter #{value I32  -> I32:\n    return helper(value)\n}\nhelper #{value I32  -> I32:\n    assert(value > 0, \"nested package assertion\")\n    return value\n}\n",
         )],
-        "@builder/test/nestedpkg outer\nresult #I32 = outer(0)\n~[:[result]]\n",
+        "@builder/test/nestedpkg outer\nresult #I32 = outer(0)\n$runtime\n[:[result]]\n",
     );
     let reports = match &result {
         Ok(CompilationOutcome::Diagnosed(reports)) => reports,
@@ -5139,12 +5870,12 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
     .expect("should write project config");
     fs::write(
         src.join("@entry.moth"),
-        "@builder/test/spinpkg spin\nresult #I32 = spin()\n~[:[result]]\n",
+        "@builder/test/spinpkg spin\nresult #I32 = spin()\n$runtime\n[:[result]]\n",
     )
     .expect("should write project entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nspin #|| -> I32:\n    loop true:\n    ;\n    return 0\n;\n",
+        "$export\nspin #{  -> I32:\n    loop true {\n    }\n    return 0\n}\n",
     )
     .expect("should write spinning package");
 
@@ -5159,7 +5890,6 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -5204,6 +5934,101 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
 }
 
 #[test]
+fn imported_const_body_local_calls_share_the_consumer_work_limit() {
+    use crate::compiler_frontend::module_compilation::{
+        ConstExecutionLimits, DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
+    };
+
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const WORK_LIMIT: usize = 418;
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let src = temp.path().join("src");
+    fs::create_dir_all(&src).expect("should create project source root");
+
+    let mut surface = BuilderSurface::with_mandatory_core();
+    let mut entry = String::new();
+    for index in 0..9 {
+        let package_name = format!("burn{index}");
+        let package_root = temp.path().join(&package_name);
+        fs::create_dir_all(&package_root).expect("should create package root");
+        fs::write(
+            package_root.join("@package.moth"),
+            format!(
+                "$export\n\
+                 value{index} #{{ -> I32:\n\
+                     local #I32 = burn()\n\
+                     return local\n\
+                 }}\n\
+                 burn #{{ -> I32:\n\
+                     total ~= 0\n\
+                     loop 0 to 100 |item| {{\n\
+                         ~total += item\n\
+                     }}\n\
+                     return total\n\
+                 }}\n"
+            ),
+        )
+        .expect("should write package source");
+        surface
+            .source_packages
+            .register_filesystem_root(
+                format!("builder/test/{package_name}"),
+                package_root,
+                PackageOrigin::Builder,
+            )
+            .expect("package root should register");
+        entry.push_str(&format!("@builder/test/{package_name} value{index}\n"));
+    }
+    entry.push_str("$runtime\n[:ready]\n");
+    fs::write(src.join("@entry.moth"), entry).expect("should write project entry");
+
+    let mut config = Config::new(src);
+    config.project_name = "docs".to_owned();
+    config.const_execution_limits = ConstExecutionLimits::from_configured(
+        WORK_LIMIT,
+        DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
+    );
+    let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
+    let result = compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut surface,
+        &mut warning_owner,
+    );
+    let reports = match &result {
+        Ok(CompilationOutcome::Diagnosed(reports)) => reports,
+        Ok(CompilationOutcome::Success { .. }) => {
+            panic!("replayed provider bodies must share the consumer's aggregate work limit")
+        }
+        Err(failures) => panic!("replay work exhaustion must be diagnosed: {failures:?}"),
+    };
+    let (report, view) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| view.descriptor().code == "MOTH-RULE-0053")
+        .expect("the replay must report a compile-time evaluation refusal");
+    let facts = view
+        .family_view::<CompileTimeEvaluationErrorView>()
+        .expect("the refusal must retain typed budget facts");
+    assert_eq!(
+        facts.reason,
+        CompileTimeEvaluationErrorReason::ConstWorkLimitExceeded
+    );
+    assert_eq!(
+        facts.limit,
+        Some(config.const_execution_limits.max_total_steps)
+    );
+    let primary = DiagnosticRenderContext::for_report(report)
+        .site_position(view.primary_site())
+        .expect("the refusal must retain its consumer import site");
+    assert!(
+        portable_path_text(&primary.path).ends_with("@entry.moth")
+            && primary.line.contains("@builder/test/burn"),
+        "the work refusal must point to the requesting import: {primary:?}"
+    );
+}
+
+#[test]
 fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
     use crate::compiler_frontend::module_compilation::{
         ConstExecutionLimits, DEFAULT_CONST_EXECUTION_MEMORY_LIMIT_BYTES,
@@ -5232,9 +6057,9 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
     let type_names = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
     let mut entry = String::from("@builder/test/genericburn describe\n\n");
     for name in type_names {
-        entry.push_str(&format!("{name} = |value I32|\n"));
+        entry.push_str(&format!("{name} = (value I32)\n"));
     }
-    entry.push_str("\n~[:");
+    entry.push_str("\n$runtime\n[:");
     for (index, name) in type_names.iter().enumerate() {
         entry.push_str(&format!("[describe({name}({index}))]"));
     }
@@ -5244,13 +6069,13 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
         const_root.join("@package.moth"),
         format!(
             "$export @forms\n\
-             burn #|value I32| -> I32:\n\
+             burn #{{value I32  -> I32:\n\
                  total ~= 0\n\
-                 loop 0 to {BURN_ITERATIONS} |index|:\n\
+                 loop 0 to {BURN_ITERATIONS} |index| {{\n\
                      ~total += index\n\
-                 ;\n\
+                 }}\n\
                  return total + value\n\
-             ;\n"
+             }}\n"
         ),
     )
     .expect("should write const package");
@@ -5258,9 +6083,9 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
         generic_root.join("@package.moth"),
         "@builder/test/constburn/forms burn\n\n\
          $export\n\
-         describe type T |value T| -> I32:\n\
+         describe type T {value T  -> I32:\n\
              return burn(1)\n\
-         ;\n",
+         }\n",
     )
     .expect("should write generic package");
 
@@ -5289,7 +6114,6 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(StringTable::new());
     let result = compile_project_frontend(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut frontend_surface,
@@ -5357,7 +6181,7 @@ fn boracle_single_file_reports_package_const_failure_through_its_donor_identity(
     .expect("should write project entry");
     fs::write(
         package_root.join("@package.moth"),
-        "$export\nfail #|value I32| -> I32:\n    assert(value > 0, \"boracle package assertion\")\n    return value\n;\n",
+        "$export\nfail #{value I32  -> I32:\n    assert(value > 0, \"boracle package assertion\")\n    return value\n}\n",
     )
     .expect("should write package source");
 

@@ -1,2 +1,2 @@
 -- A guard always owns an explicit body.
-holder = [:<p>[$supplied title]</p>]
+holder = [:<p>[if from title]</p>]

@@ -1,12 +1,8 @@
 Most Moth aliases end through last-use analysis. A stored reference inside a
 collection or map can live longer than the operation that inserted it.
 
-`clear()` can remove a collection's complete retention domain. If nothing else
-keeps a value alive, that point can end the value's region even while the
-collection remains usable.
+A map can keep a value alive after you finish using its local name. Calling
+`clear()` releases all the map's references at once. The map stays usable.
+A value that another collection still holds stays alive.
 
-When stored aliases disappear one at a time and a region would keep too much
-storage alive, the compiler may track those stored obligations internally with
-Retained Edge Counting. You never write REC code or inspect its counter.
-
-A declared region chooses one bulk cleanup. Declared-region-owned values never use REC.
+Use a declared region to keep a group of values alive until one common exit.

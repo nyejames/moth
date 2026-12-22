@@ -12,4 +12,5 @@ one64 U64 = 1
 $fast_math
 ~biggest /= one64
 
-~[:largest=[largest] lowest=[lowest] biggest=[biggest]]
+$runtime
+[:largest=[largest] lowest=[lowest] biggest=[biggest]]

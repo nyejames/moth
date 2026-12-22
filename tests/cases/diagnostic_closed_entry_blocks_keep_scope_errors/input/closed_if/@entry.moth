@@ -1,5 +1,5 @@
 ready ~= false
-if ready:
+if ready {
     secret = "hidden"
-;
+}
 io.line(secret)

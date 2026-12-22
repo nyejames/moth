@@ -1,6 +1,6 @@
-Box type T = |
+Box type T = (
     value T,
     other I32 = 1,
-|
+)
 
 box = Box()

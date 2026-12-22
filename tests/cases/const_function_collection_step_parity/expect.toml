@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "by_two=0=10;2=30;4=50;|0=10;2=30;4=50; back_two=4=50;2=30;0=10;|4=50;2=30;0=10; by_three=0=10;3=40;|0=10;3=40; back_three=4=50;1=20;|4=50;1=20; over=0=10;|0=10; back_over=4=50;|4=50; empty=| empty_back=| narrow=4=50;1=20;|4=50;1=20; wide=0=10;|0=10; wide_back=4=50;|4=50; default=0=10;1=20;2=30;3=40;4=50;|0=10;1=20;2=30;3=40;4=50; text_forward=0=a;2=→;4=c;|0=a;2=→;4=c; text_back=4=c;2=→;0=a;|4=c;2=→;0=a; control=0=10;|0=10; nested=0/4;0/2;0/0;2/4;2/2;2/0;4/4;4/2;4/0;|0/4;0/2;0/0;2/4;2/2;2/0;4/4;4/2;4/0; count=2/3|2/3"

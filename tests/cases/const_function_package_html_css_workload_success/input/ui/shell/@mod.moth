@@ -1,0 +1,2 @@
+$export
+page_shell #String = [$html:<main data-first="[from first]" data-second="[from second]">[from body]</main>]

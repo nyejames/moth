@@ -1,7 +1,7 @@
-spin #|| -> I32:
-    loop true:
-    ;
+spin #{  -> I32:
+    loop {
+    }
     return 0
-;
+}
 
 result #I32 = spin()

@@ -12,7 +12,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
-use crate::compiler_frontend::datatypes::definitions::{FieldDefinition, StructTypeDefinition};
+use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -110,12 +110,12 @@ impl ProofFixture {
 
         let (_, error_type_id) = self
             .environment
-            .register_nominal_struct(StructTypeDefinition {
+            .register_nominal_custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: PathId::ROOT,
                 fields: Box::new([]),
                 generic_parameters: None,
-                const_record: false,
+                variants: Box::new([]),
             });
         self.environment
             .register_canonical_identity(error_identity, error_type_id)
@@ -131,7 +131,7 @@ impl ProofFixture {
         let int = self.int();
         let (_, record_type) = self
             .environment
-            .register_nominal_struct(StructTypeDefinition {
+            .register_nominal_custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 path: record_path,
                 fields: vec![FieldDefinition {
@@ -141,7 +141,7 @@ impl ProofFixture {
                 }]
                 .into_boxed_slice(),
                 generic_parameters: None,
-                const_record: false,
+                variants: Box::new([]),
             });
         self.module.structs.push(HirStruct {
             id: StructId(0),

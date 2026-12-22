@@ -1,6 +1,7 @@
-runtime_name || -> String:
+runtime_name {  -> String:
     return [:red]
-;
+}
 
 x = runtime_name()
-~[$in style: [x]]
+$runtime
+[in style: [x]]

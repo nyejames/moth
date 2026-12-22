@@ -1,6 +1,6 @@
 MyType as I32
 
-foo || -> I32:
+foo {  -> I32:
     result = MyType
     return result
-;
+}

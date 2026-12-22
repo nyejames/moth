@@ -1,0 +1,6 @@
+@validation ready
+
+validated #Bool = ready
+
+$export
+palette #= [:preview [@palette.css]]

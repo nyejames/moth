@@ -42,9 +42,15 @@ impl<'a> KnownGeneratedFunctions<'a> {
         &self,
         identity: &GeneratedFunctionIdentity,
     ) -> Option<&'a PublicCallSummary> {
+        self.record(identity).map(|record| &record.summary)
+    }
+
+    pub(super) fn record(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+    ) -> Option<&'a CompletedGeneratedFunction> {
         self.by_identity
             .get(identity)
             .and_then(|id| self.records.get(id.index()))
-            .map(|record| &record.summary)
     }
 }

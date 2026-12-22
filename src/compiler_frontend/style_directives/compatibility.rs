@@ -13,23 +13,18 @@ pub struct TemplateHeadTag(u64);
 
 impl TemplateHeadTag {
     pub const MEANINGFUL_ITEM: Self = Self(1 << 0);
-    pub const SLOT_DIRECTIVE: Self = Self(1 << 1);
-    pub const IN_DIRECTIVE: Self = Self(1 << 2);
+    pub const SLOT_DECLARATION: Self = Self(1 << 1);
+    pub const INSERT_DIRECTIVE: Self = Self(1 << 2);
     pub const COMMENT_DIRECTIVE: Self = Self(1 << 3);
     pub const FORMATTER_DIRECTIVE: Self = Self(1 << 4);
-    pub const BEFORE_DIRECTIVE: Self = Self(1 << 5);
-    pub const FRESH_DIRECTIVE: Self = Self(1 << 6);
-    pub const RAW_DIRECTIVE: Self = Self(1 << 7);
-    pub const CODE_DIRECTIVE: Self = Self(1 << 8);
-    pub const AFTER_DIRECTIVE: Self = Self(1 << 9);
     /// A non-directive meaningful item: a value, literal, path, `this` or inlined template.
-    pub const EXPRESSION: Self = Self(1 << 10);
-    pub const SUPPLIED_DIRECTIVE: Self = Self(1 << 11);
+    pub const EXPRESSION: Self = Self(1 << 5);
+    pub const PRESENCE_GUARD: Self = Self(1 << 6);
     /// A trailing `if`/`loop` template control-flow suffix.
-    pub const CONTROL_FLOW: Self = Self(1 << 12);
+    pub const CONTROL_FLOW: Self = Self(1 << 7);
 
     /// How many one-bit tag slots exist. Every declared tag constant uses one index below this.
-    pub const SLOT_COUNT: usize = 13;
+    pub const SLOT_COUNT: usize = 8;
 
     pub const fn empty() -> Self {
         Self(0)
@@ -50,17 +45,12 @@ impl TemplateHeadTag {
 const _: () = assert!(
     matches!(
         (TemplateHeadTag::MEANINGFUL_ITEM.0
-            | TemplateHeadTag::SLOT_DIRECTIVE.0
-            | TemplateHeadTag::IN_DIRECTIVE.0
+            | TemplateHeadTag::SLOT_DECLARATION.0
+            | TemplateHeadTag::INSERT_DIRECTIVE.0
             | TemplateHeadTag::COMMENT_DIRECTIVE.0
             | TemplateHeadTag::FORMATTER_DIRECTIVE.0
-            | TemplateHeadTag::BEFORE_DIRECTIVE.0
-            | TemplateHeadTag::AFTER_DIRECTIVE.0
-            | TemplateHeadTag::FRESH_DIRECTIVE.0
-            | TemplateHeadTag::RAW_DIRECTIVE.0
-            | TemplateHeadTag::CODE_DIRECTIVE.0
             | TemplateHeadTag::EXPRESSION.0
-            | TemplateHeadTag::SUPPLIED_DIRECTIVE.0
+            | TemplateHeadTag::PRESENCE_GUARD.0
             | TemplateHeadTag::CONTROL_FLOW.0)
             .checked_shr(TemplateHeadTag::SLOT_COUNT as u32),
         Some(0)
@@ -131,6 +121,50 @@ impl TemplateHeadCompatibility {
             required_absent_tags: TemplateHeadTag::empty(),
             blocks_future_tags: tag,
             conflict_reason: Some(conflict_reason),
+        }
+    }
+
+    /// The `[from ...]` slot declaration as a compatibility item.
+    ///
+    /// WHAT: a declaration that rejects every other meaningful head item in either order.
+    /// WHY: slot declarations are template-head keywords rather than registered formatter
+    ///      directives, so the arm needs the same exclusive rule without a registry entry.
+    pub fn slot_declaration() -> Self {
+        Self {
+            presence_tags: TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::SLOT_DECLARATION,
+            required_absent_tags: TemplateHeadTag::MEANINGFUL_ITEM,
+            blocks_future_tags: TemplateHeadTag::MEANINGFUL_ITEM,
+            conflict_reason: Some(TemplateHeadConflictReason::SlotDeclarationMustBeExclusive),
+        }
+    }
+
+    /// The `[in ...]` slot insert as a compatibility item.
+    pub fn insert_directive() -> Self {
+        Self::blocks_same(
+            TemplateHeadTag::INSERT_DIRECTIVE,
+            TemplateHeadConflictReason::DuplicateExclusiveDirective,
+        )
+    }
+
+    /// The `[if from ...]` presence guard as a compatibility item.
+    ///
+    /// WHAT: a guard may follow one formatter directive, but nothing else may precede it and
+    ///       nothing may follow it except its own body.
+    /// WHY: the guard routes its body from presence, so a trailing formatter or later head item
+    ///      has no defined composition order.
+    pub fn presence_guard() -> Self {
+        Self {
+            presence_tags: TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::PRESENCE_GUARD,
+            // A preceding formatter is the one allowed head item.
+            required_absent_tags: TemplateHeadTag::EXPRESSION
+                | TemplateHeadTag::SLOT_DECLARATION
+                | TemplateHeadTag::INSERT_DIRECTIVE
+                | TemplateHeadTag::COMMENT_DIRECTIVE
+                | TemplateHeadTag::PRESENCE_GUARD
+                | TemplateHeadTag::CONTROL_FLOW,
+            // Everything after the guard is rejected, including a formatter.
+            blocks_future_tags: TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::CONTROL_FLOW,
+            conflict_reason: Some(TemplateHeadConflictReason::PresenceGuardMustBeExclusive),
         }
     }
 }

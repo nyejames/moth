@@ -1,43 +1,27 @@
 //! Choice helpers for the JS runtime.
 //!
-//! WHAT: structural equality for nominal choice carriers.
-//! WHY: choice carriers are object literals with a numeric `tag` and named payload fields,
-//!      so reference equality (`===`) is incorrect; we must compare tags and then every
-//!      payload field recursively.
+//! Structural equality for custom values and their nested option and custom fields.
 
 use crate::backends::js::JsEmitter;
 
 impl<'hir> JsEmitter<'hir> {
-    /// Emits the choice structural equality helper.
-    ///
-    /// WHAT: `__moth_choice_eq` compares two choice carriers by tag and then by every
-    /// payload field. Nested tagged choice or option carriers recurse; primitive payloads use
-    /// their native value equality.
-    ///
-    /// WHY: the frontend only approves choice equality when every payload field supports
-    /// structural equality, so the helper can safely assume primitives are `===`-comparable
-    /// and only needs recursive handling for tagged choice or option carriers.
+    /// Compares the active graph after the frontend has checked equality eligibility.
     pub(crate) fn emit_runtime_choice_helpers(&mut self) {
-        self.emit_line("function __moth_choice_eq(a, b) {");
+        self.emit_line("function __moth_choice_eq(a, b, seen = new WeakMap()) {");
         self.with_indent(|emitter| {
-            emitter.emit_line("if (a === b) return true;");
-            emitter.emit_line("if (!a || !b) return false;");
-            emitter.emit_line("if (a.tag !== b.tag) return false;");
-            emitter.emit_line("var keys = Object.keys(a);");
-            emitter.emit_line("for (var i = 0; i < keys.length; i++) {");
+            emitter.emit_line("a = __moth_unwrap_text(a);");
+            emitter.emit_line("b = __moth_unwrap_text(b);");
+            emitter.emit_line("if (a === null || b === null || typeof a !== \"object\" || typeof b !== \"object\") return a === b;");
+            // Never short-circuit identical objects: a reachable NaN is unequal to itself.
+            emitter.emit_line("let partners = seen.get(a);");
+            emitter.emit_line("if (partners && partners.has(b)) return true;");
+            emitter.emit_line("if (!partners) { partners = new WeakSet(); seen.set(a, partners); }");
+            emitter.emit_line("partners.add(b);");
+            emitter.emit_line("const keys = Object.keys(a);");
+            emitter.emit_line("if (keys.length !== Object.keys(b).length) return false;");
+            emitter.emit_line("for (const key of keys) {");
             emitter.with_indent(|inner| {
-                inner.emit_line("var k = keys[i];");
-                inner.emit_line("if (k === \"tag\") continue;");
-                inner.emit_line("var av = a[k], bv = b[k];");
-                inner.emit_line("if (av && typeof av === \"object\" && \"tag\" in av) {");
-                inner.with_indent(|deepest| {
-                    deepest.emit_line("if (!__moth_choice_eq(av, bv)) return false;");
-                });
-                inner.emit_line("} else if (av !== bv) {");
-                inner.with_indent(|deepest| {
-                    deepest.emit_line("return false;");
-                });
-                inner.emit_line("}");
+                inner.emit_line("if (!Object.hasOwn(b, key) || !__moth_choice_eq(a[key], b[key], seen)) return false;");
             });
             emitter.emit_line("}");
             emitter.emit_line("return true;");

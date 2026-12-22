@@ -1,0 +1,15 @@
+$config
+author_input #[Char] = "Ada"
+
+$config
+version_input #[Char]? = "1.2.3"
+
+$config
+license_input #String?
+
+project #= (
+    name = "test_project",
+    author = author_input,
+    version = version_input,
+    license = license_input,
+)

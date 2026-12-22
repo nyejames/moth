@@ -16,17 +16,13 @@ use crate::compiler_frontend::ast::expressions::call_arguments::expected_type_fo
 use crate::compiler_frontend::ast::expressions::call_validation::CallDiagnosticName;
 use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
-use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView,
-};
-use crate::compiler_frontend::ast::expressions::generic_nominal_retention::GenericNominalConstructor;
+use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::generic_functions::calls::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::generic_functions::diagnostics::cannot_infer_generic_function_arguments;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredCall, DeferredCallArgument, NumericConstructionState,
+    DeferredCallArgument, NumericConstructionState,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeBinding, KnownShapeBindingRange, KnownShapeId, declared_projection,
@@ -39,9 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     InvalidGenericInstantiationReason, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
@@ -164,20 +158,6 @@ pub(crate) fn link_generic_numeric_signature(
                 let view = expression_builder.view(call.value)?;
                 let type_id = view.require_single(ValueReceiverContext::FunctionArgument)?;
                 linker.bind_type(declared, type_id);
-
-                if let Some(declared_input_type) =
-                    declared_route_input_type(template, slot, receiver_slot_offset)?
-                {
-                    let evidence = route_argument_future_input_evidence(
-                        RouteArgumentInputEvidence::Ready {
-                            forwarded_input_type: call.route_future_input_type,
-                            value_type_id: type_id,
-                            operation: view.operation(),
-                        },
-                        linker.environment,
-                    )?;
-                    linker.bind_route_input_evidence(declared_input_type, evidence)?;
-                }
             }
             DeferredCallArgument::Retained { shape, .. } => {
                 let Some(slot) = shape.parameter_slot else {
@@ -186,15 +166,6 @@ pub(crate) fn link_generic_numeric_signature(
                 if let Some(origin) = shape.origin_shape {
                     let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
                     linker.bind_shape(declared, origin)?;
-                }
-                if let Some(declared_input_type) =
-                    declared_route_input_type(template, slot, receiver_slot_offset)?
-                {
-                    let evidence = route_argument_future_input_evidence(
-                        RouteArgumentInputEvidence::Retained(argument),
-                        linker.environment,
-                    )?;
-                    linker.bind_route_input_evidence(declared_input_type, evidence)?;
                 }
             }
             DeferredCallArgument::Forward { shape, .. } => {
@@ -245,137 +216,6 @@ pub(crate) fn link_generic_numeric_signature(
     })
 }
 
-/// The completed or retained Route facts from which generic input evidence can be read.
-pub(crate) enum RouteArgumentInputEvidence<'a> {
-    Ready {
-        forwarded_input_type: Option<TypeId>,
-        value_type_id: TypeId,
-        operation: ExpressionOperationView<'a>,
-    },
-    Retained(&'a DeferredCallArgument),
-}
-
-/// The future input evidence available for one route argument.
-///
-/// WHAT: carries either a completed input `TypeId` or the declared field and result shape that
-///      preserve an unresolved generic nominal input's numeric origin.
-/// WHY: unresolved nominal parameters are not concrete type evidence; retained inputs must stay
-///      in the shared numeric shape system until their origin is resolved.
-pub(crate) enum RouteFutureInputEvidence {
-    Type(TypeId),
-    GenericNominalField {
-        field_type_id: TypeId,
-        result_shape: KnownShapeId,
-        variant_index: usize,
-    },
-}
-
-/// Reads one Route argument's future input without inspecting its callable body.
-///
-/// Direct constructors read the trailing field of their selected variant. Forwarded Routes keep
-/// their input contract on the ready argument. A retained generic choice returns its declared
-/// trailing field and result shape so the linker can preserve numeric-origin evidence.
-pub(crate) fn route_argument_future_input_evidence(
-    evidence: RouteArgumentInputEvidence<'_>,
-    type_environment: &mut TypeEnvironment,
-) -> Result<Option<RouteFutureInputEvidence>, ExpressionParseError> {
-    match evidence {
-        RouteArgumentInputEvidence::Ready {
-            forwarded_input_type: Some(input_type),
-            ..
-        } => Ok(Some(RouteFutureInputEvidence::Type(input_type))),
-        RouteArgumentInputEvidence::Ready {
-            value_type_id,
-            operation,
-            ..
-        } => {
-            let ExpressionOperationView::RouteConstruct {
-                tag,
-                future_input: true,
-                ..
-            } = operation
-            else {
-                return Ok(None);
-            };
-            let variant_index = usize::try_from(tag)
-                .map_err(|_| infrastructure("Route constructor tag exceeds the host index type"))?;
-            Ok(
-                choice_future_input_type(value_type_id, variant_index, type_environment)?
-                    .map(RouteFutureInputEvidence::Type),
-            )
-        }
-        RouteArgumentInputEvidence::Retained(argument) => {
-            let DeferredCallArgument::Retained { expression, .. } = argument else {
-                return Ok(None);
-            };
-            let [ExpressionRpnItem::PendingNumericCall { call, .. }] = expression.items.as_slice()
-            else {
-                return Ok(None);
-            };
-            match call.as_ref() {
-                DeferredCall::Choice(choice) if choice.is_route && choice.future_input => {
-                    Ok(choice_future_input_type(
-                        choice.choice_type_id,
-                        choice.variant_index,
-                        type_environment,
-                    )?
-                    .map(RouteFutureInputEvidence::Type))
-                }
-                DeferredCall::GenericNominal(nominal) => {
-                    let GenericNominalConstructor::Choice {
-                        payload_field_views,
-                        variant_index,
-                        route_future_input: Some(true),
-                        ..
-                    } = &nominal.constructor
-                    else {
-                        return Ok(None);
-                    };
-                    let Some(trailing_field) = payload_field_views.last() else {
-                        return Err(infrastructure(
-                            "retained generic route constructor has no future-input payload field",
-                        ));
-                    };
-                    Ok(Some(RouteFutureInputEvidence::GenericNominalField {
-                        field_type_id: trailing_field.type_id,
-                        result_shape: nominal.result_shape,
-                        variant_index: *variant_index,
-                    }))
-                }
-                _ => Ok(None),
-            }
-        }
-    }
-}
-
-fn choice_future_input_type(
-    choice_type_id: TypeId,
-    variant_index: usize,
-    type_environment: &TypeEnvironment,
-) -> Result<Option<TypeId>, ExpressionParseError> {
-    let Some(variants) = type_environment.variants_for(choice_type_id) else {
-        return Err(infrastructure(
-            "Route constructor result is not a choice type",
-        ));
-    };
-    let Some(variant) = variants.get(variant_index) else {
-        return Err(infrastructure(
-            "Route constructor tag is outside its choice variants",
-        ));
-    };
-    let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-        return Err(infrastructure(
-            "Route constructor with a future input has no record payload",
-        ));
-    };
-    let Some(trailing_field) = fields.last() else {
-        return Err(infrastructure(
-            "Route constructor with a future input has an empty payload",
-        ));
-    };
-    Ok(Some(trailing_field.type_id))
-}
-
 /// Borrowed inputs for linking one retained generic nominal constructor's result shape.
 ///
 /// WHAT: the nominal identity, its declared field views, the ready and retained arguments, the
@@ -389,6 +229,7 @@ pub(crate) struct GenericNominalShapeInput<'a, 'b> {
     pub(crate) declared_fields: &'a [ConstructorField],
     pub(crate) arguments: &'a [DeferredCallArgument],
     pub(crate) seeded_bindings: &'a GenericTypeBindings,
+    pub(crate) allow_open_inherited: bool,
     pub(crate) context: &'a ScopeContext,
     pub(crate) type_interner: &'a mut AstTypeInterner<'b>,
     pub(crate) expression_builder: &'a AstExpressionBuilder,
@@ -413,6 +254,7 @@ pub(crate) fn link_generic_nominal_result_shape(
         declared_fields,
         arguments,
         seeded_bindings,
+        allow_open_inherited,
         context,
         type_interner,
         expression_builder,
@@ -506,7 +348,7 @@ pub(crate) fn link_generic_nominal_result_shape(
 
     // Missing parameters are the ordinary inference error, matching the immediate constructor lane.
     let missing = linker.unbound_parameter_names();
-    if !missing.is_empty() {
+    if !missing.is_empty() && !allow_open_inherited {
         return Err(invalid_generic_instantiation(
             Some(diagnostic_name.diagnostic_callee_name(string_table)),
             InvalidGenericInstantiationReason::CannotInferArguments {
@@ -517,6 +359,23 @@ pub(crate) fn link_generic_nominal_result_shape(
         .into());
     }
 
+    if allow_open_inherited {
+        // An unsolved inherited parameter is a declaration placeholder, not inference evidence.
+        // Its parent supplies the concrete receiver before the child recipe completes.
+        for &(parameter, _) in &linker.parameters {
+            if !linker.is_bound(parameter) {
+                let type_id = linker
+                    .environment
+                    .type_id_for_generic_parameter(parameter)
+                    .ok_or_else(|| infrastructure("inherited parameter has no canonical type"))?;
+                let shape = linker.state.intern_shape(KnownShape::Concrete {
+                    type_id,
+                    span: call_span,
+                })?;
+                linker.shape_bindings.insert(parameter, shape);
+            }
+        }
+    }
     linker.complete_type_parameter_shapes()?;
     let shape = linker.envelope(declared_self)?;
     Ok(shape)
@@ -557,88 +416,29 @@ impl NumericSignatureLinker<'_> {
         if !self.environment.contains_generic_parameter(declared) {
             return;
         }
-        let _ = self.environment.try_collect_type_parameter_bindings_typeid(
+        if !self.environment.contains_generic_parameter(actual) {
+            let _ = self.environment.try_collect_type_parameter_bindings_typeid(
+                declared,
+                actual,
+                &mut self.type_bindings,
+            );
+            return;
+        }
+        let mut evidence = GenericTypeBindings::new();
+        if self.environment.try_collect_type_parameter_bindings_typeid(
             declared,
             actual,
-            &mut self.type_bindings,
-        );
-    }
-
-    /// Bind a Route parameter's declared input against one argument's future-input evidence.
-    fn bind_route_input_evidence(
-        &mut self,
-        declared_input_type: TypeId,
-        evidence: Option<RouteFutureInputEvidence>,
-    ) -> Result<(), ExpressionParseError> {
-        match evidence {
-            Some(RouteFutureInputEvidence::Type(actual_input_type)) => {
-                self.bind_type(declared_input_type, actual_input_type);
-            }
-            Some(RouteFutureInputEvidence::GenericNominalField {
-                field_type_id,
-                result_shape,
-                variant_index,
-            }) => {
-                let shape = self.project_nominal_route_input_shape(
-                    field_type_id,
-                    result_shape,
-                    variant_index,
-                )?;
-                self.bind_shape(declared_input_type, shape)?;
-            }
-            None => {}
+            &mut evidence,
+        ) != Ok(true)
+        {
+            return;
         }
-        Ok(())
-    }
-
-    /// Resolve one retained generic choice's future-input field through its symbolic result.
-    ///
-    /// WHAT: projects the field template through a declared-substitution binding range, or reads
-    ///      its specialized field from a concrete choice instance.
-    /// WHY: a template parameter can still name an unresolved numeric origin; only the result
-    ///      shape preserves that origin for `bind_shape`.
-    fn project_nominal_route_input_shape(
-        &mut self,
-        field_type_id: TypeId,
-        result_shape: KnownShapeId,
-        variant_index: usize,
-    ) -> Result<KnownShapeId, ExpressionParseError> {
-        match self.state.shape(result_shape) {
-            KnownShape::DeclaredSubstitution { bindings, .. } => envelope_shape(
-                &mut *self.state,
-                &mut *self.environment,
-                field_type_id,
-                ParameterShapes::Range(bindings),
-                self.call_span,
-            ),
-            KnownShape::Concrete { type_id, span } => {
-                let Some(variant) = self
-                    .environment
-                    .variants_for(type_id)
-                    .and_then(|variants| variants.get(variant_index))
-                else {
-                    return Err(infrastructure(
-                        "retained generic route result has no selected choice variant",
-                    ));
-                };
-                let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-                    return Err(infrastructure(
-                        "retained generic route result has no record payload",
-                    ));
-                };
-                let Some(trailing_field_type_id) = fields.last().map(|field| field.type_id) else {
-                    return Err(infrastructure(
-                        "retained generic route result has no future-input field",
-                    ));
-                };
-                self.state.intern_shape(KnownShape::Concrete {
-                    type_id: trailing_field_type_id,
-                    span,
-                })
+        for &(parameter, _) in &self.parameters {
+            if let Some(type_id) = evidence.get(parameter)
+                && self.environment.bare_generic_parameter(type_id) != Some(parameter)
+            {
+                let _ = self.type_bindings.insert_consistent(parameter, type_id);
             }
-            _ => Err(infrastructure(
-                "retained generic route result has no nominal substitution shape",
-            )),
         }
     }
 
@@ -790,6 +590,11 @@ impl NumericSignatureLinker<'_> {
     ///
     /// A refused join leaves the pair separate; completion coercion reports it against each side.
     fn bind_shape_parameter(&mut self, parameter: GenericParameterId, shape: KnownShapeId) {
+        if let KnownShape::Concrete { type_id, .. } = self.state.shape(shape)
+            && self.environment.bare_generic_parameter(type_id) == Some(parameter)
+        {
+            return;
+        }
         match self.shape_bindings.get(&parameter).copied() {
             None => {
                 self.shape_bindings.insert(parameter, shape);
@@ -1168,17 +973,17 @@ fn envelope_shape(
     state.intern_declared_substitution(declared, &edges)
 }
 
-/// Project one declared struct field through a declared-substitution origin's bindings.
+/// Project one declared common field through a declared-substitution origin's bindings.
 ///
-/// WHAT: finds the named field on the declared struct, or on the base struct of a generic
+/// WHAT: finds the named common field on the declared Custom Type, or on the base of a generic
 ///       instance. A generic instance first substitutes its arguments for the base parameters.
 ///       The field's type then envelopes through `range`, keeping its generic, non-numeric, and
 ///       capacity facts and its authored span.
 /// WHY: a retained `origin.field` must not collapse to an ordinary field read before its numeric
 ///      origin settles.
-/// MUST NOT: report visibility or member errors. A missing field, or an owner that is not a
-///      struct, returns `None` so the ordinary field finisher still owns those diagnostics.
-/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_choice_payload_shape`.
+/// MUST NOT: report visibility or member errors. A missing field or non-Custom Type owner
+///      returns `None` so the ordinary field finisher still owns those diagnostics.
+/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_capture_shape`.
 pub(crate) fn declared_field_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
@@ -1190,13 +995,15 @@ pub(crate) fn declared_field_shape(
 ) -> Result<Option<KnownShapeId>, ExpressionParseError> {
     // Every environment read ends before substitution and envelope interning take `&mut` access.
     let (declared_field_type, field_span, mapping) = {
-        let (definition_id, instance) = match environment.get(declared_owner) {
-            Some(TypeDefinition::Struct(definition)) => (definition.id, None),
-            Some(TypeDefinition::GenericInstance(instance)) => (instance.base, Some(instance)),
+        let (definition, instance) = match environment.get(declared_owner) {
+            Some(TypeDefinition::Custom(definition)) => (definition, None),
+            Some(TypeDefinition::GenericInstance(instance)) => {
+                let Some(definition) = environment.custom_type_definition(instance.base) else {
+                    return Ok(None);
+                };
+                (definition, Some(instance))
+            }
             _ => return Ok(None),
-        };
-        let Some(definition) = environment.struct_definition(definition_id) else {
-            return Ok(None);
         };
         let Some(field) = definition
             .fields
@@ -1245,27 +1052,23 @@ pub(crate) fn declared_field_shape(
     .map(Some)
 }
 
-/// A declared generic choice behind one retained subject shape, with the bindings that map its
+/// A declared generic Custom Type behind one retained subject shape, with the bindings that map its
 /// parameters.
 ///
 /// WHY: a pending `match` must learn variant identity at parse time, before the subject's concrete
 ///      instance is selected, so the declared owner and its binding range travel together.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DeclaredChoiceSubject {
+pub(crate) struct DeclaredCustomSubject {
     pub(crate) declared_type_id: TypeId,
     pub(crate) bindings: KnownShapeBindingRange,
 }
 
-/// Select the declared generic choice a retained subject shape names, when it names one.
-///
-/// WHAT: a declared-substitution shape whose owner has choice variants answers its owner and
-///       binding range. Every other shape, including a struct owner, answers `None`.
-/// WHY: only a choice owner changes the pattern path; structs keep the ordinary non-choice path.
-pub(crate) fn declared_choice_subject(
+/// Retain the declaring owner for both field-only and variant-bearing generic patterns.
+pub(crate) fn declared_custom_subject(
     state: &NumericConstructionState,
     environment: &TypeEnvironment,
     shape: KnownShapeId,
-) -> Option<DeclaredChoiceSubject> {
+) -> Option<DeclaredCustomSubject> {
     let KnownShape::DeclaredSubstitution {
         declared_type_id,
         bindings,
@@ -1274,8 +1077,9 @@ pub(crate) fn declared_choice_subject(
         return None;
     };
     environment
-        .variants_for(declared_type_id)
-        .map(|_| DeclaredChoiceSubject {
+        .custom_type_for(declared_type_id)
+        .is_some()
+        .then_some(DeclaredCustomSubject {
             declared_type_id,
             bindings,
         })
@@ -1300,44 +1104,15 @@ pub(crate) fn optional_subject_inner(
     }
 }
 
-/// Project one declared choice payload field through a declared-substitution subject's bindings.
-///
-/// WHAT: finds the variant with `variant_tag` on the declared choice, reads record field
-///       `field_index`, and envelopes its declared type through the subject's bindings.
-/// WHY: a `Some(value as payload)` capture of a retained generic subject reads the same parameter
-///      class as the origin's constructor argument, so a later read can witness that class.
-/// MUST NOT: accept a unit variant or a missing field; the pattern parser has already checked both.
-pub(crate) fn declared_choice_payload_shape(
+/// The pattern parser selected this field on the declared owner. Reuse its exact type
+/// so a later use of the capture can constrain the original constructor arguments.
+pub(crate) fn declared_capture_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
-    subject: DeclaredChoiceSubject,
-    variant_tag: usize,
-    field_index: usize,
-    span: Option<SourceSpan>,
+    subject: DeclaredCustomSubject,
+    field_type: TypeId,
+    field_span: Option<SourceSpan>,
 ) -> Result<KnownShapeId, ExpressionParseError> {
-    // The variant read ends before envelope interning takes `&mut` access to the environment.
-    let (field_type, field_span) = {
-        let variants = environment
-            .variants_for(subject.declared_type_id)
-            .ok_or_else(|| infrastructure("retained choice subject has no declared variants"))?;
-        let variant = variants
-            .iter()
-            .find(|variant| variant.tag == variant_tag)
-            .ok_or_else(|| {
-                infrastructure(
-                    "retained choice payload names a variant tag the declared choice lacks",
-                )
-            })?;
-        let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-            return Err(infrastructure(
-                "retained choice payload capture targets a unit variant",
-            ));
-        };
-        let field = fields.get(field_index).ok_or_else(|| {
-            infrastructure("retained choice payload capture names a missing field")
-        })?;
-        (field.type_id, field.span.or(span))
-    };
     envelope_shape(
         state,
         environment,
@@ -1364,22 +1139,6 @@ fn declared_parameter_type(
         .ok_or_else(|| {
             infrastructure("generic call argument routed outside the template signature")
         })
-}
-
-/// Returns a generic Route parameter's declared future-input type, if it has one.
-fn declared_route_input_type(
-    template: &GenericFunctionTemplate,
-    slot: ParameterSlot,
-    receiver_slot_offset: usize,
-) -> Result<Option<TypeId>, ExpressionParseError> {
-    let parameter = slot
-        .index()
-        .checked_add(receiver_slot_offset)
-        .and_then(|index| template.signature.parameters.get(index))
-        .ok_or_else(|| {
-            infrastructure("generic call argument routed outside the template signature")
-        })?;
-    Ok(parameter.contract.extra_type_id())
 }
 
 fn infrastructure(message: &str) -> ExpressionParseError {

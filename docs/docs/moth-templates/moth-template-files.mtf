@@ -1,32 +1,22 @@
-A `.mtf` file is a Moth template file. The compiler prepares it as an implicit compile-time Markdown template body and exposes one generated `content` constant.
+Write Markdown directly in a `.mtf` file. When you select `::Content`,
+Moth evaluates the whole file as the body of a compile-time `$md`
+template. The result is a `String` containing HTML.
 
-### Implicit template structure
-
-The compiler builds each `.mtf` file as if its whole body were the body of an implicit compile-time Markdown template:
-
-[codeblock, $code "text":
-    content #String = [$md:
-        ...entire .mtf file body...
-    ]
+[codeblock, $code "moth":
+    intro #= @docs/intro.mtf::Content
 ]
 
-The compiler constructs this structure directly from the token stream. It does not prepend wrapper source text to the file.
-
-### Exported declaration
-
-A `.mtf` file exposes exactly one generated constant: `content #String`. The content is compile-time folded HTML text. No other declaration is exported.
-
-### File is content-oriented
-
-A `.mtf` file is not a normal declaration file. It does not contain authored dependency clauses, declarations, frontmatter or metadata. It is a template body that produces a folded string.
+The file itself contains only the body. Leave out declarations, dependency
+clauses, frontmatter and metadata. A bare path gives a link to the original.
 
 ### Comments and punctuation
 
-Because the file body is a template body, `--` is content text, not a Moth comment. Backslashes follow template-body formatter behaviour. Backticks are Markdown inline-code delimiters, not raw string syntax. A `$note` child written in the body is valid and discards its balanced content.
+Because the file body is a template body, `--` is content text, not a Moth comment. Backslashes follow template-body formatter behaviour. Backticks are Markdown inline-code delimiters, not raw string syntax. To leave a note out of the result, use a @../template-directives/#directive-heads (comment in a nested head).
 
 ### Source file path and module ownership
 
-A `.mtf` file belongs to its surrounding module. Same-module files can bind its generated `content` constant. A public facade can re-export it using `$export` on a direct-selection dependency clause.
+Resolve the path from the owning module. Share the result by exporting a
+constant from a facade. A template file has no declarations to re-export.
 
 ### Target and builder availability
 

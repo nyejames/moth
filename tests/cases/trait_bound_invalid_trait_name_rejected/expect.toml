@@ -1,8 +1,5 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0043"]
-message_contains = [
-    "'DisplayText' is not a valid trait name",
-    "Trait names must use all-caps identifiers",
-]
+diagnostic_codes = ["MOTH-RULE-0069"]
+message_contains = ["Unknown trait 'DisplayText'"]

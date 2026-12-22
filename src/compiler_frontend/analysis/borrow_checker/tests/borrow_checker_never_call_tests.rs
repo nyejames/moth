@@ -91,13 +91,13 @@ fn single_never_call_block(source: &CheckedSource) -> (BlockId, &HirTerminator) 
 #[test]
 fn never_call_records_shared_and_mutable_argument_effects_before_divergence() {
     let source = check_source(
-        r#"fatal |first String, second ~String, third String| -> !:
+        r#"fatal {first String, second ~String, third String  -> !:
     assert(false, first)
-;
+}
 
-run |shared String, mutable ~String| -> !:
+run {shared String, mutable ~String  -> !:
     fatal(shared, ~mutable, shared)
-;"#,
+}"#,
     );
     let run = function_id(&source, "run");
     let fatal = function_id(&source, "fatal");
@@ -168,15 +168,15 @@ run |shared String, mutable ~String| -> !:
 #[test]
 fn never_call_mutable_argument_rejects_a_live_shared_borrow() {
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        r#"fatal |value ~String, shared String| -> !:
+        r#"fatal {value ~String, shared String  -> !:
     assert(false, shared)
-;
+}
 
-run || -> !:
+run {  -> !:
     value ~= "a"
     shared = value
     fatal(~value, shared)
-;"#,
+}"#,
     );
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -196,16 +196,16 @@ run || -> !:
 #[test]
 fn never_call_has_no_post_call_state_or_successor() {
     let source = check_source(
-        r#"fatal |value ~String| -> !:
+        r#"fatal {value ~String  -> !:
     assert(false, "fatal")
-;
+}
 
-run || -> !:
+run {  -> !:
     value ~= "a"
     shared = value
     fatal(~value)
     result = shared
-;"#,
+}"#,
     );
     let run = function_id(&source, "run");
     let (block_id, terminator) = single_never_call_block(&source);
@@ -256,6 +256,7 @@ run || -> !:
         function(&source, run),
         Some(&source.report.analysis.public_call_summaries),
         None,
+        None,
     )
     .expect("run should extract a normalized borrow problem");
     assert!(
@@ -280,18 +281,18 @@ run || -> !:
 #[test]
 fn never_call_diverges_before_a_branch_joins_a_live_shared_alias() {
     let accepted = check_source(
-        r#"fatal |value ~String| -> !:
+        r#"fatal {value ~String  -> !:
     assert(false, "fatal")
-;
+}
 
-run |condition Bool| -> String:
+run {condition Bool  -> String:
     value ~= "a"
     shared = value
-    if condition:
+    if condition {
         fatal(~value)
-    ;
+    }
     return shared
-;"#,
+}"#,
     );
     let run = function_id(&accepted, "run");
     let entry = function(&accepted, run).entry;
@@ -306,18 +307,18 @@ run |condition Bool| -> String:
     );
 
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(
-        r#"mutate |value ~String|:
+        r#"mutate {value ~String :
     ~value = "x"
-;
+}
 
-run |condition Bool| -> String:
+run {condition Bool  -> String:
     value ~= "a"
     shared = value
-    if condition:
+    if condition {
         mutate(~value)
-    ;
+    }
     return shared
-;"#,
+}"#,
     );
     let external_package_registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(
@@ -337,17 +338,17 @@ run |condition Bool| -> String:
 #[test]
 fn never_contract_distinguishes_terminating_function_from_zero_success_return() {
     let source = check_source(
-        r#"empty ||:
-;
+        r#"empty { :
+}
 
-fatal |message String| -> !:
+fatal {message String  -> !:
     assert(false, message)
-;
+}
 
-run || -> !:
+run {  -> !:
     empty()
     fatal("boom")
-;"#,
+}"#,
     );
     let empty = function_id(&source, "empty");
     let fatal = function_id(&source, "fatal");
@@ -418,14 +419,14 @@ run || -> !:
 #[test]
 fn never_call_publishes_parameter_mutation_through_the_terminating_argument() {
     let source = check_source(
-        r#"mutate |value ~String| -> !:
+        r#"mutate {value ~String  -> !:
     ~value = "x"
     assert(false, "done")
-;
+}
 
-wrapper |value ~String| -> !:
+wrapper {value ~String  -> !:
     mutate(~value)
-;"#,
+}"#,
     );
     let wrapper = function_id(&source, "wrapper");
     let mutate = function_id(&source, "mutate");
@@ -450,4 +451,62 @@ wrapper |value ~String| -> !:
         PublicCallMutationEffect::Writes,
         "a terminating call still publishes mutation of its exclusive argument"
     );
+}
+
+#[test]
+fn ordinary_nonreturning_callees_still_validate_caller_continuations() {
+    let assert_conflict = |source: &str| {
+        let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
+        let external_package_registry = default_external_package_registry(&mut string_table);
+        let hir = lower_hir(
+            ast,
+            &mut string_table,
+            &mut path_fork,
+            &external_package_registry,
+        );
+        let error = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
+            .expect_err("caller borrow conflict after ordinary non-returning call must fail");
+        assert_invalid_mutable_access_reason(
+            error,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+    };
+
+    for source in [
+        // Placeholder assertion (`s3` witness)
+        "load {-> I32: assert(false, \"pending\")}\n\
+         n = load()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        // Endless loop callee
+        "spin {-> I32: loop true {}}\n\
+         n = spin()\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        // Non-returning recursive callee
+        "rec {x I32 -> I32: return rec(x)}\n\
+         n = rec(1)\nitems ~= [1]\nview = items\n~items.push(n)\nio.line([:[view.length()]])\n",
+        // Unknown result provenance may alias argument
+        "forward {xs [I32] -> [I32]: assert(false, \"pending\")}\n\
+         items ~= [1]\nalias = forward(items)\n~items.push(2)\nio.line([:[alias.length()]])\n",
+        // Fallible callee with neither lane returning: conflict in catch handler
+        "load {-> I32, Error!: assert(false, \"pending\")}\n\
+         run {-> I32:\n n = load() catch {\n bad ~= [1]\n bv = bad\n ~bad.push(2)\n then bv.length()\n }\n return n\n}\n",
+        // Fallible callee with neither lane returning: conflict in success continuation
+        "load {-> I32, Error!: assert(false, \"pending\")}\n\
+         run {-> I32:\n n = load() catch then 0\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+        // Fallible callee with neither lane returning: conflict after `!` propagation
+        "load {-> I32, Error!: assert(false, \"pending\")}\n\
+         run {-> I32, Error!:\n n = load()!\n items ~= [1]\n view = items\n ~items.push(n)\n return view.length()\n}\n",
+    ] {
+        assert_conflict(source);
+    }
+
+    // Last-use neighbours stay legal for both scalar and potentially aliasing results.
+    for passing in [
+        "load {-> I32: assert(false, \"pending\")}\n\
+         n = load()\nitems ~= [1]\nview = items\nlen = view.length()\n~items.push(n)\nio.line([:[len]])\n",
+        "forward {xs [I32] -> [I32]: assert(false, \"pending\")}\n\
+         items ~= [1]\nalias = forward(items)\nlen = alias.length()\n~items.push(2)\nio.line([:[len]])\n",
+        "stop {-> !: assert(false, \"stop\")}\n\
+         run {flag Bool -> I32:\n if flag {\n stop()\n }\n return 1\n}\n",
+    ] {
+        let _ = check_source(passing);
+    }
 }

@@ -1,0 +1,66 @@
+$export
+Tone = (:
+    Accent,
+    Muted,
+)
+
+css_rule #{
+    this Tone -> String, String
+:
+    return if this {
+        case Accent:
+            then "#14532d", "700"
+        case Muted:
+            then "#475569", "400"
+    }
+}
+
+$export
+Badge = (
+    label String,
+    tone Tone,
+    icon String,
+)
+
+render #{
+    this Badge -> String
+:
+    color, weight = this.tone.css_rule()
+    return [$html:<span class="badge" style="color:[color];font-weight:[weight];"><img src="[this.icon]" alt="[this.label]">[this.label]</span>]
+}
+
+render_items #{
+    items [String], stride I32 -> String, I32
+:
+    markup ~= ""
+    visited ~= 0
+    loop items by stride |item, index| {
+        ~visited += 1
+        ~markup = [$html:[markup]<li data-index="[index]">[item]</li>]
+    }
+    return markup, visited
+}
+
+card_parts #{
+    title String, tone Tone, icon String, items [String], stride I32 -> String, String, I32
+:
+    badge = Badge(title, tone, icon)
+    list_html, visited = render_items(items, stride)
+    color, weight = tone.css_rule()
+    base_padding = [$css "inline":padding:4px;]
+    style = [:color:[color];font-weight:[weight];[base_padding]]
+    card_html = [$html:<section style="[style]">[badge.render()]<ul>[list_html]</ul></section>]
+    return card_html, style, visited
+}
+
+$export
+@shell page_shell
+
+$export
+build_panel #{
+    title String, tone Tone, icon String, items [String], stride I32 -> String, String
+:
+    html, style, visited = card_parts(title, tone, icon, items, stride)
+    summary = [:title=[title];visited=[visited];style=[style]]
+    return html, summary
+}

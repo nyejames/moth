@@ -1,0 +1,14 @@
+Swatch = (
+    label String = "red",
+)
+
+Palette = (
+    primary Swatch = Swatch(),
+)
+
+palette #= Palette()
+
+value = palette.primary
+
+$runtime
+[:[value.label]]

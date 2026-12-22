@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "record=true/2/true choice=true/2/true list=true/false map=true/true/false retained=3/3"

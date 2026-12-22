@@ -15,7 +15,7 @@ use crate::compiler_frontend::hir::terminators::{HirJumpArgument, HirTerminator}
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ControlFlowStrategy {
+pub(super) enum ControlFlowStrategy {
     Structured,
     Dispatcher,
 }
@@ -27,10 +27,12 @@ enum BranchTermination {
 }
 
 impl<'hir> JsEmitter<'hir> {
-    pub(crate) fn emit_function(
+    pub(super) fn emit_function(
         &mut self,
-        function: &HirFunction,
+        function: &'hir HirFunction,
+        declaration_blocks: &[BlockId],
         live_blocks: &[BlockId],
+        strategy: ControlFlowStrategy,
     ) -> Result<(), InfrastructureFailure> {
         let function_name = self.function_name(function.id)?.to_owned();
 
@@ -47,12 +49,10 @@ impl<'hir> JsEmitter<'hir> {
 
         self.indent += 1;
 
-        let declaration_blocks = self.collect_declaration_blocks(function.entry)?;
-        self.emit_function_local_declarations(function, &declaration_blocks)?;
+        self.emit_function_local_declarations(function, declaration_blocks)?;
         self.emit_parameter_binding_setup(function)?;
 
-        let strategy = self.choose_control_flow_strategy(function)?;
-        self.current_function = Some(function.id);
+        self.current_function = Some(function);
         let emit_body_result = match strategy {
             ControlFlowStrategy::Structured => self.emit_structured_function_body(function),
             ControlFlowStrategy::Dispatcher => {
@@ -60,6 +60,7 @@ impl<'hir> JsEmitter<'hir> {
             }
         };
         self.current_function = None;
+        self.text_storage = Default::default();
         emit_body_result?;
 
         self.indent -= 1;
@@ -122,9 +123,8 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<(), InfrastructureFailure> {
         for parameter_local in &function.params {
             let parameter_name = self.local_name(*parameter_local)?;
-            self.emit_line(&format!(
-                "{parameter_name} = __moth_param_binding({parameter_name});"
-            ));
+            let setup = self.text_parameter_binding(*parameter_local);
+            self.emit_line(&format!("{parameter_name} = {setup}({parameter_name});"));
         }
 
         if !function.params.is_empty() {
@@ -134,7 +134,7 @@ impl<'hir> JsEmitter<'hir> {
         Ok(())
     }
 
-    fn choose_control_flow_strategy(
+    pub(super) fn choose_control_flow_strategy(
         &self,
         function: &HirFunction,
     ) -> Result<ControlFlowStrategy, InfrastructureFailure> {
@@ -177,19 +177,23 @@ impl<'hir> JsEmitter<'hir> {
 
         let mut captured_values = Vec::with_capacity(args.len());
         for argument in args {
-            let source_name = self.local_name(argument.source)?.to_owned();
+            // Jump producers stage identity at the earlier definition. Their edge only consumes
+            // that staged value, so a fresh compact string needs no new retained cell here.
             let captured_name = self.next_temp_identifier("__jump_arg");
+            let source = self.local_name(argument.source)?;
             self.emit_line(&format!(
-                "const {captured_name} = __moth_read({source_name});"
+                "const {captured_name} = __moth_read_storage({source});"
             ));
             captured_values.push(captured_name);
         }
 
         for (argument, captured_name) in args.iter().zip(captured_values) {
-            let destination_name = self.local_name(argument.destination)?.to_owned();
-            self.emit_line(&format!(
-                "{destination_name} = __moth_binding({captured_name});"
-            ));
+            self.emit_value_destination(
+                crate::compiler_frontend::hir::statements::HirLocalDestination::Define(
+                    argument.destination,
+                ),
+                &captured_name,
+            )?;
         }
 
         Ok(())
@@ -427,15 +431,26 @@ impl<'hir> JsEmitter<'hir> {
         emitted_blocks: &mut HashSet<BlockId>,
     ) -> Result<(), InfrastructureFailure> {
         let merge_target = self.resolve_match_merge_target(arms)?;
+        self.emit_match_branches(scrutinee, arms, merge_target, emitted_blocks)?;
+        if let Some(merge_target) = merge_target {
+            self.emit_structured_block(merge_target, emitted_blocks)?;
+        }
+        Ok(())
+    }
+
+    fn emit_match_branches(
+        &mut self,
+        scrutinee: HirValueId,
+        arms: &[HirMatchArm],
+        merge_target: Option<BlockId>,
+        emitted_blocks: &mut HashSet<BlockId>,
+    ) -> Result<(), InfrastructureFailure> {
         let scrutinee_type = self.hir.expressions.expression(scrutinee).ty;
         let scrutinee = self.lower_expr(scrutinee)?;
         let scrutinee_temp = self.next_temp_identifier("__match_value");
         let synthetic_merge_wildcard = merge_target.and_then(|target| {
-            arms.iter().position(|arm| {
-                matches!(arm.pattern, HirPattern::Wildcard)
-                    && arm.guard.is_none()
-                    && arm.body == target
-            })
+            arms.iter()
+                .position(|arm| matches!(arm.pattern, HirPattern::Wildcard) && arm.body == target)
         });
 
         self.emit_line(&format!("const {scrutinee_temp} = {scrutinee};"));
@@ -446,7 +461,14 @@ impl<'hir> JsEmitter<'hir> {
                 continue;
             }
 
-            let condition = self.lower_match_arm_condition(&scrutinee_temp, scrutinee_type, arm)?;
+            let mut condition =
+                self.lower_match_arm_condition(&scrutinee_temp, scrutinee_type, arm)?;
+            let mut body = arm.body;
+            if let Some((guard, guarded_body)) = self.simple_match_guard(arms, index)? {
+                emitted_blocks.insert(body);
+                condition = format!("({condition}) && ({})", self.lower_expr(guard)?);
+                body = guarded_body;
+            }
 
             if emitted_arm_count == 0 {
                 self.emit_line(&format!("if ({condition}) {{"));
@@ -455,14 +477,10 @@ impl<'hir> JsEmitter<'hir> {
             }
 
             self.indent += 1;
-            self.emit_branch_block(arm.body, merge_target, emitted_blocks)?;
+            self.emit_branch_block(body, merge_target, emitted_blocks)?;
             self.indent -= 1;
             self.emit_line("}");
             emitted_arm_count += 1;
-        }
-
-        if let Some(merge_target) = merge_target {
-            self.emit_structured_block(merge_target, emitted_blocks)?;
         }
 
         Ok(())
@@ -523,6 +541,12 @@ impl<'hir> JsEmitter<'hir> {
                 expected_merge_target,
                 emitted_blocks,
             ),
+
+            HirTerminator::Match { scrutinee, arms } => {
+                self.emit_match_branches(*scrutinee, arms, expected_merge_target, emitted_blocks)?;
+                Ok(expected_merge_target
+                    .map_or(BranchTermination::Terminated, BranchTermination::Jump))
+            }
 
             HirTerminator::Return(expression) => {
                 self.emit_return_terminator(*expression)?;
@@ -612,6 +636,10 @@ impl<'hir> JsEmitter<'hir> {
                 ..
             } => self.inspect_branch_pair(*then_block, *else_block, branch_blocks),
 
+            HirTerminator::Match { arms, .. } => {
+                self.inspect_match_termination(arms, branch_blocks)
+            }
+
             HirTerminator::Invoke {
                 id,
                 operation,
@@ -619,8 +647,8 @@ impl<'hir> JsEmitter<'hir> {
                 failure,
                 ..
             } => {
-                // A scalar numeric Invoke always takes its success edge, so its handler is not a
-                // live branch body. The liveness owner decides that, never this match.
+                // A scalar numeric or proven-narrowing Invoke always takes its success edge, so
+                // its handler is not a live branch body. The liveness owner decides that.
                 if self.invoke_failure_edge_is_live(*id, operation)? {
                     self.inspect_branch_pair(*success, *failure, branch_blocks)
                 } else {
@@ -718,7 +746,7 @@ impl<'hir> JsEmitter<'hir> {
         // first so this block remains owned by the post-match region, regardless of arm order.
         let wildcard = arms
             .iter()
-            .position(|arm| matches!(arm.pattern, HirPattern::Wildcard) && arm.guard.is_none());
+            .position(|arm| matches!(arm.pattern, HirPattern::Wildcard));
         let mut termination = BranchTermination::Terminated;
         for (index, arm) in arms.iter().enumerate() {
             if !matches!(
@@ -740,7 +768,18 @@ impl<'hir> JsEmitter<'hir> {
                 continue;
             }
 
-            let arm_termination = self.inspect_branch_termination(arm.body, owned_blocks)?;
+            let body = if let Some((_, guarded_body)) = self.simple_match_guard(arms, index)? {
+                if !owned_blocks.insert(arm.body) {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::BackendLowering,
+                        "JavaScript backend: structured branches share a guard block",
+                    ));
+                }
+                guarded_body
+            } else {
+                arm.body
+            };
+            let arm_termination = self.inspect_branch_termination(body, owned_blocks)?;
             termination = Self::resolve_branch_merge_target(termination, arm_termination)?
                 .map_or(BranchTermination::Terminated, BranchTermination::Jump);
         }
@@ -755,5 +794,29 @@ impl<'hir> JsEmitter<'hir> {
         }
 
         Ok(termination)
+    }
+
+    /// A statement-free guard can share the pattern's short-circuit condition. Guard work that
+    /// requires statements or additional CFG retains the general dispatcher fallback.
+    fn simple_match_guard(
+        &self,
+        arms: &[HirMatchArm],
+        index: usize,
+    ) -> Result<Option<(HirValueId, BlockId)>, InfrastructureFailure> {
+        if arms.len() != 2 || index != 0 || !matches!(arms[1].pattern, HirPattern::Wildcard) {
+            return Ok(None);
+        }
+        let guard = self.block_by_id(arms[0].body)?;
+        if !guard.statements.is_empty() {
+            return Ok(None);
+        }
+        match &guard.terminator {
+            HirTerminator::If {
+                condition,
+                then_block,
+                else_block,
+            } if *else_block == arms[1].body => Ok(Some((*condition, *then_block))),
+            _ => Ok(None),
+        }
     }
 }

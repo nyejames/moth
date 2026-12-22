@@ -33,11 +33,24 @@ pub(crate) fn fold_expression_to_string(
         ExpressionOperationView::Coerce { value, .. } => {
             fold_expression_to_string(value, const_values, string_table)
         }
+        ExpressionOperationView::Collection(items) => {
+            let mut text = String::with_capacity(items.len());
+            for item in items.iter() {
+                let ExpressionOperationView::Constant(id) = item.operation() else {
+                    return Ok(None);
+                };
+                let Some(ConstValuePayload::Char(scalar)) = const_values.payload(id) else {
+                    return Ok(None);
+                };
+                text.push(*scalar);
+            }
+            Ok(Some(text))
+        }
         _ => Ok(None),
     }
 }
 
-fn fold_constant_to_string(
+pub(crate) fn fold_constant_to_string(
     value: ConstValueId,
     const_values: &ConstValueStore,
     string_table: &StringTable,
@@ -67,6 +80,16 @@ fn fold_constant_to_string(
         }
         ConstValuePayload::Bool(value) => Some(value.to_string()),
         ConstValuePayload::Char(value) => Some(value.to_string()),
+        ConstValuePayload::Collection(items) => {
+            let mut text = String::with_capacity(items.len());
+            for &item in items {
+                let Some(ConstValuePayload::Char(scalar)) = const_values.payload(item) else {
+                    return Ok(None);
+                };
+                text.push(*scalar);
+            }
+            Some(text)
+        }
         ConstValuePayload::Coerced(inner) | ConstValuePayload::OptionSome(inner) => {
             return fold_constant_to_string(*inner, const_values, string_table);
         }

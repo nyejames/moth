@@ -12,7 +12,10 @@
 //! during HIR lowering, and `ResolvedCastEvidence::GenericBound` is validation-only and must not
 //! reach HIR.
 
-use crate::compiler_frontend::datatypes::numeric_operators::NumericSemantics;
+use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use crate::compiler_frontend::datatypes::numeric_operators::{
+    NumericSemantics, numeric_failure_codes,
+};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
@@ -84,8 +87,23 @@ impl HirWriteTarget {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CallOperandSiteId(pub(crate) u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CallOperandKey {
+    pub(crate) site: CallOperandSiteId,
+    pub(crate) abi_slot: u32,
+}
+
 #[derive(Debug, Clone)]
 pub enum HirStatementKind {
+    /// Check the authored access without changing the operand passed at dispatch.
+    ReserveCallOperand {
+        key: CallOperandKey,
+        operand: HirValueId,
+    },
+
     Write {
         target: HirWriteTarget,
         value: HirValueId,
@@ -261,4 +279,66 @@ pub enum HirStatementKind {
         /// Local that receives the validated binary-float value.
         result: HirLocalDestination,
     },
+}
+
+impl HirStatementKind {
+    /// Whether this operation is a candidate for an inferred private failure lane.
+    pub(super) fn has_implicit_failure(&self) -> bool {
+        match self {
+            Self::Call { target, .. } => !matches!(target, CallTarget::External(_)),
+            Self::NumericOp {
+                op,
+                failure_mode: NumericFailureMode::Trap,
+                ..
+            } => !numeric_failure_codes(op.operator, op.domain).is_empty(),
+            Self::LoopStepFailure {
+                cause, semantics, ..
+            } => !semantics.is_fast() && cause.builtin_error_code().is_implicit_failure(),
+            Self::FormatFloat {
+                failure_mode: NumericFailureMode::Trap,
+                ..
+            } => BuiltinErrorCode::FloatFormatInvariant.is_implicit_failure(),
+            Self::ValidateFloat {
+                failure_mode: NumericFailureMode::Trap,
+                ..
+            } => BuiltinErrorCode::FloatBoundaryNonFinite.is_implicit_failure(),
+            _ => false,
+        }
+    }
+}
+
+/// Enumerate local results in their authored slot order; place writes are separate.
+pub(in crate::compiler_frontend) fn for_each_statement_result(
+    statement: &HirStatementKind,
+    mut visit: impl FnMut(usize, HirLocalDestination),
+) {
+    match *statement {
+        HirStatementKind::Call { ref results, .. } => {
+            for (slot, &result) in results.iter().enumerate() {
+                visit(slot, result);
+            }
+        }
+        HirStatementKind::MapOp {
+            result: Some(result),
+            ..
+        }
+        | HirStatementKind::NumericOp { result, .. }
+        | HirStatementKind::FastStoreConversion { result, .. }
+        | HirStatementKind::LoopStepFailure { result, .. }
+        | HirStatementKind::FormatFloat { result, .. }
+        | HirStatementKind::ValidateFloat { result, .. } => visit(0, result),
+        HirStatementKind::RangeCandidate {
+            candidate_result,
+            in_range_result,
+            ..
+        } => {
+            visit(0, candidate_result);
+            visit(1, in_range_result);
+        }
+        HirStatementKind::MapOp { result: None, .. }
+        | HirStatementKind::Write { .. }
+        | HirStatementKind::ReserveCallOperand { .. }
+        | HirStatementKind::Expr(_)
+        | HirStatementKind::PushRuntimeFragment { .. } => {}
+    }
 }

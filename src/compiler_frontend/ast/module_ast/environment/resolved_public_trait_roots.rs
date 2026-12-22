@@ -13,7 +13,6 @@
 //! `ModuleSemanticResult`, `Module`, or a cross-module interface.
 
 use crate::compiler_frontend::ast::module_ast::environment::resolved_public_type_roots::ResolvedPublicTypeRootTable;
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
@@ -21,6 +20,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::definitions::{
@@ -30,7 +30,7 @@ use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::value_mode::ValueMode;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 /// Required receiver access kind for one trait requirement, stored separately from the self type.
@@ -58,7 +58,6 @@ pub(crate) struct ResolvedTraitParameterFact {
     pub(crate) name: PathId,
     pub(crate) value_mode: ValueMode,
     pub(crate) type_id: TypeId,
-    pub(crate) contract: ParameterContract,
 }
 
 /// One resolved trait method requirement, location-free and transient.
@@ -133,6 +132,9 @@ pub(crate) struct AstPublicInterfaceProjectionInput {
     /// The validated trait evidence environment, retained for direct reusable-evidence
     /// projection.
     pub(crate) trait_evidence_environment: Option<Rc<TraitEvidenceEnvironment>>,
+    /// Transitive synthetic-interface provenance for callable bodies (const and generic templates)
+    /// that do not reach HIR link-fact reachability.
+    pub(crate) callable_body_provenance: FxHashMap<PathId, SyntheticInterfaceProvenance>,
 }
 
 /// Build the transient resolved public trait roots from completed AST environment facts.
@@ -286,7 +288,6 @@ fn build_trait_requirement_fact(
             name: parameter.name,
             value_mode: parameter.value_mode,
             type_id: parameter.type_id,
-            contract: parameter.contract,
         })
         .collect();
 

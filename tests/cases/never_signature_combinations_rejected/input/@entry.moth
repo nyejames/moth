@@ -1,2 +1,2 @@
-with_success_after || -> !, String:
-;
+with_success_after {  -> !, String:
+}

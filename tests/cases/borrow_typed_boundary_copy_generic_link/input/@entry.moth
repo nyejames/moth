@@ -1,0 +1,12 @@
+link type T {b ~T, value ~T:
+    ~b = value
+}
+f {b ~[I32], s [I32]:
+    t ~= copy s
+    link(~b, ~t)
+}
+p ~= [0]
+f(~p, [1, 2])
+~p.push(3)
+$runtime
+[:[p.length()]]

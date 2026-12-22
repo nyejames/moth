@@ -23,7 +23,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::utilities::basic::normalize_windows_verbatim_path;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(windows)]
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -32,11 +32,12 @@ use std::path::{Component, Path, PathBuf};
 
 use super::WriteMode;
 use super::output_path::{
-    canonicalize_output_path, is_lossless_portable_relative_path, output_path_identity,
-    parse_native_relative_path, path_starts_with_component_identity,
+    canonicalize_output_path, is_lossless_portable_relative_path, normalize_relative_path,
+    output_path_identity, parse_native_relative_path, path_starts_with_component_identity,
     relative_path_contains_symlink_component,
 };
 use super::policy::{join_extensions_csv, normalize_managed_extension};
+use super::writer::OutputRejectionReason;
 
 /// Manifest file written to the output root to track which managed build artifacts exist.
 pub(crate) const BUILD_MANIFEST_FILENAME: &str = ".moth_manifest";
@@ -69,6 +70,63 @@ fn build_profile_from_manifest_name(raw_value: &str) -> Option<BuildProfile> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedOutputCleanup {
     manifest_read_result: Option<ManifestReadResult>,
+}
+
+impl PreparedOutputCleanup {
+    /// A retained path must keep its manifest entry. Reject known conflicts before emission,
+    /// while allowing case-only renames when stale cleanup can remove the old regular file.
+    pub(super) fn reject_retained_path_conflicts(
+        &self,
+        output_root: &Path,
+        canonical_output_root: &Path,
+        current_paths: &HashSet<PathBuf>,
+    ) -> Result<(), InfrastructureFailure> {
+        let Some(ManifestReadResult::Valid(manifest)) = &self.manifest_read_result else {
+            return Ok(());
+        };
+        let mut stale_paths = manifest
+            .paths
+            .iter()
+            .filter(|path| !current_paths.contains(*path))
+            .peekable();
+        if current_paths.is_empty() || stale_paths.peek().is_none() {
+            return Ok(());
+        }
+
+        let current_by_identity: HashMap<_, _> = current_paths
+            .iter()
+            .map(|path| {
+                let identity = output_path_identity(path)
+                    .expect("the writer validated every managed output path");
+                (identity, path)
+            })
+            .collect();
+        for stale_path in stale_paths {
+            let identity = output_path_identity(stale_path)
+                .expect("the reader validated every path in a valid manifest");
+            let Some(current_path) = current_by_identity.get(&identity) else {
+                continue;
+            };
+            let stale = inspect_stale_artifact(
+                output_root,
+                canonical_output_root,
+                current_paths,
+                stale_path,
+            );
+            if let StaleArtifact::Retained(retained_path) = stale {
+                return Err(file_error_with_rejection_reason(
+                    &output_root.join(current_path),
+                    format!(
+                        "Managed output '{}' conflicts with stale manifest path '{}', which must be retained.",
+                        portable_path_text(current_path),
+                        portable_path_text(&retained_path)
+                    ),
+                    OutputRejectionReason::RetainedManifestPathConflict,
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) struct OutputCleanupFinalization<'a> {
@@ -517,7 +575,7 @@ pub(crate) fn write_build_manifest(
 ) -> Result<(), InfrastructureFailure> {
     // Serialize each managed path through the same parser the reader and writer use, so the
     // manifest always holds the validated `/`-joined spelling rather than host text.
-    let mut sorted_paths: Vec<String> = Vec::with_capacity(current_paths.len());
+    let mut sorted_paths = Vec::with_capacity(current_paths.len());
     for path in current_paths {
         let Ok(portable) = parse_native_relative_path(path) else {
             // WHAT: name the rejected native path through its Debug spelling.
@@ -530,9 +588,24 @@ pub(crate) fn write_build_manifest(
                 ),
             ));
         };
-        sorted_paths.push(portable.portable_spelling());
+        sorted_paths.push((portable.portable_spelling(), portable.identity()));
     }
-    sorted_paths.sort();
+    sorted_paths.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+
+    // Cleanup can retain a regular file if removal fails. Validate the actual path set before
+    // replacing the previous manifest, so even that failure cannot invalidate ownership records.
+    let mut path_identities = HashMap::with_capacity(sorted_paths.len());
+    for (path, identity) in &sorted_paths {
+        if let Some(previous) = path_identities.insert(identity, path) {
+            return Err(file_error_with_rejection_reason(
+                manifest_destination,
+                format!(
+                    "Build manifest paths '{previous}' and '{path}' share a portable output identity."
+                ),
+                OutputRejectionReason::ManifestPathConflict,
+            ));
+        }
+    }
 
     let mut manifest_lines = vec![
         String::from(BUILD_MANIFEST_HEADER_V4),
@@ -546,7 +619,7 @@ pub(crate) fn write_build_manifest(
             cleanup_policy.manifest_extensions_csv()
         ),
     ];
-    manifest_lines.extend(sorted_paths);
+    manifest_lines.extend(sorted_paths.into_iter().map(|(path, _)| path));
 
     let content = manifest_lines.join("\n");
     if should_skip_unchanged_write(manifest_destination, content.as_bytes(), write_mode) {
@@ -568,6 +641,74 @@ pub(crate) fn write_build_manifest(
 //  Stale Removal Logic
 // -------------------------
 
+enum StaleArtifact {
+    CurrentOrMissing,
+    Ignored,
+    Retained(PathBuf),
+    Removable {
+        relative_path: PathBuf,
+        absolute_path: PathBuf,
+    },
+}
+
+/// Use the same stale path safety checks in preflight and cleanup, before deciding whether a
+/// path can still require ownership in the next manifest.
+fn inspect_stale_artifact(
+    output_root: &Path,
+    canonical_output_root: &Path,
+    current_paths: &HashSet<PathBuf>,
+    stale_path: &Path,
+) -> StaleArtifact {
+    if current_paths.contains(stale_path) {
+        return StaleArtifact::CurrentOrMissing;
+    }
+
+    // Revalidate each manifest entry before deletion as defence against corrupted manifests.
+    if !is_lossless_portable_relative_path(stale_path) {
+        return StaleArtifact::Ignored;
+    }
+    let Ok(relative_path) = normalize_relative_path(stale_path) else {
+        return StaleArtifact::Ignored;
+    };
+    if path_starts_with_component_identity(&relative_path, Path::new(BUILD_MANIFEST_FILENAME)) {
+        return StaleArtifact::Ignored;
+    }
+    if current_paths.contains(&relative_path) {
+        return StaleArtifact::CurrentOrMissing;
+    }
+
+    let absolute_path = output_root.join(&relative_path);
+    let Ok(canonical_target) = canonicalize_output_path(&absolute_path) else {
+        return StaleArtifact::Ignored;
+    };
+    let Ok(canonical_relative) = canonical_target.strip_prefix(canonical_output_root) else {
+        return StaleArtifact::Ignored;
+    };
+    if current_paths.contains(canonical_relative) {
+        return StaleArtifact::CurrentOrMissing;
+    }
+
+    // A tracked symlink may have moved since emission. The stale record cannot authorize
+    // deleting a different target reached through that spelling.
+    if !matches!(
+        relative_path_contains_symlink_component(output_root, &relative_path),
+        Ok(false)
+    ) {
+        return StaleArtifact::Ignored;
+    }
+
+    let Ok(metadata) = fs::symlink_metadata(&absolute_path) else {
+        return StaleArtifact::CurrentOrMissing;
+    };
+    if !metadata.file_type().is_file() {
+        return StaleArtifact::Retained(relative_path);
+    }
+    StaleArtifact::Removable {
+        relative_path,
+        absolute_path,
+    }
+}
+
 /// Remove stale managed files tracked by the previous manifest.
 ///
 /// WHAT: deletes stale manifest-tracked files after revalidating each relative path for safety.
@@ -584,86 +725,34 @@ pub(crate) fn remove_manifest_tracked_stale_artifacts(
         return report;
     };
 
-    for stale_relative in previous_manifest_paths {
-        if current_managed_artifact_paths.contains(stale_relative) {
-            continue;
-        }
-
-        if !is_lossless_portable_relative_path(stale_relative) {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        }
-
-        // Re-validate each manifest entry before deletion as defense against corrupted manifests.
-        let Ok(normalized_stale_relative) =
-            super::output_path::normalize_relative_path(stale_relative)
-        else {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        };
-
-        if path_starts_with_component_identity(
-            &normalized_stale_relative,
-            Path::new(BUILD_MANIFEST_FILENAME),
+    for stale_path in previous_manifest_paths {
+        let (relative_path, absolute_path) = match inspect_stale_artifact(
+            output_root,
+            &canonical_output_root,
+            current_managed_artifact_paths,
+            stale_path,
         ) {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        }
-
-        if current_managed_artifact_paths.contains(&normalized_stale_relative) {
-            continue;
-        }
-
-        let absolute_path = output_root.join(&normalized_stale_relative);
-
-        // WHAT: Resolve the target before deletion.
-        // WHY: stale cleanup must never follow a symlink outside the validated output root.
-        let Ok(canonical_target) = canonicalize_output_path(&absolute_path) else {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
+            StaleArtifact::Removable {
+                relative_path,
+                absolute_path,
+            } => (relative_path, absolute_path),
+            StaleArtifact::CurrentOrMissing => continue,
+            StaleArtifact::Ignored => {
+                report.ignored_paths.push(stale_path.clone());
+                continue;
+            }
+            StaleArtifact::Retained(relative_path) => {
+                report.retained_paths.push(relative_path);
+                continue;
+            }
         };
-        if !canonical_target.starts_with(&canonical_output_root) {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        }
-
-        let Ok(canonical_relative) = canonical_target.strip_prefix(&canonical_output_root) else {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        };
-        if current_managed_artifact_paths.contains(canonical_relative) {
-            continue;
-        }
-
-        // A stale manifest path containing a symlink may have been retargeted since it was
-        // emitted. Retaining it is safer than deleting a new target through the changed alias.
-        let Ok(contains_symlink) =
-            relative_path_contains_symlink_component(output_root, &normalized_stale_relative)
-        else {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        };
-        if contains_symlink {
-            report.ignored_paths.push(stale_relative.clone());
-            continue;
-        }
-
-        let Ok(metadata) = fs::symlink_metadata(&absolute_path) else {
-            continue;
-        };
-        if !metadata.file_type().is_file() {
-            report.retained_paths.push(normalized_stale_relative);
-            continue;
-        }
 
         if let Err(error) = fs::remove_file(&absolute_path) {
             report.warning_messages.push(format!(
                 "Warning: failed to remove stale artifact '{}': {error}",
                 portable_path_text(&absolute_path)
             ));
-            report
-                .retained_paths
-                .push(normalized_stale_relative.clone());
+            report.retained_paths.push(relative_path);
             continue;
         }
 
@@ -672,7 +761,7 @@ pub(crate) fn remove_manifest_tracked_stale_artifacts(
             &absolute_path,
             current_explicit_directory_paths,
         );
-        report.removed_paths.push(normalized_stale_relative);
+        report.removed_paths.push(relative_path);
     }
 
     report

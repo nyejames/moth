@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["user same-file string: hello"]
+rendered_output_contains = ["user same-file string: hello1/true"]

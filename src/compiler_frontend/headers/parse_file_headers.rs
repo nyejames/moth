@@ -6,7 +6,7 @@
 //! WHY: syntax preparation must complete before provider interfaces exist, so callers prepare
 //! retained syntax first and bind it later without retokenizing or reparsing source.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::arena::{HeaderStats, TokenStats};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -31,13 +31,13 @@ use crate::compiler_frontend::headers::constant_dependencies::{
     ConstantDependencyInput, add_constant_initializer_dependencies,
 };
 use crate::compiler_frontend::headers::dependency_canonicalization::canonicalize_local_ordering_hints;
+use crate::compiler_frontend::headers::file_dependency_clauses::ConfigDependencyValidation;
 use crate::compiler_frontend::headers::file_parser::{finish_file_output, parse_headers_in_file};
 use crate::compiler_frontend::headers::ordering_hints::collect_qualified_reference_ordering_hints;
 use crate::compiler_frontend::headers::public_exports::build_public_exports;
 use crate::compiler_frontend::headers::symbol_collection::build_module_symbols;
 #[cfg(test)]
 pub use crate::compiler_frontend::headers::types::HeaderExportMode;
-pub(crate) use crate::compiler_frontend::headers::types::SourcePreparationDelta;
 pub use crate::compiler_frontend::headers::types::{
     BoundModuleHeaders, FileFrontendPrepareError, FileFrontendPrepareFailure,
     FileFrontendPrepareOutput, FileRole, Header, HeaderKind, HeaderParseOptions,
@@ -47,6 +47,7 @@ pub use crate::compiler_frontend::headers::types::{
 use crate::compiler_frontend::headers::types::{
     HeaderParseContext, HeaderParseFailure, SourceTokenOwner,
 };
+pub(crate) use crate::compiler_frontend::headers::types::{OrderingFact, SourcePreparationDelta};
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::semantic_identity::ModuleRootFiles;
@@ -95,7 +96,7 @@ fn reached_file_role_for_source(
 /// WHY: fused frontend preparation owns local-table creation and merging in the pipeline layer,
 /// while the header stage owns only header parsing against whichever table the caller provides.
 ///
-/// The caller lends the source's original live span builder so per-file diagnostics and warnings
+/// The caller lends the source's original live span builder so per-file diagnostics
 /// can retain their exact primary and related byte ranges before the result crosses a preparation boundary.
 #[allow(
     clippy::too_many_arguments,
@@ -139,6 +140,8 @@ pub fn parse_file_headers_with_table(
     let mut parse_context = HeaderParseContext {
         file_role,
         is_config_file,
+        config_dependencies: (file_role == FileRole::ConfigBootstrap)
+            .then(ConfigDependencyValidation::default),
         style_directives:
             crate::compiler_frontend::style_directives::StyleDirectiveRegistry::built_ins(),
         string_table,
@@ -174,6 +177,19 @@ pub fn parse_file_headers_with_table(
         .map(|state| (state, cursor.position()))
     };
     let file_output = match parsed {
+        Ok((state, _))
+            if let Some(diagnostic) =
+                parse_context
+                    .config_dependencies
+                    .as_ref()
+                    .and_then(|dependencies| {
+                        dependencies.unclaimed_qualifier(&path_syntax, file_id)
+                    }) =>
+        {
+            Err(FileFrontendPrepareFailure::Diagnosed(
+                state.into_error(diagnostic),
+            ))
+        }
         Ok((state, end_index)) => finish_file_output(
             owner,
             source_file,
@@ -187,7 +203,7 @@ pub fn parse_file_headers_with_table(
     capture_preparation_spans(file_output, file_id)
 }
 
-/// Attach exact primary and related spans to warnings and diagnostics emitted for one source file.
+/// Validate exact primary and related spans of a diagnosed source file.
 ///
 /// WHAT: encodes the already-produced byte bounds at the header entry boundary, where the
 ///       caller still owns the source's original span builder.
@@ -199,17 +215,8 @@ fn capture_preparation_spans(
     file_id: SourceId,
 ) -> Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure> {
     match &mut file_output {
-        Ok(output) => {
-            for warning in output.warnings.iter_mut() {
-                validate_preparation_draft_spans(warning, file_id)
-                    .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            }
-        }
+        Ok(_) => {}
         Err(FileFrontendPrepareFailure::Diagnosed(error)) => {
-            for warning in error.warnings.iter_mut() {
-                validate_preparation_draft_spans(warning, file_id)
-                    .map_err(FileFrontendPrepareFailure::Infrastructure)?;
-            }
             validate_preparation_draft_spans(&error.diagnostic, file_id)
                 .map_err(FileFrontendPrepareFailure::Infrastructure)?;
         }
@@ -535,7 +542,7 @@ fn collect_source_build_config_contracts(
 pub(in crate::compiler_frontend) fn bind_module_headers(
     prepared: PreparedHeaderSyntax,
     external_package_registry: &ExternalPackageRegistry,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     source_provider_dependencies: &crate::compiler_frontend::public_interface::SourceProviderDependencySet<
         '_,
     >,
@@ -570,7 +577,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
             source_files,
             external_package_registry,
             source_provider_dependencies,
-            external_dependency_resolution_table,
+            external_imports,
             string_table,
             path_fork,
         )
@@ -587,7 +594,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
     let binding_environment = prepare_binding_environment(BindingEnvironmentInput {
         module_symbols: &module_symbols,
         external_package_registry,
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         source_files,
         string_table,
@@ -607,7 +614,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
         path_fork,
     )?;
 
-    let _constant_report = add_constant_initializer_dependencies(ConstantDependencyInput {
+    add_constant_initializer_dependencies(ConstantDependencyInput {
         headers: &mut headers,
         module_symbols: &module_symbols,
         binding_environment: &binding_environment,
@@ -657,10 +664,7 @@ fn validate_prelude_declaration_shells(
             HeaderKind::Function {
                 generic_parameters, ..
             }
-            | HeaderKind::Struct {
-                generic_parameters, ..
-            }
-            | HeaderKind::Choice {
+            | HeaderKind::Custom {
                 generic_parameters, ..
             } => Some(generic_parameters),
             _ => None,

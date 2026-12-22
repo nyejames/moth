@@ -1,1 +1,2 @@
-~[: [@card render()] [@card content()] ]
+$runtime
+[: [@card render()] [@card content()] ]

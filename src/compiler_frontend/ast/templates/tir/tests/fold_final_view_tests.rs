@@ -14,7 +14,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 
 use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeEndKind, RangeLoopSpec};
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::markdown::markdown_formatter;
 use crate::compiler_frontend::ast::templates::template::{
@@ -75,8 +74,6 @@ use std::path::Path;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
-
 fn build_test_fold_context<'a>(
     string_table: &'a mut StringTable,
     expressions: &'a mut AstExpressionBuilder,
@@ -89,12 +86,14 @@ fn build_test_fold_context<'a>(
         template_const_loop_iteration_limit:
             crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         template_output_limits: None,
+        binding_charge: None,
         template_work: None,
         bindings: vec![],
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         required_call_rewriter: None,
+        open_slot_loops: 0,
+        eager_ordered_types: None,
     }
 }
 
@@ -237,6 +236,9 @@ fn emission_to_string(emission: TemplateEmission, string_table: &StringTable) ->
         }
         TemplateEmission::Output(ConstStringValue::Pieces(_)) => {
             panic!("structural emission reached a text-only assertion")
+        }
+        TemplateEmission::Collection { .. } => {
+            panic!("ordered collection emission reached a text-only assertion")
         }
     }
 }
@@ -457,7 +459,7 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
     let after = string_table.intern("after");
     let location = None;
 
-    let (template_id, occurrence_id) = {
+    let (template_id, slot_node) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let before_node = builder.push_text_node(
             before,
@@ -476,14 +478,7 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
             TemplateIrSummary::default(),
             location,
         );
-        let occurrence_id = match store.get_node(slot_node).expect("slot node should exist") {
-            TemplateIrNode {
-                kind: TemplateIrNodeKind::Slot { placeholder },
-                ..
-            } => placeholder.occurrence_id,
-            _ => panic!("expected a slot node"),
-        };
-        (template_id, occurrence_id)
+        (template_id, slot_node)
     };
 
     let view = TirView::with_minimum_phase(
@@ -509,7 +504,10 @@ fn const_template_projection_preserves_structured_slot_order() -> Result<(), Tem
         pattern.pieces,
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot(occurrence_id),
+            FoldedConstTemplatePiece::Slot {
+                source: slot_node,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text("after".to_owned()),
         ]
     );
@@ -527,7 +525,7 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
     let first_default = string_constant(&mut const_values, &mut string_table, "first");
     let second_default = string_constant(&mut const_values, &mut string_table, "second");
 
-    let (template_id, first_occurrence, second_occurrence) = {
+    let (template_id, first_slot, second_slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let first_slot =
             builder.push_slot_node_with_default(SlotKey::Named(name), first_default, None);
@@ -541,14 +539,7 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
             TemplateIrSummary::default(),
             None,
         );
-        let occurrence = |node_id| match store.get_node(node_id).expect("slot exists") {
-            TemplateIrNode {
-                kind: TemplateIrNodeKind::Slot { placeholder },
-                ..
-            } => placeholder.occurrence_id,
-            _ => panic!("expected a slot node"),
-        };
-        (template_id, occurrence(first_slot), occurrence(second_slot))
+        (template_id, first_slot, second_slot)
     };
 
     let view = TirView::with_minimum_phase(
@@ -577,8 +568,14 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
     assert_eq!(
         pattern.pieces,
         vec![
-            FoldedConstTemplatePiece::Slot(first_occurrence),
-            FoldedConstTemplatePiece::Slot(second_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                source: first_slot,
+                selected_default: true
+            },
+            FoldedConstTemplatePiece::Slot {
+                source: second_slot,
+                selected_default: true
+            },
         ],
         "the public projection must retain both occurrences and their defaults"
     );
@@ -586,20 +583,6 @@ fn const_template_projection_retains_per_occurrence_defaults() -> Result<(), Tem
         emission_to_string(pattern.emission, &string_table),
         "firstsecond",
         "each occurrence falls back to its own authored String"
-    );
-    assert_eq!(
-        store
-            .slot_placeholder(first_occurrence)
-            .expect("first occurrence exists")
-            .default,
-        Some(first_default)
-    );
-    assert_eq!(
-        store
-            .slot_placeholder(second_occurrence)
-            .expect("second occurrence exists")
-            .default,
-        Some(second_default)
     );
     Ok(())
 }
@@ -673,8 +656,8 @@ fn routed_empty_source_suppresses_occurrence_default() -> Result<(), TemplateErr
 
     assert_eq!(
         pattern.pieces,
-        Vec::<FoldedConstTemplatePiece>::new(),
-        "routed sources replace the occurrence rather than retaining it"
+        vec![FoldedConstTemplatePiece::Text(String::new())],
+        "the routed source retains selected empty output, not a slot marker"
     );
     assert_eq!(
         emission_to_string(pattern.emission, &string_table),
@@ -712,7 +695,7 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
         )
         .expect("structural default inserts");
 
-    let (template_id, occurrence) = {
+    let (template_id, slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let slot = builder.push_slot_node_with_default(SlotKey::Default, default, None);
         let template_id = builder.finish_template(
@@ -722,14 +705,7 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
             TemplateIrSummary::default(),
             None,
         );
-        let occurrence = match store.get_node(slot).expect("slot exists") {
-            TemplateIrNode {
-                kind: TemplateIrNodeKind::Slot { placeholder },
-                ..
-            } => placeholder.occurrence_id,
-            _ => panic!("expected a slot node"),
-        };
-        (template_id, occurrence)
+        (template_id, slot)
     };
 
     let view = TirView::with_minimum_phase(
@@ -752,7 +728,10 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
 
     assert_eq!(
         pattern.pieces,
-        vec![FoldedConstTemplatePiece::Slot(occurrence)],
+        vec![FoldedConstTemplatePiece::Slot {
+            source: slot,
+            selected_default: true
+        }],
         "structural defaults stay owned by their occurrence in the projection"
     );
     assert_eq!(
@@ -777,7 +756,7 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
     let before = string_table.intern("before");
     let after = string_table.intern("after");
 
-    let (child_template_id, child_occurrence) = {
+    let (child_template_id, child_slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let before_node = builder.push_text_node(
             before,
@@ -796,11 +775,7 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             TemplateIrSummary::default(),
             location,
         );
-        let occurrence = match &store.get_node(slot_node).expect("child slot exists").kind {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected child slot, got {other:?}"),
-        };
-        (template_id, occurrence)
+        (template_id, slot_node)
     };
 
     let parent_template_id = {
@@ -831,11 +806,16 @@ fn const_template_projection_preserves_nested_child_slot_order() -> Result<(), T
             &mut expressions,
             &mut const_values
         )?,
-        vec![
-            FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Slot(child_occurrence),
-            FoldedConstTemplatePiece::Text("after".to_owned()),
-        ]
+        vec![FoldedConstTemplatePiece::InsertChild {
+            body: vec![
+                FoldedConstTemplatePiece::Text("before".to_owned()),
+                FoldedConstTemplatePiece::Slot {
+                    source: child_slot,
+                    selected_default: false
+                },
+                FoldedConstTemplatePiece::Text("after".to_owned()),
+            ],
+        }]
     );
 
     Ok(())
@@ -867,18 +847,10 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             TemplateIrSummary::empty(),
             location,
         );
-        let selected_occurrence = match &store
-            .get_node(selected_slot)
-            .expect("selected slot exists")
-            .kind
-        {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected selected slot, got {other:?}"),
-        };
-        (template_id, selected_occurrence)
+        (template_id, selected_slot)
     };
 
-    let (selected_template, selected_occurrence) = build_conditional_template(&mut store);
+    let (selected_template, selected_slot) = build_conditional_template(&mut store);
     assert_eq!(
         project_pattern_for_template(
             &store,
@@ -887,7 +859,10 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             &mut expressions,
             &mut const_values
         )?,
-        vec![FoldedConstTemplatePiece::Slot(selected_occurrence)]
+        vec![FoldedConstTemplatePiece::Slot {
+            source: selected_slot,
+            selected_default: false
+        }]
     );
     Ok(())
 }
@@ -900,7 +875,7 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let location = None;
-    let (template_id, occurrence) = {
+    let (template_id, body) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let body = builder.push_slot_node(SlotKey::Default, location);
         let header = TemplateLoopHeader::Range {
@@ -925,11 +900,7 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
             TemplateIrSummary::empty(),
             location,
         );
-        let occurrence = match &store.get_node(body).expect("loop slot exists").kind {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected loop slot, got {other:?}"),
-        };
-        (template_id, occurrence)
+        (template_id, body)
     };
 
     assert_eq!(
@@ -941,84 +912,14 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
             &mut const_values
         )?,
         vec![
-            FoldedConstTemplatePiece::Slot(occurrence),
-            FoldedConstTemplatePiece::Slot(occurrence),
-        ]
-    );
-
-    Ok(())
-}
-
-#[test]
-fn const_template_projection_preserves_slot_in_child_wrapper() -> Result<(), TemplateError> {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let mut store = TemplateIrStore::new();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let location = None;
-    let named_key = SlotKey::Named(string_table.intern("named"));
-
-    let (parent_template_id, wrapper_occurrence) = {
-        let mut builder = TemplateIrBuilder::new(&mut store);
-        let wrapper_slot = builder.push_slot_node(named_key, location);
-        let wrapper_root = builder.push_sequence_node(vec![wrapper_slot], location);
-        let wrapper_template_id = builder.finish_template(
-            wrapper_root,
-            Style::default(),
-            TemplateType::String,
-            TemplateIrSummary::empty(),
-            location,
-        );
-        let wrapper_occurrence = match &builder
-            .store
-            .get_node(wrapper_slot)
-            .expect("wrapper slot exists")
-            .kind
-        {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected wrapper slot, got {other:?}"),
-        };
-        let child_text = string_table.intern("child");
-        let child_node = builder.push_text_node(
-            child_text,
-            "child".len(),
-            TemplateSegmentOrigin::Body,
-            location,
-        );
-        let child_root = builder.push_sequence_node(vec![child_node], location);
-        let parent_template_id = builder.finish_template(
-            child_root,
-            Style::default(),
-            TemplateType::SlotInsert(SlotKey::Default),
-            TemplateIrSummary::empty(),
-            location,
-        );
-        let wrapper_set = builder.store.push_or_reuse_wrapper_set(&[
-            crate::compiler_frontend::ast::templates::tir::refs::TemplateWrapperReference::new(
-                wrapper_template_id,
-                TemplateTirPhase::Composed,
-                TemplateViewContext::default(),
-            ),
-        ]);
-        builder
-            .store
-            .set_conditional_child_wrapper_set(parent_template_id, wrapper_set)
-            .expect("wrapper set should attach to parent");
-        (parent_template_id, wrapper_occurrence)
-    };
-
-    assert_eq!(
-        project_pattern_for_template(
-            &store,
-            parent_template_id,
-            &mut string_table,
-            &mut expressions,
-            &mut const_values
-        )?,
-        vec![
-            FoldedConstTemplatePiece::Slot(wrapper_occurrence),
-            FoldedConstTemplatePiece::Text("child".to_owned()),
+            FoldedConstTemplatePiece::Slot {
+                source: body,
+                selected_default: false
+            },
+            FoldedConstTemplatePiece::Slot {
+                source: body,
+                selected_default: false
+            },
         ]
     );
 
@@ -1033,7 +934,7 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let location = None;
-    let (template_id, body_occurrence) = {
+    let (template_id, body_slot) = {
         let mut builder = TemplateIrBuilder::new(&mut store);
         let body_slot = builder.push_slot_node(SlotKey::Default, location);
         let header = TemplateLoopHeader::Range {
@@ -1076,16 +977,7 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
             TemplateIrSummary::empty(),
             location,
         );
-        let body_occurrence = match &builder
-            .store
-            .get_node(body_slot)
-            .expect("body slot exists")
-            .kind
-        {
-            TemplateIrNodeKind::Slot { placeholder } => placeholder.occurrence_id,
-            other => panic!("expected body slot, got {other:?}"),
-        };
-        (template_id, body_occurrence)
+        (template_id, body_slot)
     };
 
     assert_eq!(
@@ -1098,8 +990,14 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
         )?,
         vec![
             FoldedConstTemplatePiece::Text("<".to_owned()),
-            FoldedConstTemplatePiece::Slot(body_occurrence),
-            FoldedConstTemplatePiece::Slot(body_occurrence),
+            FoldedConstTemplatePiece::Slot {
+                source: body_slot,
+                selected_default: false
+            },
+            FoldedConstTemplatePiece::Slot {
+                source: body_slot,
+                selected_default: false
+            },
             FoldedConstTemplatePiece::Text(">".to_owned()),
         ]
     );
@@ -1409,7 +1307,6 @@ fn final_view_fold_loop_binding_and_body_provenance_reach_exact_result() {
                     builtin_type_ids::fixed_scalar(FixedScalar::I32),
                     None,
                     ValueMode::ImmutableReference,
-                    ConstRecordState::RuntimeValue,
                 )
                 .expect("loop binding reference should construct")
                 .id();
@@ -1838,9 +1735,7 @@ fn range_cursor_rounds_float16_step_accumulation() {
 #[test]
 fn range_cursor_rejects_non_progressing_float32_range() {
     // 16777217 is not representable at F32 precision, so a step of 1.0 rounds back to
-    // 16777216. The source-level bounds diagnostic may occur during construction or
-    // cursor advancement, so consume up to the normal template iteration limit without
-    // pinning its timing.
+    // 16777216.
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
     let range = RangeLoopSpec {
@@ -1903,38 +1798,28 @@ fn range_cursor_rejects_non_progressing_float16_range() {
     );
 }
 
-/// Advances one range cursor to its non-progressing source diagnostic.
-///
-/// WHAT: accepts either construction or advancement failure because both carry the
-///       same step-level reason.
-/// WHY: the range owns its endpoint and no-progress rules, so the test must not pin
-///      which stage detects the stall.
+/// A stalled template range must fail before its body can use the first counter,
+/// whether construction or the first advance detects the stall.
 fn expect_non_progressing_range(
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
     range: RangeLoopSpec,
     context: &str,
 ) -> TemplateError {
-    let mut cursor = match ConstRangeCursor::new(
+    match ConstRangeCursor::new(
         &range,
         expressions,
         constants,
         crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         None,
         None,
-    ) {
-        Err(error) => return error,
-        Ok(cursor) => cursor,
-    };
-    for _ in 0..crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS
+    )
+    .and_then(|mut cursor| cursor.next_counter())
     {
-        match cursor.next_counter() {
-            Err(error) => return error,
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("{context} must not exhaust the range normally"),
-        }
+        Err(error) => error,
+        Ok(Some(_)) => panic!("{context} must fail before yielding a template counter"),
+        Ok(None) => panic!("{context} must not exhaust the range normally"),
     }
-    panic!("{context} must fail within the template iteration limit")
 }
 
 fn assert_range_step_diagnostic(
@@ -2683,11 +2568,7 @@ fn build_formatted_markdown_fixture(string_table: &mut StringTable) -> FinalView
     let formatted_template_id = {
         let mut store_borrow = store.borrow_mut();
         store_borrow
-            .push_structurally_derived_template(
-                template_id,
-                formatted_root,
-                crate::compiler_frontend::ast::templates::tir::DerivedTemplateMetadata::preserve_source(),
-            )
+            .push_structurally_derived_template(template_id, formatted_root)
             .expect("formatted root should publish with a matching summary")
     };
 
@@ -2735,6 +2616,7 @@ fn final_view_runtime_slot_application_requires_handoff() {
                 },
                 contribution_sources: Vec::new(),
                 slot_sites: Vec::new(),
+                inherits_slot_plan: false,
             };
             let expression = runtime_slot_application_handoff_expr(
                 expressions,

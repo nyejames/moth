@@ -1,20 +1,22 @@
-//! Const loop folding mechanics for template control flow.
+//! Compile-time loop cursors and template fold bindings.
 //!
-//! WHAT: Drives compile-time numeric range iteration and collection iteration for
-//!       const-required template loops, and builds the per-iteration fold bindings
-//!       that template folding substitutes into body expressions.
-//!
-//! WHY: const-loop header and binding mechanics have a focused owner, leaving
-//! `template_folding.rs` responsible for fold orchestration and final value-boundary policy.
+//! Const templates use range and collection cursors to expand their bodies. Const
+//! function statements share the range cursor but can exit before advancing a stalled
+//! counter. This module owns cursor arithmetic and leaves body execution to its callers.
 
 use crate::compiler_frontend::ast::ast_nodes::{
     Declaration, LoopBindings, RangeEndKind, RangeLoopSpec,
 };
-use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::const_execution::TirLiveItem;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OccurrenceFacts,
 };
+use crate::compiler_frontend::ast::numeric_construction::{DeferredRangeSpec, StatementExpression};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -28,14 +30,41 @@ use moth_lexical::numeric::precision::BinaryFloatPrecision;
 
 /// One binding introduced by const template folding.
 ///
-/// WHAT: maps a loop-bound or option-capture name to the compile-time expression
-///       that should replace references to that name during folding.
-/// WHY: folding substitutes these bindings into body expressions before passing
-///       the resolved expressions to the constant folder or string coercion path.
+/// A binding is either a published expression or an executor-owned, attempt-local item.
+/// Live items are observed only when the executor rewrites a selected expression.
 #[derive(Clone)]
 pub(crate) struct TemplateFoldBinding {
     pub(crate) path: PathId,
-    pub(crate) value: ExprId,
+    pub(crate) value: TemplateBindingValue,
+}
+
+#[derive(Clone)]
+pub(crate) enum TemplateBindingValue {
+    Folded(ExprId),
+    Live(TirLiveItem),
+    /// A lexical item read retained by the projected slot loop open at `level`.
+    LoopItem {
+        level: u32,
+    },
+    /// A lexical source-index read retained by the projected slot loop open at `level`.
+    LoopIndex {
+        level: u32,
+    },
+}
+
+impl From<ExprId> for TemplateBindingValue {
+    fn from(value: ExprId) -> Self {
+        Self::Folded(value)
+    }
+}
+
+impl TemplateBindingValue {
+    pub(crate) fn folded(&self) -> Option<ExprId> {
+        match self {
+            Self::Folded(value) => Some(*value),
+            Self::Live(_) | Self::LoopItem { .. } | Self::LoopIndex { .. } => None,
+        }
+    }
 }
 
 // -------------------------
@@ -113,11 +142,11 @@ enum ConstRangeCursorKind {
 /// WHAT: the start, end and optional step after transparent coercion unwrapping.
 /// WHY: both counter classes read the same three slots, so one small record keeps the class
 ///      constructors from repeating the driver's operand plumbing.
-struct ConstRangeOperands {
-    start: FixedScalarValue,
-    end: FixedScalarValue,
+pub(crate) struct ConstRangeOperands {
+    pub(crate) start: FixedScalarValue,
+    pub(crate) end: FixedScalarValue,
     /// The authored step. `None` keeps the independent `+1` default.
-    step: Option<FixedScalarValue>,
+    pub(crate) step: Option<FixedScalarValue>,
 }
 
 impl ConstRangeCursor {
@@ -135,13 +164,28 @@ impl ConstRangeCursor {
             .step
             .map(|id| const_numeric_expression(expressions.view(id)?, constants))
             .transpose()?;
-        // The header selected its iteration domain from the bound types before any operand value
-        // substitution, and those substitutions preserve operand types, so the spec's domain is
-        // this cursor's exact counter domain.
+        Self::from_operands(
+            range,
+            ConstRangeOperands { start, end, step },
+            limit,
+            span,
+            step_span,
+            StalledStepPolicy::Immediate,
+        )
+    }
+
+    fn from_operands(
+        range: &RangeLoopSpec,
+        operands: ConstRangeOperands,
+        limit: usize,
+        span: Option<SourceSpan>,
+        step_span: Option<SourceSpan>,
+        stall_policy: StalledStepPolicy,
+    ) -> Result<Self, TemplateError> {
+        // The typed header already selected the exact counter domain from the bound types.
         let NumericScalar::Fixed(scalar) = range.domain else {
             return Err(invalid_range_bounds(span));
         };
-        let operands = ConstRangeOperands { start, end, step };
         let kind = match scalar.class() {
             FixedScalarClass::SignedInteger | FixedScalarClass::UnsignedInteger => {
                 integer_cursor_kind(scalar, operands, range.end_kind, step_span, span)?
@@ -161,22 +205,26 @@ impl ConstRangeCursor {
             limit,
             span,
             step_span,
-            stall_policy: StalledStepPolicy::Immediate,
+            stall_policy,
             pending_no_progress: None,
         })
     }
 
-    pub(crate) fn new_lenient(
+    pub(crate) fn for_execution(
         range: &RangeLoopSpec,
-        expressions: &AstExpressionBuilder,
-        constants: &ConstValueStore,
+        operands: ConstRangeOperands,
         limit: usize,
         span: Option<SourceSpan>,
         step_span: Option<SourceSpan>,
     ) -> Result<Self, TemplateError> {
-        let mut cursor = Self::new(range, expressions, constants, limit, span, step_span)?;
-        cursor.stall_policy = StalledStepPolicy::Deferred;
-        Ok(cursor)
+        Self::from_operands(
+            range,
+            operands,
+            limit,
+            span,
+            step_span,
+            StalledStepPolicy::Deferred,
+        )
     }
 
     pub(crate) fn iteration_count(&self) -> usize {
@@ -468,6 +516,101 @@ fn fixed_integer_range_contains(
     }
 }
 
+impl DeferredRangeSpec {
+    /// A pending step can select direction, but cannot include an equal
+    /// exclusive endpoint. Keep the step itself for ordinary completion.
+    pub(in crate::compiler_frontend::ast::templates) fn equal_exclusive_bounds(
+        &self,
+        expressions: &AstExpressionBuilder,
+        constants: &ConstValueStore,
+    ) -> Result<bool, InfrastructureFailure> {
+        let (RangeEndKind::Exclusive, StatementExpression::Built(end)) = (self.end_kind, &self.end)
+        else {
+            return Ok(false);
+        };
+        let Some(end) = const_numeric_expression_value(expressions.view(*end)?, constants) else {
+            return Ok(false);
+        };
+        let start = match &self.start {
+            None => return Ok(fixed_integer_value(end) == Some(0) || end.as_f64() == Some(0.0)),
+            Some(StatementExpression::Built(id)) => {
+                const_numeric_expression_value(expressions.view(*id)?, constants)
+            }
+            Some(StatementExpression::Retained(_)) => None,
+        };
+        Ok(start.is_some_and(|start| {
+            match (fixed_integer_value(start), fixed_integer_value(end)) {
+                (Some(a), Some(b)) => a == b,
+                _ => start
+                    .as_f64()
+                    .zip(end.as_f64())
+                    .is_some_and(|(a, b)| a == b),
+            }
+        }))
+    }
+}
+
+/// Count without advancing a cursor. For floats only the first endpoint test
+/// is exact without stepping, so only an empty traversal has a known count.
+pub(crate) fn constant_range_count(
+    range: &RangeLoopSpec,
+    expressions: &AstExpressionBuilder,
+    constants: &ConstValueStore,
+) -> Result<Option<u128>, InfrastructureFailure> {
+    let operand = |id| {
+        expressions
+            .view(id)
+            .map(|value| const_numeric_expression_value(value, constants))
+    };
+    let (Some(start), Some(end)) = (operand(range.start)?, operand(range.end)?) else {
+        return Ok(None);
+    };
+    let step = range.step.map(operand).transpose()?.flatten();
+    if let NumericScalar::Fixed(scalar) = range.domain
+        && let Some(precision) = scalar.binary_float_precision()
+    {
+        let (Some(start), Some(end)) = (
+            fixed_float_value(start, precision),
+            fixed_float_value(end, precision),
+        ) else {
+            return Ok(None);
+        };
+        if start == end && matches!(range.end_kind, RangeEndKind::Exclusive) {
+            return Ok(Some(0));
+        }
+        let Some(step) = step.and_then(|value| fixed_float_value(value, precision)) else {
+            return Ok(None);
+        };
+        return Ok(
+            (step != 0.0 && !float_range_contains(start, end, range.end_kind, step > 0.0))
+                .then_some(0),
+        );
+    }
+    let (Some(start), Some(end)) = (fixed_integer_value(start), fixed_integer_value(end)) else {
+        return Ok(None);
+    };
+    if start == end && matches!(range.end_kind, RangeEndKind::Exclusive) {
+        return Ok(Some(0));
+    }
+    let step = match range.step {
+        Some(_) => match step.and_then(fixed_integer_value) {
+            Some(step) if step != 0 => step,
+            _ => return Ok(None),
+        },
+        None => 1,
+    };
+    if !fixed_integer_range_contains(start, end, range.end_kind, step > 0) {
+        return Ok(Some(0));
+    }
+    // The complete distance of any two fixed-width integer bounds fits in i128.
+    let distance = start.abs_diff(end);
+    let stride = step.unsigned_abs();
+    Ok(Some(match range.end_kind {
+        RangeEndKind::Exclusive => distance.div_ceil(stride),
+        RangeEndKind::Inclusive => distance / stride + 1,
+    }))
+}
+
 /// The exact fixed value of one const range operand.
 ///
 /// WHAT: accepts a materialised fixed scalar through transparent coercion wrappers.
@@ -477,7 +620,7 @@ fn const_numeric_expression(
     expression: ExpressionView<'_>,
     constants: &ConstValueStore,
 ) -> Result<FixedScalarValue, TemplateError> {
-    const_numeric_expression_value(expression, constants)?
+    const_numeric_expression_value(expression, constants)
         .ok_or_else(|| invalid_range_bounds(expression.span()))
 }
 
@@ -489,18 +632,29 @@ fn const_numeric_expression(
 fn const_numeric_expression_value(
     expression: ExpressionView<'_>,
     constants: &ConstValueStore,
-) -> Result<Option<FixedScalarValue>, TemplateError> {
+) -> Option<FixedScalarValue> {
     match expression.operation() {
-        ExpressionOperationView::Constant(id) => Ok(const_numeric_payload(id, constants)),
+        ExpressionOperationView::Constant(id) => const_numeric_payload(id, constants),
+        ExpressionOperationView::Reference(path) => constants
+            .value_for_path(&path)
+            .and_then(|id| const_numeric_payload(id, constants)),
         ExpressionOperationView::Coerce { value, .. } => {
             const_numeric_expression_value(value, constants)
         }
-        _ => Ok(None),
+        _ => None,
     }
 }
 
+pub(crate) fn const_range_operand_value(
+    id: ConstValueId,
+    constants: &ConstValueStore,
+    span: Option<SourceSpan>,
+) -> Result<FixedScalarValue, TemplateError> {
+    const_numeric_payload(id, constants).ok_or_else(|| invalid_range_bounds(span))
+}
+
 fn const_numeric_payload(
-    id: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+    id: ConstValueId,
     constants: &ConstValueStore,
 ) -> Option<FixedScalarValue> {
     match constants.payload(id)? {
@@ -538,18 +692,34 @@ pub(crate) fn const_collection_step(
     constants: &ConstValueStore,
     span: Option<SourceSpan>,
 ) -> Result<i128, TemplateError> {
-    let value = const_numeric_expression_value(expressions.view(step)?, constants)?
+    let value = const_numeric_expression_value(expressions.view(step)?, constants)
         .ok_or_else(|| invalid_collection_step(span))?;
-    let signed = match value.scalar().class() {
+    signed_collection_step(value).ok_or_else(|| invalid_collection_step(span))
+}
+
+/// The evaluated step of a const-executed collection loop, read from its stored value.
+///
+/// WHY: the const executor holds the step as a value rather than an expression, and both
+///      consumers must agree on the exact signed `i128` the shared cursor steps by.
+pub(crate) fn const_collection_step_value(
+    id: ConstValueId,
+    constants: &ConstValueStore,
+    span: Option<SourceSpan>,
+) -> Result<i128, TemplateError> {
+    const_numeric_payload(id, constants)
+        .and_then(signed_collection_step)
+        .ok_or_else(|| invalid_collection_step(span))
+}
+
+fn signed_collection_step(value: FixedScalarValue) -> Option<i128> {
+    match value.scalar().class() {
         // The AST admits only signed fixed-width integer steps; anything else is a broken
         // invariant that still reports as a non-const step instead of a panic.
-        FixedScalarClass::SignedInteger => value.as_i64(),
+        FixedScalarClass::SignedInteger => value.as_i64().map(i128::from),
         FixedScalarClass::UnsignedInteger
         | FixedScalarClass::BinaryFloat
         | FixedScalarClass::Octet => None,
     }
-    .ok_or_else(|| invalid_collection_step(span))?;
-    Ok(i128::from(signed))
 }
 
 /// Streaming driver for const collection loops.
@@ -658,6 +828,9 @@ pub(crate) fn const_collection_items(
             return const_collection_items(value, expressions, constants);
         }
         ExpressionOperationView::Constant(id) => const_collection_payload(id, constants),
+        ExpressionOperationView::Reference(path) => constants
+            .value_for_path(&path)
+            .and_then(|id| const_collection_payload(id, constants)),
         _ => None,
     };
     let Some(values) = values else {
@@ -685,9 +858,9 @@ pub(crate) fn const_collection_items(
 }
 
 fn const_collection_payload(
-    id: crate::compiler_frontend::ast::const_values::store::ConstValueId,
+    id: ConstValueId,
     constants: &ConstValueStore,
-) -> Option<&[crate::compiler_frontend::ast::const_values::store::ConstValueId]> {
+) -> Option<&[ConstValueId]> {
     match constants.payload(id)? {
         ConstValuePayload::Collection(items) => Some(items),
         ConstValuePayload::Coerced(value) => const_collection_payload(*value, constants),
@@ -717,7 +890,7 @@ pub(crate) fn build_range_iteration_bindings(
         let value = iteration_constant(expressions, constant, item, range_provenance.clone())?;
         fold_bindings.push(TemplateFoldBinding {
             path: item.id,
-            value,
+            value: value.into(),
         });
     }
     if let Some(index) = &bindings.index {
@@ -734,7 +907,7 @@ pub(crate) fn build_range_iteration_bindings(
 
 pub(crate) fn build_collection_iteration_bindings(
     bindings: &LoopBindings,
-    item_value: ExprId,
+    item_value: Option<TemplateBindingValue>,
     source_index: usize,
     iterable_provenance: &SyntheticInterfaceProvenance,
     expressions: &mut AstExpressionBuilder,
@@ -742,22 +915,34 @@ pub(crate) fn build_collection_iteration_bindings(
 ) -> Result<Vec<TemplateFoldBinding>, TemplateError> {
     let mut fold_bindings = Vec::with_capacity(2);
     if let Some(item) = &bindings.item {
-        let mut input = expressions
-            .view(item_value)?
-            .to_completed_input(expressions)?;
-        input.span = item.binding_span;
-        let provenance = input.occurrence.as_ref().map_or_else(
-            || iterable_provenance.clone(),
-            |facts| facts.provenance.union(iterable_provenance),
-        );
-        input.occurrence = Some(OccurrenceFacts {
-            provenance,
-            diagnostic_spelling: None,
-        });
-        let value = expressions.commit_replacement(input)?;
+        let value = match item_value.ok_or_else(|| {
+            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR fold: collection item binding has no selected value.",
+            )
+        })? {
+            TemplateBindingValue::Folded(item_value) => {
+                let mut input = expressions
+                    .view(item_value)?
+                    .to_completed_input(expressions)?;
+                input.span = item.binding_span;
+                let provenance = input.occurrence.as_ref().map_or_else(
+                    || iterable_provenance.clone(),
+                    |facts| facts.provenance.union(iterable_provenance),
+                );
+                input.occurrence = Some(OccurrenceFacts {
+                    provenance,
+                    diagnostic_spelling: None,
+                });
+                expressions.commit_replacement(input)?.id().into()
+            }
+            live @ (TemplateBindingValue::Live(_)
+            | TemplateBindingValue::LoopItem { .. }
+            | TemplateBindingValue::LoopIndex { .. }) => live,
+        };
         fold_bindings.push(TemplateFoldBinding {
             path: item.id,
-            value: value.id(),
+            value,
         });
     }
     if let Some(index) = &bindings.index {
@@ -802,6 +987,20 @@ fn iteration_index_binding(
     expressions: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
 ) -> Result<TemplateFoldBinding, TemplateError> {
+    let constant = const_iteration_index(index, position, constants)?;
+    let value = iteration_constant(expressions, constant, index, provenance.clone())?;
+    Ok(TemplateFoldBinding {
+        path: index.id,
+        value: value.into(),
+    })
+}
+
+/// Materialize the common zero-based I32 loop index without publishing an expression row.
+pub(crate) fn const_iteration_index(
+    index: &Declaration,
+    position: usize,
+    constants: &mut ConstValueStore,
+) -> Result<crate::compiler_frontend::ast::const_values::store::ConstValueId, TemplateError> {
     let position = i32::try_from(position).map_err(|_| {
         crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -810,14 +1009,9 @@ fn iteration_index_binding(
     })?;
     let scalar = FixedScalarValue::signed(FixedScalar::I32, i64::from(position))
         .expect("checked I32 position");
-    let constant = constants.insert_resolved(
+    Ok(constants.insert_resolved(
         index.type_id,
         ConstValuePayload::FixedScalar(scalar),
         index.binding_span,
-    )?;
-    let value = iteration_constant(expressions, constant, index, provenance.clone())?;
-    Ok(TemplateFoldBinding {
-        path: index.id,
-        value,
-    })
+    )?)
 }

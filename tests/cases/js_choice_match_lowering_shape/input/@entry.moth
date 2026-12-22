@@ -1,8 +1,8 @@
-Status :: Ready, Busy;
+Status = (: Ready, Busy)
 current Status = Status::Ready
 result ~= "unset"
-if current is:
-    Ready => ~result = "ready"
-    Busy => ~result = "busy"
-;
+if current {
+    case Ready: ~result = "ready"
+    case Busy: ~result = "busy"
+}
 io.line([: [result]])

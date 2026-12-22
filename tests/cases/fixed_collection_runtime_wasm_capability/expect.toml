@@ -1,0 +1,16 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "fixed rows\nfixed\nnumbers/numbers/text/row/numbers"
+
+[backends.html_wasm]
+mode = "failure"
+flags = ["release"]
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0064"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0064"
+reason = "unsupported_backend_feature.non_empty_collections"
+path = "input/@entry.moth"
+count = 1

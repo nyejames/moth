@@ -1,0 +1,5 @@
+@wrapper_lib wrap
+
+render {c Char -> [2 Char]:
+    return [wrap:[c][c]]
+}

@@ -6,15 +6,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["@builder/web/site"]]
-[$in description:["Static site URL helpers from the HTML builder."]]
-[$in head:[language_theme_head]]
+[in title:["@builder/web/site"]]
+[in description:["Static links and generated pages and files for the HTML builder."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # @builder/web/site
 
@@ -25,9 +26,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:site]
-        [$in title:Static site URLs]
-        [$in advanced:[site_advanced]]
+        [in key:site]
+        [in title:Static URLs and routes]
+        [in advanced:[site_advanced]]
 
         [site_basic]
     ]
@@ -35,9 +36,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../graphics/]
-        [$in previous_title:@builder/web/graphics]
-        [$in next_path:../page/]
-        [$in next_title:@builder/web/page]
+        [in previous_path:../graphics/]
+        [in previous_title:@builder/web/graphics]
+        [in next_path:../page/]
+        [in next_title:@builder/web/page]
     ]
 ]

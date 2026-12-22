@@ -10,7 +10,9 @@
 use super::*;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::ExplicitMothExtensionView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CommonSyntaxMistakeView;
-use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
+use crate::compiler_frontend::headers::qualified_references::{
+    HeaderExpressionDemand, QualifiedReferenceOccurrence,
+};
 use crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass;
 
 fn occurrences(output: &FileFrontendPrepareOutput) -> &[QualifiedReferenceOccurrence] {
@@ -110,7 +112,7 @@ fn quoted_path_component_and_tabs_record_one_occurrence() {
 
 #[test]
 fn newline_between_path_and_symbol_records_no_occurrence() {
-    let source = "f || -> I32:\n    @math\n    square\n;\n";
+    let source = "f {  -> I32:\n    @math\n    square\n}\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file(
         source,
@@ -398,7 +400,7 @@ fn config_declaration_directive_operand_records_qualified_occurrence() {
     let occurrences = occurrences(&output);
     assert_eq!(occurrences.len(), 1);
     assert!(
-        occurrences[0].const_required,
+        occurrences[0].demand == HeaderExpressionDemand::Required,
         "a source-directive operand fold must retain its declaration-ordering edge"
     );
     assert_eq!(string_table.resolve(occurrences[0].selected), "square");
@@ -409,11 +411,37 @@ fn config_declaration_directive_operand_records_qualified_occurrence() {
 }
 
 #[test]
+fn const_parameter_occurrences_keep_slot_indices_and_nested_requirements() {
+    let source = "pick #{first I32 = @math one, callback {value I32 = @math nested}, second I32 = @math two -> I32:\n    return @math body\n}\n";
+    let mut string_table = StringTable::new();
+    let (output, _span_builder) = prepare_single_file(
+        source,
+        &PathBuf::from("src/helper.moth"),
+        &PathBuf::from("src/@entry.moth"),
+        &mut string_table,
+    );
+
+    let classified: Vec<_> = occurrences(&output)
+        .iter()
+        .map(|occurrence| (string_table.resolve(occurrence.selected), occurrence.demand))
+        .collect();
+    assert_eq!(
+        classified,
+        vec![
+            ("one", HeaderExpressionDemand::ConstParameter(0)),
+            ("nested", HeaderExpressionDemand::Required),
+            ("two", HeaderExpressionDemand::ConstParameter(2)),
+            ("body", HeaderExpressionDemand::ConstBody),
+        ]
+    );
+}
+
+#[test]
 fn dense_const_defaults_stay_const_required_while_the_overlapping_body_stays_runtime() {
     // The signature defaults and the body share one retained header token range. Splitting must
     // subtract every merged const-required interval from that range without letting an earlier
     // interval hide a later default or promoting the remaining body tokens to compile-time work.
-    let source = "pick |first String = [: [@math one] ], second String = [: [@math two] ], third String = [: [@math three] ]| -> String:\n    return [: [@math body] ]\n;\n";
+    let source = "pick {first String = [: [@math one] ], second String = [: [@math two] ], third String = [: [@math three] ]  -> String:\n    return [: [@math body] ]\n}\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file(
         source,
@@ -427,7 +455,7 @@ fn dense_const_defaults_stay_const_required_while_the_overlapping_body_stays_run
         .map(|occurrence| {
             (
                 string_table.resolve(occurrence.selected),
-                occurrence.const_required,
+                occurrence.demand != HeaderExpressionDemand::Runtime,
             )
         })
         .collect();

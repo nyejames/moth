@@ -6,4 +6,5 @@
 
 result #I32 = read(value)
 
-~[: result=[result] ]
+$runtime
+[: result=[result] ]

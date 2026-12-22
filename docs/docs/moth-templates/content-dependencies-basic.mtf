@@ -1,15 +1,12 @@
-Bind Moth template content with normal extensionless dependency clauses.
-
-### Bind and use
+### Offer the original alongside the article
 
 [codeblock, $code "moth":
-    @docs/intro content as intro
+    intro #= @docs/intro.mtf::Content
+    download #= @docs/intro.mtf
 
-    [: [intro] ]
+    [$html:<article>[intro]</article>]
+    [$html:<a href="[download]">Download the template</a>]
 ]
 
-The `content` constant is a compile-time string. Insert it wherever you want.
-
-### Do not include the extension
-
-`@docs/intro.mtf content` is rejected. Use `@docs/intro content`.
+The first path renders the template. The second links to the file you
+wrote. Leave out the link if you don't want to publish the original.

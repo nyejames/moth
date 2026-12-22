@@ -1,21 +1,23 @@
-single_slot #= [: before [$slot] after]
+single_slot #= [: before [from] after]
 
 prefix = "runtime"
 
-runtime_wrapper = [prefix:
+runtime_wrapper #= [:[from prefix]
     BEFORE [:
-        first slot lives here [$slot first]
-        bridge [$slot]
+        first slot lives here [from first]
+        bridge [from]
         second slot lives here [:
-            deeper scene [$slot second]
+            deeper scene [from second]
         ]
     ] AFTER
 ]
 
 using_runtime_slots = [runtime_wrapper:
-    [$in first: first]
+    [in prefix:[prefix]]
+    [in first: first]
     in between
-    [$in second: second]
+    [in second: second]
 ]
 
-~[:template_docs_examples_runtime_coverage [single_slot] [using_runtime_slots]]
+$runtime
+[:template_docs_examples_runtime_coverage [single_slot:] [using_runtime_slots]]

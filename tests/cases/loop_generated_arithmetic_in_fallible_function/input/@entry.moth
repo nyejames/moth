@@ -2,63 +2,64 @@
 -- iteration-index and range-value updates must continue from the live success block emitted
 -- by checked lowering. The final endpoint update is skipped when no next iteration exists.
 
-LoopFault = |
+LoopFault = (
     reason String,
-|
+)
 
-sum_items |items {I32}| -> I32, Error!:
+sum_items {items [I32]  -> I32, Error!:
     total ~= 0
-    loop items |item|:
+    loop items |item| {
         ~total = total + item
-    ;
+    }
     return total
-;
+}
 
-count_ascending |limit I32| -> I32, Error!:
+count_ascending {limit I32  -> I32, Error!:
     seen ~= 0
-    loop 0 to limit |i|:
+    loop 0 to limit |i| {
         ~seen = seen + 1
-    ;
+    }
     return seen
-;
+}
 
 -- The signed `by` step selects descending direction. The generated candidate guard keeps that
 -- step at its own width and commits only an in-range successor.
-sum_descending || -> I32, Error!:
+sum_descending {  -> I32, Error!:
     total ~= 0
-    loop 10 to & 0 by -2 |i|:
+    loop 10 through 0 by -2 |i| {
         ~total = total + i
-    ;
+    }
     return total
-;
+}
 
 -- The inclusive maximum endpoint is visited, then the loop exits without an overflowing
 -- increment past I32::MAX.
-walk_to_int_max || -> I32, Error!:
+walk_to_int_max {  -> I32, Error!:
     visited ~= 0
-    loop 2147483645 to & 2147483647 |i|:
+    loop 2147483645 through 2147483647 |i| {
         ~visited = visited + 1
-    ;
+    }
     return visited
-;
+}
 
 -- A custom error slot requires explicit mapping of the authored numeric failure.
 -- The collection loop still exercises its generated iteration update and success continuation.
-count_with_custom_error |items {I32}| -> I32, LoopFault!:
+count_with_custom_error {items [I32]  -> I32, LoopFault!:
     seen ~= 0
-    loop items |item|:
-        ~seen = seen + 1 catch:
+    loop items |item| {
+        ~seen = seen + 1 catch {
             return! LoopFault("count overflow")
-        ;
-    ;
+        }
+    }
     return seen
-;
+}
 
-collection_total = sum_items({1, 2, 3, 4}) catch then -1
+collection_total = sum_items([1, 2, 3, 4]) catch then -1
 ascending_count = count_ascending(4) catch then -1
 descending_total = sum_descending() catch then -1
-custom_error_count = count_with_custom_error({5, 6, 7}) catch then -1
+custom_error_count = count_with_custom_error([5, 6, 7]) catch then -1
 
 endpoint_count = walk_to_int_max() catch then -1
 
-~[:loop_generated_arithmetic_in_fallible_function collection=[collection_total] ascending=[ascending_count] descending=[descending_total] custom=[custom_error_count] endpoint_count=[endpoint_count]]
+$runtime
+[:loop_generated_arithmetic_in_fallible_function collection=[collection_total] ascending=[ascending_count] descending=[descending_total] custom=[custom_error_count] endpoint_count=[endpoint_count]]

@@ -1,9 +1,9 @@
-INT_LABEL must:
-    label |This| -> String
-;
+INT_LABEL = {
+    label {This -> String}
+}
 
-label |this I32| -> String:
+label {this I32  -> String:
     return [:int=[this]]
-;
+}
 
 I32 must INT_LABEL

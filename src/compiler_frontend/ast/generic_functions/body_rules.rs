@@ -12,12 +12,17 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::function_body_to_ast;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::{
+    GenericConstructionContext, GenericConstructionFacts,
+};
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Generic body validation executes the ordinary body parser and retains its two-lane failure.
 /// A corrupted frozen token table is an internal compiler failure even while validating a source
@@ -71,6 +76,11 @@ pub(crate) fn validate_generic_function_body(
             .into(),
         ));
     };
+    let construction_facts = Rc::new(RefCell::new(GenericConstructionFacts::default()));
+    context.generic_construction = Some(GenericConstructionContext::Record {
+        facts: Rc::clone(&construction_facts),
+        parameters: template.generic_parameter_list_id,
+    });
     let parse_owner = body.parse_owner();
     let (mut body_cursor, _) = parse_owner.cursor()?;
     // The validation context is built as an independent root by the caller, so its body must
@@ -85,5 +95,7 @@ pub(crate) fn validate_generic_function_body(
         string_table,
         path_fork,
     );
-    parsed_body?.expect_complete_nodes("a generic function template body")
+    let nodes = parsed_body?.expect_complete_nodes("a generic function template body")?;
+    body.record_construction_facts(std::mem::take(&mut *construction_facts.borrow_mut()));
+    Ok(nodes)
 }

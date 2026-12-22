@@ -2,7 +2,7 @@
 
 > **For agentic workers:** implement the phases in order after explicit activation. Read `AGENTS.md`, the canonical owners and the repository review and validation rules first. This plan is a queued implementation task, not permission to begin unrelated backend or package-manager work.
 
-**Goal:** ensure that only compiler-maintained packages or approved vendored Rust libraries can publish closed per-callable evidence for `$safe_math` and `$infallible`. Preserve correct transitive guarantees through imports, source wrappers, public interfaces and final target selection.
+**Goal:** ensure that only compiler-maintained packages or approved vendored Rust libraries can publish closed per-callable evidence for `NOT_USE_FAST_MATH` and `NOT_FAIL`. Preserve correct transitive guarantees through imports, source wrappers, public interfaces and final target selection.
 
 **Architecture:** reuse the existing external numeric contract and constraint call summaries. Add a compiler-controlled provenance check for authorised implementations without granting trust through package names, SDK registrations or runtime choice. Trust identifies the implementation supplying evidence. Each callable separately states its fast-numeric, trap and failure behaviour.
 
@@ -17,7 +17,7 @@ BLOCKERS: normal serial roadmap position and the required compiler capabilities 
 NEXT_ACTION: activate explicitly, inspect current ownership and establish a fresh baseline
 ```
 
-This foundation is scheduled before expanding scalar-parametric external providers and file-backed JavaScript/WAT authoring. Consume the delivered `$safe_math` and `$infallible` verifier, canonical call summaries, public interface publication, restricted external registry and Core provider contracts. It does not require WIT component loading, general mixed-target Wasm support or a package manager.
+This foundation is scheduled before expanding scalar-parametric external providers and file-backed JavaScript/WAT authoring. Consume the delivered `must NOT_USE_FAST_MATH` and `must NOT_FAIL` verifier, canonical call summaries, public interface publication, restricted external registry and Core provider contracts. It does not require WIT component loading, general mixed-target Wasm support or a package manager.
 
 ## 1. Policy and non-goals
 
@@ -25,12 +25,12 @@ This foundation is scheduled before expanding scalar-parametric external provide
 2. Foreign code has implementation provenance distinct from `PackageOrigin` and `PackageBacking`. User-authored native Rust, browser JS, WAT and WIT bindings are untrusted. Only compiler-maintained packages or Rust libraries vendored and approved as part of Moth's official distribution may publish trusted facts. A custom builder using Lappet or copying an official file has no special authority.
 3. An approved implementation is not implicitly infallible or safe-math. Each registered callable supplies closed facts for `uses_fast_semantics`, `may_trap` and `may_fail`, including positive hazards. Unknown absence is never interpreted as false. A published no-hazard claim must be justified against the exact implementation and its adapters.
 4. Source packages retain normal Moth analysis. Only reachable foreign calls affect a caller's constraint proof. A source wrapper cannot clear an unknown external leaf. `$fast_math` remains a lexical numeric mode and has no blanket foreign-code restriction.
-5. Keep the present numeric constraints. No `$safe` directive, general effects framework, Rust panic/unsafe scanner, blanket package-safe flag, LLVM backend or public trusted-provider SDK is authorised. Future direct WAT authoring and WIT components receive independent interface designs.
+5. Keep the present numeric constraints. No blanket safety directive, package-authored verifier, general effects framework, Rust panic/unsafe scanner, blanket package-safe flag, LLVM backend or public trusted-provider SDK is authorised. Future direct WAT authoring and WIT components receive independent interface designs.
 
 The evidence covers Moth semantic traps, including compiler-generated foreign
 value guards, and escaping recoverable errors. Rust panics, operational native
 host faults and external termination retain the separate runtime fault policy.
-A trusted `$infallible` declaration therefore does not prove that a host
+A trusted callable with settled `NOT_FAIL` evidence therefore does not prove that a host
 implementation can never panic. Official vendor approval must assess those
 risks independently rather than silently expanding this directive.
 
@@ -63,9 +63,11 @@ Confirm these paths at activation rather than relying on stale line numbers:
 3. Keep trusted numeric metadata independent from const evaluation, access/effect summaries, Never return classification and host permissions. These other facts must not be inferred from the numeric evidence.
 4. Audit initial approved implementations and record the evidence beside their owned registrations. Reject false metadata as a compiler/provider invariant violation. User-authored provider descriptions remain ordinary unknown external calls even if they annotate or document equivalent claims.
 
-**Checkpoint:** one approved callable may satisfy both constraints, another may violate `$safe_math`, another may violate `$infallible` and unspecified members of the same approved package remain unknown.
+**Checkpoint:** one approved callable may satisfy both constraints, another may violate `NOT_USE_FAST_MATH`, another may violate `NOT_FAIL` and unspecified members of the same approved package remain unknown.
 
 ### Phase 3: preserve proofs across compilation and linking
+
+Check the boundary with a synchronous embedded handler calling a host import through a source wrapper. Record whether the shared suspension proof can establish non-suspension from a compiler-validated calling convention. Unknown foreign effects still prevent proof. Keep any missing proof as an explicit integration gap. Never infer numeric safety or general trust from synchronous execution.
 
 1. Feed the registered facts through the existing external leaf classification and transitive call-summary convergence, including recursion, generic instances, package imports and source wrappers. Do not reanalyse foreign source or add a second summary format.
 2. Preserve the evidence and uncertainty in exported semantic interfaces, facade re-exports and generated-function summaries. Reuse the existing interface equality and dependency invalidation rather than creating a trust-specific fingerprint domain.
@@ -78,9 +80,9 @@ Confirm these paths at activation rather than relying on stale line numbers:
 
 Cover at least these cases with the existing fixtures and relevant native/browser harnesses:
 
-- User Rust HostBinding, annotated browser JS, bounded WAT and a WIT fixture where supported all remain unknown by default. Neither safe-looking signatures nor `Error!` absence proves `$infallible` or `$safe_math`.
+- User Rust HostBinding, annotated browser JS, bounded WAT and a WIT fixture where supported all remain unknown by default. Neither safe-looking signatures nor `Error!` absence proves `NOT_FAIL` or `NOT_USE_FAST_MATH`.
 - An unknown foreign call invalidates both constraints when reachable, including transitively, but an unused external import does not. Ordinary `$fast_math` callers remain valid under their own numeric semantics.
-- Approved calls with all three facts false pass both checks. A declared `uses_fast_semantics` fails `$safe_math`. Declared `may_trap` or `may_fail` fails `$infallible` as applicable. Mixed trusted and unknown members in one package remain independent.
+- Approved calls with all three facts false pass both checks. A declared `uses_fast_semantics` fails `NOT_USE_FAST_MATH`. Declared `may_trap` or `may_fail` fails `NOT_FAIL` as applicable. Mixed trusted and unknown members in one package remain independent.
 - User builder registration, namespace spoofing, path copying, altered provider bytes and same-signature runtime substitution cannot impersonate approved callable evidence.
 - Public interfaces, re-exports, generics, recursion, caches and generated calls preserve the same constraint decisions. Existing Core registrations, error-channel validation and diagnostics remain unchanged.
 

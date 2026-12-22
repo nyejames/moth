@@ -58,6 +58,8 @@ impl ScopeContext {
         mut self,
         store: Rc<RefCell<TemplateIrStore>>,
     ) -> ScopeContext {
+        Rc::make_mut(&mut self.shared).template_site_owners =
+            Rc::clone(store.borrow().site_owners());
         self.template_ir_store = store;
         self
     }
@@ -69,15 +71,6 @@ impl ScopeContext {
     #[cfg(test)]
     pub(crate) fn template_ir_store(&self) -> Rc<RefCell<TemplateIrStore>> {
         Rc::clone(&self.template_ir_store)
-    }
-
-    // --------------------------
-    //  Build profile
-    // --------------------------
-
-    pub fn with_build_profile(mut self, profile: FrontendBuildProfile) -> ScopeContext {
-        Rc::make_mut(&mut self.shared).build_profile = profile;
-        self
     }
 
     // --------------------------

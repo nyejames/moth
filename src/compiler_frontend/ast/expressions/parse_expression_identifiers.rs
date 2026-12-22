@@ -4,8 +4,11 @@
 //! namespace records.
 //! WHY: identifier tokens fan out into the largest number of semantic cases and need isolated handling.
 
-use super::choice_constructor::parse_choice_construct;
+use super::call_validation::CallDiagnosticName;
 use super::constructor_views::ParsedConstructorExpression;
+use super::custom_type_constructor::{
+    CustomConstructorInput, CustomConstructorSyntax, parse_custom_constructor,
+};
 use super::error::ExpressionParseError;
 use super::expression_rpn::ExpressionRpnItem;
 use super::expression_store::AstExpressionBuilder;
@@ -19,31 +22,32 @@ use super::parse_expression_dispatch::{
     ExpressionOperandInput, push_expression_operand, push_expression_operand_with_span,
     push_pending_numeric_binding, stream_is_boundary_leading,
 };
-use super::parse_expression_input::RouteArgumentContext;
 use super::source_function_calls::{SourceCallableMemberInput, parse_source_callable_member};
-use super::struct_instance::{StructConstructorParseInput, parse_struct_constructor_expression};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::field_access::reference_expression_from_declaration;
+use crate::compiler_frontend::ast::field_access::{
+    StoredTemplateUse, reference_expression_from_declaration,
+};
 use crate::compiler_frontend::ast::receiver_methods::free_function_receiver_method_call_error;
 use crate::compiler_frontend::ast::statements::fallible_handling::fallible_catch_allowed_in_context;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidCallShapeReason,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidAssignmentTargetReason,
     NameNamespace, TypeUsedAsValueReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{ExternalConstantDef, ExternalFunctionDef};
 use crate::compiler_frontend::headers::module_symbols::GenericDeclarationKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -64,7 +68,8 @@ pub(super) fn parse_identifier_or_call(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
-    route_argument_context: Option<RouteArgumentContext>,
+    construction_receiver: Option<TypeId>,
+    stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
@@ -111,22 +116,12 @@ pub(super) fn parse_identifier_or_call(
     // ------------------------------------------------------------
     //  Local binding: reference, constructor, or function call
     // ------------------------------------------------------------
-    if let Some(binding) =
-        context.get_value_reference(&identifier, Some(token_stream.current_span()))?
-    {
+    if let Some(binding) = context.get_reference(&identifier) {
         // An eligible body-local numeric binding has no declaration, `TypeId` or default until
         // the body root selects its single static type. Retain the authored reference as a
         // construction-only operand item so the expression entry raises the body-root deferral
         // for the whole fragment instead of fabricating a value or reporting an absent name.
         if let Some(pending_binding) = binding.pending_binding() {
-            if route_argument_context.is_some() {
-                return Err(calls_data::invalid_call_shape(
-                    InvalidCallShapeReason::RouteArgumentNotDirect,
-                    None,
-                    Some(token_stream.current_span()),
-                )
-                .into());
-            }
             // A pending numeric binding is a runtime body-local value, and constants fold at
             // their declaration boundary, so a constant context can never consume it.
             if context.kind.is_constant_context() {
@@ -183,10 +178,21 @@ pub(super) fn parse_identifier_or_call(
             expression,
             allow_boundary_catch,
             expected_result_evidence_allowed,
-            route_argument_context,
+            construction_receiver,
+            stored_template_use,
             string_table,
             path_fork,
         );
+    }
+
+    if context.is_pending_initializer_local(identifier) {
+        return Err(ExpressionParseError::NonConstantReferenceInConstant(
+            choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                Some(identifier),
+                Some(token_stream.current_span()),
+            ),
+        ));
     }
 
     // ------------------------------------
@@ -207,6 +213,7 @@ pub(super) fn parse_identifier_or_call(
                 expression,
                 allow_boundary_catch,
                 expected_result_evidence_allowed,
+                stored_template_use,
                 root_name: identifier,
                 root_record: record,
                 path_fork,
@@ -288,17 +295,6 @@ pub(super) fn parse_identifier_or_call(
         .into());
     }
 
-    // Type aliases are type-namespace only.
-    if context.is_visible_type_alias_name(identifier) {
-        return Err(names_declarations::namespace_misuse(
-            identifier,
-            NameNamespace::Value,
-            NameNamespace::Type,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
     // Core cast trait names are reserved static contracts. They are valid in trait
     // declarations, conformances, and generic bounds, but never as ordinary values.
     if is_core_cast_trait_name(string_table.resolve(identifier)) {
@@ -309,9 +305,56 @@ pub(super) fn parse_identifier_or_call(
         .into());
     }
 
+    if matches!(
+        token_stream.peek_next_tag(),
+        Some(TokenTag::OPEN_PARENTHESIS | TokenTag::DOUBLE_COLON)
+    ) && let Some(target) = context
+        .file_visibility
+        .as_ref()
+        .and_then(|visibility| visibility.visible_type_alias_names.get(&identifier))
+        && let Some(alias) = context
+            .resolved_type_aliases
+            .as_deref()
+            .and_then(|aliases| aliases.get(target.local_path()))
+    {
+        return Err(alias_constructor_error(
+            identifier,
+            alias.target_type_id,
+            token_stream,
+            type_interner,
+        ));
+    }
+
     Err(context
-        .unknown_unqualified_value_name(identifier, token_stream.current_span())
+        .unresolved_unqualified_value_name(identifier, token_stream.current_span(), string_table)
         .into())
+}
+
+fn alias_constructor_error(
+    identifier: StringId,
+    target: TypeId,
+    token_stream: &AstCursor<'_>,
+    type_interner: &AstTypeInterner<'_>,
+) -> ExpressionParseError {
+    let span = Some(token_stream.current_span());
+    if type_interner
+        .environment()
+        .custom_type_for(target)
+        .is_some()
+    {
+        choices_control_flow::invalid_choice_variant(
+            crate::compiler_frontend::compiler_messages::InvalidChoiceVariantReason::AliasConstructor,
+            Some(identifier), None, vec![], span,
+        ).into()
+    } else {
+        names_declarations::namespace_misuse(
+            identifier,
+            NameNamespace::Value,
+            NameNamespace::Type,
+            span,
+        )
+        .into()
+    }
 }
 
 /// Lowers one visible external constant as an ordinary value expression.
@@ -472,71 +515,61 @@ pub(super) fn lower_resolved_declaration_expression(
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
     expected_result_evidence_allowed: bool,
-    route_argument_context: Option<RouteArgumentContext>,
+    construction_receiver: Option<TypeId>,
+    stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
-    if let Some(route_context) = route_argument_context
-        && (token_stream.peek_next_tag() != Some(TokenTag::DOUBLE_COLON)
-            || !route_context.matches_output_type(declaration.type_id, type_interner.environment())
-            || !context.is_source_choice_declaration(
-                declaration,
+    // A nominal binding grants constructor syntax. A value or transparent alias with
+    // the same canonical TypeId does not, including when reached through an import.
+    if matches!(
+        token_stream.peek_next_tag(),
+        Some(TokenTag::OPEN_PARENTHESIS | TokenTag::DOUBLE_COLON)
+    ) {
+        if matches!(
+            declaration.value,
+            DeclarationValue::Shell(DeclarationShell::TypeAlias)
+        ) {
+            return Err(alias_constructor_error(
+                identifier,
+                declaration.type_id,
+                token_stream,
+                type_interner,
+            ));
+        }
+        if matches!(
+            declaration.value,
+            DeclarationValue::Shell(DeclarationShell::Custom)
+        ) {
+            let nominal_path = *type_interner
+                .environment()
+                .nominal_path(declaration.type_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Custom Type binding has no canonical nominal path",
+                    )
+                })?;
+            let input = CustomConstructorInput {
+                type_id: declaration.type_id,
+                nominal_path,
+                diagnostic_name: CallDiagnosticName::Interned(identifier),
+                value_mode: declaration.value_mode,
+                syntax: CustomConstructorSyntax::Named {
+                    receiver: construction_receiver,
+                },
+            };
+            match parse_custom_constructor(
+                token_stream,
+                input,
+                context,
+                type_interner,
                 expression_builder,
                 const_values,
-            )?)
-    {
-        return Err(calls_data::invalid_call_shape(
-            InvalidCallShapeReason::RouteArgumentNotDirect,
-            None,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // Const records are field-access-only in runtime contexts.
-    if declaration
-        .value
-        .is_const_record_value(expression_builder)?
-        && token_stream.peek_next_tag() != Some(TokenTag::DOT)
-        && !context.kind.is_constant_context()
-    {
-        return Err(names_declarations::const_record_used_as_value(
-            identifier,
-            Some(token_stream.current_span()),
-        )
-        .into());
-    }
-
-    // Struct constructors are parsed before constant-reference checks.
-    // This keeps `x #= MyStruct(...)` on the constructor path so const
-    // record coercion can validate field values instead of rejecting the
-    // struct symbol itself as a non-constant reference.
-    if token_stream.peek_next_tag() == Some(TokenTag::OPEN_PARENTHESIS)
-        && let Some(struct_constructor) = context.source_struct_constructor(
-            declaration,
-            type_interner.environment(),
-            expression_builder,
-            const_values,
-        )?
-    {
-        match parse_struct_constructor_expression(
-            token_stream,
-            StructConstructorParseInput {
-                struct_path: &struct_constructor.struct_path,
-                struct_name: identifier,
-                fields: struct_constructor.fields,
-                struct_value_mode: struct_constructor.struct_value_mode,
-                type_id: struct_constructor.type_id,
-            },
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-        )? {
-            ParsedConstructorExpression::Value(struct_instance) => {
-                push_expression_operand(
+                path_fork,
+                string_table,
+            )? {
+                ParsedConstructorExpression::Value(value) => push_expression_operand(
                     token_stream,
                     context,
                     type_interner,
@@ -545,59 +578,13 @@ pub(super) fn lower_resolved_declaration_expression(
                     string_table,
                     expression,
                     allow_boundary_catch,
-                    struct_instance,
+                    value,
                     path_fork,
-                )?;
+                )?,
+                ParsedConstructorExpression::RetainedOperand(item) => expression.push(item),
             }
-            // A constructor whose numeric-dependent arguments were retained takes its
-            // authored operand position as one pending item; the enclosing fragment either
-            // completes where it was parsed or defers to the body root with this item in
-            // place, so the constructor resumes exactly once at its original position.
-            ParsedConstructorExpression::RetainedOperand(item) => expression.push(item),
+            return Ok(());
         }
-
-        return Ok(());
-    }
-
-    // Only an immediate `::` or following symbol begins a choice constructor. A newline or
-    // comment after the type name belongs to the existing separator diagnostic path.
-    if context.is_source_choice_declaration(declaration, expression_builder, const_values)?
-        && matches!(
-            token_stream.peek_next_tag(),
-            Some(TokenTag::DOUBLE_COLON | TokenTag::SYMBOL)
-        )
-    {
-        match parse_choice_construct(
-            token_stream,
-            declaration,
-            context,
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-            string_table,
-            route_argument_context,
-        )? {
-            ParsedConstructorExpression::Value(choice_value) => {
-                push_expression_operand(
-                    token_stream,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    expression,
-                    allow_boundary_catch,
-                    choice_value,
-                    path_fork,
-                )?;
-            }
-            // A payload constructor whose numeric-dependent arguments were retained takes
-            // its authored operand position as one pending item and resumes once at the root.
-            ParsedConstructorExpression::RetainedOperand(item) => expression.push(item),
-        }
-
-        return Ok(());
     }
 
     if token_stream.peek_next_tag() == Some(TokenTag::DOUBLE_COLON) {
@@ -610,13 +597,37 @@ pub(super) fn lower_resolved_declaration_expression(
         .into());
     }
 
+    if matches!(
+        declaration.value,
+        DeclarationValue::Shell(DeclarationShell::Custom)
+    ) && token_stream.peek_next_tag() == Some(TokenTag::SYMBOL)
+        && type_interner
+            .environment()
+            .custom_type_for(declaration.type_id)
+            .is_some_and(|definition| definition.has_variants())
+    {
+        token_stream.advance();
+        let found = token_stream
+            .current_diagnostic_token(string_table)
+            .map_err(|error| {
+                InfrastructureFailure::malformed_token_projection(
+                    "variant separator diagnostic",
+                    error,
+                )
+            })?;
+        return Err(token_lexical::expected_token_from_projections(
+            DiagnosticToken::from_static_tag(TokenTag::DOUBLE_COLON),
+            found,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
+
     // Type declarations live in the type namespace. Constructor and variant syntax above are
     // the only expression-position routes that may start from a nominal type name.
     if matches!(
         declaration.value,
-        DeclarationValue::Shell(
-            DeclarationShell::Struct | DeclarationShell::Choice | DeclarationShell::TypeAlias
-        )
+        DeclarationValue::Shell(DeclarationShell::Custom | DeclarationShell::TypeAlias)
     ) {
         // Generic `of` applications are type annotations. The type-application parser lives
         // on DeclarationCursor and yields ParsedTypeRef, not TypeId, so this expression
@@ -629,11 +640,16 @@ pub(super) fn lower_resolved_declaration_expression(
                 .as_ref()
                 .and_then(|declarations| declarations.get(&declaration.id))
             {
-                Some(GenericDeclarationKind::Struct) => {
-                    TypeUsedAsValueReason::GenericStructApplication
-                }
-                Some(GenericDeclarationKind::Choice) => {
-                    TypeUsedAsValueReason::GenericChoiceApplication
+                Some(GenericDeclarationKind::Custom) => {
+                    if type_interner
+                        .environment()
+                        .custom_type_for(declaration.type_id)
+                        .is_some_and(|definition| definition.has_variants())
+                    {
+                        TypeUsedAsValueReason::GenericChoiceApplication
+                    } else {
+                        TypeUsedAsValueReason::GenericStructApplication
+                    }
                 }
                 Some(GenericDeclarationKind::Function) | None => {
                     TypeUsedAsValueReason::BareTypeName
@@ -660,39 +676,54 @@ pub(super) fn lower_resolved_declaration_expression(
     // A const callable is not itself a value, but a call to it is a compile-time value in a
     // constant context. Defer to the call parser instead of rejecting the callable reference.
     let callable = context.source_callable_contract(declaration);
+    if callable.is_none()
+        && matches!(
+            declaration.value,
+            DeclarationValue::Shell(DeclarationShell::Function { .. })
+        )
+        && context.lookups.is_none()
+        && context.has_active_declaration_schedule()
+    {
+        return Err(
+            crate::compiler_frontend::ast::directive_wait::DirectiveWait::for_fact(
+                crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact::Contract(
+                    declaration.id,
+                ),
+                Some(token_stream.current_span()),
+            ),
+        );
+    }
     let is_required_const_callable = callable
         .as_ref()
         .is_some_and(|(_, evaluation)| *evaluation == CallableEvaluation::Const);
-    if context.kind.is_constant_context()
-        && !is_required_const_callable
-        && !context.is_unresolved_constant_placeholder(declaration)
-    {
-        let is_compile_time_constant = match declaration.value.initializer() {
-            Some(initializer) => expression_builder
-                .view(initializer)?
-                .const_value_kind_with_template_classifier(const_values, &mut |template| {
-                    classify_template_from_effective_tir(
-                        template,
-                        &context.template_ir_store,
-                        expression_builder,
-                        const_values,
-                        Some(context.external_package_registry.as_ref()),
-                    )
-                })?
-                .is_compile_time_value(),
-            // Imported constants carry their folded value instead of an initializer.
-            None => context.is_explicit_compile_time_constant(declaration),
-        };
-
-        if !is_compile_time_constant {
-            return Err(ExpressionParseError::NonConstantReferenceInConstant(
-                choices_control_flow::compile_time_evaluation_error(
-                    CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
-                    Some(identifier),
-                    Some(token_stream.current_span()),
-                ),
-            ));
-        }
+    let rejects_operand = context.rejects_const_initializer_operand(declaration)
+        || (context.kind.is_constant_context()
+            && !is_required_const_callable
+            && !context.is_unresolved_constant_placeholder(declaration)
+            && !match declaration.value.initializer() {
+                Some(initializer) => expression_builder
+                    .view(initializer)?
+                    .const_value_kind_with_template_classifier(const_values, &mut |template| {
+                        classify_template_from_effective_tir(
+                            template,
+                            &context.template_ir_store,
+                            expression_builder,
+                            const_values,
+                            Some(context.external_package_registry.as_ref()),
+                        )
+                    })?
+                    .is_compile_time_value(),
+                // Imported constants carry their folded value instead of an initializer.
+                None => context.is_explicit_compile_time_constant(declaration),
+            });
+    if rejects_operand {
+        return Err(ExpressionParseError::NonConstantReferenceInConstant(
+            choices_control_flow::compile_time_evaluation_error(
+                CompileTimeEvaluationErrorReason::NonConstantReferenceInConstant,
+                Some(identifier),
+                Some(token_stream.current_span()),
+            ),
+        ));
     }
 
     match callable {
@@ -736,12 +767,14 @@ pub(super) fn lower_resolved_declaration_expression(
             let reference_span = Some(token_stream.current_span());
             let reference_expression = reference_expression_from_declaration(
                 declaration,
+                construction_receiver,
                 context,
-                type_interner,
                 expression_builder,
                 const_values,
                 string_table,
+                path_fork,
                 reference_span,
+                StoredTemplateUse::at_reference(token_stream, stored_template_use),
             )?;
             token_stream.advance();
 
@@ -757,6 +790,7 @@ pub(super) fn lower_resolved_declaration_expression(
                 ExpressionOperandInput {
                     operand: reference_expression,
                     wrapper_span: reference_span,
+                    stored_template_use,
                 },
                 path_fork,
             )?;
@@ -800,12 +834,14 @@ fn parse_this_reference(
     let reference_span = Some(token_stream.current_span());
     let reference_expression = reference_expression_from_declaration(
         receiver_declaration,
+        None,
         context,
-        type_interner,
         expression_builder,
         const_values,
         string_table,
+        path_fork,
         reference_span,
+        StoredTemplateUse::ORDINARY,
     )?;
     token_stream.advance();
 
@@ -821,6 +857,7 @@ fn parse_this_reference(
         ExpressionOperandInput {
             operand: reference_expression,
             wrapper_span: reference_span,
+            stored_template_use: StoredTemplateUse::ORDINARY,
         },
         path_fork,
     )?;

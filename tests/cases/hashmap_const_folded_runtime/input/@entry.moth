@@ -1,0 +1,78 @@
+-- Folded map constants cross imports, defaults and body-local bindings, then
+-- behave as ordinary runtime maps once copied into mutable storage.
+@league scores, same_scores, bonuses, doubled
+
+empty_board #[String = I32] = [=]
+key_name #= "Huw"
+named #[String = I32] = [key_name = 4, "Emmy" = 9]
+tables #[[String = I32]] = [["a" = 1], ["b" = 2, "c" = 3]]
+
+Board = (totals [String = I32] = ["Priya" = 7, "Rob" = 1])
+
+count_entries {table [String = I32] = ["Rob" = 1, "Emmy" = 2] -> I32:
+    return table.length
+}
+
+local_lookup {name String -> I32:
+    local #[String = I32] = ["Priya" = 40, "Huw" = 41]
+    found = local.get(name) catch {
+        then 0
+    }
+    return found
+}
+
+replay {-> String:
+    live ~= copy scores
+    ~live.set("Rob", 30) catch {
+    }
+    removed = ~live.remove("Priya") catch {
+        then 0
+    }
+    ~live.set("Priya", 70) catch {
+    }
+    rob = live.get("Rob") catch {
+        then 0
+    }
+    priya = live.get("Priya") catch {
+        then 0
+    }
+    original = same_scores.get("Rob") catch {
+        then 0
+    }
+    return [:live=[live.length] rob=[rob] priya=[priya] removed=[removed] original=[original]]
+}
+
+pass #{value [String = I32] -> [String = I32]:
+    return value
+}
+
+passed #[String = I32] = pass(named)
+
+rekey {-> String:
+    key ~= "Rob"
+    table ~= copy named
+    ~table.set(copy key, 5) catch {
+    }
+    ~key.push('!')
+    copied = table.contains("Rob")
+    ~table.set(key, 6) catch {
+    }
+    stored = table.contains("Rob!")
+    size = table.length
+    ~key.push('?')
+    return [:[copied]/[stored]/[size]]
+}
+
+emmy_bonus = bonuses.get("Emmy") catch {
+    then []
+}
+board = Board()
+edited ~= Board()
+~edited.totals.set("Huw", 1) catch {
+}
+fresh = Board()
+second = doubled.get(1) catch {
+    then [=]
+}
+$runtime
+[:folded empty=[empty_board.length] scores=[scores.length] same=[same_scores.length] bonus=[emmy_bonus.length()] named=[named.length] tables=[tables.length()] board=[board.totals.length]/[edited.totals.length]/[fresh.totals.length] doubled=[doubled.length()]/[second.length] default=[count_entries()] local=[local_lookup("Huw")]/[local_lookup("Rob")] [replay()] passed=[passed.length] rekey=[rekey()]]

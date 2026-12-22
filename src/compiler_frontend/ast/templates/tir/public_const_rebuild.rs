@@ -1,46 +1,217 @@
-//! Reference-time rebuild of imported const-template values into the importing module's TIR.
+//! Rebuilds selected local patterns in their original TIR store and stored const-template
+//! patterns in the consumer's store. Local slots get fresh occurrences.
 //!
-//! WHAT: a `ConstValuePayload::Template` constant is stored as its stable `PublicConstTemplate`
-//!       projection. A reference to that constant in a constant context rebuilds the projection
-//!       into the consumer's `TemplateIrStore` and yields a real `Template` expression.
-//! WHY: head composition, child wrappers and slot routing attach their semantics only to
+//! An imported constant arrives as a pattern already materialised into the consumer's leaf
+//! identities, so rebuild never sees donor-local slot, type or constant identities.
+//! WHY: head composition and slot routing attach their semantics only to
 //!      `ExpressionOperationView::Template` values. A bare `Constant` reference would drop the
-//!      wrapper and insert structure, so the reference has to be a template again.
+//!      slot and insert structure, so the reference has to be a template again.
 
+use super::slot_layout::TemplateSite;
+use super::{ConstructionOutput, FoldedConstTemplatePiece, collect_tir_slot_schema};
+use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use std::cell::RefCell;
+use std::rc::Rc;
 
-use super::ids::{TemplateIrId, TemplateIrNodeId};
-use super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotPlaceholder};
+use super::ids::{SlotOccurrenceId, TemplateIrId, TemplateIrNodeId};
+use super::node::{
+    TemplateIr, TemplateIrNode, TemplateIrNodeKind, TirSlotLoopSource, TirSlotPlaceholder,
+};
 use super::overlays::TemplateViewContext;
-use super::refs::{TemplateTirChildReference, TemplateTirReference, TemplateWrapperReference};
+use super::refs::{TemplateTirChildReference, TemplateTirReference};
 use super::store::TemplateIrStore;
-use super::summary::summarize_existing_root;
+use super::summary::{summarize_existing_root, summarize_with_completed_children};
 use super::view::TemplateTirPhase;
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, LoopBindings};
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstValueMetadata,
+    ConstStringPiece, ConstStringValue, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExpressionOperationView,
+};
 use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
+    SlotKey, StoredTemplateKind, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    TemplateBranchSelector, TemplateLoopHeader,
+};
+use crate::compiler_frontend::ast::templates::tir::node::InsertRouteSource;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
-use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
-    PublicConstTemplatePiece, PublicConstTemplateSlot, PublicTemplateSlotKey,
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::folded_template::{
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, TemplateOutput,
+    TemplatePatternKind, TemplatePiece, TemplateSlot,
 };
-use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
-use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::value_mode::ValueMode;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use rustc_hash::FxHashSet;
+
+/// One value occurrence that selection folded away and rebuild must restore without rendering.
+///
+/// `chain` is outermost-first guard ancestry; an empty chain is an unconditional occurrence.
+struct InertOccurrence {
+    chain: Vec<SlotKey>,
+    key: SlotKey,
+}
+
+/// Finds receiver value occurrences whose authored TIR slot did not survive selection.
+///
+/// WHAT: checks each receiver's replay chains against the selected pattern pieces and records
+///       a missing occurrence at its exact guard path, or at the root for an unconditional one.
+/// WHY: an inert conditional occurrence restores the authored schema and routing without causing
+///      the value to render. A surviving occurrence needs no replacement.
+fn missing_inert_occurrences(pattern: &ConstTemplatePattern<LocalLeaves>) -> Vec<InertOccurrence> {
+    let mut missing = Vec::new();
+    for receiver in &pattern.receivers {
+        if !receiver.consumes_value {
+            continue;
+        }
+        match receiver.replay_condition.as_deref() {
+            Some(chains) => {
+                for chain in chains {
+                    if slot_occurrence_exists(&pattern.pieces, chain, receiver.key) {
+                        continue;
+                    }
+                    missing.push(InertOccurrence {
+                        chain: chain.clone(),
+                        key: receiver.key,
+                    });
+                }
+            }
+            None => {
+                if !slot_occurrence_exists(&pattern.pieces, &[], receiver.key) {
+                    missing.push(InertOccurrence {
+                        chain: Vec::new(),
+                        key: receiver.key,
+                    });
+                }
+            }
+        }
+    }
+    missing
+}
+
+fn slot_occurrence_exists(
+    pieces: &[TemplatePiece<LocalLeaves>],
+    chain: &[SlotKey],
+    key: SlotKey,
+) -> bool {
+    let Some((first, rest)) = chain.split_first() else {
+        return pieces.iter().any(|piece| match piece {
+            TemplatePiece::Slot(slot) => slot.key == key,
+            TemplatePiece::SlotLoop { source, body, .. } => {
+                slot_occurrence_exists(source, &[], key) || slot_occurrence_exists(body, &[], key)
+            }
+            TemplatePiece::InsertChild { body, .. }
+            | TemplatePiece::Member { body, .. }
+            | TemplatePiece::Group { body, .. } => slot_occurrence_exists(body, &[], key),
+            _ => false,
+        });
+    };
+    pieces.iter().any(|piece| match piece {
+        TemplatePiece::SuppliedGuard { key: guard, body } if *guard == *first => {
+            slot_occurrence_exists(body, rest, key)
+        }
+        TemplatePiece::SlotLoop { source, body, .. } => {
+            slot_occurrence_exists(source, chain, key) || slot_occurrence_exists(body, chain, key)
+        }
+        TemplatePiece::InsertChild { body, .. }
+        | TemplatePiece::Member { body, .. }
+        | TemplatePiece::Group { body, .. } => slot_occurrence_exists(body, chain, key),
+        _ => false,
+    })
+}
+
+fn missing_local_inert_occurrences(
+    store: &TemplateIrStore,
+    pieces: &[FoldedConstTemplatePiece],
+    receivers: &[crate::compiler_frontend::folded_template::SlotReceiver<LocalLeaves>],
+) -> Vec<InertOccurrence> {
+    let mut missing = Vec::new();
+    for receiver in receivers {
+        if !receiver.consumes_value {
+            continue;
+        }
+        match receiver.replay_condition.as_deref() {
+            Some(chains) => {
+                for chain in chains {
+                    if local_slot_occurrence_exists(store, pieces, chain, receiver.key) {
+                        continue;
+                    }
+                    missing.push(InertOccurrence {
+                        chain: chain.clone(),
+                        key: receiver.key,
+                    });
+                }
+            }
+            None => {
+                if !local_slot_occurrence_exists(store, pieces, &[], receiver.key) {
+                    missing.push(InertOccurrence {
+                        chain: Vec::new(),
+                        key: receiver.key,
+                    });
+                }
+            }
+        }
+    }
+    missing
+}
+
+fn local_slot_occurrence_exists(
+    store: &TemplateIrStore,
+    pieces: &[FoldedConstTemplatePiece],
+    chain: &[SlotKey],
+    key: SlotKey,
+) -> bool {
+    let Some((first, rest)) = chain.split_first() else {
+        return pieces.iter().any(|piece| match piece {
+            FoldedConstTemplatePiece::Slot { source, .. } => {
+                store.get_node(*source).is_some_and(|node| {
+                    matches!(
+                        &node.kind,
+                        TemplateIrNodeKind::Slot { placeholder } if placeholder.key == key
+                    )
+                })
+            }
+            FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
+                local_slot_occurrence_exists(store, source, &[], key)
+                    || local_slot_occurrence_exists(store, body, &[], key)
+            }
+            FoldedConstTemplatePiece::Member { body, .. }
+            | FoldedConstTemplatePiece::Group { body, .. }
+            | FoldedConstTemplatePiece::InsertChild { body, .. } => {
+                local_slot_occurrence_exists(store, body, &[], key)
+            }
+            _ => false,
+        });
+    };
+    pieces.iter().any(|piece| match piece {
+        FoldedConstTemplatePiece::SuppliedGuard {
+            key: guard, body, ..
+        } if *guard == *first => local_slot_occurrence_exists(store, body, rest, key),
+        FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
+            local_slot_occurrence_exists(store, source, chain, key)
+                || local_slot_occurrence_exists(store, body, chain, key)
+        }
+        FoldedConstTemplatePiece::Member { body, .. }
+        | FoldedConstTemplatePiece::Group { body, .. }
+        | FoldedConstTemplatePiece::InsertChild { body, .. } => {
+            local_slot_occurrence_exists(store, body, chain, key)
+        }
+        _ => false,
+    })
+}
 
 /// Builds the `Template` expression payload for one imported const-template constant.
 ///
@@ -56,41 +227,129 @@ pub(crate) fn rebuild_const_template_reference(
     store: &mut TemplateIrStore,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
-    module_resources: Option<&RefCell<ModuleResourceTable>>,
     string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
     span: Option<SourceSpan>,
 ) -> Result<Option<Template>, ExpressionParseError> {
+    if let Some(ConstValuePayload::Template {
+        template:
+            stored @ StoredConstTemplate::Local {
+                authored,
+                output,
+                schema,
+                ..
+            },
+        ..
+    }) = const_values.payload(value)
+    {
+        let kind = stored.kind();
+        let authored = expression_builder.view(*authored)?;
+        let ExpressionOperationView::Template(template) = authored.operation() else {
+            return Err(InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                "Local wrapper content lost its authored construction.",
+            )
+            .into());
+        };
+        debug_assert_eq!(authored.value_type_id()?, output.result_type());
+        debug_assert!(schema.has_any_slots() || matches!(kind, StoredTemplateKind::Insert));
+        let mut template = template.clone();
+        template.span = span.or(template.span);
+        store.remember_completed_slot_schema(template.tir_reference, std::rc::Rc::clone(schema));
+        store.remember_stored_template_kind(template.tir_reference, kind);
+        return Ok(Some(template));
+    }
     let root = match store.rebuilt_const_template_root(value) {
         Some(root) => root,
         None => {
-            let Some(ConstValuePayload::Template { template, .. }) = const_values.payload(value)
+            let Some(ConstValuePayload::Template {
+                template:
+                    StoredConstTemplate::Portable {
+                        pattern,
+                        authored_insert,
+                        sites,
+                    },
+                ..
+            }) = const_values.payload(value)
             else {
                 return Ok(None);
             };
-            let template = template.clone();
+            let local_source = if let Some(authored) = authored_insert {
+                let authored = expression_builder.view(*authored)?;
+                let ExpressionOperationView::Template(template) = authored.operation() else {
+                    return Err(InfrastructureFailure::internal(
+                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                        "Portable insert lost its authored construction.",
+                    )
+                    .into());
+                };
+                let authored = template.tir_reference.root;
+                let source = store
+                    .get_template(authored)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "Portable insert lost its authored TIR root.",
+                )
+                    })?
+                    .insert_route_source;
+                Some(match source {
+                    InsertRouteSource::Authored => InsertRouteSource::LocalProjection { authored },
+                    projection => projection,
+                })
+            } else {
+                None
+            };
+            let pattern = pattern.clone();
+            let sites = sites.clone();
             let root = Rebuild {
                 store: &mut *store,
                 expression_builder: &mut *expression_builder,
                 const_values: &mut *const_values,
-                module_resources,
                 string_table: &mut *string_table,
+                path_fork: Some(path_fork),
+                published_insert: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
+                    .then_some(value),
                 span,
+                inert_occurrences: Vec::new(),
+                guard_path: Vec::new(),
+                pending_local_extras: Vec::new(),
+                loop_bindings: Vec::new(),
             }
-            .template(&template)?;
+            .template(&pattern, sites.as_deref())?;
+            if let Some(source) = local_source {
+                store.template_mut(root)?.insert_route_source = source;
+            }
             store.remember_rebuilt_const_template_root(value, root);
             root
         }
     };
 
+    let tir_reference = TemplateTirReference {
+        root,
+        phase: TemplateTirPhase::Finalized,
+        context: TemplateViewContext::default(),
+    };
+    if let Some(kind) = const_values.structural_template_kind(value) {
+        store.remember_stored_template_kind(tir_reference, kind);
+    }
     Ok(Some(Template {
-        tir_reference: TemplateTirReference {
-            root,
-            phase: TemplateTirPhase::Finalized,
-            context: TemplateViewContext::default(),
-        },
+        tir_reference,
         span,
         body_only_directive_span: None,
     }))
+}
+
+enum LocalChild {
+    Guard,
+    Member { inline: bool },
+    Group,
+}
+
+#[derive(Clone, Copy)]
+struct LoopBindingContext {
+    item: Option<(PathId, TypeId)>,
+    index: Option<(PathId, TypeId)>,
 }
 
 /// Borrowed services for one rebuild pass.
@@ -98,44 +357,572 @@ struct Rebuild<'a> {
     store: &'a mut TemplateIrStore,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
-    module_resources: Option<&'a RefCell<ModuleResourceTable>>,
     string_table: &'a mut StringTable,
+    path_fork: Option<&'a mut PathInternerFork>,
+    published_insert: Option<ConstValueId>,
     span: Option<SourceSpan>,
+    inert_occurrences: Vec<InertOccurrence>,
+    guard_path: Vec<SlotKey>,
+    pending_local_extras: Vec<TemplateIrNodeId>,
+    loop_bindings: Vec<LoopBindingContext>,
+}
+
+/// Local folded pieces and their published receiver contract for one local rebuild.
+pub(crate) struct LocalPatternRebuild<'a> {
+    pub(crate) pieces: Vec<FoldedConstTemplatePiece>,
+    pub(crate) receivers: &'a [SlotReceiver<LocalLeaves>],
+    pub(crate) published_runs: Vec<ConstValueId>,
+}
+
+/// Install the selected local declaration once, before the constant binder
+/// retains its expression. Do not inherit source capture lists or overlays:
+/// their effective values are already represented in the pattern.
+pub(crate) fn rebuild_local_pattern(
+    store: &mut TemplateIrStore,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    template: &Template,
+    input: LocalPatternRebuild<'_>,
+) -> Result<TemplateTirReference, TemplateError> {
+    let mut ir = store
+        .get_template(template.tir_reference.root)
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Missing local pattern source.",
+            )
+        })?
+        .clone();
+    let LocalPatternRebuild {
+        pieces,
+        receivers,
+        published_runs,
+    } = input;
+    let mut completed = FxHashSet::default();
+    let mut published_runs = published_runs.into_iter();
+    let inert_occurrences = missing_local_inert_occurrences(store, &pieces, receivers);
+    let mut rebuild = Rebuild {
+        store,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork: None,
+        published_insert: None,
+        span: template.span,
+        inert_occurrences,
+        guard_path: Vec::new(),
+        pending_local_extras: Vec::new(),
+        loop_bindings: Vec::new(),
+    };
+    let output = ir.output;
+    let mut root = rebuild.local_root(pieces, output, &mut completed, &mut published_runs)?;
+    root = rebuild.append_root_inert_occurrences(root, output)?;
+    for occurrence in std::mem::take(&mut rebuild.inert_occurrences) {
+        if occurrence.chain.is_empty() {
+            continue;
+        }
+        let guard = rebuild.inert_guarded_chain(&occurrence.chain, occurrence.key, output)?;
+        root = rebuild.append_sequence_children(root, vec![guard])?;
+    }
+    ir.root = root;
+    ir.summary = summarize_with_completed_children(store, ir.root, &mut completed)?;
+    Ok(TemplateTirReference {
+        root: store.push_template(ir),
+        phase: TemplateTirPhase::Finalized,
+        context: TemplateViewContext::default(),
+    })
 }
 
 impl Rebuild<'_> {
+    fn local_root(
+        &mut self,
+        pieces: Vec<FoldedConstTemplatePiece>,
+        output: ConstructionOutput,
+        completed: &mut FxHashSet<TemplateIrId>,
+        published_runs: &mut std::vec::IntoIter<ConstValueId>,
+    ) -> Result<TemplateIrNodeId, TemplateError> {
+        use FoldedConstTemplatePiece as Piece;
+        let mut children = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let node = match piece {
+                Piece::Text(text) => self.text_node(&text),
+                Piece::Provenance(provenance) => self.store.push_node(TemplateIrNode::new(
+                    TemplateIrNodeKind::Provenance(provenance),
+                    self.span,
+                )),
+                Piece::Members(_) => {
+                    let value = published_runs.next().ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Local pattern rebuild lost its published ordered run.",
+                        )
+                    })?;
+                    let ty = output.result_type();
+                    let expression = self.expression_builder.constant(
+                        value,
+                        ty,
+                        self.span,
+                        ValueMode::ImmutableOwned,
+                    )?;
+                    let mut node = TemplateIrNode::new(
+                        TemplateIrNodeKind::DynamicExpression {
+                            expression: expression.id(),
+                            origin: TemplateSegmentOrigin::Head,
+                            site_id: self.store.next_expression_site_id(),
+                        },
+                        self.span,
+                    );
+                    node.ordered_role = Some(OrderedContributionRole::SpliceElements);
+                    self.store.push_node(node)
+                }
+                Piece::Slot { source, .. } => {
+                    let mut node = self
+                        .store
+                        .get_node(source)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Missing selected slot occurrence.",
+                            )
+                        })?
+                        .clone();
+                    let TemplateIrNodeKind::Slot { placeholder } = &mut node.kind else {
+                        crate::compiler_bug!(
+                            CompilerStage::AstConstruction,
+                            "The local slot projection did not retain its source slot node"
+                        );
+                    };
+                    placeholder.occurrence_id = self.store.next_slot_occurrence_id();
+                    self.store.push_node(node)
+                }
+                Piece::Member {
+                    output,
+                    body,
+                    span,
+                    inline,
+                } => self.local_child(
+                    body,
+                    output,
+                    span,
+                    LocalChild::Member { inline },
+                    completed,
+                    published_runs,
+                )?,
+                Piece::Group { body, output, span } => self.local_child(
+                    body,
+                    output,
+                    span.or(self.span),
+                    LocalChild::Group,
+                    completed,
+                    published_runs,
+                )?,
+                Piece::SlotLoop {
+                    key,
+                    output: loop_output,
+                    source: source_pieces,
+                    item_path,
+                    index_path,
+                    body,
+                    span,
+                } => {
+                    let ConstructionOutput::Ordered {
+                        collection_type,
+                        element_type,
+                    } = loop_output
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Local slot loop projection lost its ordered source output.",
+                        )
+                        .into());
+                    };
+                    let span = span.or(self.span);
+                    let source_root =
+                        self.local_root(source_pieces, loop_output, completed, published_runs)?;
+                    let source = self.push_slot_source_child(source_root, loop_output, span)?;
+                    let item = item_path.map(|path| (path, element_type));
+                    let index = index_path
+                        .map(|path| (path, builtin_type_ids::fixed_scalar(FixedScalar::I32)));
+                    self.loop_bindings.push(LoopBindingContext { item, index });
+                    let body_result = self.local_root(body, output, completed, published_runs);
+                    self.loop_bindings.pop();
+                    let body = body_result?;
+                    self.slot_loop_node(
+                        key,
+                        collection_type,
+                        element_type,
+                        source,
+                        item,
+                        index,
+                        body,
+                        span,
+                    )?
+                }
+                Piece::LoopItem { role, level } => {
+                    self.loop_binding_read(false, level, output, role)?
+                }
+                Piece::LoopIndex { role, level } => {
+                    self.loop_binding_read(true, level, output, role)?
+                }
+                Piece::SuppliedGuard { key, body, span } => {
+                    self.guard_path.push(key);
+                    let path = self.guard_path.clone();
+                    let inert = self.take_matching_inert_occurrences(&path);
+                    let mut extras = Vec::with_capacity(inert.len());
+                    for slot_key in inert {
+                        extras.push(self.inert_conditional_slot(slot_key, output)?);
+                    }
+                    self.pending_local_extras = extras;
+                    let body = self.local_child(
+                        body,
+                        output,
+                        span,
+                        LocalChild::Guard,
+                        completed,
+                        published_runs,
+                    )?;
+                    self.guard_path.pop();
+                    self.store.push_node(TemplateIrNode::new(
+                        TemplateIrNodeKind::SuppliedGuard { key, body },
+                        span,
+                    ))
+                }
+                Piece::Resource(_) | Piece::SiteRoot => {
+                    let anchor = if let Piece::Resource(resource) = piece {
+                        ConstStringPiece::Resource(resource)
+                    } else {
+                        ConstStringPiece::SiteRoot
+                    };
+                    let expression = structural_string(
+                        self.expression_builder,
+                        self.const_values,
+                        vec![anchor],
+                        self.span,
+                        &ValueMode::ImmutableReference,
+                    )?;
+                    let site_id = self.store.next_expression_site_id();
+                    self.store.push_node(TemplateIrNode::new(
+                        TemplateIrNodeKind::DynamicExpression {
+                            expression: expression.id(),
+                            origin: TemplateSegmentOrigin::Head,
+                            site_id,
+                        },
+                        self.span,
+                    ))
+                }
+                Piece::InsertChild { .. } => {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Insert child in a local wrapper pattern.",
+                    )
+                    .into());
+                }
+            };
+            children.push(node);
+        }
+        super::render_unit::prepare_rebuilt_slot_loop_aggregate_wrapper(
+            self.store,
+            &mut children,
+            output,
+        )?;
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence { children },
+            self.span,
+        )))
+    }
+
+    fn local_child(
+        &mut self,
+        pieces: Vec<FoldedConstTemplatePiece>,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+        role: LocalChild,
+        completed: &mut FxHashSet<TemplateIrId>,
+        published_runs: &mut std::vec::IntoIter<ConstValueId>,
+    ) -> Result<TemplateIrNodeId, TemplateError> {
+        let extras = std::mem::take(&mut self.pending_local_extras);
+        let root = self.local_root(pieces, output, completed, published_runs)?;
+        let root = self.append_sequence_children(root, extras)?;
+        let summary = summarize_with_completed_children(self.store, root, completed)?;
+        Ok(self.child_edge(root, summary, output, span, role, Some(completed)))
+    }
+
+    /// Pushes one member, group or guard body as a child construction of `output`.
+    fn child_edge(
+        &mut self,
+        root: TemplateIrNodeId,
+        summary: super::summary::TemplateIrSummary,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
+        role: LocalChild,
+        completed: Option<&mut FxHashSet<TemplateIrId>>,
+    ) -> TemplateIrNodeId {
+        let mut child =
+            TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
+        child.output = output;
+        if let LocalChild::Member { inline } = role {
+            child.is_receiver_application = inline;
+        }
+        let child = self.store.push_template(child);
+        if let Some(completed) = completed {
+            completed.insert(child);
+        }
+        let reference = TemplateTirChildReference::new(
+            child,
+            TemplateTirPhase::Finalized,
+            TemplateViewContext::default(),
+        );
+        let mut edge = TemplateIrNode::new(TemplateIrNodeKind::ChildTemplate { reference }, span);
+        if matches!(role, LocalChild::Member { .. }) {
+            edge.ordered_role = Some(OrderedContributionRole::StoreOne);
+        } else {
+            edge.inherits_slot_contract = true;
+            // Groups exist to retain a fixed receiver. A later fill may again
+            // need its own selected membership proof.
+            edge.is_head_receiver_application = matches!(role, LocalChild::Group);
+        }
+        self.store.push_node(edge)
+    }
+
+    /// Rebuilds one stored root. Its declaration and receivers keep the stored `sites`. A root
+    /// without sites came from a frozen capture and claims no declaration site.
     fn template(
         &mut self,
-        template: &PublicConstTemplate,
+        pattern: &ConstTemplatePattern<LocalLeaves>,
+        sites: Option<&LocalTemplateSites>,
     ) -> Result<TemplateIrId, ExpressionParseError> {
-        let root = self.pieces_root(&template.pieces)?;
-        let kind = match &template.kind {
-            PublicConstTemplateKind::Wrapper => TemplateType::String,
-            PublicConstTemplateKind::SlotInsert(key) => {
-                TemplateType::SlotInsert(slot_key(key, self.string_table))
+        let output = ConstructionOutput::from_pattern_output(&pattern.output);
+        let previous_inert = std::mem::take(&mut self.inert_occurrences);
+        let previous_path = std::mem::take(&mut self.guard_path);
+        self.inert_occurrences = missing_inert_occurrences(pattern);
+        let root = self.pieces_root(&pattern.pieces, output)?;
+        let mut root = self.append_root_inert_occurrences(root, output)?;
+        let unmatched = std::mem::replace(&mut self.inert_occurrences, previous_inert);
+        self.guard_path = previous_path;
+        for occurrence in unmatched {
+            if occurrence.chain.is_empty() {
+                continue;
             }
+            let guard = self.inert_guarded_chain(&occurrence.chain, occurrence.key, output)?;
+            root = self.append_sequence_children(root, vec![guard])?;
+        }
+        self.finish_template(root, pattern, sites)
+    }
+
+    fn append_root_inert_occurrences(
+        &mut self,
+        root: TemplateIrNodeId,
+        output: ConstructionOutput,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let mut keys = Vec::new();
+        let mut index = 0;
+        while index < self.inert_occurrences.len() {
+            if self.inert_occurrences[index].chain.is_empty() {
+                keys.push(self.inert_occurrences.remove(index).key);
+            } else {
+                index += 1;
+            }
+        }
+        let mut extras = Vec::with_capacity(keys.len());
+        for key in keys {
+            extras.push(self.inert_conditional_slot(key, output)?);
+        }
+        self.append_sequence_children(root, extras)
+    }
+
+    fn take_matching_inert_occurrences(&mut self, path: &[SlotKey]) -> Vec<SlotKey> {
+        let mut keys = Vec::new();
+        let mut index = 0;
+        while index < self.inert_occurrences.len() {
+            if self.inert_occurrences[index].chain == path {
+                keys.push(self.inert_occurrences.remove(index).key);
+            } else {
+                index += 1;
+            }
+        }
+        keys
+    }
+
+    fn append_sequence_children(
+        &mut self,
+        root: TemplateIrNodeId,
+        extras: Vec<TemplateIrNodeId>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        if extras.is_empty() {
+            return Ok(root);
+        }
+        let node = self.store.node_mut(root)?;
+        let TemplateIrNodeKind::Sequence { children } = &mut node.kind else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Const-template rebuild expected a sequence root for an inert occurrence.",
+            )
+            .into());
+        };
+        children.extend(extras);
+        Ok(root)
+    }
+
+    /// Builds an authored value occurrence that never renders: `[if false:[from key]]`.
+    ///
+    /// WHAT: a boolean `false` selector around a fresh slot occurrence of `key`.
+    /// WHY: local authored TIR retains this shape when selection skips it, so slot routing,
+    ///      forwarded nested slots, receiver replay and loose-content checks see the same
+    ///      occurrence while rendering produces nothing.
+    fn inert_conditional_slot(
+        &mut self,
+        key: SlotKey,
+        _output: ConstructionOutput,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let condition = self.expression_builder.bool(
+            self.const_values,
+            false,
+            self.span,
+            ValueMode::ImmutableOwned,
+        )?;
+        let selector_site_id = self.store.next_expression_site_id();
+        let placeholder = self.slot(&TemplateSlot { key, default: None });
+        let slot_node = self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Slot { placeholder },
+            self.span,
+        ));
+        let body = self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: vec![slot_node],
+            },
+            self.span,
+        ));
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Conditional {
+                selector: Box::new(TemplateBranchSelector::Bool(condition.id())),
+                selector_site_id,
+                body,
+            },
+            self.span,
+        )))
+    }
+
+    fn inert_guarded_chain(
+        &mut self,
+        chain: &[SlotKey],
+        key: SlotKey,
+        output: ConstructionOutput,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let mut current = self.inert_conditional_slot(key, output)?;
+        for guard in chain.iter().rev() {
+            let body = self.store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Sequence {
+                    children: vec![current],
+                },
+                self.span,
+            ));
+            let summary = summarize_existing_root(self.store, body)?;
+            let body_edge =
+                self.child_edge(body, summary, output, self.span, LocalChild::Guard, None);
+            current = self.store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::SuppliedGuard {
+                    key: *guard,
+                    body: body_edge,
+                },
+                self.span,
+            ));
+        }
+        Ok(current)
+    }
+
+    fn finish_template(
+        &mut self,
+        root: TemplateIrNodeId,
+        pattern: &ConstTemplatePattern<LocalLeaves>,
+        sites: Option<&LocalTemplateSites>,
+    ) -> Result<TemplateIrId, ExpressionParseError> {
+        let kind = match pattern.kind {
+            TemplatePatternKind::Wrapper => TemplateType::String,
+            TemplatePatternKind::SlotInsert(key) => TemplateType::SlotInsert(key),
         };
         let summary = summarize_existing_root(self.store, root)?;
         let mut template_ir = TemplateIr::new(root, Style::default(), kind, summary, self.span);
-
-        let conditional_wrappers = self.wrappers(&template.conditional_child_wrappers)?;
-        if !conditional_wrappers.is_empty() {
-            template_ir.conditional_child_wrapper_set =
-                Some(self.store.push_or_reuse_wrapper_set(&conditional_wrappers));
+        template_ir.output = ConstructionOutput::from_pattern_output(&pattern.output);
+        if matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
+            && matches!(pattern.output, TemplateOutput::Text)
+        {
+            template_ir.insert_route_source = InsertRouteSource::ImportedText;
         }
 
-        Ok(self.store.push_template(template_ir))
+        let declaration_owner = sites
+            .and_then(|sites| sites.owner.as_ref())
+            .map(|owner| self.store.site_owners().register(owner));
+        template_ir.declaration_site = Some(TemplateSite {
+            span: sites.and_then(|sites| sites.declaration),
+            owner: declaration_owner,
+        });
+
+        let template = self.store.push_template(template_ir);
+        self.complete_schema(template, pattern, sites)?;
+        Ok(template)
     }
 
-    /// Rebuilds one public piece list as a sequence root in this module's TIR.
+    /// Installs the declared receiving contract over the rebuilt root's schema.
+    ///
+    /// WHAT: collects the rebuilt root's schema, then restores every published receiver's output,
+    ///       value-consumer flag, replay condition and declaration site.
+    /// WHY: a zero-trip body can hold the only occurrence of a declared key, and selected-away
+    ///      pieces can leave a key guard-only, unconditional or with another output. A typed
+    ///      application must still consume, replay and check its argument there, and its
+    ///      diagnostics label the wrapper's slot, not the rebuilt copy at the reference.
+    fn complete_schema(
+        &mut self,
+        template: TemplateIrId,
+        pattern: &ConstTemplatePattern<LocalLeaves>,
+        sites: Option<&LocalTemplateSites>,
+    ) -> Result<(), ExpressionParseError> {
+        let context = TemplateViewContext::default();
+        let mut schema = collect_tir_slot_schema(self.store, template)?;
+        for (index, receiver) in pattern.receivers.iter().enumerate() {
+            let site = sites.and_then(|sites| sites.receivers.get(index));
+            let owner = site
+                .and_then(|site| site.owner.as_ref())
+                .map(|owner| self.store.site_owners().register(owner));
+            schema.restore_receiver(
+                &receiver.key,
+                ConstructionOutput::from_pattern_output(&receiver.output),
+                receiver.consumes_value,
+                receiver.replay_condition.as_deref(),
+                TemplateSite {
+                    span: site.and_then(|site| site.span),
+                    owner,
+                },
+            );
+        }
+        if schema.has_any_slots() || !pattern.receivers.is_empty() {
+            self.store.remember_completed_slot_schema(
+                TemplateTirReference {
+                    root: template,
+                    phase: TemplateTirPhase::Finalized,
+                    context,
+                },
+                Rc::new(schema),
+            );
+        }
+        Ok(())
+    }
+
+    /// Rebuilds one pattern piece list as a sequence root in this module's TIR.
     fn pieces_root(
         &mut self,
-        pieces: &[PublicConstTemplatePiece],
+        pieces: &[TemplatePiece<LocalLeaves>],
+        output: ConstructionOutput,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
         let mut children = Vec::with_capacity(pieces.len());
         for piece in pieces {
-            children.push(self.piece(piece)?);
+            children.push(self.piece(piece, output)?);
         }
+        super::render_unit::prepare_rebuilt_slot_loop_aggregate_wrapper(
+            self.store,
+            &mut children,
+            output,
+        )?;
         Ok(self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Sequence { children },
             self.span,
@@ -144,102 +931,329 @@ impl Rebuild<'_> {
 
     fn piece(
         &mut self,
-        piece: &PublicConstTemplatePiece,
+        piece: &TemplatePiece<LocalLeaves>,
+        output: ConstructionOutput,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
         match piece {
-            PublicConstTemplatePiece::Text(value) => self.text(value),
-            PublicConstTemplatePiece::Slot(slot) => {
-                let placeholder = self.slot(slot)?;
+            TemplatePiece::Text(value) => self.text(value),
+            TemplatePiece::Provenance(provenance) => Ok(self.store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Provenance(provenance.clone()),
+                self.span,
+            ))),
+            TemplatePiece::Slot(slot) => {
+                let placeholder = self.slot(slot);
                 Ok(self.store.push_node(TemplateIrNode::new(
                     TemplateIrNodeKind::Slot { placeholder },
                     self.span,
                 )))
             }
-            PublicConstTemplatePiece::SuppliedGuard { key, body } => {
-                // A guard is unresolved composition, not rendered text: its body must stay a
-                // child-template edge so the consumer's application can select it when it
-                // routes content to the guard's key, and drop it structurally when it does not.
-                let body_template = self.guard_body(body)?;
-                let occurrence_id = self.store.next_child_template_occurrence_id();
-                let body_edge = self.store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::ChildTemplate {
-                        reference: TemplateTirChildReference::new(
-                            body_template,
-                            TemplateTirPhase::Finalized,
-                            TemplateViewContext::default(),
-                        ),
-                        occurrence_id,
-                    },
-                    self.span,
-                ));
+            TemplatePiece::InsertChild { body } => self.child(body, output),
+            TemplatePiece::SuppliedGuard { key, body } => {
+                self.guard_path.push(*key);
+                let path = self.guard_path.clone();
+                let inert = self.take_matching_inert_occurrences(&path);
+                let mut extras = Vec::with_capacity(inert.len());
+                for slot_key in inert {
+                    extras.push(self.inert_conditional_slot(slot_key, output)?);
+                }
+                let body_edge = match body.as_slice() {
+                    [child @ TemplatePiece::InsertChild { .. }] if extras.is_empty() => {
+                        self.piece(child, output)?
+                    }
+                    _ => {
+                        let root = self.pieces_root(body, output)?;
+                        let root = self.append_sequence_children(root, extras)?;
+                        let summary = summarize_existing_root(self.store, root)?;
+                        self.child_edge(root, summary, output, self.span, LocalChild::Guard, None)
+                    }
+                };
+                self.guard_path.pop();
                 Ok(self.store.push_node(TemplateIrNode::new(
                     TemplateIrNodeKind::SuppliedGuard {
-                        key: slot_key(key, self.string_table),
+                        key: *key,
                         body: body_edge,
                     },
                     self.span,
                 )))
             }
+            TemplatePiece::Splice(value) => {
+                let expression = self.expression_builder.constant(
+                    *value,
+                    output.result_type(),
+                    self.span,
+                    ValueMode::ImmutableOwned,
+                )?;
+                let mut node = TemplateIrNode::new(
+                    TemplateIrNodeKind::DynamicExpression {
+                        expression: expression.id(),
+                        origin: TemplateSegmentOrigin::Head,
+                        site_id: self.store.next_expression_site_id(),
+                    },
+                    self.span,
+                );
+                node.ordered_role = Some(OrderedContributionRole::SpliceElements);
+                Ok(self.store.push_node(node))
+            }
+            TemplatePiece::Member {
+                output,
+                inline,
+                body,
+            } => {
+                let output = ConstructionOutput::from_pattern_output(output);
+                let root = self.pieces_root(body, output)?;
+                let summary = summarize_existing_root(self.store, root)?;
+                Ok(self.child_edge(
+                    root,
+                    summary,
+                    output,
+                    self.span,
+                    LocalChild::Member { inline: *inline },
+                    None,
+                ))
+            }
+            TemplatePiece::Group { output, body } => {
+                let output = ConstructionOutput::from_pattern_output(output);
+                let root = self.pieces_root(body, output)?;
+                let summary = summarize_existing_root(self.store, root)?;
+                Ok(self.child_edge(root, summary, output, self.span, LocalChild::Group, None))
+            }
+            TemplatePiece::SlotLoop {
+                key,
+                output: loop_output,
+                source,
+                bindings,
+                body,
+            } => {
+                let ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                } = ConstructionOutput::from_pattern_output(loop_output)
+                else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Published slot loop pattern lost its ordered source output.",
+                    )
+                    .into());
+                };
+                let source_output = ConstructionOutput::Ordered {
+                    collection_type,
+                    element_type,
+                };
+                let source_root = self.pieces_root(source, source_output)?;
+                let source = self.push_slot_source_child(source_root, source_output, self.span)?;
+                let occurrence = self.store.next_slot_occurrence_id();
+                let item = if bindings.item {
+                    Some((self.loop_binding_path("item", occurrence)?, element_type))
+                } else {
+                    None
+                };
+                let index = if bindings.index {
+                    Some((
+                        self.loop_binding_path("index", occurrence)?,
+                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                    ))
+                } else {
+                    None
+                };
+                self.loop_bindings.push(LoopBindingContext { item, index });
+                let body_result = self.pieces_root(body, output);
+                self.loop_bindings.pop();
+                let body = body_result?;
+                self.slot_loop_node(
+                    *key,
+                    collection_type,
+                    element_type,
+                    source,
+                    item,
+                    index,
+                    body,
+                    self.span,
+                )
+            }
+            TemplatePiece::LoopItem { role, level } => {
+                self.loop_binding_read(false, *level, output, *role)
+            }
+            TemplatePiece::LoopIndex { role, level } => {
+                self.loop_binding_read(true, *level, output, *role)
+            }
         }
     }
 
-    /// Rebuilds one guard body as its own structurally derived template.
-    fn guard_body(
+    /// A guard or insert child is a distinct contribution even when it emits
+    /// no bytes. Rebuild the selected pieces, never the donor's expressions.
+    fn child(
         &mut self,
-        pieces: &[PublicConstTemplatePiece],
-    ) -> Result<TemplateIrId, ExpressionParseError> {
-        let root = self.pieces_root(pieces)?;
+        pieces: &[TemplatePiece<LocalLeaves>],
+        output: ConstructionOutput,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let root = self.pieces_root(pieces, output)?;
         let summary = summarize_existing_root(self.store, root)?;
-        Ok(self.store.push_template(TemplateIr::new(
+        let template = self.store.push_template(TemplateIr::new(
             root,
             Style::default(),
             TemplateType::String,
             summary,
             self.span,
+        ));
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    template,
+                    TemplateTirPhase::Finalized,
+                    TemplateViewContext::default(),
+                ),
+            },
+            self.span,
         )))
     }
 
-    fn text(
+    fn push_slot_source_child(
         &mut self,
-        value: &OwnedFoldedString,
+        root: TemplateIrNodeId,
+        output: ConstructionOutput,
+        span: Option<SourceSpan>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
-        let pieces = match value {
-            OwnedFoldedString::Text(text) => return Ok(self.text_node(text)),
-            OwnedFoldedString::Pieces(pieces) => pieces,
+        let summary = summarize_existing_root(self.store, root)?;
+        let mut template =
+            TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
+        template.output = output;
+        let template_id = self.store.push_template(template);
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    template_id,
+                    TemplateTirPhase::Parsed,
+                    TemplateViewContext::default(),
+                ),
+            },
+            span,
+        )))
+    }
+
+    fn loop_binding_path(
+        &mut self,
+        role: &str,
+        occurrence: SlotOccurrenceId,
+    ) -> Result<PathId, ExpressionParseError> {
+        let component = self
+            .string_table
+            .intern(&format!("$slot_loop_{role}_{}", occurrence.index()));
+        let Some(path_fork) = self.path_fork.as_deref_mut() else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Published slot loop rebuild has no consumer path interner.",
+            )
+            .into());
         };
+        Ok(path_fork
+            .try_intern_child(PathId::ROOT, component)
+            .ok_or_else(token_lexical::logical_path_capacity)?)
+    }
 
-        // WHY: runs without resource or site-root anchors fold back to plain text, so only
-        //      structural runs pay for a dynamic constant splice.
-        if pieces
-            .iter()
-            .all(|piece| matches!(piece, OwnedFoldedStringPiece::Text(_)))
-        {
-            let mut text = String::new();
-            for piece in pieces {
-                if let OwnedFoldedStringPiece::Text(part) = piece {
-                    text.push_str(part);
-                }
-            }
-            return Ok(self.text_node(&text));
-        }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the loop key, source types, source occurrence, bindings and body are distinct authored facts"
+    )]
+    fn slot_loop_node(
+        &mut self,
+        key: SlotKey,
+        collection_type: TypeId,
+        element_type: TypeId,
+        source: TemplateIrNodeId,
+        item: Option<(PathId, TypeId)>,
+        index: Option<(PathId, TypeId)>,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let declaration = |(id, type_id): (PathId, TypeId)| Declaration {
+            id,
+            type_id,
+            type_syntax: None,
+            value_mode: ValueMode::ImmutableOwned,
+            value: DeclarationValue::Absent,
+            binding_span: span,
+            config_contract: None,
+        };
+        let header = TemplateLoopHeader::SlotCollection {
+            bindings: Box::new(LoopBindings {
+                item: item.map(declaration),
+                index: index.map(declaration),
+            }),
+        };
+        let header_sites = self.store.allocate_loop_header_expression_sites(&header);
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Loop {
+                header,
+                header_sites,
+                body,
+                aggregate_wrapper: None,
+                slot_source: Some(TirSlotLoopSource {
+                    key,
+                    source,
+                    collection_type,
+                    element_type,
+                }),
+            },
+            span,
+        )))
+    }
 
-        let mut projected = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            projected.push(match piece {
-                OwnedFoldedStringPiece::Text(text) => {
-                    ConstStringPiece::Text(self.string_table.intern(text))
-                }
-                OwnedFoldedStringPiece::Resource(origin) => {
-                    ConstStringPiece::Resource(self.resource(origin)?)
-                }
-                OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
-            });
-        }
+    fn loop_binding_read(
+        &mut self,
+        index: bool,
+        level: u32,
+        output: ConstructionOutput,
+        role: Option<OrderedContributionRole>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let context = self
+            .loop_bindings
+            .get(level as usize)
+            .copied()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Slot loop read reached rebuild without a lexical loop binding.",
+                )
+            })?;
+        let (path, type_id) =
+            if index { context.index } else { context.item }.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Slot loop read reached rebuild without its declared binding.",
+                )
+            })?;
+        let expression = self.expression_builder.reference_with_type_id(
+            path,
+            type_id,
+            self.span,
+            ValueMode::ImmutableOwned,
+        )?;
+        let mut node = TemplateIrNode::new(
+            TemplateIrNodeKind::DynamicExpression {
+                expression: expression.id(),
+                origin: TemplateSegmentOrigin::Head,
+                site_id: self.store.next_expression_site_id(),
+            },
+            self.span,
+        );
+        let ordered_role = role.or_else(|| {
+            output
+                .is_ordered()
+                .then_some(OrderedContributionRole::StoreOne)
+        });
+        node.ordered_role = ordered_role;
+        Ok(self.store.push_node(node))
+    }
 
+    fn text(&mut self, value: &ConstStringValue) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let pieces = match value {
+            ConstStringValue::Text(text) => return Ok(self.text_id_node(*text)),
+            ConstStringValue::Pieces(pieces) => pieces,
+        };
         let expression = structural_string(
             self.expression_builder,
             self.const_values,
-            projected,
+            pieces.clone(),
             self.span,
             &ValueMode::ImmutableReference,
         )?;
@@ -256,121 +1270,28 @@ impl Rebuild<'_> {
 
     fn text_node(&mut self, text: &str) -> TemplateIrNodeId {
         let text_id = self.string_table.intern(text);
+        self.text_id_node(text_id)
+    }
+
+    fn text_id_node(&mut self, text: StringId) -> TemplateIrNodeId {
+        let byte_len = self.string_table.resolve(text).len();
         self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Text {
-                text: text_id,
-                byte_len: text.len(),
+                text,
+                byte_len,
                 origin: TemplateSegmentOrigin::Head,
             },
             self.span,
         ))
     }
 
-    fn slot(
-        &mut self,
-        slot: &PublicConstTemplateSlot,
-    ) -> Result<TirSlotPlaceholder, ExpressionParseError> {
-        let applied = self.wrappers(&slot.applied_child_wrappers)?;
-        let child = self.wrappers(&slot.child_wrappers)?;
-        let applied_set =
-            (!applied.is_empty()).then(|| self.store.push_or_reuse_wrapper_set(&applied));
-        let child_set = (!child.is_empty()).then(|| self.store.push_or_reuse_wrapper_set(&child));
-        let default = slot
-            .default
-            .as_ref()
-            .map(|default| self.default(default, &slot.default_provenance))
-            .transpose()?;
-
-        Ok(TirSlotPlaceholder::with_wrapper_sets(
-            slot_key(&slot.key, self.string_table),
+    fn slot(&mut self, slot: &TemplateSlot<LocalLeaves>) -> TirSlotPlaceholder {
+        let mut placeholder = TirSlotPlaceholder::new(
+            slot.key,
             self.store.next_slot_occurrence_id(),
-            default,
-            applied_set,
-            child_set,
-            slot.skip_parent_child_wrappers,
-        ))
-    }
-
-    /// Rebuilds one imported occurrence default as a local constant String.
-    ///
-    /// WHAT: interns owned text and resource origins into this module's tables, then inserts the
-    /// resolved `String` value into the local constant store with the donor default's
-    /// synthetic-interface provenance.
-    /// WHY: `TIR` keeps module-local `ConstValueId`s for its fallback path, while the
-    /// public projection crosses modules with owned text/pieces and stable provenance member
-    /// identities. Rebuilding the value here restores the one TIR representation without
-    /// exporting donor IDs, and retaining provenance keeps the fresh local constant from
-    /// reporting fewer synthetic-interface dependencies than the donor constant it replaces.
-    fn default(
-        &mut self,
-        default: &OwnedFoldedString,
-        provenance: &SyntheticInterfaceProvenance,
-    ) -> Result<ConstValueId, ExpressionParseError> {
-        let value = match default {
-            OwnedFoldedString::Text(text) => ConstStringValue::Text(self.string_table.intern(text)),
-            OwnedFoldedString::Pieces(pieces) => {
-                let mut projected = Vec::with_capacity(pieces.len());
-                for piece in pieces {
-                    projected.push(match piece {
-                        OwnedFoldedStringPiece::Text(text) => {
-                            ConstStringPiece::Text(self.string_table.intern(text))
-                        }
-                        OwnedFoldedStringPiece::Resource(origin) => {
-                            ConstStringPiece::Resource(self.resource(origin)?)
-                        }
-                        OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
-                    });
-                }
-                ConstStringValue::Pieces(projected)
-            }
-        };
-
-        let mut metadata = ConstValueMetadata::resolved(
-            builtin_type_ids::STRING,
-            self.span,
-            ValueMode::ImmutableOwned,
+            slot.default.as_ref().map(|default| default.value),
         );
-        metadata.synthetic_interface_provenance = provenance.clone();
-        self.const_values
-            .insert_value(metadata, ConstValuePayload::String(value))
-            .map_err(ExpressionParseError::from)
-    }
-
-    fn wrappers(
-        &mut self,
-        wrappers: &[PublicConstTemplate],
-    ) -> Result<Vec<TemplateWrapperReference>, ExpressionParseError> {
-        let mut references = Vec::with_capacity(wrappers.len());
-        for wrapper in wrappers {
-            let root = self.template(wrapper)?;
-            references.push(TemplateWrapperReference::new(
-                root,
-                TemplateTirPhase::Finalized,
-                TemplateViewContext::default(),
-            ));
-        }
-        Ok(references)
-    }
-
-    fn resource(
-        &mut self,
-        origin: &StableResourceOriginId,
-    ) -> Result<ResourceId, ExpressionParseError> {
-        let resources = self.module_resources.ok_or_else(|| {
-            InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                "Imported structural string reference requires module file-value resolution services",
-            )
-        })?;
-        Ok(resources
-            .borrow_mut()
-            .intern_origin(origin.clone(), self.span))
-    }
-}
-
-fn slot_key(key: &PublicTemplateSlotKey, string_table: &mut StringTable) -> SlotKey {
-    match key {
-        PublicTemplateSlotKey::Default => SlotKey::Default,
-        PublicTemplateSlotKey::Named(name) => SlotKey::Named(string_table.intern(name)),
-        PublicTemplateSlotKey::Positional(position) => SlotKey::Positional(*position),
+        placeholder.published_insert = self.published_insert;
+        placeholder
     }
 }

@@ -1,4 +1,4 @@
 $export
-PUBLIC_LABEL must:
-    label |This| -> String
-;
+PUBLIC_LABEL = {
+    label {This -> String}
+}

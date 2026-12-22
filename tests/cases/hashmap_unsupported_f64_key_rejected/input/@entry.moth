@@ -1,2 +1,3 @@
-bad {F64 = I32} = {}
-~[:test]
+bad [F64 = I32] = [=]
+$runtime
+[:test]

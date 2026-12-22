@@ -8,6 +8,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionView,
@@ -49,9 +50,24 @@ use crate::compiler_frontend::type_coercion::parse_context::{
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 
+/// Completed channels preceding an interrupted return expression.
+pub(crate) struct ReturnSlots {
+    position: usize,
+    values: Vec<StatementExpression>,
+    scope: ScopeContext<()>,
+}
+
 /// Whether the tag ends a return statement with no expression following.
 fn is_return_terminator(tag: TokenTag) -> bool {
-    matches!(tag, TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF)
+    matches!(
+        tag,
+        TokenTag::NEWLINE
+            | TokenTag::CLOSE_CURLY
+            | TokenTag::EOF
+            | TokenTag::CASE
+            | TokenTag::WHEN
+            | TokenTag::ELSE
+    )
 }
 
 // --------------------------
@@ -264,7 +280,7 @@ pub(crate) fn parse_return_statement(
                 // its own diagnostic, so we should not fall through to
                 // normal return parsing which would produce a secondary error.
                 return Err(choices_control_flow::invalid_control_flow_statement(
-                    InvalidControlFlowStatementReason::ExpectedColonAfterCondition,
+                    InvalidControlFlowStatementReason::ExpectedOpeningBraceAfterCondition,
                     Some(token_stream.current_span()),
                 )
                 .into());
@@ -323,9 +339,23 @@ pub(crate) fn parse_return_statement(
         .into());
     }
 
-    let mut slots: Vec<StatementExpression> = Vec::with_capacity(function_return_type_ids.len());
-    let mut retained = false;
-    for (type_index, expected_type_id) in function_return_type_ids.iter().enumerate() {
+    let mut slots = if let Some(DirectiveFrame::ReturnSlots(saved)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::ReturnSlots(_)))
+    {
+        token_stream.set_position(saved.position)?;
+        return_context = saved.scope.resume(context);
+        saved.values
+    } else {
+        Vec::with_capacity(function_return_type_ids.len())
+    };
+    let mut retained = slots
+        .iter()
+        .any(|slot| matches!(slot, StatementExpression::Retained(_)));
+    for (type_index, expected_type_id) in function_return_type_ids
+        .iter()
+        .enumerate()
+        .skip(slots.len())
+    {
         let expected =
             parse_expectation_for_type_id(*expected_type_id, type_interner.environment());
         let cast_target = cast_target_context_for_type_id(
@@ -334,6 +364,7 @@ pub(crate) fn parse_return_statement(
             string_table,
             path_fork,
         );
+        let position = token_stream.position();
         let slot = parse_return_channel_expression(
             token_stream,
             &return_context,
@@ -344,7 +375,17 @@ pub(crate) fn parse_return_statement(
             cast_target,
             string_table,
             path_fork,
-        )?;
+        );
+        if let Err(ExpressionParseError::DirectiveOperand(mut wait)) = slot {
+            wait.frames
+                .push(DirectiveFrame::ReturnSlots(Box::new(ReturnSlots {
+                    position,
+                    values: slots,
+                    scope: return_context.suspend(),
+                })));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
+        }
+        let slot = slot?;
         retained |= matches!(slot, StatementExpression::Retained(_));
         if type_index == 0
             && token_stream.current_tag() != TokenTag::COMMA

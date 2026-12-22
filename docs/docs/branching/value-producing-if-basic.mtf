@@ -15,29 +15,35 @@ The inline form also handles option capture:
 Use block form when a branch needs more room:
 
 [codeblock, $code "moth":
-    label = if ready:
+    label = if ready {
         then "ready"
-    else
+    else:
         then "waiting"
-    ;
+    }
 ]
 
 Block form also inspects a present option:
 
 [codeblock, $code "moth":
-    label = if maybe_name is |name|:
+    label = if maybe_name is |name| {
         then name
-    else
+    else:
         then "guest"
-    ;
+    }
 ]
 
 `then` provides the value for the surrounding assignment.
 
-Both branches must provide the value or leave the function through another valid path.
+The same forms can test a Custom Type variant or capture its common fields.
+A single-predicate value form always needs a fallback, even when a common-field
+pattern always matches. Write `else` inline and `else:` in a block.
+
+Each branch must provide the value or leave the value-producing block through
+valid control flow.
 
 A block-form branch can also diverge instead of producing a value, for
 example by calling a `-> !` function as a statement. The short inline form
 cannot, because that puts the call in a value slot.
 
-When a condition is a known Bool, the same ordinary `if` can select one frontend-valid branch before HIR. Runtime conditions keep their normal behavior.
+When a condition is a known Bool, the compiler can select one validated branch
+before runtime. Runtime conditions keep their normal behaviour.

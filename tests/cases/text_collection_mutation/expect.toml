@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "A🙂́!/🙂/-/e/-/A🙂é/4|A🙂́!/🙂/-/e/-/A🙂é/4/!🙂|1/2/3/-1|HiHi|true|́e🙂A|value 7!|Hi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi!/Hi!/Hi\nHi!/Hi?/Hi|Hi!/Hi?/Hi\nA🙂|Hi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/different/Hi|Hi!/different/Hi\nHi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi\nHi!/Hi!/Hi|Hi!/fallback/Hi|boom\nHi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi|A🙂\nHiX!/HiX!/HiX|HiX!/HiX!/HiX|HiX!/HiX!/HiX|fallback!/none/fallback\nnew!/new!/new|new!/new!/new|live/live|true\nHi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi\nHi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi|Hi!/Hi!/Hi\ntrue|true|true|true|true/Hi!|true\ntrue|true\n1/Hi!|false/0/Hi!|true/3/Hi\nHi!/Hi!/Hi"

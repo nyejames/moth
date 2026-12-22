@@ -1,6 +1,6 @@
 @core/math
 
-foo || -> I32:
-    value = math.pi
+foo {  -> I32:
+    value = math.pii
     return 1
-;
+}

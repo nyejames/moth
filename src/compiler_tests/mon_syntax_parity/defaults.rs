@@ -32,8 +32,9 @@ fn settings_fields() -> Vec<Field> {
 }
 
 fn inner_schema() -> SchemaType {
-    SchemaType::Struct {
-        name: "Inner".into(),
+    SchemaType::Custom {
+        name: Some("Inner".into()),
+        variants: Vec::new(),
         fields: vec![
             Field::with_default("count", SchemaType::I32, Value::I32(1)),
             Field::with_default(
@@ -45,8 +46,9 @@ fn inner_schema() -> SchemaType {
     }
 }
 fn outer_schema() -> SchemaType {
-    SchemaType::Struct {
-        name: "Outer".into(),
+    SchemaType::Custom {
+        name: Some("Outer".into()),
+        variants: Vec::new(),
         fields: vec![
             Field::with_default("name", SchemaType::String, Value::String("guest".into())),
             Field::with_default(
@@ -65,13 +67,13 @@ fn default_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
 
     let settings_declarations = concat!(
-        "Settings = |\n",
+        "Settings = (\n",
         "    name String = \"guest\",\n",
         "    retries U8 = 3,\n",
         "    enabled Bool = true,\n",
-        "    tags {String} = {\"base\"},\n",
+        "    tags [String] = [\"base\"],\n",
         "    nickname String? = none,\n",
-        "|\n"
+        ")\n"
     );
     let settings = fixture(
         "missing_fields_insert_matching_declared_defaults",
@@ -79,8 +81,9 @@ fn default_fixtures() -> Vec<ParityFixture> {
         settings_declarations,
         Schema::record(vec![Field::required(
             "settings",
-            SchemaType::Struct {
-                name: "Settings".into(),
+            SchemaType::Custom {
+                name: Some("Settings".into()),
+                variants: Vec::new(),
                 fields: settings_fields(),
             },
         )]),
@@ -103,7 +106,7 @@ fn default_fixtures() -> Vec<ParityFixture> {
     .with_source_optional("settings.nickname");
     fixtures.push(settings);
 
-    let required_declarations = "Required = | nickname String? |\n";
+    let required_declarations = "Required = ( nickname String? )\n";
     let required_literal = "required = Required()";
     fixtures.push(fixture(
         "optional_field_without_default_is_required",
@@ -111,8 +114,9 @@ fn default_fixtures() -> Vec<ParityFixture> {
         required_declarations,
         Schema::record(vec![Field::required(
             "required",
-            SchemaType::Struct {
-                name: "Required".into(),
+            SchemaType::Custom {
+                name: Some("Required".into()),
+                variants: Vec::new(),
                 fields: vec![Field::required(
                     "nickname",
                     SchemaType::Optional(Box::new(SchemaType::String)),
@@ -137,14 +141,14 @@ fn default_fixtures() -> Vec<ParityFixture> {
     ));
 
     let nested_declarations = concat!(
-        "Inner = | count I32 = 1, note String = \"inner default\" |\n",
-        "Outer = | name String = \"guest\", ",
-        "inner Inner = Inner(count = 2, note = \"parent default\") |\n",
+        "Inner = ( count I32 = 1, note String = \"inner default\" )\n",
+        "Outer = ( name String = \"guest\", ",
+        "inner Inner = Inner(count = 2, note = \"parent default\") )\n",
     );
     let nested_literal = "outer = Outer(inner = Inner(count = 9))";
     let nested_source = format!(
         "{nested_declarations}\
-         Data = | outer Outer |\n\
+         Data = ( outer Outer )\n\
          data = Data({nested_literal})\n"
     );
     fixtures.push(
@@ -175,12 +179,13 @@ fn default_fixtures() -> Vec<ParityFixture> {
     );
 
     let explicit_none_literal = "member = Member(nickname = none)";
-    let member_declarations = "Member = | nickname String?, label String = \"member\" |\n";
+    let member_declarations = "Member = ( nickname String?, label String = \"member\" )\n";
     let member_schema = || {
         Schema::record(vec![Field::required(
             "member",
-            SchemaType::Struct {
-                name: "Member".into(),
+            SchemaType::Custom {
+                name: Some("Member".into()),
+                variants: Vec::new(),
                 fields: vec![
                     Field::required(
                         "nickname",
@@ -227,12 +232,13 @@ fn default_fixtures() -> Vec<ParityFixture> {
         );
     }
 
-    let optional_default_declarations = "Member = | nickname String? = \"guest\" |\n";
+    let optional_default_declarations = "Member = ( nickname String? = \"guest\" )\n";
     let optional_default_schema = || {
         Schema::record(vec![Field::required(
             "member",
-            SchemaType::Struct {
-                name: "Member".into(),
+            SchemaType::Custom {
+                name: Some("Member".into()),
+                variants: Vec::new(),
                 fields: vec![Field::with_default(
                     "nickname",
                     SchemaType::Optional(Box::new(SchemaType::String)),
@@ -281,7 +287,7 @@ fn default_fixtures() -> Vec<ParityFixture> {
     }
 
     let rob_source_override = concat!(
-        "Member = | nickname String? = \"guest\" |\n",
+        "Member = ( nickname String? = \"guest\" )\n",
         "rob #String? = \"Rob\"\n",
         "data #= (member = Member(nickname = rob))\n",
     );

@@ -79,7 +79,7 @@ Keep detailed contracts in `docs/compiler-design-overview.md` and `docs/build-sy
 - Keep the source language small, explicit and statically inspectable.
 - Prefer constrained mechanisms over general metaprogramming.
 - Prefer static reuse through generics and trait bounds.
-- Use choices for runtime heterogeneity.
+- Use Custom Type variants for runtime heterogeneity.
 - Keep cleanup responsibility, memory strategy and backend optimisation behind stable source semantics.
 - Distinguish unimplemented design from intentionally excluded design.
 

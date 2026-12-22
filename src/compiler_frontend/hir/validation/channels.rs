@@ -17,6 +17,8 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
 use crate::compiler_frontend::hir::expressions::HirMapOp;
+use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
+use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::numeric::NumericFailureMode;
@@ -28,6 +30,29 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::FxHashSet;
 
 impl HirValidator<'_> {
+    pub(super) fn local_call_target(
+        &self,
+        target: &CallTarget,
+    ) -> Option<crate::compiler_frontend::hir::ids::FunctionId> {
+        match target {
+            CallTarget::Local(function) => Some(*function),
+            CallTarget::Generated(identity) => self
+                .module
+                .function_ids_by_generated
+                .get(identity.as_ref())
+                .copied(),
+            CallTarget::ModulePrivate(identity) => self
+                .module
+                .function_ids_by_private_origin
+                .get(identity)
+                .copied(),
+            CallTarget::CrossModule(identity) => {
+                self.module.function_ids_by_origin.get(identity).copied()
+            }
+            CallTarget::External(_) => None,
+        }
+    }
+
     pub(super) fn builtin_error_type(&self) -> Result<TypeId, InfrastructureFailure> {
         self.type_environment
             .type_id_for_canonical_identity(&CanonicalTypeIdentity::Builtin(
@@ -68,6 +93,29 @@ impl HirValidator<'_> {
                     return Err(self.error_with_hir(
                         "Collection push operation does not match receiver capacity",
                     ));
+                }
+                if op == CollectionBuiltinOp::AppendProven {
+                    let receiver = self.expression_row(*receiver)?;
+                    let HirExpressionKind::Load(place) = receiver.kind else {
+                        return Err(self.error_with_hir(
+                            "Fixed construction append requires its private accumulator",
+                        ));
+                    };
+                    let Some(HirLocalOriginKind::CompilerFixedConstruction { upper_bound }) =
+                        self.module.side_table.local_origin_kind(place.root)
+                    else {
+                        return Err(self.error_with_hir(
+                            "Fixed construction append is missing its capacity proof",
+                        ));
+                    };
+                    if receiver.value_kind != ValueKind::Place
+                        || !place.projections.is_empty()
+                        || shape
+                            .fixed_capacity
+                            .is_none_or(|capacity| upper_bound > capacity)
+                    {
+                        return Err(self.error_with_hir("Fixed construction append does not match its proven accumulator capacity"));
+                    }
                 }
                 let rule = op.rule(
                     shape.element_type,
@@ -125,23 +173,7 @@ impl HirValidator<'_> {
             }
             return Ok(None);
         }
-        let local_function_id = match target {
-            CallTarget::Local(function_id) => Some(*function_id),
-            CallTarget::Generated(identity) => self
-                .module
-                .function_ids_by_generated
-                .get(identity.as_ref())
-                .copied(),
-            CallTarget::ModulePrivate(identity) => self
-                .module
-                .function_ids_by_private_origin
-                .get(identity)
-                .copied(),
-            CallTarget::CrossModule(identity) => {
-                self.module.function_ids_by_origin.get(identity).copied()
-            }
-            CallTarget::External(_) => None,
-        };
+        let local_function_id = self.local_call_target(target);
         let Some(function_id) = local_function_id else {
             let contract = self
                 .module
@@ -228,23 +260,7 @@ impl HirValidator<'_> {
             self.validate_expression(*arg, anchor)?;
         }
 
-        let local_function_id = match target {
-            CallTarget::Local(function_id) => Some(*function_id),
-            CallTarget::Generated(identity) => self
-                .module
-                .function_ids_by_generated
-                .get(identity.as_ref())
-                .copied(),
-            CallTarget::ModulePrivate(identity) => self
-                .module
-                .function_ids_by_private_origin
-                .get(identity)
-                .copied(),
-            CallTarget::CrossModule(identity) => {
-                self.module.function_ids_by_origin.get(identity).copied()
-            }
-            CallTarget::External(_) => None,
-        };
+        let local_function_id = self.local_call_target(target);
 
         if let Some(function_id) = local_function_id {
             let function = self
@@ -480,14 +496,7 @@ impl HirValidator<'_> {
             .type_environment
             .map_shape(self.expression_row(receiver)?.ty)
             .ok_or_else(|| self.error_with_hir("Map operation receiver must have a map type"))?;
-        let op = match op {
-            HirMapOp::Get => MapBuiltinOp::Get,
-            HirMapOp::Contains => MapBuiltinOp::Contains,
-            HirMapOp::Set => MapBuiltinOp::Set,
-            HirMapOp::Remove => MapBuiltinOp::Remove,
-            HirMapOp::Clear => MapBuiltinOp::Clear,
-            HirMapOp::Length => MapBuiltinOp::Length,
-        };
+        let op = map_builtin_op(op);
         let rule = op.rule(
             shape.key_type,
             shape.value_type,
@@ -593,6 +602,9 @@ impl HirValidator<'_> {
             BuiltinCastPolicyId::StringToChar => {
                 (BuiltinCastTarget::String, BuiltinCastTarget::Char)
             }
+            BuiltinCastPolicyId::FoldedCollectionCapacityErasure => {
+                return Err(self.error_with_hir("Folded collection capacity erasure is infallible"));
+            }
         };
         let row = lookup_builtin_evidence(pair.0, pair.1)
             .ok_or_else(|| self.error_with_hir("Cast policy has no builtin evidence"))?;
@@ -653,5 +665,16 @@ impl HirValidator<'_> {
                 crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar::Number(scale),
             )?,
         })
+    }
+}
+
+pub(super) fn map_builtin_op(op: HirMapOp) -> MapBuiltinOp {
+    match op {
+        HirMapOp::Get => MapBuiltinOp::Get,
+        HirMapOp::Contains => MapBuiltinOp::Contains,
+        HirMapOp::Set => MapBuiltinOp::Set,
+        HirMapOp::Remove => MapBuiltinOp::Remove,
+        HirMapOp::Clear => MapBuiltinOp::Clear,
+        HirMapOp::Length => MapBuiltinOp::Length,
     }
 }

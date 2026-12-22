@@ -1,0 +1,20 @@
+Point = (value I32)
+
+answer #I32 = choose()
+
+choose #{ -> I32:
+    return Point(1).size_b(none)
+}
+
+width #I32 = 2
+
+Element = (values [answer I32])
+
+Items as [width Element]
+
+size_b #{this Point, items Items? -> I32:
+    return 2
+}
+
+$runtime
+[:[answer]]

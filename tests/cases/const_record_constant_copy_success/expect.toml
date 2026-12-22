@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["const_record_constant_copy_success copy=other.red value=red"]
+rendered_output_contains = ["const_record_constant_copy_success copy=other.red value=red", "direct=red nested=green named=ordinary runtime=red generic=generic", "copied-lengths=32"]

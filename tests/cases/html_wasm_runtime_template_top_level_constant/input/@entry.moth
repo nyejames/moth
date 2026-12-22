@@ -1,3 +1,4 @@
-PAGE_LABEL #= "runtime_template_value"
+page_label #= "runtime_template_value"
 
-~[:runtime_template_constant [PAGE_LABEL]]
+$runtime
+[:runtime_template_constant [page_label]]

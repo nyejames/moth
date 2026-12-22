@@ -548,6 +548,25 @@ impl ProjectModuleGraph {
         Ok(origins)
     }
 
+    pub(crate) fn build_owned_source_identity_lookup(
+        &self,
+        source_tree_index: &SourceTreeIndex,
+    ) -> FxHashMap<PathBuf, crate::compiler_frontend::semantic_identity::StableOwnedSourceIdentity>
+    {
+        let mut sources = FxHashMap::default();
+        for node in &self.nodes {
+            for source_id in source_tree_index.owned_source_indices(node.module_id()) {
+                let record = source_tree_index.source(*source_id);
+                if let super::source_tree_index::SourceLogicalIdentity::Owned(identity) =
+                    record.logical_identity()
+                {
+                    sources.insert(record.canonical_path().to_path_buf(), identity.clone());
+                }
+            }
+        }
+        sources
+    }
+
     /// Insert one deterministic provider-before-consumer dependency edge.
     ///
     /// The provider must compile before the consumer. Module IDs are validated and self-edges
@@ -771,8 +790,8 @@ impl ProjectModuleGraph {
     /// WHAT: names one module on the cycle in a `project_config::circular_dependency` diagnostic
     ///       carried in its own string and path tables.
     /// WHY: cycles come from authored cross-module and cross-package imports, so they are user
-    ///      diagnostics rather than compiler bugs. The local tables keep the path pairable with
-    ///      the diagnostic batch when it is appended to the build boundary.
+    ///      diagnostics rather than compiler bugs. Checked capture verifies the cycle path against
+    ///      the local tables before the build boundary receives the batch.
     fn cycle_failure(
         &self,
         remaining_providers: &[usize],
@@ -796,12 +815,12 @@ impl ProjectModuleGraph {
         };
         let mut bag = DiagnosticBag::new();
         bag.push(project_config::circular_dependency(path, None));
-        PreparedFailure::Diagnosed(PreparedDiagnosticBatch::capture_from_bag(
+        PreparedFailure::capture_diagnosed(
             bag,
             strings,
             None,
-            Some(std::sync::Arc::new(fork.snapshot_table())),
-        ))
+            Some(std::sync::Arc::new(fork.shared_table())),
+        )
     }
 
     /// A deterministic human-readable description of one module for internal graph failures.

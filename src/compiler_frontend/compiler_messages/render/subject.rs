@@ -10,6 +10,12 @@ use super::context::{
     compact_label_message_text, resolved_label_fact,
 };
 use super::payload::RenderedPayload;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::DUPLICATE_DECLARATION;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
+    InvalidTemplateStructureCode, InvalidTemplateStructureView,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{DiagnosticDescriptor, DiagnosticSeverity};
 use std::path::Path;
@@ -35,6 +41,19 @@ impl<'a> DiagnosticSubject<'a> {
 
     pub(crate) fn descriptor(&self) -> DiagnosticDescriptor {
         self.view.family().descriptor()
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
+        // Both const statement loops and templates use these step diagnostics.
+        match self.view.family_view::<InvalidTemplateStructureView>() {
+            Some(InvalidTemplateStructureView {
+                reason:
+                    InvalidTemplateStructureCode::TemplateLoopStepIsZero
+                    | InvalidTemplateStructureCode::TemplateLoopStepNoProgress,
+                ..
+            }) => "Invalid compile-time loop step",
+            _ => self.descriptor().title,
+        }
     }
 
     /// The primary source position, resolved through the primary site's identity handle.
@@ -64,15 +83,28 @@ impl<'a> DiagnosticSubject<'a> {
         root: &Path,
     ) -> Vec<ResolvedDiagnosticLabel> {
         let types = self.view.types();
+        let primary_site = self.view.primary_site();
         self.view
             .durable_labels()
             .filter_map(|label| {
-                resolved_label_fact(
-                    label.spanned,
-                    context.site_position(label.site),
-                    compact_label_message_text(label.message, types, context),
-                    root,
-                )
+                let position = context.site_position(label.site);
+                // File-wide reservation can select a declaration authored after the rejected name.
+                // Both sites must belong to the same source in this report before their offsets
+                // establish that order.
+                let message = if matches!(label.message, DurableLabelMessage::PreviousDeclaration)
+                    && self.descriptor().code == DUPLICATE_DECLARATION.descriptor().code
+                    && let (SiteRef::Local(primary), SiteRef::Local(related)) =
+                        (primary_site, label.site)
+                    && primary.source() == related.source()
+                    && let (Some(primary_position), Some(related_position)) =
+                        (context.site_position(primary_site), position.as_ref())
+                    && primary_position.byte_range.start < related_position.byte_range.start
+                {
+                    Some("conflicting declaration here".to_owned())
+                } else {
+                    compact_label_message_text(label.message, types, context)
+                };
+                resolved_label_fact(label.spanned, position, message, root)
             })
             .collect()
     }

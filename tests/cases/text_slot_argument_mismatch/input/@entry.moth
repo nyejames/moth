@@ -1,0 +1,3 @@
+wrap #String = [:[from 1]]
+parts #[String] = ["dir/", "file"]
+result = [wrap, parts:]

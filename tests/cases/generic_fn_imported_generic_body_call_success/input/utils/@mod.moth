@@ -1,2 +1,2 @@
 $export
-@internal identity, wrap
+@internal identity, wrap, label

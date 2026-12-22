@@ -1,13 +1,13 @@
 $export
-ExportedStruct = |
+ExportedStruct = (
     value String,
-|
+)
 
 $export
-ExportedChoice ::
+ExportedChoice = (:
     VariantA,
-    VariantB | payload I32 |,
-;
+    VariantB = ( payload I32 ),
+)
 
 $export
 ExportedAlias as String

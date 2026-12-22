@@ -136,9 +136,15 @@ pub(crate) fn rewrite_place_indices(
     let projections: Vec<PlaceProjection> = view
         .projections()
         .map(|projection| match projection {
-            PlaceProjectionView::Field { field, result_type } => {
-                PlaceProjection::Field { field, result_type }
-            }
+            PlaceProjectionView::Field {
+                field,
+                common_index,
+                result_type,
+            } => PlaceProjection::Field {
+                field,
+                common_index,
+                result_type,
+            },
             PlaceProjectionView::Index { index, result_type } => PlaceProjection::Index {
                 index: replacements.get(&index.id()).copied().unwrap_or(index.id()),
                 result_type,

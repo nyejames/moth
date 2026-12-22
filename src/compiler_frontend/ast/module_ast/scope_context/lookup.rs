@@ -10,32 +10,24 @@
 //! (`builders`, `local_declarations`, `diagnostic_sinks`).
 
 use super::*;
-use crate::compiler_frontend::ast::ast_nodes::{DeclarationShell, DeclarationValue};
-use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
-use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::builtins::error_type::is_reserved_parameter_contract_symbol;
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, generics_traits_api, names_declarations,
+    choices_control_flow, generics_traits_api, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidCallShapeReason,
-    InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
+    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidThisUsageReason,
+    NameNamespace, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::headers::binding_environment::{
+    SourceFunctionTarget, predefined_type_alias_collision,
+};
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
-use crate::compiler_frontend::value_mode::ValueMode;
 use std::borrow::Cow;
 
-/// Raw declaration lookup distinguishes ordinary values, pending numeric bindings and Route
-/// parameters. Value consumers use `get_value_reference`; only Route argument roots use the
-/// dedicated forwarding accessor.
+/// A local or source-visible declaration, including a pending numeric binding.
 pub(crate) enum ScopeDeclarationRef<'a> {
     Local {
         declaration: Rc<Declaration>,
@@ -46,61 +38,15 @@ pub(crate) enum ScopeDeclarationRef<'a> {
         binding: crate::compiler_frontend::ast::numeric_construction::NumericBindingId,
         binding_span: Option<SourceSpan>,
     },
-    RouteParameter(RouteParameterReference<'a>),
 }
 
-/// A Route parameter visible only to the direct forwarding argument path.
-pub(crate) struct RouteParameterReference<'a> {
-    declaration: RouteParameterDeclaration<'a>,
-    input_type: Option<TypeId>,
-}
-
-enum RouteParameterDeclaration<'a> {
-    Local {
-        declaration: Rc<Declaration>,
-        binding_span: Option<SourceSpan>,
-    },
-    Shared(&'a Declaration),
-}
-
-impl RouteParameterReference<'_> {
-    pub(crate) fn declaration(&self) -> &Declaration {
-        match &self.declaration {
-            RouteParameterDeclaration::Local { declaration, .. } => declaration,
-            RouteParameterDeclaration::Shared(declaration) => declaration,
-        }
-    }
-
-    pub(crate) fn input_type(&self) -> Option<TypeId> {
-        self.input_type
-    }
-}
-
-/// A declaration reference that is legal for ordinary value consumers.
-///
-/// WHAT: excludes Route parameters at the lookup boundary and preserves unresolved numeric
-///       bindings without manufacturing a declaration.
-/// WHY: Route parameters are capabilities, not ordinary values; all normal reads receive this
-///      restricted type, while direct route forwarding uses `RouteParameterReference`.
-pub(crate) enum ValueDeclarationRef<'a> {
-    Local {
-        declaration: Rc<Declaration>,
-        binding_span: Option<SourceSpan>,
-    },
-    Shared(&'a Declaration),
-    PendingNumeric {
-        binding: crate::compiler_frontend::ast::numeric_construction::NumericBindingId,
-        binding_span: Option<SourceSpan>,
-    },
-}
-
-impl ValueDeclarationRef<'_> {
+impl ScopeDeclarationRef<'_> {
     /// Return a borrowed view of a declaration that already has a selected type.
     pub(crate) fn ready_declaration(&self) -> Option<&Declaration> {
         match self {
-            ValueDeclarationRef::Local { declaration, .. } => Some(declaration.as_ref()),
-            ValueDeclarationRef::Shared(declaration) => Some(declaration),
-            ValueDeclarationRef::PendingNumeric { .. } => None,
+            Self::Local { declaration, .. } => Some(declaration.as_ref()),
+            Self::Shared(declaration) => Some(declaration),
+            Self::PendingNumeric { .. } => None,
         }
     }
 
@@ -108,21 +54,10 @@ impl ValueDeclarationRef<'_> {
         &self,
     ) -> Option<crate::compiler_frontend::ast::numeric_construction::NumericBindingId> {
         match self {
-            ValueDeclarationRef::PendingNumeric { binding, .. } => Some(*binding),
+            Self::PendingNumeric { binding, .. } => Some(*binding),
             _ => None,
         }
     }
-
-    pub(crate) fn binding_span(&self) -> Option<SourceSpan> {
-        match self {
-            ValueDeclarationRef::Local { binding_span, .. }
-            | ValueDeclarationRef::PendingNumeric { binding_span, .. } => *binding_span,
-            ValueDeclarationRef::Shared(declaration) => declaration.binding_span,
-        }
-    }
-}
-
-impl ScopeDeclarationRef<'_> {
     /// The authored binding location of the referenced declaration, when it has one.
     ///
     /// WHAT: locals and pending bindings use their frame entry; shared declarations use the
@@ -134,27 +69,8 @@ impl ScopeDeclarationRef<'_> {
             ScopeDeclarationRef::Local { binding_span, .. }
             | ScopeDeclarationRef::PendingNumeric { binding_span, .. } => *binding_span,
             ScopeDeclarationRef::Shared(declaration) => declaration.binding_span,
-            ScopeDeclarationRef::RouteParameter(reference) => match &reference.declaration {
-                RouteParameterDeclaration::Local { binding_span, .. } => *binding_span,
-                RouteParameterDeclaration::Shared(declaration) => declaration.binding_span,
-            },
         }
     }
-}
-
-// Route parameter declarations are intentionally not exposed through `ready_declaration`.
-// Ordinary consumers must use `ValueDeclarationRef`, which cannot represent a Route parameter.
-
-/// Resolved struct constructor metadata for identifier-led expression dispatch.
-///
-/// WHAT: carries canonical nominal identity plus the original AST field declarations used for
-/// constructor defaults.
-/// WHY: constructor routing uses canonical nominal identity and each field's folded content handle.
-pub(crate) struct SourceStructConstructor<'a> {
-    pub(crate) struct_path: PathId,
-    pub(crate) fields: &'a [Declaration],
-    pub(crate) struct_value_mode: &'a ValueMode,
-    pub(crate) type_id: TypeId,
 }
 
 impl ScopeContext {
@@ -168,22 +84,10 @@ impl ScopeContext {
         {
             match slot {
                 LocalDeclarationSlot::Ready(declaration) => {
-                    let reference = match self.route_input_type(&declaration) {
-                        Some(input_type) => {
-                            ScopeDeclarationRef::RouteParameter(RouteParameterReference {
-                                declaration: RouteParameterDeclaration::Local {
-                                    declaration,
-                                    binding_span,
-                                },
-                                input_type,
-                            })
-                        }
-                        None => ScopeDeclarationRef::Local {
-                            declaration,
-                            binding_span,
-                        },
-                    };
-                    return Some(reference);
+                    return Some(ScopeDeclarationRef::Local {
+                        declaration,
+                        binding_span,
+                    });
                 }
                 LocalDeclarationSlot::Pending { binding, domain } => {
                     // A pending binding from another independent body root is not visible here:
@@ -215,15 +119,7 @@ impl ScopeContext {
                     .get_by_path(canonical_path)
                 && !declaration.is_receiver_function()
             {
-                return Some(match self.route_input_type(declaration) {
-                    Some(input_type) => {
-                        ScopeDeclarationRef::RouteParameter(RouteParameterReference {
-                            declaration: RouteParameterDeclaration::Shared(declaration),
-                            input_type,
-                        })
-                    }
-                    None => ScopeDeclarationRef::Shared(declaration),
-                });
+                return Some(ScopeDeclarationRef::Shared(declaration));
             }
             // file_visibility is set but name not found — do not fall back.
             // This ensures dependency aliases hide the original name.
@@ -232,69 +128,15 @@ impl ScopeContext {
         self.shared
             .top_level_declarations
             .get_visible_non_receiver_by_name(*name, self.visible_declaration_ids.as_deref())
-            .map(|declaration| match self.route_input_type(declaration) {
-                Some(input_type) => ScopeDeclarationRef::RouteParameter(RouteParameterReference {
-                    declaration: RouteParameterDeclaration::Shared(declaration),
-                    input_type,
-                }),
-                None => ScopeDeclarationRef::Shared(declaration),
-            })
-    }
-    /// The outer `None` means this is not a Route parameter; the inner `None` means zero input.
-    fn route_input_type(&self, declaration: &Declaration) -> Option<Option<TypeId>> {
-        self.enclosing_callable
-            .as_deref()
-            .and_then(|callable| callable.parameter_contract(declaration.id))
-            .and_then(|contract| match contract {
-                ParameterContract::Route { input } => Some(input),
-                ParameterContract::Value | ParameterContract::Wire => None,
-            })
+            .map(ScopeDeclarationRef::Shared)
     }
 
-    /// Resolve a Route parameter only for the direct call-argument forwarding path.
-    pub(crate) fn get_route_argument_reference(
-        &self,
-        name: &StringId,
-    ) -> Option<RouteParameterReference<'_>> {
-        match self.get_reference(name)? {
-            ScopeDeclarationRef::RouteParameter(reference) => Some(reference),
-            ScopeDeclarationRef::Local { .. }
-            | ScopeDeclarationRef::Shared(_)
-            | ScopeDeclarationRef::PendingNumeric { .. } => None,
-        }
-    }
-
-    /// Resolve an ordinary value name, rejecting Route parameters at the shared lookup boundary.
-    pub(crate) fn get_value_reference<'a>(
-        &'a self,
-        name: &StringId,
-        span: Option<SourceSpan>,
-    ) -> Result<Option<ValueDeclarationRef<'a>>, DiagnosticDraft> {
-        match self.get_reference(name) {
-            Some(ScopeDeclarationRef::Local {
-                declaration,
-                binding_span,
-            }) => Ok(Some(ValueDeclarationRef::Local {
-                declaration,
-                binding_span,
-            })),
-            Some(ScopeDeclarationRef::Shared(declaration)) => {
-                Ok(Some(ValueDeclarationRef::Shared(declaration)))
-            }
-            Some(ScopeDeclarationRef::PendingNumeric {
-                binding,
-                binding_span,
-            }) => Ok(Some(ValueDeclarationRef::PendingNumeric {
-                binding,
-                binding_span,
-            })),
-            Some(ScopeDeclarationRef::RouteParameter(_)) => Err(calls_data::invalid_call_shape(
-                InvalidCallShapeReason::RouteParameterRead,
-                None,
-                span,
-            )),
-            None => Ok(None),
-        }
+    /// Read an occurrence already bound in the defining header's file visibility.
+    ///
+    /// WHY: header binding proved this path against that file's visibility, so this read must not
+    ///      repeat a visibility check. Callers may only pass a path the binder already selected.
+    pub(crate) fn bound_module_declaration(&self, path: &PathId) -> Option<&Declaration> {
+        self.shared.top_level_declarations.get_by_path(path)
     }
 
     /// Source-visible spelling of a declaration, for diagnostic text.
@@ -343,6 +185,10 @@ impl ScopeContext {
         span: Option<SourceSpan>,
         string_table: &StringTable,
     ) -> Option<DiagnosticDraft> {
+        if let Some(diagnostic) = predefined_type_alias_collision(name, span, string_table) {
+            return Some(diagnostic);
+        }
+
         if self
             .trait_environment()
             .core_trait_id_for_name(name, string_table)
@@ -351,18 +197,6 @@ impl ScopeContext {
             return Some(names_declarations::reserved_name_collision(
                 name,
                 ReservedNameOwner::CoreTrait,
-                span,
-            ));
-        }
-
-        // `Wire` and `Route` are compiler-owned parameter-contract heads. Every binding kind that
-        // shares this check (parameters, loop, match, multi-bind, catch and body-local
-        // declarations) must reserve them, because the contract spelling is only meaningful in
-        // parameter position and a same-named binding would make the signature ambiguous.
-        if is_reserved_parameter_contract_symbol(string_table.resolve(name)) {
-            return Some(names_declarations::reserved_name_collision(
-                name,
-                ReservedNameOwner::ParameterContract,
                 span,
             ));
         }
@@ -461,7 +295,7 @@ impl ScopeContext {
         &self,
         this_id: StringId,
         span: SourceSpan,
-    ) -> Result<ValueDeclarationRef<'_>, DiagnosticDraft> {
+    ) -> Result<ScopeDeclarationRef<'_>, DiagnosticDraft> {
         if self.is_assignment_target_unavailable(this_id) {
             return Err(names_declarations::invalid_assignment_target(
                 InvalidAssignmentTargetReason::UnavailableInCatchRecovery,
@@ -472,13 +306,12 @@ impl ScopeContext {
             ));
         }
 
-        self.get_value_reference(&this_id, Some(span))?
-            .ok_or_else(|| {
-                generics_traits_api::invalid_this_usage(
-                    InvalidThisUsageReason::NotInReceiverMethod,
-                    Some(span),
-                )
-            })
+        self.get_reference(&this_id).ok_or_else(|| {
+            generics_traits_api::invalid_this_usage(
+                InvalidThisUsageReason::NotInReceiverMethod,
+                Some(span),
+            )
+        })
     }
 
     /// Resolve a source-visible value name for a place root, preserving namespace diagnostics.
@@ -486,32 +319,33 @@ impl ScopeContext {
         &self,
         name: StringId,
         span: SourceSpan,
-    ) -> Result<ValueDeclarationRef<'_>, DiagnosticDraft> {
-        self.get_value_reference(&name, Some(span))?.ok_or_else(|| {
-            if self.is_visible_type_alias_name(name) {
-                names_declarations::namespace_misuse(
-                    name,
-                    NameNamespace::Value,
-                    NameNamespace::Type,
-                    Some(span),
-                )
-            } else {
-                self.unknown_unqualified_value_name(name, span)
-            }
-        })
+        string_table: &StringTable,
+    ) -> Result<ScopeDeclarationRef<'_>, DiagnosticDraft> {
+        self.get_reference(&name)
+            .ok_or_else(|| self.unresolved_unqualified_value_name(name, span, string_table))
     }
 
-    /// Diagnose an unqualified unknown value, offering namespace qualification when unique.
+    /// Diagnose a non-value name, distinguishing visible aliases from unknown names.
     ///
     /// WHAT: scans visible namespace records only after ordinary value lookup has failed.
     /// WHY: expression identifiers and place roots share this error path. A constant context
     ///      additionally recognises a runtime-root binding, whose name is absent from ordinary
     ///      visibility because the compiler-owned entry body is not a module declaration.
-    pub(crate) fn unknown_unqualified_value_name(
+    pub(crate) fn unresolved_unqualified_value_name(
         &self,
         name: StringId,
         span: SourceSpan,
+        string_table: &StringTable,
     ) -> DiagnosticDraft {
+        if self.is_visible_type_alias_name(name, string_table) {
+            return names_declarations::namespace_misuse(
+                name,
+                NameNamespace::Value,
+                NameNamespace::Type,
+                Some(span),
+            );
+        }
+
         let visibility = self.shared.file_visibility.as_ref();
         if self.kind.is_constant_context()
             && let Some(declaration_span) = visibility
@@ -595,63 +429,6 @@ impl ScopeContext {
             .get(function_path)
     }
 
-    /// Return the semantic role of a declaration without inspecting display-only type spelling.
-    ///
-    /// WHAT: falls back to expression classification for body-local declarations that are
-    ///       not in the precomputed semantic table. Template constness is classified through
-    ///       the module store so composed views retain their exact root and overlay identity.
-    pub(crate) fn semantic_kind_for_declaration(
-        &self,
-        declaration: &Declaration,
-        expression_builder: &AstExpressionBuilder,
-        const_values: &ConstValueStore,
-    ) -> Result<DeclarationSemanticKind, TemplateError> {
-        if let Some(kind) = self
-            .lookups
-            .as_ref()
-            .and_then(|lookups| lookups.declaration_semantics.kind_for_path(&declaration.id))
-        {
-            return Ok(kind);
-        }
-
-        let kind = match &declaration.value {
-            DeclarationValue::Shell(DeclarationShell::Function { .. }) => {
-                DeclarationSemanticKind::Function
-            }
-            DeclarationValue::Shell(DeclarationShell::Struct) => DeclarationSemanticKind::Struct,
-            DeclarationValue::Shell(DeclarationShell::Choice) => DeclarationSemanticKind::Choice,
-            DeclarationValue::StructDefinition(_) => DeclarationSemanticKind::Value,
-            DeclarationValue::Shell(DeclarationShell::TypeAlias) | DeclarationValue::Absent => {
-                DeclarationSemanticKind::Value
-            }
-            DeclarationValue::PendingConstant | DeclarationValue::Default(_) => {
-                DeclarationSemanticKind::Constant
-            }
-            DeclarationValue::Initializer(expression_id) => {
-                let expression = expression_builder.view(*expression_id)?;
-                let value_is_compile_time_constant = expression
-                    .const_value_kind_with_template_classifier(const_values, &mut |template| {
-                        classify_template_from_effective_tir(
-                            template,
-                            &self.template_ir_store,
-                            expression_builder,
-                            const_values,
-                            Some(self.external_package_registry.as_ref()),
-                        )
-                    })?
-                    .is_compile_time_value();
-
-                if value_is_compile_time_constant {
-                    DeclarationSemanticKind::Constant
-                } else {
-                    DeclarationSemanticKind::Value
-                }
-            }
-        };
-
-        Ok(kind)
-    }
-
     /// Resolve a source declaration's callable contract and execution classification.
     ///
     /// WHAT: reads the one resolved row that owns both facts, canonical signature table first and
@@ -677,6 +454,7 @@ impl ScopeContext {
             .and_then(|signatures| {
                 signatures
                     .borrow()
+                    .signatures
                     .get(&declaration.id)
                     .map(|resolved| (Cow::Owned(resolved.signature.clone()), resolved.evaluation))
             })
@@ -741,61 +519,6 @@ impl ScopeContext {
             && !lookups.module_symbols.module_file_paths.is_empty()
     }
 
-    /// Resolve constructor metadata for a source struct declaration.
-    pub(crate) fn source_struct_constructor<'a>(
-        &'a self,
-        declaration: &'a Declaration,
-        type_environment: &TypeEnvironment,
-        expression_builder: &AstExpressionBuilder,
-        const_values: &ConstValueStore,
-    ) -> Result<Option<SourceStructConstructor<'a>>, TemplateError> {
-        if self.semantic_kind_for_declaration(declaration, expression_builder, const_values)?
-            != DeclarationSemanticKind::Struct
-        {
-            return Ok(None);
-        }
-
-        let type_id = declaration.type_id;
-        // The semantic check above confirmed this declaration is a struct, so
-        // the nominal type path must be registered. A missing path is a compiler
-        // invariant violation, not a user-facing diagnostic.
-        let struct_path = type_environment
-            .nominal_path(type_id)
-            .ok_or_else(|| {
-                TemplateError::from(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Struct declaration did not resolve to a nominal type path.",
-                ))
-            })?
-            .to_owned();
-        let fields = self
-            .resolved_struct_fields_by_path
-            .as_ref()
-            .and_then(|map| map.get(&struct_path))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-
-        Ok(Some(SourceStructConstructor {
-            struct_path,
-            fields,
-            struct_value_mode: &declaration.value_mode,
-            type_id,
-        }))
-    }
-
-    /// Return whether a source declaration is a choice type.
-    pub(crate) fn is_source_choice_declaration(
-        &self,
-        declaration: &Declaration,
-        expression_builder: &AstExpressionBuilder,
-        const_values: &ConstValueStore,
-    ) -> Result<bool, TemplateError> {
-        Ok(
-            self.semantic_kind_for_declaration(declaration, expression_builder, const_values)?
-                == DeclarationSemanticKind::Choice,
-        )
-    }
-
     /// Resolves the receiver method for `value.method_name(...)` on a value of `receiver`.
     ///
     /// WHAT: a file-visible binding of `method_name` wins when it names a method on this
@@ -845,6 +568,42 @@ impl ScopeContext {
             .iter()
             .find(|entry| &entry.source_file == current_source_file)
             .or_else(|| entries.first())
+    }
+
+    /// The exact receiver method identity whose signature is still pending.
+    /// The ordinary lookup runs first. Pending method identities never become callable rows.
+    pub(crate) fn pending_receiver_method(
+        &self,
+        receiver: &ReceiverKey,
+        method_name: StringId,
+    ) -> Option<PendingReceiverMethod> {
+        let preparation = self.early_const_function_signatures.as_ref()?.borrow();
+        let pending = preparation
+            .pending_receivers
+            .get(&(receiver.clone(), method_name))
+            .copied()?;
+        // Valid same-file pending methods travel with the receiver value across files.
+        // Wrong-file pending declarations stay visible only in their declaring file or when
+        // explicitly imported into file visibility.
+        let same_file_owner = matches!(receiver, ReceiverKey::Custom(path)
+            if preparation
+                .nominal_source_by_path
+                .as_deref()
+                .and_then(|sources| sources.get(path))
+                == Some(&pending.source_file));
+        if same_file_owner || self.source_file_scope.as_ref() == Some(&pending.source_file) {
+            return Some(pending);
+        }
+        let visible = self
+            .file_visibility
+            .as_ref()
+            .and_then(|visibility| visibility.visible_receiver_methods.get(&method_name))
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.target.local_path() == &pending.path)
+            });
+        visible.then_some(pending)
     }
 
     /// Returns the value-carried receiver method for `receiver` and `method_name`.
@@ -945,12 +704,14 @@ impl ScopeContext {
     ///
     /// WHAT: used by expression parsing to give a precise diagnostic when a type alias
     /// is mistakenly used in value position.
-    pub(crate) fn is_visible_type_alias_name(&self, name: StringId) -> bool {
-        self.shared
-            .file_visibility
-            .as_ref()
-            .is_some_and(|file_visibility| {
-                file_visibility.visible_type_alias_names.contains_key(&name)
-            })
+    fn is_visible_type_alias_name(&self, name: StringId, string_table: &StringTable) -> bool {
+        string_table.resolve(name) == STRING_TYPE_SPELLING
+            || self
+                .shared
+                .file_visibility
+                .as_ref()
+                .is_some_and(|file_visibility| {
+                    file_visibility.visible_type_alias_names.contains_key(&name)
+                })
     }
 }

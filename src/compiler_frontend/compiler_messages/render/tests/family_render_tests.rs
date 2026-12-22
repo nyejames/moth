@@ -15,7 +15,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
-    self, InvalidAssignmentTargetView, UnknownTypeNameView,
+    self, InvalidAssignmentTargetView, MissingAnonymousReceiverView, UnknownTypeNameView,
+    UnsupportedRuntimeMemberView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
@@ -23,7 +24,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
     self, InvalidExpressionView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    self, UnsupportedOperatorTypesView,
+    self, InvalidMutableAccessView, ReadOnlyAccess, UnsupportedOperatorTypesView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
@@ -40,21 +41,21 @@ use crate::compiler_frontend::compiler_messages::render::{
 use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, CompileTimeEvaluationErrorReason,
     DeferredFeatureReason, DependencyClauseKind, DiagnosticBag,
-    DiagnosticCompoundAssignmentOperator, DiagnosticOperator, DiagnosticSeverity,
+    DiagnosticCompoundAssignmentOperator, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
     ExternalJsAnnotationDirective, ExternalJsDeclarationKind, GenericApplicationErrorReason,
     InvalidAssignmentTargetReason, InvalidBuiltinCallReason, InvalidCallShapeReason,
     InvalidCastReason, InvalidChoiceVariantReason, InvalidCollectionTypeReason,
     InvalidConfigReason, InvalidDependencyClauseReason, InvalidExportRouteReason,
     InvalidExpressionReason, InvalidExternalModuleReason, InvalidFallibleHandlingReason,
     InvalidFunctionSignatureReason, InvalidGenericParameterReason, InvalidImportPathReason,
-    InvalidReceiverCallReason, InvalidSignatureMemberReason, InvalidStandaloneStatementReason,
-    InvalidStatementPositionReason, InvalidStringEscapeReason, InvalidTemplateDirectiveReason,
-    InvalidTemplateStructureReason, InvalidTraitKeywordUsageReason, InvalidTypeAnnotationReason,
-    NameNamespace, NamespaceMemberRole, NamespaceRecordKind, NamespaceTypeValueMisuseKind,
-    PathKind, ReceiverCallKind, TypeAnnotationContext, TypeMismatchContext, UnknownTypeNameSite,
-    ValueReceiverContext,
+    InvalidMutableAccessReason, InvalidReceiverCallReason, InvalidSignatureMemberReason,
+    InvalidStandaloneStatementReason, InvalidStatementPositionReason, InvalidStringEscapeReason,
+    InvalidTemplateDirectiveReason, InvalidTemplateStructureReason, InvalidTraitKeywordUsageReason,
+    InvalidTypeAnnotationReason, NameNamespace, NamespaceMemberRole, NamespaceRecordKind,
+    NamespaceTypeValueMisuseKind, PathKind, ReceiverCallKind, TypeAnnotationContext,
+    TypeMismatchContext, UnknownTypeNameSite, ValueReceiverContext,
 };
-use crate::compiler_frontend::datatypes::definitions::StructTypeDefinition;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, builtin_type_ids};
@@ -68,6 +69,82 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
 use std::path::Path;
 use std::sync::Arc;
+
+#[test]
+fn immutable_place_renders_the_read_only_restriction_and_source() {
+    let mut string_table = StringTable::new();
+    let actor = string_table.intern("result");
+    let source = string_table.intern("items");
+    let cases = [
+        (
+            None,
+            None,
+            "Cannot mutably access immutable local `result`.",
+        ),
+        (
+            Some(ReadOnlyAccess::Inherited),
+            Some(source),
+            "Cannot mutably access `result` through read-only access inherited from `items`.",
+        ),
+        (
+            Some(ReadOnlyAccess::Inherited),
+            None,
+            "Cannot mutably access `result` because this access path is read-only.",
+        ),
+        (
+            Some(ReadOnlyAccess::RetainedReference),
+            Some(source),
+            "Cannot mutate the value stored in `result` through a read-only reference from `items`.",
+        ),
+        (
+            Some(ReadOnlyAccess::RetainedReference),
+            None,
+            "Cannot mutate the value stored in `result` because its retained reference is read-only.",
+        ),
+    ];
+
+    for (restriction, source, expected) in cases {
+        let source = source.map(DiagnosticPlace::Local);
+        let draft = if let Some(restriction) = restriction {
+            types_borrows_targets::read_only_mutable_access(
+                DiagnosticPlace::Local(actor),
+                restriction,
+                source.clone(),
+                None,
+            )
+        } else {
+            types_borrows_targets::invalid_mutable_access(
+                DiagnosticPlace::Local(actor),
+                InvalidMutableAccessReason::ImmutablePlace,
+                None,
+                None,
+                None,
+            )
+        };
+        let compact = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let view = compact.first().expect("permission diagnostic compacts");
+        let facts = view
+            .family_view::<InvalidMutableAccessView>()
+            .expect("permission facts");
+        assert_eq!(
+            facts.place.diagnostic_place(),
+            DiagnosticPlace::Local(actor)
+        );
+        assert_eq!(facts.reason, InvalidMutableAccessReason::ImmutablePlace);
+        assert_eq!(facts.read_only_access, restriction);
+        assert_eq!(
+            facts.related_place.map(|place| place.diagnostic_place()),
+            source
+        );
+        assert_eq!(
+            view.reason_key(),
+            Some("invalid_mutable_access.immutable_place")
+        );
+
+        let context = DiagnosticRenderContext::new(&string_table);
+        assert_eq!(terminal::format_guidance_view(view, context), [expected]);
+    }
+}
 
 #[test]
 fn severity_override_on_a_family_changes_only_the_severity_letter() {
@@ -137,6 +214,42 @@ fn assert_rendered_diagnostic_hides_internal_names(rendered: &str) {
             "renderer leaked internal name '{internal_name}' in: {rendered}",
         );
     }
+}
+
+#[test]
+fn anonymous_receiver_and_runtime_member_diagnostics_keep_their_type_reasons() {
+    let mut string_table = StringTable::new();
+    let path = string_table.intern("settings.renderer");
+
+    let missing = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::missing_anonymous_receiver(None)),
+        None,
+    );
+    let view = missing
+        .first()
+        .expect("missing receiver diagnostic compacts");
+    assert!(view.family_view::<MissingAnonymousReceiverView>().is_some());
+    let message =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+    assert!(message.contains("MOTH-TYPE-0006"), "{message}");
+    assert!(message.contains("established receiving type"), "{message}");
+
+    let unsupported = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::unsupported_runtime_member(path, None)),
+        None,
+    );
+    let view = unsupported
+        .first()
+        .expect("unsupported member diagnostic compacts");
+    assert!(view.family_view::<UnsupportedRuntimeMemberView>().is_some());
+    let message =
+        terse::format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+    assert!(message.contains("MOTH-TYPE-0007"), "{message}");
+    assert!(message.contains("`settings.renderer`"), "{message}");
+    assert!(
+        message.contains("cannot be materialised at runtime"),
+        "{message}"
+    );
 }
 
 fn render_invalid_call_shape(
@@ -403,6 +516,17 @@ fn syntax_and_choice_renderers_use_user_facing_messages_not_reason_debug_names()
             ),
             "Unit variant 'Status::Ready' cannot be called with empty parentheses",
             "UnitVariantWithParentheses",
+        ),
+        (
+            choices_control_flow::invalid_choice_variant(
+                InvalidChoiceVariantReason::VariantMissingParentheses,
+                Some(choice_name),
+                Some(variant_name),
+                Vec::new(),
+                None,
+            ),
+            "Variant 'Status::Ready' has fields and requires constructor parentheses. Use `()` when all fields have defaults.",
+            "VariantMissingParentheses",
         ),
     ];
     for (draft, expected_message, debug_name) in cases {
@@ -892,11 +1016,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             names_declarations::invalid_signature_member(
-                InvalidSignatureMemberReason::ChoicePayloadDefaultValue,
+                InvalidSignatureMemberReason::MutableField,
                 None,
             ),
-            "Choice payload fields cannot have default values.",
-            "ChoicePayloadDefaultValue",
+            "Fields cannot be marked mutable. Use a mutable parent or capture and mark the write with `~`.",
+            "MutableField",
         ),
         (
             names_declarations::invalid_signature_member(
@@ -968,11 +1092,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
             calls_data::invalid_collection_type(
                 InvalidCollectionTypeReason::InitializerExceedsFixedCapacity {
                     capacity: 2,
-                    length: 3,
+                    length: Some(3),
                 },
                 None,
             ),
-            "Collection literal has more items than the fixed collection capacity allows.",
+            "Collection construction has an upper bound of 3 elements, exceeding fixed capacity 2.",
             "InitializerExceedsFixedCapacity",
         ),
         (
@@ -985,19 +1109,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandEmptyLiteralAmbiguous,
+                InvalidCollectionTypeReason::ShorthandCapacityNotAllowed,
                 None,
             ),
-            "Capacity-only shorthand requires a non-empty collection literal so the element type can be inferred.",
-            "ShorthandEmptyLiteralAmbiguous",
-        ),
-        (
-            calls_data::invalid_collection_type(
-                InvalidCollectionTypeReason::ShorthandNonLiteralRhs,
-                None,
-            ),
-            "Capacity-only shorthand requires a collection literal initializer.",
-            "ShorthandNonLiteralRhs",
+            "A fixed collection type requires both a capacity and an element type.",
+            "ShorthandCapacityNotAllowed",
         ),
         (
             generics_traits_api::invalid_generic_parameter(
@@ -1106,32 +1222,6 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
 }
 
 #[test]
-fn invalid_match_guard_uses_its_typed_reason() {
-    use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
-        InvalidMatchGuardView, invalid_match_guard,
-    };
-    use crate::compiler_frontend::compiler_messages::InvalidMatchGuardReason;
-
-    let string_table = StringTable::new();
-    let diagnostic = invalid_match_guard(InvalidMatchGuardReason::SideEffectingPrelude, None);
-    let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
-    let view = compact.first().expect("match guard diagnostic compacts");
-    assert!(view.family_view::<InvalidMatchGuardView>().is_some());
-    assert_eq!(
-        view.reason_key(),
-        Some("invalid_match_guard.side_effecting_prelude")
-    );
-    let context = DiagnosticRenderContext::new(&string_table);
-    assert_eq!(
-        terminal::format_guidance_view(view, context),
-        vec!["Match guards must be pure Bool expressions and cannot lower to side-effect statements.".to_owned()]
-    );
-    assert!(
-        terse::format_terse_diagnostic_view(view, context)
-            .contains("Match guards must be pure Bool expressions")
-    );
-}
-#[test]
 fn invalid_expression_renderers_keep_structured_reason_prose() {
     let string_table = StringTable::new();
     let cases = [
@@ -1156,13 +1246,8 @@ fn invalid_expression_renderers_keep_structured_reason_prose() {
             "ExtensionlessFileValue",
         ),
         (
-            InvalidExpressionReason::EmptyRuntimeAnonymousRecord,
-            "Empty anonymous records are outside the initial runtime surface.",
-            "EmptyRuntimeAnonymousRecord",
-        ),
-        (
             InvalidExpressionReason::AnonymousRecordFieldNotNamed,
-            "Each const-record parameter needs a value. Write `name = value`.",
+            "Each anonymous literal field needs a value. Write `name = value`.",
             "AnonymousRecordFieldNotNamed",
         ),
         (
@@ -1352,22 +1437,22 @@ fn propagation_boundary_renderers_preserve_authored_count_and_semantic_error_typ
     let error_path = path_fork
         .try_intern_portable_path("ParseFailure", &mut string_table)
         .expect("type path fits");
-    let (_, produced_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, produced_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: error_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let entry_error_path = path_fork
         .try_intern_portable_path("Error", &mut string_table)
         .expect("entry type path fits");
-    let (_, entry_error_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, entry_error_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: entry_error_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
     let path_table = path_fork.snapshot_table();
     for count in [2, 5] {
@@ -1418,17 +1503,17 @@ fn propagation_boundary_renderers_preserve_authored_count_and_semantic_error_typ
     assert_eq!(
         view.types()
             .shape(facts.first_error_type.expect("produced error type")),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: error_path,
-            const_record: false
+            has_variants: false
         }
     );
     assert_eq!(
         view.types()
             .shape(facts.second_error_type.expect("entry error type")),
-        TypeDisplayShape::Struct {
+        TypeDisplayShape::Custom {
             path: entry_error_path,
-            const_record: false
+            has_variants: false,
         }
     );
     let context = DiagnosticRenderContext::new(&string_table).with_path_table(&path_table);
@@ -1569,7 +1654,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             None,
         ),
         templates::invalid_template_structure(
-            InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred,
+            InvalidTemplateStructureReason::TemplatePatternSubjectNotConst,
             None,
         ),
         templates::invalid_template_structure(
@@ -1600,7 +1685,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             None,
             None,
         ),
-        names_declarations::deferred_feature_reason(DeferredFeatureReason::AsyncBlock, None),
+        names_declarations::deferred_feature_reason(DeferredFeatureReason::CallbackSlot, None),
     ];
     let compact = compact_bag_for_test(DiagnosticBag::from_diagnostics(drafts), None);
     let rendered = compact
@@ -1620,15 +1705,113 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         "Config declarations cannot depend on runtime evaluation",
         "User-defined cast evidence must be fully evaluable at compile time",
         "`value String? = none`",
-        "future language support",
+        "Callback slots are not supported yet",
         "This template must be fully evaluated at compile time",
-        "optional value's presence cannot be determined at compile time",
+        "the pattern subject cannot be evaluated at compile time",
     ] {
         assert!(
             rendered.contains(expected),
             "expected source-language text '{expected}' in: {rendered}"
         );
     }
+}
+
+#[test]
+fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
+    use InvalidTemplateStructureReason as Reason;
+    let mut types = TypeEnvironment::new();
+    let numbers = types.intern_collection(builtin_type_ids::fixed_scalar(FixedScalar::I32), None);
+    let strings = StringTable::new();
+    let paths = PathInternerFork::empty().snapshot_table();
+    let cases = [
+        (
+            Reason::SpreadRequiresCollection {
+                type_id: builtin_type_ids::BOOL,
+            },
+            "invalid_template_structure.spread_requires_collection",
+            "A spread needs a non-optional ordered collection or String. Found Bool.",
+        ),
+        (
+            Reason::SpreadRequiresString { type_id: numbers },
+            "invalid_template_structure.spread_requires_string",
+            "A spread into text needs a String. Found [I32].",
+        ),
+        (
+            Reason::SpreadInSlotArgument,
+            "invalid_template_structure.spread_in_slot_argument",
+            "Pass the value as one argument, as in `[img, logo:Alt]`.",
+        ),
+        (
+            Reason::SpreadRequiresCompletedValue,
+            "invalid_template_structure.spread_requires_completed_value",
+            "Apply the wrapper first, as in `[card:]`.",
+        ),
+    ];
+    for (reason, key, message) in cases {
+        let report = compact_bag_for_test(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            Some(&types),
+        );
+        let view = report.first().unwrap();
+        assert_eq!(view.reason_key(), Some(key));
+        let context = DiagnosticRenderContext::new(&strings).with_path_table(&paths);
+        let terminal = terminal::format_guidance_view(view, context).join("\n");
+        let terse = terse::format_terse_diagnostic_view(view, context);
+        assert!(terminal.contains(message), "{terminal}");
+        assert!(terse.contains(message), "{terse}");
+    }
+}
+
+#[test]
+fn const_loop_step_diagnostics_use_a_heading_shared_by_statements_and_templates() {
+    for (reason, title) in [
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepIsZero,
+            "Invalid compile-time loop step",
+        ),
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepNoProgress,
+            "Invalid compile-time loop step",
+        ),
+        (
+            InvalidTemplateStructureReason::TemplateLoopStepNotConst,
+            "Invalid template structure",
+        ),
+    ] {
+        let prepared = PreparedDiagnosticBatch::capture_from_bag(
+            DiagnosticBag::from(templates::invalid_template_structure(reason, None)),
+            StringTable::new(),
+            None,
+            None,
+        );
+        let failure = finish_prepared_batch(prepared, StringTable::new());
+        let html = dev_server::render_compilation_result_html(&failure, Path::new("/tmp"));
+        assert!(
+            html.contains(&format!(r#"<span class="kind">{title}</span>"#)),
+            "wrong heading for {reason:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn direct_config_import_diagnostic_names_the_config_and_preserves_the_extensionless_alias() {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let alias = path_fork
+        .try_intern_portable_path("input/config_alias", &mut string_table)
+        .expect("test path fits");
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from(imports::direct_special_file_import(alias, None)),
+        None,
+    );
+    let view = compact.first().expect("direct config import diagnostic");
+    let context = DiagnosticRenderContext::new(&string_table).with_path_fork(&path_fork);
+
+    assert_eq!(view.descriptor().code, "MOTH-IMPORT-0008");
+    assert_eq!(
+        terse::format_terse_diagnostic_view(view, context),
+        "E|MOTH-IMPORT-0008|||Cannot depend directly on '@config.moth' via 'input/config_alias'. `@config.moth` is a build-only source and is not importable."
+    );
 }
 
 #[test]
@@ -1639,8 +1822,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         .try_intern_portable_path("missing.moth", &mut string_table)
         .expect("dependency path fits");
     let namespace_name = string_table.intern("docs");
-    let alias_name = string_table.intern("readFile");
-    let symbol_name = string_table.intern("read_file");
     let member_name = string_table.intern("member");
     let mut drafts = vec![
         imports::missing_import_target(dependency_path, None),
@@ -1656,7 +1837,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         ),
         project_config::dependency_namespace_used_as_value(namespace_name, None),
         project_config::nested_dependency_traversal(namespace_name, None),
-        imports::dependency_alias_case_mismatch(alias_name, symbol_name, None),
     ];
     for (expected, found) in [
         (
@@ -1699,7 +1879,7 @@ fn source_dependency_renderers_use_current_language_terminology() {
         .collect::<Vec<_>>();
     assert_eq!(
         rendered_lines.len(),
-        12,
+        11,
         "complete terse renderer emits one record per draft"
     );
     let rendered = rendered_lines.join("\n");
@@ -1708,7 +1888,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         "MOTH-IMPORT-0016",
         "MOTH-RULE-0065",
         "MOTH-RULE-0066",
-        "MOTH-IMPORT-0003",
         "MOTH-RULE-0067",
     ] {
         assert!(
@@ -1722,7 +1901,6 @@ fn source_dependency_renderers_use_current_language_terminology() {
         "enters a directory whose name starts with '_'",
         "dependency namespace binding",
         "Dependency namespace records do not expose nested filesystem paths",
-        "Dependency alias 'readFile' case mismatch with symbol 'read_file'",
         "member of the dependency namespace",
     ] {
         assert!(
@@ -2322,26 +2500,6 @@ fn unneeded_mutable_marker_tells_author_to_remove_it() {
     assert!(
         message.contains("Remove the `~` from this call."),
         "{message}"
-    );
-}
-
-#[test]
-fn const_record_runtime_call_renders_current_source_term() {
-    let mut string_table = StringTable::new();
-    let message = render_invalid_receiver_call(
-        &mut string_table,
-        InvalidReceiverCallReason::ConstRecordNoRuntimeCalls,
-        "length",
-        Some(ReceiverCallKind::SourceMethod),
-        None,
-    );
-    assert!(
-        message.contains("Const records are data-only"),
-        "current `const record` term required: {message}"
-    );
-    assert!(
-        !message.contains("const struct record"),
-        "stale terminology: {message}"
     );
 }
 

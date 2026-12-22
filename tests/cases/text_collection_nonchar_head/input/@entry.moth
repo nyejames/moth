@@ -1,0 +1,4 @@
+text = "Moth"
+invalid = [..text, 5]
+$runtime
+[:[invalid]]

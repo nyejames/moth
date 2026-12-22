@@ -4,8 +4,8 @@
 //!
 //! # Discovery and structure
 //! - `project_roots`            — config root interpretation and path-resolver setup
-//! - `source_discovery`         — Stage 0 source traversal, owned-input preparation and
-//!   structural provider resolution
+//! - `source_discovery`         — entry point and child map for synthetic traversal, indexed
+//!   source preparation and shared structural provider resolution
 //! - `source_tree_index`        — project and source-package boundary source-tree indexing with
 //!   root discovery and collision checks
 //! - `source_package_discovery` — source-package registration, boundary indexes and prefix checks
@@ -20,7 +20,7 @@
 //! - `resource_inputs`          — byte-free physical resource sources and watch interests
 //!
 //! # Source preparation
-//! - `source_loading`           — raw file I/O
+//! - `source_loading`           — source reads, selected-source caching and typed read failures
 //! - `source_preparation`       — retained single-pass source tokenisation and complete Moth-file
 //!   preparation
 //! - `module_preparation`       — per-module preparation scheduling, parallel file-preparation
@@ -91,7 +91,6 @@ pub(crate) use std::fs;
 
 use crate::build_system::output::ValidatedDirectoryOutputSettings;
 
-use crate::compiler_frontend::FrontendBuildProfile;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 #[cfg(feature = "boracle")]
@@ -110,12 +109,12 @@ use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use std::sync::Arc;
 
+use crate::build_system::package_selection::SelectedSourcePackages;
 use crate::projects::settings::Config;
 #[cfg(feature = "boracle")]
 use crate::projects::settings::LANGUAGE_SOURCE_EXTENSION;
 use crate::timed_stage;
 
-use crate::build_system::BuildProfile;
 use crate::builder_surface::BuilderSurface;
 /// Whether the frontend should compile only canonical modules or also transient check-only
 /// semantic units.
@@ -144,7 +143,6 @@ pub(crate) use compiled_boundary::ProjectFrontendCompilation;
 #[cfg(test)]
 pub fn compile_project_frontend(
     config: &mut Config,
-    build_profile: BuildProfile,
     validated_output_settings: Option<&ValidatedDirectoryOutputSettings>,
     style_directives: &StyleDirectiveRegistry,
     builder_surface: &mut BuilderSurface,
@@ -154,13 +152,13 @@ pub fn compile_project_frontend(
     let mut project_source_builder = None;
     let result = compile_project_frontend_with_inputs(
         config,
-        build_profile,
         validated_output_settings,
         style_directives,
         builder_surface,
         warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        SelectedSourcePackages::default(),
         &BuildConfigInputSet::new(),
         FrontendCompilationMode::Canonical,
     );
@@ -176,17 +174,17 @@ pub fn compile_project_frontend(
 /// Compile all project modules with one command-owned typed input set and frontend mode.
 #[allow(
     clippy::too_many_arguments,
-    reason = "frontend dispatch keeps mutable configuration, build profile, optional output settings, directives, mutable builder/report/source owners, build-config inputs and mode separate"
+    reason = "frontend dispatch keeps mutable configuration, optional output settings, directives, mutable builder/report/source owners, build-config inputs and mode separate"
 )]
 pub(crate) fn compile_project_frontend_with_inputs(
     config: &mut Config,
-    build_profile: BuildProfile,
     validated_output_settings: Option<&ValidatedDirectoryOutputSettings>,
     style_directives: &StyleDirectiveRegistry,
     builder_surface: &mut BuilderSurface,
     warning_owner: &mut BoundaryAccumulator,
     project_source_files: &mut Option<Arc<SourceDatabase>>,
     project_source_builder: &mut Option<SourceDatabaseBuilder>,
+    selected_packages: SelectedSourcePackages,
     build_config_inputs: &BuildConfigInputSet,
     mode: FrontendCompilationMode,
 ) -> CompilationResult<ProjectFrontendCompilation> {
@@ -194,11 +192,6 @@ pub(crate) fn compile_project_frontend_with_inputs(
     // The counter storage is atomic so directory module compilation can update
     // it safely from Rayon workers.
     reset_frontend_counters();
-
-    let frontend_build_profile = match build_profile {
-        BuildProfile::Dev => FrontendBuildProfile::Dev,
-        BuildProfile::Release => FrontendBuildProfile::Release,
-    };
 
     // ---------------------------------------
     //  Dispatch: Single File vs. Directory
@@ -208,20 +201,19 @@ pub(crate) fn compile_project_frontend_with_inputs(
         if config.entry_dir.is_dir() {
             compilation::compile_directory_frontend(
                 config,
-                frontend_build_profile,
                 validated_output_settings,
                 style_directives,
                 builder_surface,
                 warning_owner,
                 project_source_files,
                 project_source_builder,
+                selected_packages,
                 build_config_inputs,
                 mode,
             )
         } else if let Some(extension) = config.entry_dir.extension() {
             compilation::compile_single_file_frontend_with_inputs(
                 config,
-                frontend_build_profile,
                 style_directives,
                 builder_surface,
                 extension,
@@ -280,7 +272,6 @@ pub(crate) fn compile_single_file_boracle(
 
     compilation::compile_single_file_boracle_frontend(
         config,
-        FrontendBuildProfile::Dev,
         style_directives,
         builder_surface,
         extension,

@@ -9,7 +9,7 @@
 //!      than being assembled by the build system. Stage 0 decides when a module is ready and what
 //!      happens to the result; it never invokes these stages individually.
 
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
@@ -17,9 +17,7 @@ use crate::compiler_frontend::ast::AstBuildResult;
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
-use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticDraft, PreparedFailure,
-};
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
 #[cfg(feature = "boracle")]
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::owned_folded_string_from_const_string;
@@ -33,9 +31,7 @@ use crate::compiler_frontend::hir::functions::{
 #[cfg(feature = "boracle")]
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::collect_module_function_link_facts;
-use crate::compiler_frontend::instrumentation::{
-    FrontendCounter, add_frontend_counter, increment_frontend_counter,
-};
+use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::module_compilation::artefact::{
     EntryRootMetadata, Module, ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts,
     ModuleRootActivity, ResolvedConstFragment,
@@ -44,10 +40,14 @@ use crate::compiler_frontend::module_compilation::context::ModuleCompilationCont
 use crate::compiler_frontend::module_compilation::external_imports::collect_external_import_candidates;
 use crate::compiler_frontend::module_compilation::generated::artefacts::GeneratedFunctionDelta;
 use crate::compiler_frontend::module_compilation::generated::convergence::{
-    install_exact_concrete_call_summaries, run_generated_summary_convergence,
+    DeferredAuthoredFailureValidation, install_exact_concrete_call_summaries,
+    run_generated_summary_convergence,
 };
+use crate::compiler_frontend::module_compilation::generated::failure_validation::ModuleFailureValidation;
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
-use crate::compiler_frontend::module_compilation::generated::materialisation::materialise_generated_request_roots;
+use crate::compiler_frontend::module_compilation::generated::materialisation::{
+    SelectedGeneratedFailureFacts, materialise_generated_request_roots,
+};
 use crate::compiler_frontend::module_compilation::generated::never_proofs::GeneratedNeverProofs;
 use crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts;
 use crate::compiler_frontend::module_compilation::generated::transaction::{
@@ -57,7 +57,7 @@ use crate::compiler_frontend::module_compilation::outcome::{
     ModuleCompilationOutcome, ModuleSemanticResult,
 };
 use crate::compiler_frontend::module_compilation::prepared::PreparedModuleInput;
-use crate::compiler_frontend::module_compilation::stages::{check_borrows, lower_hir};
+use crate::compiler_frontend::module_compilation::stages::{lower_hir, seed_call_summaries};
 use crate::compiler_frontend::module_dependencies::SortedHeaders;
 use crate::compiler_frontend::module_metadata::HirLoweringResult;
 use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceTable;
@@ -78,6 +78,8 @@ use crate::compiler_frontend::validated_generic_template_metadata::validate_mate
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
 use crate::{borrow_log, timed_stage_attributed};
 
+#[cfg(feature = "boracle")]
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use rustc_hash::FxHashMap;
 use std::path::Path;
 #[cfg(feature = "boracle")]
@@ -89,6 +91,7 @@ use std::sync::Arc;
 #[cfg(feature = "boracle")]
 pub(crate) struct BoracleModuleInput {
     pub(crate) hir: HirModule,
+    pub(crate) type_environment: TypeEnvironment,
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
     /// The preparation anchor that located this module's source. Boracle analyses any module,
     /// including entryless API-only roots, so this is a source identity rather than an entry.
@@ -111,7 +114,6 @@ pub(crate) struct BoracleModuleInput {
 pub(crate) fn compile_module(
     context: &ModuleCompilationContext<'_>,
     prepared: PreparedModuleInput,
-    preparation_warnings: Vec<DiagnosticDraft>,
     known_generated: KnownGeneratedFunctions<'_>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<ModuleCompilationOutcome, Box<InfrastructureErrors>> {
@@ -167,7 +169,6 @@ pub(crate) fn compile_module(
         &mut compiler,
         context,
         known_generated,
-        preparation_warnings,
         SemanticStageInputs {
             facade_surface_roots,
             candidate_source_ids,
@@ -238,7 +239,6 @@ pub(crate) fn compile_module(
 pub(crate) fn compile_module_for_boracle(
     context: &ModuleCompilationContext<'_>,
     prepared: PreparedModuleInput,
-    preparation_warnings: Vec<DiagnosticDraft>,
     known_generated: KnownGeneratedFunctions<'_>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<BoracleModuleInput, PreparedFailure> {
@@ -288,7 +288,6 @@ pub(crate) fn compile_module_for_boracle(
         &mut compiler,
         context,
         known_generated,
-        preparation_warnings,
         SemanticStageInputs {
             prepared_header_syntax,
             facade_surface_roots,
@@ -386,7 +385,6 @@ fn run_semantic_stages(
     compiler: &mut CompilerFrontend<'_>,
     context: &ModuleCompilationContext<'_>,
     known_generated: KnownGeneratedFunctions<'_>,
-    mut warnings: Vec<DiagnosticDraft>,
     inputs: SemanticStageInputs<'_>,
     request: SemanticStageRequest,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
@@ -408,40 +406,34 @@ fn run_semantic_stages(
         resolved_file_references,
     } = inputs;
 
-    // Resolve the ordered candidate source IDs before header syntax is consumed. These are the
-    // module's complete owned candidates, including sources not reached by the header walk, so
-    // external-import resolution stays scoped to this module's source table.
-    let source_logical_paths = if context.project_path_resolver.is_some() {
-        let path_table = compiler.source_files.paths();
-        let mut path_scratch = Vec::new();
+    // Availability includes every owned candidate, even sources the header walk did not reach.
+    // Use the admitted physical paths so this join survives Stage 0's source-ID finalisation.
+    let canonical_source_paths = if context.project_path_resolver.is_some() {
         candidate_source_ids
             .iter()
-            .map(|source_id| {
-                compiler
+            .filter_map(|source_id| {
+                context
                     .source_files
                     .get(*source_id)
-                    .map(|identity| {
-                        path_table.render_portable(
-                            identity.logical_path,
-                            &compiler.string_table,
-                            &mut path_scratch,
-                        )
-                    })
-                    .ok_or_else(|| {
+                    .unwrap_or_else(|| {
                         crate::compiler_bug!(
                             CompilerStage::ProjectBuildAssembly,
                             "semantic module compilation: candidate source ID {} is not in the boundary source file table",
                             source_id.index()
                         )
                     })
+                    .canonical_os_path
+                    .as_deref()
             })
-            .collect::<Result<Vec<_>, PreparedFailure>>()?
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
 
     let mut generated_transaction = GeneratedFunctionTransaction::new(known_generated);
     let external_dependency_resolution_table = context.external_dependency_resolution_table;
+    let external_imports =
+        external_dependency_resolution_table.for_owner(context.external_import_source_owner);
 
     // 1. Bind retained header syntax against provider interfaces.
     let module_headers = timed_stage_attributed!(
@@ -451,7 +443,7 @@ fn run_semantic_stages(
             bind_retained_headers(
                 compiler,
                 prepared_header_syntax,
-                external_dependency_resolution_table,
+                external_imports,
                 context.source_provider_dependencies,
             )
         }
@@ -551,17 +543,20 @@ fn run_semantic_stages(
     // projection input carries the resolved receiver-method catalog and public type-root
     // table that joins with the pre-AST `DirectExportSeed` to build the post-AST
     // `CallableSeed` table, the one receiver and callable identity owner.
-    let module_ast_build = build_ast_with_registered_types(
-        context,
-        compiler,
-        sorted,
-        module_anchor_path,
-        synthesizes_entry_start,
-        capacity_estimate,
-        &mut warnings,
-        resolved_file_references,
-        Some(module_origin.clone()),
-        std::sync::Arc::clone(&public_source_trait_origins),
+    let module_ast_build = compiler.headers_to_ast(
+        AstBuildRequest {
+            sorted,
+            module_anchor_path,
+            synthesizes_entry_start,
+            capacity_estimate,
+            resolved_file_references,
+            module_origin: Some(module_origin.clone()),
+            source_module_origins: Some(source_module_origins),
+            public_source_trait_origins: Arc::clone(&public_source_trait_origins),
+            build_config_values: Arc::clone(&context.build_config_values),
+            builder_root_slots: context.builder_root_slots,
+            provider_materialisations: Some(context.provider_materialisations),
+        },
         #[cfg(feature = "timers")]
         timing_context,
     )?;
@@ -570,6 +565,7 @@ fn run_semantic_stages(
     // feed the draft and extraction owners, while only the executable `Ast` reaches HIR.
     let AstBuildResult {
         ast: mut module_ast,
+        authored_failure_validation,
         public_interface_projection_input,
         mut support_public_interface_projection_input,
         module_resources,
@@ -578,6 +574,7 @@ fn run_semantic_stages(
         assertion_validation_generic_requests,
         exact_never_proofs,
     } = module_ast_build;
+    let mut warning_bag = DiagnosticBag::from_diagnostics(std::mem::take(&mut module_ast.warnings));
 
     let module_resources = module_resources.unwrap_or_else(|| {
         crate::compiler_bug!(
@@ -665,10 +662,9 @@ fn run_semantic_stages(
                 return Err(error.into());
             }
             Err(PublicInterfaceDraftBuildFailure::Diagnostic(diagnostic)) => {
-                let mut diagnostic_drafts = std::mem::take(&mut warnings);
-                diagnostic_drafts.push(diagnostic);
+                warning_bag.push(diagnostic);
                 let batch = match PreparedDiagnosticBatch::capture_with_required_paths(
-                    DiagnosticBag::from_diagnostics(diagnostic_drafts),
+                    warning_bag,
                     compiler.string_table.take_for_handoff(),
                     Some(&module_ast.type_environment),
                     || Some(Arc::new(compiler.path_fork.shared_table())),
@@ -718,6 +714,24 @@ fn run_semantic_stages(
         .map(|(path, origin)| PrivateFunctionOriginSeed { path, origin })
         .collect::<Vec<_>>();
 
+    // Resolve validation-only descriptors against the original AST type and identity owner.
+    // They never enter the executable contract table or the generated transaction.
+    let authored_failure_validation = if request == SemanticStageRequest::Complete {
+        authored_failure_validation
+            .map(|authored| {
+                ModuleFailureValidation::new(
+                    module_origin.clone(),
+                    authored,
+                    materialisation_context_builder.context(),
+                    &public_origins_by_path,
+                    &private_function_origin_seeds,
+                )
+            })
+            .transpose()?
+    } else {
+        None
+    };
+
     // Inert assertion witnesses need exact concrete summaries, not executable demand. Install
     // their stable targets beside active contracts so HIR can own those validation edges after
     // AST release. Active occurrences win shared-instance diagnostic sites; convergence drops
@@ -734,6 +748,7 @@ fn run_semantic_stages(
         &compiler.path_fork,
         &mut module_ast,
     )?;
+    let mut selected_generated_failure_facts = SelectedGeneratedFailureFacts::new();
     let generated_request_ids =
         generated_transaction.register_requests(generated_requests.iter().map(|request| {
             GeneratedRequestFacts {
@@ -874,7 +889,6 @@ fn run_semantic_stages(
         }
     };
 
-    let mut warning_bag = DiagnosticBag::from_diagnostics(std::mem::take(&mut warnings));
     // 6. Lower AST to Higher-level Intermediate Representation (HIR).
     let hir_lowering = timed_stage_attributed!(
         crate::timing::TimingMetric::FrontendHir,
@@ -907,17 +921,18 @@ fn run_semantic_stages(
         hir_module.expressions.freeze();
         return Ok(SemanticStageOutput::Boracle(Box::new(BoracleModuleInput {
             hir: hir_module,
+            type_environment,
             external_package_registry: Arc::clone(compiler.external_package_registry),
             source_path: module_anchor_path.to_path_buf(),
         })));
     }
 
-    // 8. Run static analysis (Borrow Checker).
-    increment_frontend_counter(FrontendCounter::ConvergenceInitialBaseBorrowPasses);
+    // Only declaration and failure contracts are needed until the private lanes are installed.
+    // Allocation extraction waits for the final bodies.
     let bootstrap_borrow_analysis = timed_stage_attributed!(
         crate::timing::TimingMetric::FrontendBorrowInitial,
         timing_context,
-        check_borrows(
+        seed_call_summaries(
             compiler,
             &hir_module,
             &type_environment,
@@ -936,6 +951,7 @@ fn run_semantic_stages(
             context,
             &generated_request_ids,
             &mut generated_transaction,
+            &mut selected_generated_failure_facts,
             materialisation_context_builder.context(),
             &mut generated_never_proofs,
             compiler,
@@ -966,23 +982,49 @@ fn run_semantic_stages(
         .map_err(PreparedFailure::from)?;
         return Err(PreparedFailure::Diagnosed(batch));
     }
-    let borrow_analysis = run_generated_summary_convergence(
-        context,
-        compiler,
-        &mut hir_module,
-        &mut function_link_facts,
-        &mut generated_transaction,
-        bootstrap_borrow_analysis,
-        &mut type_environment,
-        &mut warning_bag,
-        #[cfg(feature = "timers")]
-        timing_context,
-    )?;
+    let projection_registry = Arc::clone(compiler.external_package_registry);
+    let borrow_analysis =
+        crate::compiler_frontend::ast::generic_functions::with_registered_type_projection(
+            &materialisation_context_builder.context().type_environment,
+            &projection_registry,
+            |projection| {
+                run_generated_summary_convergence(
+                    context,
+                    compiler,
+                    &mut hir_module,
+                    &mut function_link_facts,
+                    &mut generated_transaction,
+                    bootstrap_borrow_analysis,
+                    &mut type_environment,
+                    &mut warning_bag,
+                    projection,
+                    authored_failure_validation.map(|validation| {
+                        DeferredAuthoredFailureValidation {
+                            validation,
+                            selected: selected_generated_failure_facts,
+                            requester: materialisation_context_builder.context(),
+                        }
+                    }),
+                    #[cfg(feature = "timers")]
+                    timing_context,
+                )
+            },
+        )?;
+    #[cfg(test)]
+    let borrow_analysis = {
+        let mut report = borrow_analysis;
+        report.declaring_types_for_cold_check = Some(
+            materialisation_context_builder
+                .context()
+                .type_environment
+                .clone(),
+        );
+        report
+    };
     // Private failure lanes and final link facts are complete. Publication may still
     // rebase interned scalar identities, but expression topology is fixed.
     hir_module.expressions.freeze();
-    // Reinstall after convergence: the fixed point may have widened a callee summary the
-    // pre-materialisation pass recorded, and the frozen context must carry the final one.
+    // Publish exact concrete contracts into the frozen materialisation context.
     install_exact_concrete_call_summaries(
         &mut materialisation_context_builder,
         &hir_module,
@@ -991,14 +1033,10 @@ fn run_semantic_stages(
     let (generated_delta, sidecar_warnings) = generated_transaction.finish();
     record_borrow_counters(&borrow_analysis);
 
-    // Concrete call-summary finalization runs exactly once after HIR and borrow
-    // validation produce the stable local-function relationship and complete call
-    // summaries. The post-AST `CallableSeed` table owns the receiver and callable
-    // identity that this finalization joins; only concrete-local callables receive a
-    // summary record here. Generic templates remain declaration contracts whose
-    // generated summaries belong to the sidecar delta this transaction completes later,
-    // distinct from these direct concrete summaries. Private functions and the entry retain local
-    // summaries but never enter declaration records.
+    // Finalization joins draft declarations to validated borrow summaries through HIR's
+    // function_ids_by_origin. This step publishes summaries for concrete local runtime
+    // callables. Generic templates retain declaration contracts, and generated instances carry
+    // their summaries in sidecars. Private functions and the entry retain local summaries.
     let mut public_interfaces = Vec::with_capacity(surface_drafts.len());
     let all_public_function_origins = public_origins_by_path
         .values()
@@ -1014,6 +1052,7 @@ fn run_semantic_stages(
                         &borrow_analysis.analysis,
                         &hir_module,
                         &all_public_function_origins,
+                        |id| borrow_analysis.metadata.ordered_descriptor(id).cloned(),
                     )?;
                 PublicSemanticInterface::close_from_local(
                     local_public_interface,
@@ -1084,13 +1123,14 @@ fn run_semantic_stages(
     // Final call facts include external bindings reached through source facades. Candidates
     // remain conservative availability; entry assembly still selects exact executable demand.
     let external_import_candidates = collect_external_import_candidates(
-        &source_logical_paths,
+        external_imports.package_ids_for_paths(&canonical_source_paths),
         &function_link_facts,
         compiler.external_package_registry.as_ref(),
         external_dependency_resolution_table,
         context.builder_runtime_packages,
     )?;
 
+    // Proofs must describe the final HIR after convergence and private-lane installation.
     let numeric_proofs = analyse_numeric_proofs(&hir_module, &type_environment);
 
     Ok(SemanticStageOutput::Complete(
@@ -1139,13 +1179,13 @@ fn run_semantic_stages(
 fn bind_retained_headers(
     compiler: &mut CompilerFrontend<'_>,
     prepared_header_syntax: PreparedHeaderSyntax,
-    external_dependency_resolution_table: &ExternalImportResolutionTable,
+    external_imports: ExternalImportSourceResolutions<'_>,
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
 ) -> Result<BoundModuleHeaders, PreparedFailure> {
     let headers = bind_module_headers(
         prepared_header_syntax,
         compiler.external_package_registry.as_ref(),
-        external_dependency_resolution_table,
+        external_imports,
         source_provider_dependencies,
         compiler.project_path_resolver,
         compiler.source_files.as_ref(),
@@ -1181,55 +1221,6 @@ fn sort_headers(
     compiler.sort_headers(module_headers, resolved_file_references)
 }
 
-// The timing context is a cfg-gated parameter that disappears from
-// no-timer builds; bundling it would add a context struct for one field.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "AST construction keeps module context, mutable frontend and warnings, owned sorted headers and resolved references, module anchor, entry-start fact, arena estimate, module origin and the timers-only context separate"
-)]
-fn build_ast_with_registered_types(
-    context: &ModuleCompilationContext<'_>,
-    compiler: &mut CompilerFrontend<'_>,
-    sorted: SortedHeaders,
-    module_anchor_path: &Path,
-    synthesizes_entry_start: bool,
-    capacity_estimate: FrontendArenaCapacityEstimate,
-    warnings: &mut Vec<DiagnosticDraft>,
-    resolved_file_references: ResolvedFileReferenceTable,
-    module_origin: Option<StableModuleOriginIdentity>,
-    public_source_trait_origins: std::sync::Arc<
-        rustc_hash::FxHashMap<
-            crate::compiler_frontend::symbols::path_interner::PathId,
-            crate::compiler_frontend::semantic_identity::OriginTraitId,
-        >,
-    >,
-    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
-) -> Result<AstBuildResult, PreparedFailure> {
-    match compiler.headers_to_ast(
-        AstBuildRequest {
-            sorted,
-            module_anchor_path,
-            synthesizes_entry_start,
-            build_profile: context.build_profile,
-            capacity_estimate,
-            resolved_file_references,
-            module_origin,
-            public_source_trait_origins,
-            build_config_values: Arc::clone(&context.build_config_values),
-            builder_root_slots: context.builder_root_slots,
-            provider_materialisations: Some(context.provider_materialisations),
-        },
-        #[cfg(feature = "timers")]
-        timing_context,
-    ) {
-        Ok(mut build_result) => {
-            warnings.extend(std::mem::take(&mut build_result.ast.warnings));
-            Ok(build_result)
-        }
-        Err(failure) => Err(failure),
-    }
-}
-
 fn record_header_counters(headers: &BoundModuleHeaders) {
     add_frontend_counter(FrontendCounter::HeaderCount, headers.headers.len());
 
@@ -1241,8 +1232,7 @@ fn record_header_counters(headers: &BoundModuleHeaders) {
                 header.kind,
                 HeaderKind::Function { .. }
                     | HeaderKind::Constant { .. }
-                    | HeaderKind::Struct { .. }
-                    | HeaderKind::Choice { .. }
+                    | HeaderKind::Custom { .. }
                     | HeaderKind::TypeAlias { .. }
             )
         })

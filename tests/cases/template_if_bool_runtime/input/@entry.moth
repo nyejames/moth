@@ -1,10 +1,11 @@
-render |show_details Bool| -> String:
+render {show_details Bool  -> String:
     return [if show_details:
         selected runtime branch
     ]
-;
+}
 
-~[:
+$runtime
+[:
     template_if_bool_runtime
     [render(true)]
     [render(false)]

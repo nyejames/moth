@@ -465,7 +465,9 @@ fn event_nested_size(event: &Event) -> usize {
 
 fn projection_detail(projection: &ProjectionElem) -> usize {
     match projection {
+        ProjectionElem::Discriminant | ProjectionElem::Selection => 1,
         ProjectionElem::Field(index) => 1 + *index as usize,
+        ProjectionElem::Payload { variant, field } => 2 + *variant as usize + *field as usize,
         ProjectionElem::FixedIndex(index) => 2 + *index as usize,
         ProjectionElem::DynamicIndex => 4,
         ProjectionElem::CollectionElement => 5,
@@ -597,6 +599,10 @@ fn remap_parts(parts: BorrowProblemParts, keep: &KeepRows) -> Option<BorrowProbl
         .map(|(index, binding)| {
             let mut binding = binding.clone();
             binding.id = mapped(&binding_map, index)?;
+            binding.pattern_capture_subject = match binding.pattern_capture_subject {
+                Some(subject) => Some(mapped(&place_map, subject.index())?),
+                None => None,
+            };
             Some(binding)
         })
         .collect::<Option<Vec<_>>>()?;
@@ -704,6 +710,7 @@ fn remap_parts(parts: BorrowProblemParts, keep: &KeepRows) -> Option<BorrowProbl
             Some(Call {
                 id: mapped(&call_map, index)?,
                 label: call.label.clone(),
+                opaque_stores: call.opaque_stores,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -977,7 +984,10 @@ fn remap_use_kind(
         UseKind::BindingWrite(binding_destination) => {
             Some(UseKind::BindingWrite(destination(binding_destination)?))
         }
-        UseKind::Read | UseKind::Write | UseKind::LoanObservation => Some(kind),
+        UseKind::Read
+        | UseKind::Write
+        | UseKind::LoanObservation
+        | UseKind::SelectionObservation => Some(kind),
     }
 }
 
@@ -989,6 +999,7 @@ fn remap_call_argument(
     Some(CallArgument {
         place: place(argument.place)?,
         access: argument.access,
+        reserve_then_activate: argument.reserve_then_activate,
         use_id: mapped(use_map, argument.use_id.index())?,
     })
 }
@@ -1325,8 +1336,12 @@ pub(super) fn terminator_after_edge_removal(
 fn simpler_projection(projection: ProjectionElem) -> Option<ProjectionElem> {
     match projection {
         ProjectionElem::Field(0) => None,
-        ProjectionElem::Field(_) | ProjectionElem::FixedIndex(_) => Some(ProjectionElem::Field(0)),
-        ProjectionElem::DynamicIndex
+        ProjectionElem::Field(_)
+        | ProjectionElem::Payload { .. }
+        | ProjectionElem::FixedIndex(_) => Some(ProjectionElem::Field(0)),
+        ProjectionElem::Discriminant
+        | ProjectionElem::Selection
+        | ProjectionElem::DynamicIndex
         | ProjectionElem::CollectionElement
         | ProjectionElem::MapEntry => Some(ProjectionElem::Field(0)),
     }
@@ -1571,6 +1586,13 @@ fn attempt_reduce_origins(
 }
 
 fn place_is_referenced(parts: &BorrowProblemParts, place_id: PlaceId) -> bool {
+    if parts
+        .bindings
+        .iter()
+        .any(|binding| binding.pattern_capture_subject == Some(place_id))
+    {
+        return true;
+    }
     if parts.uses.iter().any(|use_row| use_row.place == place_id) {
         return true;
     }
@@ -1978,19 +2000,27 @@ fn render_boxed<T>(values: &[T], render: impl Fn(&T) -> String) -> String {
 }
 
 fn render_binding(binding: &Binding) -> String {
-    if binding.hir_local.is_none()
+    let constructor = if binding.hir_local.is_none()
         && binding.region.is_none()
         && !binding.mutable
         && !binding.compiler_temporary
     {
-        return format!("Binding::synthetic({})", render_binding_id(binding.id));
+        format!("Binding::synthetic({})", render_binding_id(binding.id))
+    } else {
+        format!(
+            "Binding::new({}, None, None, {}, {}, EventSource::none())",
+            render_binding_id(binding.id),
+            binding.mutable,
+            binding.compiler_temporary
+        )
+    };
+    match binding.pattern_capture_subject {
+        Some(subject) => format!(
+            "{{ let mut binding = {constructor}; binding.pattern_capture_subject = Some({}); binding }}",
+            render_place_id(subject)
+        ),
+        None => constructor,
     }
-    format!(
-        "Binding::new({}, None, None, {}, {}, EventSource::none())",
-        render_binding_id(binding.id),
-        binding.mutable,
-        binding.compiler_temporary
-    )
 }
 
 fn render_point(point: &ProgramPoint) -> String {
@@ -2067,9 +2097,10 @@ fn render_use(use_row: &Use) -> String {
 
 fn render_call(call: &Call) -> String {
     format!(
-        "Call {{ id: {}, label: {:?}.to_string() }}",
+        "Call {{ id: {}, label: {:?}.to_string(), opaque_stores: {} }}",
         render_call_id(call.id),
-        call.label
+        call.label,
+        call.opaque_stores,
     )
 }
 
@@ -2208,9 +2239,10 @@ fn render_aggregate_field(field: &AggregateField) -> String {
 
 fn render_call_argument(argument: &CallArgument) -> String {
     format!(
-        "CallArgument {{ place: {}, access: {}, use_id: {} }}",
+        "CallArgument {{ place: {}, access: {}, reserve_then_activate: {}, use_id: {} }}",
         render_place_id(argument.place),
         render_access_kind(argument.access),
+        argument.reserve_then_activate,
         render_use_id(argument.use_id)
     )
 }
@@ -2347,7 +2379,12 @@ fn render_vec<T>(values: &[T], render: impl Fn(&T) -> String) -> String {
 
 fn render_projection(projection: ProjectionElem) -> String {
     match projection {
+        ProjectionElem::Discriminant => "ProjectionElem::Discriminant".to_string(),
+        ProjectionElem::Selection => "ProjectionElem::Selection".to_string(),
         ProjectionElem::Field(index) => format!("ProjectionElem::Field({index})"),
+        ProjectionElem::Payload { variant, field } => {
+            format!("ProjectionElem::Payload {{ variant: {variant}, field: {field} }}")
+        }
         ProjectionElem::FixedIndex(index) => format!("ProjectionElem::FixedIndex({index})"),
         ProjectionElem::DynamicIndex => "ProjectionElem::DynamicIndex".to_string(),
         ProjectionElem::CollectionElement => "ProjectionElem::CollectionElement".to_string(),
@@ -2364,6 +2401,7 @@ fn render_use_kind(kind: UseKind) -> String {
         ),
         UseKind::Write => "UseKind::Write".to_string(),
         UseKind::LoanObservation => "UseKind::LoanObservation".to_string(),
+        UseKind::SelectionObservation => "UseKind::SelectionObservation".to_string(),
     }
 }
 

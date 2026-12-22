@@ -1,0 +1,23 @@
+Write a directive as `$name`. Some directives take an operand after a space.
+For example, `$code "moth"` names the language of a listing. Separate head
+items with a comma.
+
+[codeblock, $code "moth":
+    card #= [$html:<aside>[from note]</aside>[from]]
+    message = [card:[in note, $md:**Draft**]Ready to ship.]
+]
+
+`in note` sends the content to the `note` slot and `$md` formats it, so the
+aside shows **Draft** in bold.
+
+### Leaving a note
+
+Put a line comment inside brackets to leave a note between two pieces of text.
+
+[codeblock, $code "moth":
+    message = [:Build[-- Add the version here.] complete]
+]
+
+The result is `Build complete`. The space before `complete` comes from
+the surrounding text. Outside the brackets both dashes would appear in
+the output.

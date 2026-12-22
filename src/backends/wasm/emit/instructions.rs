@@ -71,9 +71,7 @@ pub(crate) fn emit_statement(
             function.instruction(&Instruction::I32Const(*value as i32));
             function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
         }
-        WasmLirStmt::Copy { dst, src } | WasmLirStmt::Move { dst, src } => {
-            // Copy and move assign local values here; Wasm ownership-specific copy/move and
-            // handle reclamation semantics are not implemented.
+        WasmLirStmt::Copy { dst, src } => {
             function.instruction(&Instruction::LocalGet(local_index(*src, context)?));
             function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
         }
@@ -150,6 +148,52 @@ pub(crate) fn emit_statement(
                 plan,
                 WasmRuntimeHelper::StringPushHandle,
             )?));
+        }
+        WasmLirStmt::StringFromChar { dst, scalar } => {
+            function.instruction(&Instruction::LocalGet(local_index(*scalar, context)?));
+            function.instruction(&Instruction::Call(helper_index(
+                plan,
+                WasmRuntimeHelper::StringFromChar,
+            )?));
+            function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
+        }
+        WasmLirStmt::StringScalarLength { dst, handle } => {
+            function.instruction(&Instruction::LocalGet(local_index(*handle, context)?));
+            function.instruction(&Instruction::I32Const(-1));
+            function.instruction(&Instruction::I32Const(0));
+            function.instruction(&Instruction::I32Const(0));
+            function.instruction(&Instruction::Call(helper_index(
+                plan,
+                WasmRuntimeHelper::StringScan,
+            )?));
+            function.instruction(&Instruction::Drop);
+            function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
+        }
+        WasmLirStmt::StringScalarAt {
+            dst,
+            handle,
+            index,
+            cursor_index,
+            cursor_offset,
+        } => {
+            function.instruction(&Instruction::LocalGet(local_index(*handle, context)?));
+            function.instruction(&Instruction::LocalGet(local_index(*index, context)?));
+            function.instruction(&Instruction::LocalGet(local_index(*cursor_index, context)?));
+            function.instruction(&Instruction::LocalGet(local_index(
+                *cursor_offset,
+                context,
+            )?));
+            function.instruction(&Instruction::Call(helper_index(
+                plan,
+                WasmRuntimeHelper::StringScan,
+            )?));
+            function.instruction(&Instruction::LocalSet(local_index(
+                *cursor_offset,
+                context,
+            )?));
+            function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
+            function.instruction(&Instruction::LocalGet(local_index(*index, context)?));
+            function.instruction(&Instruction::LocalSet(local_index(*cursor_index, context)?));
         }
         WasmLirStmt::StringFromI64 { dst, value } => {
             emit_integer_to_string(function, *dst, *value, context, plan, true)?;

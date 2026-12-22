@@ -4,7 +4,7 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
-message_contains = ["`$supplied` cannot be combined with `$fresh`. A `$supplied` directive may share a template head only with a formatter directive."]
+message_contains = ["`if from` cannot be combined with `$md`. An `[if from ...]` guard may share a template head only with a preceding formatter directive."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -12,7 +12,7 @@ occurrence = 1
 reason = "invalid_template_directive.invalid_supplied_default"
 path = "input/bad_default/@entry.moth"
 line = 2
-column = 32
+column = 30
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -20,19 +20,19 @@ occurrence = 2
 reason = "invalid_template_directive.invalid_supplied_target"
 path = "input/bad_target/@entry.moth"
 line = 2
-column = 26
+column = 24
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 1
 reason = "invalid_template_structure.incompatible_head_item"
-path = "input/head_conflict/@entry.moth"
+path = "input/formatter_after_guard/@entry.moth"
 line = 2
-column = 33
+column = 31
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
-path = "input/head_conflict/@entry.moth"
+path = "input/formatter_after_guard/@entry.moth"
 line = 2
 column = 16
 
@@ -42,7 +42,7 @@ occurrence = 2
 reason = "invalid_template_structure.supplied_guard_across_skipped_wrapper"
 path = "input/loop_wrapper/@entry.moth"
 line = 3
-column = 40
+column = 42
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -50,7 +50,7 @@ occurrence = 3
 reason = "invalid_template_directive.missing_supplied_body"
 path = "input/missing_body/@entry.moth"
 line = 2
-column = 16
+column = 29
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -65,14 +65,14 @@ code = "MOTH-SYNTAX-0021"
 occurrence = 5
 reason = "invalid_template_directive.wrong_context"
 path = "input/placement_fragment/@entry.moth"
-line = 2
-column = 3
+line = 3
+column = 2
 
 [backends.html_wasm]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022"]
-message_contains = ["`$supplied` cannot be combined with `$fresh`. A `$supplied` directive may share a template head only with a formatter directive."]
+message_contains = ["`if from` cannot be combined with `$md`. An `[if from ...]` guard may share a template head only with a preceding formatter directive."]
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -80,7 +80,7 @@ occurrence = 1
 reason = "invalid_template_directive.invalid_supplied_default"
 path = "input/bad_default/@entry.moth"
 line = 2
-column = 32
+column = 30
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -88,19 +88,19 @@ occurrence = 2
 reason = "invalid_template_directive.invalid_supplied_target"
 path = "input/bad_target/@entry.moth"
 line = 2
-column = 26
+column = 24
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 1
 reason = "invalid_template_structure.incompatible_head_item"
-path = "input/head_conflict/@entry.moth"
+path = "input/formatter_after_guard/@entry.moth"
 line = 2
-column = 33
+column = 31
 
 [[backends.html_wasm.diagnostic_assertions.secondary_labels]]
 occurrence = 1
-path = "input/head_conflict/@entry.moth"
+path = "input/formatter_after_guard/@entry.moth"
 line = 2
 column = 16
 
@@ -110,7 +110,7 @@ occurrence = 2
 reason = "invalid_template_structure.supplied_guard_across_skipped_wrapper"
 path = "input/loop_wrapper/@entry.moth"
 line = 3
-column = 40
+column = 42
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -118,7 +118,7 @@ occurrence = 3
 reason = "invalid_template_directive.missing_supplied_body"
 path = "input/missing_body/@entry.moth"
 line = 2
-column = 16
+column = 29
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"
@@ -133,5 +133,5 @@ code = "MOTH-SYNTAX-0021"
 occurrence = 5
 reason = "invalid_template_directive.wrong_context"
 path = "input/placement_fragment/@entry.moth"
-line = 2
-column = 3
+line = 3
+column = 2

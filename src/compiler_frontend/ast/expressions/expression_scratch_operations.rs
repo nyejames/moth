@@ -73,11 +73,6 @@ impl<E: Copy> CompletedOperation<E> {
                     visit(field.value);
                 }
             }
-            Self::RouteConstruct { fields, .. } => {
-                for field in fields {
-                    visit(field.value);
-                }
-            }
             _ => (),
         }
     }
@@ -136,6 +131,7 @@ impl<E: Copy> CompletedOperation<E> {
                     value: map(a.value),
                     target_param: a.target_param,
                     parameter_slot: a.parameter_slot,
+                    authored_ordinal: a.authored_ordinal,
                     access_mode: a.access_mode,
                     passing_mode: a.passing_mode,
                     span: a.span,
@@ -149,6 +145,7 @@ impl<E: Copy> CompletedOperation<E> {
             CandidateCall {
                 target: c.target,
                 evaluation: c.evaluation,
+                receiver_access: c.receiver_access,
                 arguments: args(c.arguments, map),
                 handling: c.handling,
                 requires_external_float_validation: c.requires_external_float_validation,
@@ -165,6 +162,7 @@ impl<E: Copy> CompletedOperation<E> {
                 .map(|f| ConstructorField {
                     name: f.name,
                     slot: f.slot,
+                    authored_ordinal: f.authored_ordinal,
                     value: map(f.value),
                 })
                 .collect()
@@ -187,9 +185,15 @@ impl<E: Copy> CompletedOperation<E> {
                 projections: projections
                     .into_iter()
                     .map(|p| match p {
-                        PlaceProjection::Field { field, result_type } => {
-                            PlaceProjection::Field { field, result_type }
-                        }
+                        PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        } => PlaceProjection::Field {
+                            field,
+                            common_index,
+                            result_type,
+                        },
                         PlaceProjection::Index { index, result_type } => PlaceProjection::Index {
                             index: map(index),
                             result_type,
@@ -200,9 +204,14 @@ impl<E: Copy> CompletedOperation<E> {
                 value_mode,
                 span,
             },
-            Self::FieldAccess { base, field } => O::FieldAccess {
+            Self::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => O::FieldAccess {
                 base: map(base),
                 field,
+                common_index,
             },
             Self::NumericUnary { operand, facts } => O::NumericUnary {
                 operand: map(operand),
@@ -294,15 +303,6 @@ impl<E: Copy> CompletedOperation<E> {
                 tag,
                 fields: fields(v, &mut map),
             },
-            Self::RouteConstruct {
-                tag,
-                fields: v,
-                future_input,
-            } => O::RouteConstruct {
-                tag,
-                fields: fields(v, &mut map),
-                future_input,
-            },
             Self::ValueBlock(v) => O::ValueBlock(v),
             Self::RuntimeTemplate(v) => O::RuntimeTemplate(v),
             Self::RuntimeSlotApplication(v) => O::RuntimeSlotApplication(v),
@@ -351,6 +351,7 @@ impl CompletedOperation<OwnedExpr> {
                 ResolvedCall {
                     target: c.target,
                     evaluation: c.evaluation,
+                    receiver_access: c.receiver_access,
                     arguments,
                     handling,
                     requires_external_float_validation: c.requires_external_float_validation,
@@ -386,7 +387,15 @@ impl CompletedOperation<OwnedExpr> {
                     span,
                 )?)
             }
-            Self::FieldAccess { base, field } => O::FieldAccess { base, field },
+            Self::FieldAccess {
+                base,
+                field,
+                common_index,
+            } => O::FieldAccess {
+                base,
+                field,
+                common_index,
+            },
             Self::NumericUnary { operand, facts } => O::NumericUnary {
                 operand,
                 facts: builder.append_numeric_operation(facts, span)?,
@@ -479,15 +488,6 @@ impl CompletedOperation<OwnedExpr> {
             Self::Choice { tag, fields } => O::Choice {
                 tag,
                 fields: builder.append_constructor_fields(fields, span)?,
-            },
-            Self::RouteConstruct {
-                tag,
-                fields,
-                future_input,
-            } => O::RouteConstruct {
-                tag,
-                fields: builder.append_constructor_fields(fields, span)?,
-                future_input,
             },
             Self::ValueBlock(v) => O::ValueBlock(builder.append_value_block(v, span)?),
             Self::RuntimeTemplate(v) => {
@@ -636,9 +636,6 @@ impl SideCounts {
                 add!(map_entries, v.len());
             }
             CompletedOperation::Struct { fields } | CompletedOperation::Choice { fields, .. } => {
-                add!(constructor_fields, fields.len());
-            }
-            CompletedOperation::RouteConstruct { fields, .. } => {
                 add!(constructor_fields, fields.len());
             }
             CompletedOperation::ValueBlock(_) => {

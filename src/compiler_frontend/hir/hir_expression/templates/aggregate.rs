@@ -2,10 +2,8 @@
 //!
 //! WHAT: appends aggregate wrapper output only when the source accumulator structurally emitted
 //! output.
-//! WHY: loop heads and conditional child wrappers both apply around aggregate output once, while
-//! skipped branches and zero-output loops preserve structural no-output semantics. Conditional
-//! child wrappers consume a TIR-derived owned wrapper node; the shared emitted-guard
-//! infrastructure below is reused by both paths.
+//! WHY: loop heads and output-gated slot contributions apply around aggregate output once,
+//! while skipped branches and zero-output loops preserve structural no-output semantics.
 
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
@@ -17,75 +15,52 @@ use crate::compiler_frontend::hir::statements::HirWriteTarget;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::source::SourceSpan;
 
-use super::append_context::RuntimeTemplateAppendContext;
-
-pub(super) struct RuntimeTemplateAggregateAppend<'context> {
-    pub(super) aggregate: LocalId,
-    pub(super) emitted_output: LocalId,
-    pub(super) append_context: RuntimeTemplateAppendContext<'context>,
-}
-
 impl<'a> HirBuilder<'a> {
-    pub(super) fn append_runtime_template_aggregate_when_emitted(
+    pub(super) fn when_runtime_template_emitted(
         &mut self,
-        append: RuntimeTemplateAggregateAppend,
+        flag: LocalId,
         span_ref: &Option<SourceSpan>,
-        append_aggregate: impl FnOnce(
-            &mut Self,
-            RuntimeTemplateAggregateAppend,
-            &Option<SourceSpan>,
-        ) -> Result<(), HirConstructionFailure>,
+        append: impl FnOnce(&mut Self) -> Result<(), HirConstructionFailure>,
     ) -> Result<(), HirConstructionFailure> {
         let condition_block = self.current_block_id_or_error()?;
         let parent_region = self.current_region_or_error()?;
-        let then_region = self.create_child_region(parent_region);
-        let else_region = self.create_child_region(parent_region);
-        let then_block = self.create_block(then_region, span_ref, "template-aggregate-emitted");
-        let else_block = self.create_block(else_region, span_ref, "template-aggregate-skipped");
-        let condition = self.make_local_load_expression(
-            append.emitted_output,
-            builtin_type_ids::BOOL,
-            span_ref,
-            parent_region,
-        )?;
-
+        let selected_region = self.create_child_region(parent_region);
+        let skipped_region = self.create_child_region(parent_region);
+        let selected_block = self.create_block(selected_region, span_ref, "template-gate-selected");
+        let skipped_block = self.create_block(skipped_region, span_ref, "template-gate-skipped");
+        let condition =
+            self.make_local_load_expression(flag, builtin_type_ids::BOOL, span_ref, parent_region)?;
         self.emit_terminator(
             condition_block,
             HirTerminator::If {
                 condition,
-                then_block,
-                else_block,
+                then_block: selected_block,
+                else_block: skipped_block,
             },
             span_ref,
         )?;
-        self.set_current_block(then_block)?;
-        append_aggregate(self, append, span_ref)?;
+        self.set_current_block(selected_block)?;
+        append(self)?;
 
-        let then_tail_block = self.current_block_id_or_error()?;
-        let then_terminated = self.block_has_explicit_terminator(then_tail_block)?;
-
-        self.set_current_block(else_block)?;
-        let else_tail_block = self.current_block_id_or_error()?;
-
-        if then_terminated {
-            self.set_current_block(else_tail_block)?;
+        let selected_tail = self.current_block_id_or_error()?;
+        if self.block_has_explicit_terminator(selected_tail)? {
+            self.set_current_block(skipped_block)?;
             return Ok(());
         }
 
-        let merge_block = self.create_block(parent_region, span_ref, "template-aggregate-merge");
+        let merge_block = self.create_block(parent_region, span_ref, "template-gate-merge");
         self.emit_jump_to(
-            then_tail_block,
+            selected_tail,
             merge_block,
             span_ref,
-            "template-aggregate.emitted.merge",
+            "template-gate.selected.merge",
         )?;
         self.emit_jump_to(
-            else_tail_block,
+            skipped_block,
             merge_block,
             span_ref,
-            "template-aggregate.skipped.merge",
+            "template-gate.skipped.merge",
         )?;
-
         self.set_current_block(merge_block)?;
         Ok(())
     }

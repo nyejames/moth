@@ -1,15 +1,16 @@
-poll |input ~io.input.Input|:
+poll {input ~io.input.Input :
     io.input.update(~input)
-;
+}
 
-new_input | | -> String, Error!:
+new_input {   -> String, Error!:
     input ~= io.input.new()!
     poll(~input)
     io.input.close(~input)
     return "ok"
-;
+}
 
-result = new_input() catch:
+result = new_input() catch {
     then "error"
-;
-~[:core_io_input_signature_success [result]]
+}
+$runtime
+[:core_io_input_signature_success [result]]

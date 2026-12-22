@@ -1,0 +1,2 @@
+$export
+ancestry #[I32] = [:[if from flag:[9]][if from show:[from flag]][if false:[from flag]]]

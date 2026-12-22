@@ -14,18 +14,18 @@
     ApiHandle
 
 page_title #= [: [project_name] v[version]]
-[$in title:[page_title]]
+[in title:[page_title]]
 
-items ~{String} = {}
-loop 0 to base_count |i|:
+items ~[String] = []
+loop 0 to base_count |i| {
     ~items.push([: item-[i]])
-;
+}
 
-metrics ~{Metric} = {}
-loop 0 to scaled_count() |i|:
+metrics ~[Metric] = []
+loop 0 to scaled_count() |i| {
     phase = (i / 1) * pi_value()
     ~metrics.push(build_metric([: metric-[i]], phase))
-;
+}
 
 handle ~ApiHandle = create_handle("main")
 call_count = call_handle(~handle)
@@ -39,42 +39,43 @@ sqrt_value = sqrt(25.0)
 label_len = label_length(project_name)
 name_len = length(project_name)
 
-render_items |items {String}| -> String:
+render_items {items [String]  -> String:
     output ~= [: <ul>]
-    loop items |item|:
-        if has_marker(item):
+    loop items |item| {
+        if has_marker(item) {
             ~output = [: [output]<li class="marked">[item]</li>]
-        ;
-        if not has_marker(item):
+        }
+        if not has_marker(item) {
             ~output = [: [output]<li>[item]</li>]
-        ;
-    ;
+        }
+    }
     ~output = [: [output]</ul>]
     return output
-;
+}
 
-render_metrics |metrics {Metric}| -> String:
+render_metrics {metrics [Metric]  -> String:
     output ~= [: <div class="metrics">]
-    loop metrics |metric|:
+    loop metrics |metric| {
         status = status_for(metric.value)
         status_text = format_status(status)
         formatted = format_metric(metric)
         ~output = [: [output]<p>[formatted] [status_text]</p>]
-    ;
+    }
     ~output = [: [output]</div>]
     return output
-;
+}
 
-format_status |status Status| -> String:
-    if status is:
-        Ok => return "ok"
-        Warning(code) => return [: warn-[code] ]
-        Error(code, message) => return [: err-[code]-[message] ]
-    ;
+format_status {status Status  -> String:
+    if status {
+        case Ok: return "ok"
+        case Warning |code|: return [: warn-[code] ]
+        case Error |code, message|: return [: err-[code]-[message] ]
+    }
     return "unknown"
-;
+}
 
-~[:
+$runtime
+[:
     <!doctype html>
     <html>
     <head><title>[page_title]</title></head>

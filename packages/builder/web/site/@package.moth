@@ -3,4 +3,4 @@
 $export
 root #String = @/
 $export
-url #String = [:[root][$slot]]
+url #String = [:[root][from]]

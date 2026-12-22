@@ -1,0 +1,13 @@
+Graph = (text String, table [String = I32])
+observe {tab [String = I32], name String -> Bool:
+     return tab.contains(name)
+ }
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    return [:[observe(owned.table, seed)]/[owned.text]]
+}
+$runtime
+[:[run("Hi")]]

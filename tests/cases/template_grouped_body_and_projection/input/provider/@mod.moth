@@ -1,0 +1,5 @@
+card #String = [:[from = "Draft"]]
+$export
+holder #= (open = card, done = "imported")
+$export
+fill #= [in who:Y]

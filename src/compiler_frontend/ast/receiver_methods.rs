@@ -8,7 +8,7 @@
 //! user-defined struct or choice declaration. Builtin, imported, and external receiver types use
 //! free functions or builder-owned external metadata instead of source-authored receiver methods.
 
-use crate::compiler_frontend::ast::ast_nodes::Declaration;
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::ResolvedFunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -19,8 +19,12 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverCallReason, InvalidReceiverDeclarationReason,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
+use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -49,7 +53,13 @@ pub(crate) struct ReceiverMethodEntry {
     pub(crate) function_path: PathId,
     pub(crate) receiver: ReceiverKey,
     pub(crate) source_file: PathId,
+    /// Authored method-name span for local declarations, used when validating attachment before
+    /// the final catalogue pass. Imported and materialised entries carry `None`.
+    pub(crate) declaration_span: Option<SourceSpan>,
     pub(crate) receiver_mutable: bool,
+    pub(crate) evaluation: CallableEvaluation,
+    /// Stable provider identity for a method captured across a module boundary.
+    pub(crate) imported_origin: Option<OriginFunctionId>,
     /// Whether a value of `receiver` carries this method into the owning module.
     ///
     /// WHAT: true for the module's own receiver methods, for public methods projected from imported
@@ -80,6 +90,29 @@ pub(crate) struct ReceiverMethodCatalog {
 }
 
 impl ReceiverMethodCatalog {
+    /// Installs all three indexes together. A duplicate function path leaves the catalog intact.
+    pub(crate) fn insert_unique(
+        &mut self,
+        method_name: StringId,
+        entry: ReceiverMethodEntry,
+    ) -> bool {
+        let std::collections::hash_map::Entry::Vacant(slot) =
+            self.by_function_path.entry(entry.function_path)
+        else {
+            return false;
+        };
+        self.by_receiver_and_name
+            .entry((entry.receiver.clone(), method_name))
+            .or_default()
+            .push(entry.clone());
+        self.by_method_name
+            .entry(method_name)
+            .or_default()
+            .push(entry.clone());
+        slot.insert(entry);
+        true
+    }
+
     /// Function paths of the value-carried methods whose bare name satisfies `is_referenced`.
     ///
     /// WHAT: walks the receiver-and-name index that value-carried dispatch reads.
@@ -112,12 +145,18 @@ pub(crate) struct BuildReceiverMethodCatalogInput<'a> {
     pub(crate) sorted_headers: &'a [Header],
     pub(crate) resolved_function_signatures_by_path:
         &'a FxHashMap<PathId, ResolvedFunctionSignature>,
-    pub(crate) struct_fields_by_path: &'a FxHashMap<PathId, Vec<Declaration>>,
-    pub(crate) struct_source_by_path: &'a FxHashMap<PathId, PathId>,
-    pub(crate) choice_source_by_path: &'a FxHashMap<PathId, PathId>,
+    pub(crate) type_environment: &'a TypeEnvironment,
+    pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) source_file_by_symbol_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) path_fork: &'a PathInternerFork,
     pub(crate) string_table: &'a StringTable,
+    /// Whether authored receiver declarations are validated at their final catalogue position.
+    ///
+    /// WHAT: readiness catalogues during declaration preparation index resolved contracts before
+    ///       their field-name/duplicate/source-location validation runs.
+    /// WHY: early preparation needs ready rows for dispatch, but declaration validation must keep
+    ///      its ordinary late-pass diagnostic order.
+    pub(crate) validate_declarations: bool,
 }
 
 /// Resolve a source-facing receiver name for diagnostics.
@@ -132,17 +171,13 @@ pub(crate) fn receiver_kind_label(
     string_table: &mut StringTable,
 ) -> StringId {
     match receiver {
-        ReceiverKey::Struct(path) | ReceiverKey::Choice(path) => {
-            path_fork.try_component(*path).unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::AstConstruction,
-                    "source receiver key {path:?} has no final path component; this is a compiler bug",
-                )
-            })
-        }
-        ReceiverKey::External(type_id) => {
-            string_table.intern(&format!("External({})", type_id.0))
-        }
+        ReceiverKey::Custom(path) => path_fork.try_component(*path).unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "source receiver key {path:?} has no final path component; this is a compiler bug",
+            )
+        }),
+        ReceiverKey::External(type_id) => string_table.intern(&format!("External({})", type_id.0)),
         ReceiverKey::BuiltinScalar(builtin) => string_table.intern(&format!("{builtin:?}")),
     }
 }
@@ -173,39 +208,22 @@ pub(crate) fn free_function_receiver_method_call_error(
 /// structs or choices declared in the same source file as the method.
 /// WHY: receiver methods travel with the type that owns them, so source files cannot attach local
 /// receiver methods to values owned by another file, package, or builtin surface.
-fn validate_source_receiver_method_declaration(
+pub(super) fn validate_source_receiver_method_declaration(
     receiver: &ReceiverKey,
     method_source_file: &PathId,
-    struct_source_by_path: &FxHashMap<PathId, PathId>,
-    choice_source_by_path: &FxHashMap<PathId, PathId>,
+    nominal_source_by_path: &FxHashMap<PathId, PathId>,
     span: Option<SourceSpan>,
 ) -> Result<(), DiagnosticDraft> {
     match receiver {
-        ReceiverKey::Struct(struct_path) => {
-            let Some(struct_source_file) = struct_source_by_path.get(struct_path) else {
+        ReceiverKey::Custom(path) => {
+            let Some(source_file) = nominal_source_by_path.get(path) else {
                 return Err(invalid_receiver_declaration(
                     InvalidReceiverDeclarationReason::UnknownStructTarget,
                     span,
                 ));
             };
 
-            if struct_source_file != method_source_file {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::NonlocalSourceType,
-                    span,
-                ));
-            }
-        }
-
-        ReceiverKey::Choice(choice_path) => {
-            let Some(choice_source_file) = choice_source_by_path.get(choice_path) else {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::UnknownStructTarget,
-                    span,
-                ));
-            };
-
-            if choice_source_file != method_source_file {
+            if source_file != method_source_file {
                 return Err(invalid_receiver_declaration(
                     InvalidReceiverDeclarationReason::NonlocalSourceType,
                     span,
@@ -226,6 +244,75 @@ fn validate_source_receiver_method_declaration(
                 span,
             ));
         }
+    }
+
+    Ok(())
+}
+
+/// Validate that a source-authored receiver method may legally attach to its receiver and does not
+/// collide with any common or payload field name.
+///
+/// Early retained shells carry field and variant names before `TypeEnvironment` holds final member
+/// definitions, so both sources are checked without forcing unrelated capacities or defaults.
+pub(crate) struct ReceiverMethodAttachment<'a> {
+    pub(crate) receiver: &'a ReceiverKey,
+    pub(crate) receiver_type_id: Option<TypeId>,
+    pub(crate) method_name: StringId,
+    pub(crate) method_source_file: &'a PathId,
+    pub(crate) declaration_span: Option<SourceSpan>,
+    pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
+    pub(crate) type_environment: &'a TypeEnvironment,
+    pub(crate) resolved_struct_fields_by_path: Option<&'a FxHashMap<PathId, Vec<Declaration>>>,
+    pub(crate) choice_variant_shells_by_path: Option<&'a FxHashMap<PathId, Vec<ChoiceVariant>>>,
+    pub(crate) path_fork: &'a PathInternerFork,
+}
+
+pub(crate) fn validate_source_receiver_method_attachment(
+    input: ReceiverMethodAttachment<'_>,
+) -> Result<(), DiagnosticDraft> {
+    validate_source_receiver_method_declaration(
+        input.receiver,
+        input.method_source_file,
+        input.nominal_source_by_path,
+        input.declaration_span,
+    )?;
+
+    // A method belongs to the whole type, so even an inactive payload reserves its names.
+    let conflicts_with_environment = input.receiver_type_id.is_some_and(|type_id| {
+        input
+            .type_environment
+            .all_custom_fields(type_id)
+            .any(|field| input.path_fork.component(field.name) == Some(input.method_name))
+    });
+    let conflicts_with_shell = match input.receiver {
+        ReceiverKey::Custom(nominal_path) => {
+            let common_conflict = input
+                .resolved_struct_fields_by_path
+                .and_then(|fields| fields.get(nominal_path))
+                .is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|field| input.path_fork.component(field.id) == Some(input.method_name))
+                });
+            let variant_conflict = input
+                .choice_variant_shells_by_path
+                .and_then(|variants| variants.get(nominal_path))
+                .is_some_and(|variants| {
+                    variants.iter().any(|variant| {
+                        variant.fields().iter().any(|field| {
+                            input.path_fork.component(field.id) == Some(input.method_name)
+                        })
+                    })
+                });
+            common_conflict || variant_conflict
+        }
+        ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => false,
+    };
+    if conflicts_with_environment || conflicts_with_shell {
+        return Err(invalid_receiver_declaration(
+            InvalidReceiverDeclarationReason::FieldNameConflict,
+            input.declaration_span,
+        ));
     }
 
     Ok(())
@@ -281,46 +368,37 @@ pub(crate) fn build_receiver_method_catalog(
             .into());
         };
 
-        validate_source_receiver_method_declaration(
-            receiver,
-            &method_source_file,
-            input.struct_source_by_path,
-            input.choice_source_by_path,
-            header.name_span,
-        )?;
+        if input.validate_declarations {
+            validate_source_receiver_method_attachment(ReceiverMethodAttachment {
+                receiver,
+                receiver_type_id: resolved_signature
+                    .signature
+                    .parameters
+                    .first()
+                    .map(|parameter| parameter.type_id),
+                method_name,
+                method_source_file: &method_source_file,
+                declaration_span: header.name_span,
+                nominal_source_by_path: input.nominal_source_by_path,
+                type_environment: input.type_environment,
+                resolved_struct_fields_by_path: None,
+                choice_variant_shells_by_path: None,
+                path_fork: input.path_fork,
+            })?;
 
-        // ----------------------------
-        //  Validate canonical struct receiver constraints
-        // ----------------------------
-        if let ReceiverKey::Struct(struct_path) = receiver
-            && input
-                .struct_fields_by_path
-                .get(struct_path)
-                .is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|field| input.path_fork.component(field.id) == Some(method_name))
-                })
-        {
-            return Err(invalid_receiver_declaration(
-                InvalidReceiverDeclarationReason::FieldNameConflict,
-                header.name_span,
-            )
-            .into());
-        }
-
-        // ----------------------------
-        //  Check for duplicate receiver methods
-        // ----------------------------
-        let key = (receiver.to_owned(), method_name);
-        if let Some(existing_entries) = catalog.by_receiver_and_name.get(&key) {
-            for existing_entry in existing_entries {
-                if existing_entry.source_file == method_source_file {
-                    return Err(invalid_receiver_declaration(
-                        InvalidReceiverDeclarationReason::DuplicateMethod,
-                        header.name_span,
-                    )
-                    .into());
+            // ----------------------------
+            //  Check for duplicate receiver methods
+            // ----------------------------
+            let key = (receiver.to_owned(), method_name);
+            if let Some(existing_entries) = catalog.by_receiver_and_name.get(&key) {
+                for existing_entry in existing_entries {
+                    if existing_entry.source_file == method_source_file {
+                        return Err(invalid_receiver_declaration(
+                            InvalidReceiverDeclarationReason::DuplicateMethod,
+                            header.name_span,
+                        )
+                        .into());
+                    }
                 }
             }
         }
@@ -335,24 +413,21 @@ pub(crate) fn build_receiver_method_catalog(
             function_path: header.declaration_path,
             receiver: receiver.to_owned(),
             source_file: method_source_file,
+            declaration_span: header.name_span,
             receiver_mutable,
+            evaluation: resolved_signature.evaluation,
+            imported_origin: None,
             value_carried: true,
             signature: resolved_signature.signature.to_owned(),
         };
 
-        catalog
-            .by_receiver_and_name
-            .entry(key)
-            .or_default()
-            .push(entry.to_owned());
-        catalog
-            .by_method_name
-            .entry(method_name)
-            .or_default()
-            .push(entry.to_owned());
-        catalog
-            .by_function_path
-            .insert(header.declaration_path.to_owned(), entry);
+        if !catalog.insert_unique(method_name, entry) {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Source receiver method path was registered more than once",
+            )
+            .into());
+        }
     }
 
     for entries in catalog.by_method_name.values_mut() {

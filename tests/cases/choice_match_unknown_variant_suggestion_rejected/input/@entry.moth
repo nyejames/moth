@@ -2,7 +2,7 @@
 
 reply Reply = Reply::Success
 
-if reply is:
-    Sucess => io.line("unknown")
-    else => io.line("fallback")
-;
+if reply {
+    case Sucess: io.line("unknown")
+    else: io.line("fallback")
+}

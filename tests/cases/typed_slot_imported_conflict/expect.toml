@@ -1,0 +1,19 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+# Explicit composition of an imported fixed-character wrapper declares the forwarded
+# slot locally, conflicting with the body occurrence in the same declaration.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.conflicting_receiving_types"
+path = "input/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2

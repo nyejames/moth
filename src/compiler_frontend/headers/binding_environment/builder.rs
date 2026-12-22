@@ -7,7 +7,7 @@
 //!      makes the module structure easier to navigate.
 
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ImportPublicSurfaceType;
@@ -37,7 +37,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{SourceDatabase, SourceKind, SourceSpan};
 use crate::compiler_frontend::source_packages::root_file::dependency_path_references_config_file;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -56,9 +58,8 @@ use super::{
     ResolvedDependencyTarget, ResolvedNamespaceTarget, ResolvedQualifiedReference,
     ResolvedQualifiedTarget, SourceDeclarationTarget, SourceDependencyAccess, SourceFunctionTarget,
     SourcePackageBoundaryCheckInput, VisibleNameBinding, VisibleNameRegistry,
-    check_alias_case_warning, check_module_boundary, check_source_package_boundary,
-    resolve_dependency_target, resolve_external_package_symbol, resolve_namespace_target,
-    resolve_public_export_boundary,
+    check_module_boundary, check_source_package_boundary, resolve_dependency_target,
+    resolve_external_package_symbol, resolve_namespace_target, resolve_public_export_boundary,
 };
 use crate::compiler_frontend::headers::dependency_paths::has_explicit_moth_extension;
 
@@ -82,7 +83,6 @@ type BuilderResult<T> = Result<T, BindingEnvironmentError>;
 enum ResolvedSelectedTarget {
     ProviderDeclaration {
         provider_id: ProviderInterfaceId,
-        public_name: StringId,
         origin: OriginDeclarationId,
         local_path: PathId,
     },
@@ -102,7 +102,6 @@ enum ResolvedSelectedTarget {
 /// WHY: the direct provider path and public provider-selection path share the same registration
 /// operation; a named input prevents either caller from growing a positional argument list.
 struct ProviderDeclarationBindingInput<'a> {
-    public_name: StringId,
     origin: &'a OriginDeclarationId,
     local_name: StringId,
     local_alias: Option<&'a DependencyAlias>,
@@ -164,40 +163,25 @@ struct TemplatePreludeConstant {
 pub(crate) struct BindingEnvironmentBuilder<'a> {
     pub(super) module_symbols: &'a ModuleSymbols,
     pub(super) external_package_registry: &'a ExternalPackageRegistry,
-    pub(super) external_dependency_resolution_table: &'a ExternalImportResolutionTable,
+    pub(super) external_imports: ExternalImportSourceResolutions<'a>,
     pub(super) source_provider_dependencies: &'a SourceProviderDependencySet<'a>,
     pub(super) source_files: &'a SourceDatabase,
     pub(super) string_table: &'a mut StringTable,
     pub(super) path_fork: &'a mut PathInternerFork,
     pub(super) environment: HeaderBindingEnvironment,
-    pub(super) warnings: crate::compiler_frontend::compiler_messages::DiagnosticBag,
     /// Provider IDs whose closed semantics have already been imported into the module-wide
     /// header environment.
     ///
     /// WHAT: the first shell referencing a provider registers its declarations, evidence and
     ///       summaries once; later direct-selection, namespace, receiver and implicit-template dependencies
     ///       reuse those tables.
-    pub(super) provider_semantics_registered: FxHashSet<ProviderInterfaceId>,
+    pub(super) provider_semantics_registered: FxHashMap<ProviderInterfaceId, Option<SourceSpan>>,
 }
 
 impl<'a> BindingEnvironmentBuilder<'a> {
     // ------------------------------
     //  Dependency-binding helpers
     // ------------------------------
-
-    /// Emit an alias-case warning when an explicit alias changes leading case.
-    pub(super) fn emit_alias_case_warning_if_needed(
-        &mut self,
-        alias: Option<&DependencyAlias>,
-        symbol_name: StringId,
-    ) {
-        let Some(alias) = alias else {
-            return;
-        };
-        if let Some(warning) = check_alias_case_warning(alias, self.string_table, symbol_name) {
-            self.warnings.push(warning);
-        }
-    }
 
     /// Whether two source files share the same non-public dependency boundary.
     ///
@@ -361,12 +345,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             file_visibility.start_body_binding_spans = binding_spans.clone();
         }
 
-        // Reserve compiler-owned core cast trait names before any source
-        // declarations or dependencies can claim them. This lets the normal visible-
-        // name collision path reject aliases, namespace names, and dependency-bound
-        // source/export names that would shadow a core cast trait spelling.
-        registry.reserve_core_cast_trait_names(self.string_table);
-        registry.reserve_parameter_contract_names(self.string_table);
+        registry.reserve_compiler_names(self.string_table);
 
         // 1. Register same-file declarations.
         if let Some(declared_paths) = self.module_symbols.declared_paths_by_file.get(source_file) {
@@ -632,12 +611,39 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     pub(super) fn register_provider_semantics_once(
         &mut self,
         provider_id: ProviderInterfaceId,
+        consumer_span: Option<SourceSpan>,
     ) -> BuilderResult<()> {
-        if !self.provider_semantics_registered.insert(provider_id) {
+        let previous = self.provider_semantics_registered.get(&provider_id);
+        if let Some(previous) = previous
+            && (consumer_span.is_none() || previous.is_some_and(|span| Some(span) <= consumer_span))
+        {
             return Ok(());
         }
-
+        let first_registration = previous.is_none();
+        self.provider_semantics_registered
+            .insert(provider_id, consumer_span);
         let interface = self.source_provider_dependencies.interface(provider_id)?;
+        if let Some(span) = consumer_span {
+            for declaration in &interface.declarations {
+                if matches!(declaration.origin, OriginDeclarationId::Trait(_)) {
+                    self.environment
+                        .imported_trait_spans
+                        .entry(declaration.origin.clone())
+                        .and_modify(|previous| *previous = (*previous).min(span))
+                        .or_insert(span);
+                }
+            }
+            for evidence in &interface.reusable_evidence {
+                self.environment
+                    .imported_evidence_spans
+                    .entry(evidence.identity.clone())
+                    .and_modify(|previous| *previous = (*previous).min(span))
+                    .or_insert(span);
+            }
+        }
+        if !first_registration {
+            return Ok(());
+        }
 
         for provider_declaration in &interface.declarations {
             insert_agreed(
@@ -658,6 +664,28 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         for summary in &interface.concrete_call_summaries {
+            let incoming_descriptor = interface.ordered_call_descriptor(&summary.origin);
+            if self
+                .environment
+                .imported_call_summaries_by_origin
+                .contains_key(&summary.origin)
+            {
+                if self
+                    .environment
+                    .imported_ordered_descriptors
+                    .get(&summary.origin)
+                    != incoming_descriptor
+                {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::HeaderParsing,
+                        format!("provider ordered descriptor {:?} disagrees across dependency providers", summary.origin),
+                    ).into());
+                }
+            } else if let Some(descriptor) = incoming_descriptor {
+                self.environment
+                    .imported_ordered_descriptors
+                    .insert(summary.origin.clone(), descriptor.clone());
+            }
             insert_agreed(
                 &mut self.environment.imported_call_summaries_by_origin,
                 summary.origin.clone(),
@@ -683,7 +711,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         input: ProviderDeclarationBindingInput<'_>,
     ) -> BuilderResult<()> {
         let ProviderDeclarationBindingInput {
-            public_name,
             origin,
             local_name,
             local_alias,
@@ -708,7 +735,15 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             )
         })?;
 
-        self.emit_alias_case_warning_if_needed(local_alias, public_name);
+        let naming_kind = match &declaration.semantics {
+            PublicDeclarationSemantics::Custom(_)
+            | PublicDeclarationSemantics::TransparentAlias(_) => IdentifierNamingKind::TypeLike,
+            PublicDeclarationSemantics::Trait(_) => IdentifierNamingKind::Trait,
+            PublicDeclarationSemantics::Function(_) | PublicDeclarationSemantics::Constant(_) => {
+                IdentifierNamingKind::ValueLike
+            }
+        };
+        validate_identifier_naming(local_name, local_name_span, naming_kind, self.string_table)?;
 
         let binding = match &declaration.semantics {
             PublicDeclarationSemantics::TransparentAlias(_) => VisibleNameBinding::TypeAlias {
@@ -759,8 +794,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         let receiver_methods = match &declaration.semantics {
-            PublicDeclarationSemantics::Struct(structure) => Some(&structure.receiver_methods),
-            PublicDeclarationSemantics::Choice(choice) => Some(&choice.receiver_methods),
+            PublicDeclarationSemantics::Custom(custom) => Some(&custom.receiver_methods),
             _ => None,
         };
         if let Some(receiver_methods) = receiver_methods {
@@ -805,7 +839,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         );
         let provider_id = resolved_clause.provider;
         let requested_route = resolved_clause.route;
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, Some(dependency.dependency.span))?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -849,26 +883,14 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             };
 
             match &declaration.semantics {
-                PublicDeclarationSemantics::Struct(structure) => {
+                PublicDeclarationSemantics::Custom(custom) => {
                     record
                         .type_members
                         .insert(name, NamespaceTypeMember::SourceDeclaration(target.clone()));
                     self.register_imported_receiver_methods(
                         file_visibility,
                         &local_path,
-                        &structure.receiver_methods,
-                        provider_id,
-                        namespace_span,
-                    )?;
-                }
-                PublicDeclarationSemantics::Choice(choice) => {
-                    record
-                        .type_members
-                        .insert(name, NamespaceTypeMember::SourceDeclaration(target.clone()));
-                    self.register_imported_receiver_methods(
-                        file_visibility,
-                        &local_path,
-                        &choice.receiver_methods,
+                        &custom.receiver_methods,
                         provider_id,
                         namespace_span,
                     )?;
@@ -911,6 +933,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             self.environment
                 .imported_declarations_by_local_path
                 .insert(local_path, binding.origin().clone());
+            if let Some(span) = namespace_span {
+                self.environment
+                    .imported_declaration_spans_by_local_path
+                    .entry(local_path)
+                    .or_insert(span);
+            }
         }
 
         for binding in &interface.binding_exports {
@@ -964,7 +992,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         provider_id: ProviderInterfaceId,
         dependency_span: Option<SourceSpan>,
     ) -> BuilderResult<()> {
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, dependency_span)?;
 
         for method in methods {
             let method_name = self
@@ -1127,7 +1155,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         provider_id: ProviderInterfaceId,
         prelude_constants: &mut Vec<TemplatePreludeConstant>,
     ) -> BuilderResult<()> {
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, None)?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -1522,12 +1550,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             );
         }
 
-        if let Some(target) = self.resolve_provider_backed_selected_target(
-            dependency,
-            selection,
-            &selected_path,
-            source_file,
-        )? {
+        if let Some(target) =
+            self.resolve_provider_backed_selected_target(dependency, selection, &selected_path)?
+        {
             return Ok(target);
         }
 
@@ -1554,7 +1579,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         selection: &DependencySelection,
         route: &PublicExportRoute,
     ) -> BuilderResult<ResolvedSelectedTarget> {
-        self.register_provider_semantics_once(provider_id)?;
+        self.register_provider_semantics_once(provider_id, Some(selection.source_span))?;
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -1577,7 +1602,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
 
             return Ok(ResolvedSelectedTarget::ProviderDeclaration {
                 provider_id,
-                public_name: provider_name,
                 origin,
                 local_path: *local_path,
             });
@@ -1614,10 +1638,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         dependency: &RetainedDependencyPath,
         selection: &DependencySelection,
         selected_path: &PathId,
-        source_file: &PathId,
     ) -> BuilderResult<Option<ResolvedSelectedTarget>> {
         let Some((resolved, remaining)) =
-            self.find_provider_resolution_from_retained_target(source_file, dependency)?
+            self.find_provider_resolution_from_retained_target(dependency)?
         else {
             return Ok(None);
         };
@@ -1702,14 +1725,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         match target {
             ResolvedSelectedTarget::ProviderDeclaration {
                 provider_id,
-                public_name,
                 origin,
                 local_path,
             } => self.register_provider_declaration_binding(
                 file_visibility,
                 registry,
                 ProviderDeclarationBindingInput {
-                    public_name,
                     origin: &origin,
                     local_name: selection.local_name(),
                     local_alias: selection.local_alias(),
@@ -1736,7 +1757,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 file_visibility,
                 registry,
                 ExternalImportInput {
-                    symbol_name: selection.source_name,
                     local_name: selection.local_name(),
                     source_span: Some(selection.source_span),
                     local_alias: selection.local_alias(),
@@ -2072,8 +2092,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 .into());
             }
             PublicDeclarationSemantics::Function(_)
-            | PublicDeclarationSemantics::Struct(_)
-            | PublicDeclarationSemantics::Choice(_)
+            | PublicDeclarationSemantics::Custom(_)
             | PublicDeclarationSemantics::Constant(_) => {}
         }
 
@@ -2083,10 +2102,13 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             origin,
             "qualified-reference declaration path",
         )?;
+        self.environment
+            .imported_declaration_spans_by_local_path
+            .entry(local_path)
+            .or_insert(selected_span);
 
         let receiver_methods = match &declaration.semantics {
-            PublicDeclarationSemantics::Struct(structure) => Some(&structure.receiver_methods),
-            PublicDeclarationSemantics::Choice(choice) => Some(&choice.receiver_methods),
+            PublicDeclarationSemantics::Custom(custom) => Some(&custom.receiver_methods),
             _ => None,
         };
         if let Some(receiver_methods) = receiver_methods {
@@ -2149,12 +2171,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         }
 
         // Check for provider-backed bare dependency.
-        if let Some(resolved) = self.resolve_provider_backed_namespace_binding(
-            file_visibility,
-            registry,
-            dependency,
-            source_file,
-        )? {
+        if let Some(resolved) =
+            self.resolve_provider_backed_namespace_binding(file_visibility, registry, dependency)?
+        {
             return Ok(resolved);
         }
 

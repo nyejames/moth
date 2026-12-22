@@ -1,16 +1,16 @@
-get_values |ready Bool, use_fallback Bool| -> String, I32:
-    first, second I32 = if ready:
-        if use_fallback:
+get_values {ready Bool, use_fallback Bool  -> String, I32:
+    first, second I32 = if ready {
+        if use_fallback {
             then "fallback", 1
-        else
+        else:
             return "returned", 0
-        ;
-    else
+        }
+    else:
         then "waiting", 2
-    ;
+    }
 
     return first, second
-;
+}
 
 label, count = get_values(true, true)
 io.line("value_if_multi_bind_nested_produce_and_return")

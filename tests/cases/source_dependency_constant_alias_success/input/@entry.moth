@@ -1,2 +1,2 @@
-@utils/MAX MAX as Limit
-io.line([: [Limit]])
+@utils/MAX max as imported_limit
+io.line([: [imported_limit]])

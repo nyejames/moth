@@ -1,5 +1,5 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
 value = Box of I32

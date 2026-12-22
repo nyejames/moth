@@ -1,17 +1,17 @@
-pair || -> String, I32, Error!:
+pair {  -> String, I32, Error!:
     return "ok", 1
-;
+}
 
-render |value String| -> String:
+render {value String  -> String:
     return value
-;
+}
 
-recover || -> String, Error!:
+recover {  -> String, Error!:
     return render(pair()!)
-;
+}
 
-value = recover() catch:
+value = recover() catch {
     then "fallback"
-;
+}
 
 io.line([: [value]])

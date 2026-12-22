@@ -11,37 +11,38 @@ zero U32 = 0
 maybe_missing U32? = none
 maybe_present U32? = 41
 
-Point = |
+Point = (
     x U32,
     y U32,
-|
+)
 origin Point = Point(1, 2)
 
-Choice ::
+Choice = (:
     Empty,
-    Count | value U32 |,
-;
+    Count = ( value U32 ),
+)
 chosen Choice = Choice::Count(7)
 
-items {U32} = {1, 2, 3}
-first = items.get(0) catch:
+items [U32] = [1, 2, 3]
+first = items.get(0) catch {
     then 0
-;
+}
 picked U32 = first
 
 Count as U32
 
 aliased Count = 11
 
-Box type T = |
+Box type T = (
     value T,
-|
+)
 boxed Box of U32 = Box(13)
 
 kept U32 = keep_uint(17)
 
 missing_text U32 = if maybe_missing is |value| then value else 0
 present_text U32 = if maybe_present is |value| then value else 0
-chosen_count U32 = if chosen is Choice::Count(value) then value else 0
+chosen_count U32 = if chosen is Choice::Count |value| then value else 0
 
-~[:uint transport small=[small] separated=[separated] zero=[zero] missing=[missing_text] present=[present_text] point=[origin.x]/[origin.y] choice=[chosen_count] first=[picked] alias=[aliased] boxed=[boxed.value] kept=[kept] shared=[shared_count]]
+$runtime
+[:uint transport small=[small] separated=[separated] zero=[zero] missing=[missing_text] present=[present_text] point=[origin.x]/[origin.y] choice=[chosen_count] first=[picked] alias=[aliased] boxed=[boxed.value] kept=[kept] shared=[shared_count]]

@@ -1,0 +1,26 @@
+Graph = (text String, table [String = I32], other String, count I32)
+edit_field {record ~Graph:
+    ~record.other.push('!')
+}
+edit_distinct_args {record ~Graph, other ~String:
+    ~record.count += 1
+    ~other.push('?')
+}
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1], [..seed], 0)
+    owned ~= copy graph
+    edit_field(~owned)
+    unrelated ~= [..seed]
+    snapshot = [:[unrelated]]
+    edit_distinct_args(~owned, ~unrelated)
+    edited_scalar = unrelated.get(2) catch then '-'
+    found = owned.table.contains(seed)
+    gone = ~owned.table.remove(seed) catch {
+        return "failed"
+    }
+    ~owned.text.push('!')
+    return [:[found]/[owned.other]/[owned.count]/[unrelated]/[snapshot]/[edited_scalar]/[seed]/[gone]/[owned.table.contains(seed)]/[owned.text]]
+}
+$runtime
+[:[run("Hi")]]

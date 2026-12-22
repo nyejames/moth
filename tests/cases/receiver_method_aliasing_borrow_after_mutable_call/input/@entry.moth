@@ -1,10 +1,10 @@
-Point = |
+Point = (
     x I32,
-|
+)
 
-set_x |this ~Point, new_x I32|:
+set_x {this ~Point, new_x I32 :
     ~this.x = new_x
-;
+}
 
 p ~= Point(0)
 ~p.set_x(10)

@@ -16,15 +16,15 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalTraitIdentity,
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
     ExternalOpaqueTypeIdentity, GenericDeclarationOrigin, GenericParameterOriginResolver,
-    NominalOriginResolver, project_type_id_to_canonical_identity,
+    NominalOriginResolver, custom_member_route, project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, FieldDefinition, FunctionParameterDefinition,
-    FunctionTypeDefinition, StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition, FunctionParameterDefinition,
+    FunctionTypeDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
@@ -37,8 +37,9 @@ use crate::compiler_frontend::external_packages::{
     IO_INPUT_EXTERNAL_TYPE_ID,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, OriginFunctionId, OriginTraitId, OriginTypeCategory, OriginTypeId,
-    StableModuleOriginIdentity, StablePackageIdentity,
+    ConstSiteOrigin, ConstSiteOwner, CustomTypeMemberRouteSegment, ModuleRootRole,
+    OriginConstantId, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeCategory,
+    OriginTypeId, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -136,7 +137,7 @@ fn struct_origin(name: &str) -> OriginTypeId {
     OriginTypeId::new(
         module_origin("shapes"),
         name.to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     )
 }
 
@@ -144,7 +145,7 @@ fn choice_origin(name: &str) -> OriginTypeId {
     OriginTypeId::new(
         module_origin("shapes"),
         name.to_owned(),
-        OriginTypeCategory::Choice,
+        OriginTypeCategory::Custom,
     )
 }
 
@@ -171,10 +172,6 @@ fn empty_fields() -> Box<[FieldDefinition]> {
     Box::new([])
 }
 
-fn no_variants() -> Box<[ChoiceVariantDefinition]> {
-    Box::new([])
-}
-
 /// Registers a struct in the environment and returns its `NominalTypeId` and `TypeId`.
 fn register_struct(
     env: &mut TypeEnvironment,
@@ -185,12 +182,12 @@ fn register_struct(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields: empty_fields(),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     })
 }
 
@@ -206,12 +203,12 @@ fn register_generic_struct(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_struct(StructTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
         fields: empty_fields(),
         generic_parameters: Some(param_list_id),
-        const_record: false,
+        variants: Box::new([]),
     })
 }
 
@@ -224,10 +221,16 @@ fn register_choice(
     let path = path_fork
         .try_intern_portable_path(name, string_table)
         .expect("test path fits");
-    env.register_nominal_choice(ChoiceTypeDefinition {
+    env.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path,
-        variants: no_variants(),
+        fields: Box::new([]),
+        variants: Box::new([CustomVariantDefinition {
+            name: string_table.intern("Ready"),
+            tag: 0,
+            payload: Box::new([]),
+            span: None,
+        }]),
         generic_parameters: None,
     })
 }
@@ -305,7 +308,6 @@ fn projects_every_builtin_scalar() {
             builtin_type_ids::fixed_scalar(FixedScalar::F64),
             CanonicalBuiltinType::FixedScalar(FixedScalar::F64),
         ),
-        (env.builtins().string, CanonicalBuiltinType::String),
         (env.builtins().char, CanonicalBuiltinType::Char),
         (env.builtins().range, CanonicalBuiltinType::Range),
         (env.builtins().none, CanonicalBuiltinType::None),
@@ -390,7 +392,7 @@ fn durable_canonical_interner_preserves_exact_origin_and_reuses_type_id() {
             ModuleRootRole::Normal,
         ),
         "Card".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     ));
     let support_identity = CanonicalTypeIdentity::SourceNominal(OriginTypeId::new(
         StableModuleOriginIdentity::from_portable_path(
@@ -399,7 +401,7 @@ fn durable_canonical_interner_preserves_exact_origin_and_reuses_type_id() {
             ModuleRootRole::Support,
         ),
         "Card".to_owned(),
-        OriginTypeCategory::Struct,
+        OriginTypeCategory::Custom,
     ));
 
     env.register_canonical_identity(normal_identity.clone(), normal_type_id)
@@ -474,13 +476,78 @@ fn projects_direct_choice_to_source_nominal_origin() {
 }
 
 #[test]
-fn struct_and_choice_with_same_origin_category_are_distinct() {
-    let struct_origin_id = struct_origin("Shape");
-    let choice_origin_id = choice_origin("Shape");
-    assert_ne!(
-        struct_origin_id, choice_origin_id,
-        "struct and choice origins with the same name must differ by category"
+fn field_and_variant_shapes_share_the_same_custom_origin_category() {
+    assert_eq!(struct_origin("Shape"), choice_origin("Shape"));
+}
+
+#[test]
+fn hidden_member_route_uses_registered_owner_and_variant_namespace() {
+    let mut environment = TypeEnvironment::new();
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut register = |path: &str| {
+        let path = paths
+            .try_intern_portable_path(path, &mut strings)
+            .expect("test path fits");
+        environment
+            .register_nominal_custom(CustomTypeDefinition {
+                id: NominalTypeId(0),
+                path,
+                generic_parameters: None,
+                fields: Box::new([]),
+                variants: Box::new([]),
+            })
+            .0
+    };
+    let root = register("Shape");
+    let common = register("Shape/data");
+    let payload = register("Shape/::/Ready/data");
+    let nested = register("Shape/::/Ready/data/child");
+
+    assert_eq!(
+        custom_member_route(root, &environment, &paths, &strings),
+        None
     );
+    assert_eq!(
+        custom_member_route(common, &environment, &paths, &strings),
+        Some((
+            root,
+            vec![CustomTypeMemberRouteSegment::CommonField("data".into())]
+        )),
+    );
+    assert_eq!(
+        custom_member_route(nested, &environment, &paths, &strings),
+        Some((
+            root,
+            vec![
+                CustomTypeMemberRouteSegment::VariantField {
+                    variant: "Ready".into(),
+                    field: "data".into(),
+                },
+                CustomTypeMemberRouteSegment::CommonField("child".into()),
+            ]
+        )),
+    );
+    let common_origin = struct_origin("Shape")
+        .with_member(CustomTypeMemberRouteSegment::CommonField("data".into()));
+    let payload_origin =
+        struct_origin("Shape").with_member(CustomTypeMemberRouteSegment::VariantField {
+            variant: "Ready".into(),
+            field: "data".into(),
+        });
+    let instance = |base, argument| CanonicalTypeIdentity::GenericInstance {
+        base,
+        arguments: vec![CanonicalTypeIdentity::Builtin(argument)].into_boxed_slice(),
+    };
+    assert_ne!(
+        instance(common_origin.clone(), CanonicalBuiltinType::Bool),
+        instance(common_origin.clone(), CanonicalBuiltinType::Char),
+    );
+    assert_ne!(
+        instance(common_origin, CanonicalBuiltinType::Bool),
+        instance(payload_origin, CanonicalBuiltinType::Bool),
+    );
+    assert!(custom_member_route(payload, &environment, &paths, &strings).is_some());
 }
 
 // ---------------------------------------------------------------------------
@@ -641,11 +708,32 @@ fn projects_growable_collection() {
     assert_eq!(
         identity,
         CanonicalTypeIdentity::Collection {
-            element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+            element: Box::new(CanonicalTypeIdentity::string()),
             fixed_capacity: None,
         },
-        "growable {{String}} must project with fixed_capacity = None"
+        "growable [String] must project with fixed_capacity = None"
     );
+}
+
+#[test]
+fn growable_char_projects_to_seeded_string_in_inherited_environments() {
+    let mut environment = TypeEnvironment::new();
+    let mut inherited = environment.fork_for_generated();
+    let registry = ExternalPackageRegistry::new();
+    let resolver = MapNominalOriginResolver::new();
+    let generic_resolver = MapGenericParameterOriginResolver::new();
+    let context = projection_context(&resolver, &generic_resolver, &registry);
+
+    for target in [&mut environment, &mut inherited] {
+        let text = target.intern_collection(builtin_type_ids::CHAR, None);
+        let fixed = target.intern_collection(builtin_type_ids::CHAR, Some(4));
+        assert_eq!(text, builtin_type_ids::STRING);
+        assert_ne!(fixed, text);
+        assert_eq!(
+            project_type_id_to_canonical_identity(text, target, &context).unwrap(),
+            CanonicalTypeIdentity::string(),
+        );
+    }
 }
 
 #[test]
@@ -695,14 +783,14 @@ fn projects_ordered_map_preserving_key_value_order() {
         .expect("map projection should succeed");
 
     let expected = CanonicalTypeIdentity::OrderedMap {
-        key: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+        key: Box::new(CanonicalTypeIdentity::string()),
         value: Box::new(CanonicalTypeIdentity::Builtin(
             CanonicalBuiltinType::FixedScalar(FixedScalar::I32),
         )),
     };
     assert_eq!(
         identity, expected,
-        "{{String = I32}} must preserve key/value order"
+        "[String = I32] must preserve key/value order"
     );
 
     // Swapping key and value must produce a distinct identity.
@@ -785,7 +873,7 @@ fn generic_instance_distinguishes_different_concrete_arguments() {
     };
     let string_instance = CanonicalTypeIdentity::GenericInstance {
         base: struct_origin("Box"),
-        arguments: Box::new([CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)]),
+        arguments: Box::new([CanonicalTypeIdentity::string()]),
     };
     assert_ne!(
         int_instance, string_instance,
@@ -1103,8 +1191,11 @@ fn equal_construction_yields_equal_and_hash_equal_identity() {
 #[test]
 fn distinct_builtins_are_distinct_identities() {
     let int = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32));
-    let string = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String);
-    assert_ne!(int, string, "distinct builtins must be distinct");
+    let string = CanonicalTypeIdentity::string();
+    assert_ne!(
+        int, string,
+        "integer and string identities must be distinct"
+    );
 }
 
 #[test]
@@ -1388,7 +1479,6 @@ fn projects_collection_of_exported_generic_parameter() {
         (param.id, type_id)
     };
 
-    // {T} — a growable collection around an exported parameter.
     let collection_id = env.intern_collection(param_type_id, None);
 
     let identity = struct_parameter_identity("Container", 0, "T");
@@ -1409,7 +1499,7 @@ fn projects_collection_of_exported_generic_parameter() {
     };
     assert_eq!(
         projected, expected,
-        "{{T}} must recursively project the inner exported generic parameter"
+        "[T] must recursively project the inner exported generic parameter"
     );
 }
 
@@ -1640,30 +1730,39 @@ fn canonical_trait_identity_carries_no_local_ids_or_paths() {
     }
 }
 
-// ---------------------------------------------------------------------------
-//  Anonymous const-record marker projection
-// ---------------------------------------------------------------------------
-
 #[test]
-fn projects_anonymous_const_record_marker_to_payload_free_identity() {
-    let resolver = MapNominalOriginResolver::new();
+fn projects_distinct_const_sites_as_nominal_identities() {
+    let mut env = TypeEnvironment::new();
+    let mut string_table = StringTable::new();
+    let (first_nominal, first_type) = register_struct(&mut env, &mut string_table, "First");
+    let (second_nominal, second_type) = register_struct(&mut env, &mut string_table, "Second");
+    let owner = OriginDeclarationId::Constant(OriginConstantId::new(
+        module_origin("const-sites"),
+        "defaults".to_owned(),
+    ));
+    let origin = |index| {
+        OriginTypeId::from_const_site(ConstSiteOrigin {
+            owner: ConstSiteOwner::Declaration(owner.clone()),
+            ordinal: index,
+        })
+    };
+    let first_origin = origin(0);
+    let second_origin = origin(1);
+    let mut resolver = MapNominalOriginResolver::new();
+    resolver.register(first_nominal, first_origin.clone());
+    resolver.register(second_nominal, second_origin.clone());
     let generic_resolver = MapGenericParameterOriginResolver::new();
     let registry = ExternalPackageRegistry::new();
-    let env = TypeEnvironment::new();
     let context = projection_context(&resolver, &generic_resolver, &registry);
 
-    let marker = env.anonymous_const_record_type();
-    let identity = project_type_id_to_canonical_identity(marker, &env, &context)
-        .expect("the compile-time marker is a legal closed type");
-
-    // The identity is the payload-free variant and equal across independent projections.
-    assert_eq!(identity, CanonicalTypeIdentity::AnonymousConstRecord);
-    let again = project_type_id_to_canonical_identity(marker, &env, &context)
-        .expect("projection is deterministic");
-    assert_eq!(identity, again);
-
-    // The payload-free variant is a leaf: it visits exactly itself.
+    let first = project_type_id_to_canonical_identity(first_type, &env, &context)
+        .expect("first const site projects");
+    let second = project_type_id_to_canonical_identity(second_type, &env, &context)
+        .expect("second const site projects");
+    assert_eq!(first, CanonicalTypeIdentity::SourceNominal(first_origin));
+    assert_eq!(second, CanonicalTypeIdentity::SourceNominal(second_origin));
+    assert_ne!(first, second);
     let mut visited = Vec::new();
-    identity.visit(&mut |visited_identity| visited.push(visited_identity.clone()));
-    assert_eq!(visited, vec![CanonicalTypeIdentity::AnonymousConstRecord]);
+    first.visit(&mut |identity| visited.push(identity.clone()));
+    assert_eq!(visited, vec![first]);
 }

@@ -1,8 +1,8 @@
-row #= [:<li class="per-iteration">[$slot]</li>]
+row #= [:<li class="per-iteration">[from]</li>]
 
 [:
     <ul>
-        [loop {"first", "second"} |item|:
+        [loop ["first", "second"] |item|:
             [row: [item]]
         ]
     </ul>

@@ -1,11 +1,11 @@
-Box type T = |
+Box type T = (
     value T,
-|
+)
 
-make_box || -> Box of I32:
+make_box {  -> Box of I32:
     return Box(42)
-;
+}
 
-label type T |this Box of T| -> String:
+label type T {this Box of T  -> String:
     return "boxed"
-;
+}

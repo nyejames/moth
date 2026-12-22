@@ -1,0 +1,4 @@
+Response = (: Ready, Failed = (code I32))
+code {this Response -> I32:
+    return 0
+}

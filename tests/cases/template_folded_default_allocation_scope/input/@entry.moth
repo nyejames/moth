@@ -1,0 +1,69 @@
+@provider ImportedHolder, imported, local_result
+
+Holder = (data [I32] = [4])
+Outer = (inner Holder = Holder())
+SiblingFields = (left Holder = Holder(), right Holder = Holder())
+row #[I32] = [4]
+Pair = (rows [[I32]] = [row, row])
+NamedHolder = (data [I32] = row)
+
+observe #{pairs [[I32]] -> I32:
+    owned ~= copy pairs
+    child ~= ~owned.remove(0) catch then []
+    ~child.push(9)
+    sibling = owned.get(0) catch then []
+    original = pairs.get(0) catch then []
+    return sibling.length() * 10 + original.length()
+}
+
+first #= Outer()
+second #= Outer()
+module_result #= observe([first.inner.data, second.inner.data])
+
+siblings #= SiblingFields()
+sibling_result #= observe([siblings.left.data, siblings.right.data])
+imported_first #= ImportedHolder()
+imported_second #= ImportedHolder()
+imported_defaults_result #= observe([imported_first.data, imported_second.data])
+
+folded #{-> I32:
+    a #= Outer()
+    b #= Outer()
+    return observe([a.inner.data, b.inner.data])
+}
+
+ordinary #{-> I32:
+    a = Outer()
+    b = Outer()
+    return observe([a.inner.data, b.inner.data])
+}
+
+repeated #{-> I32:
+    pairs ~[[I32]] = []
+    loop 0 to 2 |i| {
+        holder #= Outer()
+        ~pairs.push(holder.inner.data)
+    }
+    return observe(pairs)
+}
+
+shared #{-> I32:
+    pair #= Pair()
+    a #= Holder(row)
+    b #= Holder(row)
+    defaulted #= NamedHolder()
+    return observe(pair.rows) * 10000 + observe([a.data, b.data]) * 100 + observe([defaulted.data, row])
+}
+
+parameters #{a [I32] = row, b [I32] = row -> I32:
+    return observe([a, b])
+}
+
+folded_result #= folded()
+ordinary_result #= ordinary()
+repeated_result #= repeated()
+imported_result #= imported()
+shared_result #= shared()
+parameter_result #= parameters()
+$runtime
+[:[module_result]/[sibling_result]/[imported_defaults_result]/[folded_result]/[ordinary_result]/[repeated_result]/[imported_result]/[local_result]/[shared_result]/[parameter_result]]

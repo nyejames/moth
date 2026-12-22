@@ -1,10 +1,10 @@
-Color = |
+Color = (
     label String = "blue",
-|
+)
 
-Outcome ::
+Outcome = (:
     Ok,
-    Err |
+    Err = (
         message String,
-    |,
-;
+    ),
+)

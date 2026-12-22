@@ -1,11 +1,9 @@
 //! Reachable-source traversal for the synthetic single-file Stage 0 lane.
 //!
-//! WHAT: `discover_reachable_source_files` runs the shared BFS over dependency paths. The
-//!       provider-capable path owns external-provider resolution; the shared BFS owns queue
-//!       handling, canonicalization, source preparation and local queuing.
-//! WHY:  directory projects use indexed discovery and never run this BFS. They reuse the
-//!       provider-capable decision through `resolve_structural_provider_reference`, which maps
-//!       `DependencyPolicyAction` to `StructuralProviderAction`.
+//! `discover_reachable_source_files` walks the synthetic source closure with one queue. It
+//! canonicalizes and prepares reachable sources and follows their retained references.
+//! Indexed project and package discovery reuse the provider decision through
+//! `resolve_structural_provider_reference` and resolve local dependencies through their indexes.
 use super::super::project_structure_diagnostics::reserved_package_namespace_root_claim_diagnostic;
 use super::discovery_finalization::finalize_reachable_files;
 use super::discovery_provider_imports::{
@@ -14,6 +12,7 @@ use super::discovery_provider_imports::{
 };
 use super::*;
 use crate::builder_surface::external_import_providers::provider_sources::ProviderSourceRegistrar;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::{
     PackageSetMembership, reserved_package_namespace_claim_root,
 };
@@ -76,24 +75,19 @@ pub(crate) fn resolve_structural_provider_reference(
 //  Reachable Discovery
 // -------------------------
 
-/// Action a traversal policy wants the shared BFS to take for one dependency path.
+/// Provider decision for a retained dependency path.
 enum DependencyPolicyAction {
-    /// Do not follow this dependency.
+    /// The provider decision handles the dependency without local source resolution.
     Skip,
-    /// Resolve and queue the dependency as a normal local Moth dependency.
+    /// The caller continues with local source resolution.
     QueueLocal,
 }
 
-/// Stage 0 dependency policy that customizes the shared reachable-file traversal.
+/// External import state for the synthetic walk's provider decision.
 ///
-/// WHAT: the provider-capable path owns external-provider resolution while the shared BFS owns queue
-///       handling, canonicalization, source preparation and local queuing.
-///
-/// The policy only decides dependency actions for the synthetic single-file traversal. Directory
-/// projects use indexed discovery and prepare each owned `SourceId` directly in the module queue;
-/// the synthetic traversal alone retains its isolated local scan cache until input assembly.
+/// Indexed discovery calls the same decision with its boundary resolution services.
 enum DependencyPolicy<'a, 'b> {
-    /// Full provider-capable path. Mutates provider cache and resolution tables.
+    /// Uses the build-scoped provider cache and records resolved imports.
     Capable {
         external_imports: &'a mut ExternalImportDiscoveryState<'b>,
     },
@@ -126,12 +120,12 @@ impl<'a, 'b> DependencyPolicy<'a, 'b> {
     }
 }
 
-/// Read/preparation accounting for one `.moth` file during traversal.
+/// Read and preparation accounting for a synthetic Moth source or template.
 ///
 /// The complete `PreparedDiscoverySource` remains in `local_source_cache`; this result deliberately
 /// carries no detached clause vector because a retained clause range is meaningful only with its
 /// owning file selection table.
-struct ScannedMothSource {
+struct ScannedSource {
     fresh_read: bool,
     source_byte_count: usize,
 }
@@ -140,8 +134,8 @@ struct ScannedMothSource {
     clippy::too_many_arguments,
     reason = "scanning keeps the canonical file, directives, resolver, entry path, and mutable database/path/cache/string state as separate borrows"
 )]
-fn scan_and_cache_local_moth_source(
-    canonical_file: &Path,
+fn scan_and_cache_local_source(
+    source_file: &ReachableSourceFile,
     style_directives: &StyleDirectiveRegistry,
     project_path_resolver: &ProjectPathResolver,
     entry_file_path: &Path,
@@ -149,18 +143,27 @@ fn scan_and_cache_local_moth_source(
     path_fork: &mut PathInternerFork,
     local_source_cache: &mut FxHashMap<PathBuf, PreparedDiscoverySource>,
     string_table: &mut StringTable,
-) -> Result<ScannedMothSource, SourceDiscoveryError> {
+) -> Result<ScannedSource, SourceDiscoveryError> {
+    let canonical_file = &source_file.path;
     if local_source_cache.contains_key(canonical_file) {
-        return Ok(ScannedMothSource {
+        return Ok(ScannedSource {
             fresh_read: false,
             source_byte_count: 0,
         });
     }
 
-    let scanned = prepare_discovery_source(
+    let prepare_source = match source_file.kind {
+        SourceFileKind::Moth => prepare_discovery_source,
+        SourceFileKind::MothTemplate => prepare_discovery_template_source,
+        SourceFileKind::PlainMarkdown => crate::compiler_bug!(
+            CompilerStage::ProjectBuildAssembly,
+            "PlainMarkdown sources continue before scan dispatch; scan_and_cache is only for Moth and MothTemplate"
+        ),
+    };
+    let scanned = prepare_source(
         canonical_file,
         style_directives,
-        &Some(project_path_resolver.clone()),
+        project_path_resolver,
         entry_file_path,
         source_files,
         path_fork,
@@ -169,45 +172,7 @@ fn scan_and_cache_local_moth_source(
     let source_byte_count = scanned.source_byte_len;
     local_source_cache.insert(canonical_file.to_path_buf(), scanned);
 
-    Ok(ScannedMothSource {
-        fresh_read: true,
-        source_byte_count,
-    })
-}
-#[allow(
-    clippy::too_many_arguments,
-    reason = "template scanning keeps the canonical file, directives, resolver, entry path, and mutable database/path/cache/string state as separate borrows"
-)]
-fn scan_and_cache_local_moth_template_source(
-    canonical_file: &Path,
-    style_directives: &StyleDirectiveRegistry,
-    project_path_resolver: &ProjectPathResolver,
-    entry_file_path: &Path,
-    source_files: &mut SourceDatabase,
-    path_fork: &mut PathInternerFork,
-    local_source_cache: &mut FxHashMap<PathBuf, PreparedDiscoverySource>,
-    string_table: &mut StringTable,
-) -> Result<ScannedMothSource, SourceDiscoveryError> {
-    if local_source_cache.contains_key(canonical_file) {
-        return Ok(ScannedMothSource {
-            fresh_read: false,
-            source_byte_count: 0,
-        });
-    }
-
-    let scanned = prepare_discovery_template_source(
-        canonical_file,
-        style_directives,
-        &Some(project_path_resolver.clone()),
-        entry_file_path,
-        source_files,
-        path_fork,
-        string_table,
-    )?;
-    let source_byte_count = scanned.source_byte_len;
-    local_source_cache.insert(canonical_file.to_path_buf(), scanned);
-
-    Ok(ScannedMothSource {
+    Ok(ScannedSource {
         fresh_read: true,
         source_byte_count,
     })
@@ -384,38 +349,16 @@ fn walk_reachable_sources(
             continue;
         }
 
-        let scan_result = match next_file.kind {
-            SourceFileKind::Moth => scan_and_cache_local_moth_source(
-                &canonical_file,
-                style_directives,
-                project_path_resolver,
-                canonical_entry_path,
-                traversal_source_files,
-                path_fork,
-                local_source_cache,
-                string_table,
-            ),
-            SourceFileKind::MothTemplate => scan_and_cache_local_moth_template_source(
-                &canonical_file,
-                style_directives,
-                project_path_resolver,
-                canonical_entry_path,
-                traversal_source_files,
-                path_fork,
-                local_source_cache,
-                string_table,
-            ),
-            SourceFileKind::PlainMarkdown => crate::compiler_bug!(
-                CompilerStage::ProjectBuildAssembly,
-                "PlainMarkdown sources continue before scan dispatch; scan_and_cache is only for Moth and MothTemplate"
-            ),
-        };
-        let scanned = match scan_result {
-            Ok(scanned) => scanned,
-            Err(error) => {
-                return Err(error);
-            }
-        };
+        let scanned = scan_and_cache_local_source(
+            &reachable_file,
+            style_directives,
+            project_path_resolver,
+            canonical_entry_path,
+            traversal_source_files,
+            path_fork,
+            local_source_cache,
+            string_table,
+        )?;
 
         if scanned.fresh_read {
             add_frontend_counter(
@@ -562,17 +505,10 @@ pub(crate) fn discover_reachable_source_files(
     )
 }
 
-/// Resolve an ordinary source clause within the bounded synthetic consumer.
-/// Registered package clauses have already produced separate provider edges, so this lane
-/// only queues consumer-owned source through its retained module roots and filesystem resolver.
-/// A local file below a reserved package root is refused in this lane: indexed namespaces never
-/// publish that claim, so only registered packages may resolve under `@core` or `@builder`.
-/// One synthetic dependency resolution reused by every authored dependency with the same path.
+/// Cached provider, package or filesystem decision for a retained path and clause kind.
 ///
-/// WHAT: records the provider-policy outcome, the package-surface record or the filesystem source
-///       file selected for one retained path.
-/// WHY: the single-file traversal has no module graph dedup, so two qualified occurrences of one
-///       provider would otherwise repeat provider invocation and filesystem resolution.
+/// Reuse avoids provider invocation and filesystem resolution when another occurrence in the
+/// same file needs that decision.
 #[derive(Clone)]
 enum SyntheticDependencyResolution {
     Skipped,
@@ -746,6 +682,9 @@ fn reserved_dependency_claim_root(
     reserved_package_namespace_claim_root(string_table.resolve(first_component)).map(str::to_owned)
 }
 
+/// Resolve an ordinary synthetic source dependency through its retained module roots and
+/// the filesystem. Registered package dependencies take a separate resolution path. For
+/// local source targets, the caller checks reserved package claims before queueing the result.
 fn resolve_via_filesystem(
     provider: &RetainedDependencyPath,
     canonical_file: &Path,
@@ -924,15 +863,14 @@ fn handle_provider_capable_dependency(
         .map(|resolution| resolution.source_tree_index().package_set_membership())
         .unwrap_or(PackageSetMembership::Ordinary);
 
-    // `@project` is a reserved synthetic provider, not a source/package path. Keep the exact
-    // root out of filesystem discovery and external-package registration only for the owning
-    // project boundary; source packages must receive the structured reserved-path diagnostic.
+    // The synthetic provider belongs to the owning directory boundary. Only an application
+    // or an exact source package with its own config publishes it.
     if is_project_globals_namespace(dependency_path, path_fork, string_table) {
-        let is_owning_project_root = resolution
+        let allows_project_globals = resolution
             .as_ref()
-            .is_none_or(|resolution| resolution.is_project_boundary());
+            .is_some_and(|resolution| resolution.allows_project_globals());
         if is_project_globals_dependency(dependency_path, path_fork, string_table)
-            && is_owning_project_root
+            && allows_project_globals
         {
             return Ok(DependencyPolicyAction::Skip);
         }
@@ -1002,6 +940,14 @@ fn handle_provider_capable_dependency(
                 .transpose()?;
             let request = ProviderBackedImportRequest {
                 consumer_canonical_path: canonical_file,
+                source_owner: match directory_dependency_resolution.as_ref() {
+                    Some(directory) if !directory.is_project_boundary() => {
+                        ExternalImportSourceOwner::RegisteredPackage(
+                            directory.source_tree_index().stable_package_identity(),
+                        )
+                    }
+                    _ => ExternalImportSourceOwner::MainProject,
+                },
                 import_path: dependency_path,
                 source_span: dependency_span,
                 prefix_path,

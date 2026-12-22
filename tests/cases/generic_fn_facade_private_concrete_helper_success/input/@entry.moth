@@ -1,3 +1,4 @@
 @labels label
 
-~[: [label(42)] ]
+$runtime
+[: [label(42)] ]

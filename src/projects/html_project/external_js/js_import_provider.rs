@@ -20,7 +20,11 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, token_lexical};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    imports, names_declarations, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::diagnostics::reasons::ReservedNameOwner;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticSeverity, InvalidExternalModuleReason, PreparedFailure,
     SourceSpanCapacityResource,
@@ -488,6 +492,39 @@ fn convert_js_parser_diagnostics(
                 error,
                 source: source.source(),
             })?;
+        match &parser_diagnostic.kind {
+            JsDiagnosticKind::InvalidMothName { name, expected } => {
+                let mut diagnostic = names_declarations::identifier_naming_convention(
+                    string_table.intern(name),
+                    *expected,
+                    Some(primary),
+                );
+                if let Some(import_site) = import_span {
+                    diagnostic = diagnostic.with_label(
+                        Some(import_site),
+                        Some(LabelDraftMessage::ExternalImportSite),
+                    );
+                }
+                diagnostics.push(diagnostic);
+                continue;
+            }
+            JsDiagnosticKind::ReservedMothName { name } => {
+                let mut diagnostic = names_declarations::reserved_name_collision(
+                    string_table.intern(name),
+                    ReservedNameOwner::Keyword,
+                    Some(primary),
+                );
+                if let Some(import_site) = import_span {
+                    diagnostic = diagnostic.with_label(
+                        Some(import_site),
+                        Some(LabelDraftMessage::ExternalImportSite),
+                    );
+                }
+                diagnostics.push(diagnostic);
+                continue;
+            }
+            _ => {}
+        }
         let declaration = match &parser_diagnostic.kind {
             JsDiagnosticKind::MissingExportKeyword {
                 declaration_span, ..

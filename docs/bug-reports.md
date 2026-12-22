@@ -6,40 +6,223 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Function-local constant inserts are rejected before composition
+### Retained map key conflicts point at the map declaration
 
-- Found: runtime template helper escape fix review, 2026-11. Confirmed by a source probe. Reported as pre-existing.
-- Where: final-value validation of function-body constant bindings.
-- Observed: inside an ordinary function, `insert #= [$in title:Priya]` is rejected with `MOTH-SYNTAX-0022` at `$in`, even when the only use composes it into `[card:[insert]]` and `card` defines `[$slot title]`. The equivalent stored insert at module scope is accepted for composition.
-- Investigate: preserve function-local constant insert helpers until their receiving template consumes them, while still rejecting helpers that escape as runtime values.
+- Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
 
-### Stored inserts read through namespaces or constant records do not compose
+### HIR lowering of a wide folded constant grows faster than its width
 
-- Found: runtime template helper escape fix verification and final integration audit, 2026-11. Confirmed by source probes. The integration audit reproduced the namespace forms on base `84cc4c945` and checkpoint `df60b63ac`.
-- Where: template heads route a bare identifier helper, including a directly imported one, through `declaration_reference_expression` and `rebuild_const_template_reference`. A qualified namespace leaf such as `h.insert` stays a plain reference, and `resolve_field_member` in `src/compiler_frontend/ast/field_access/field_member.rs` returns a const-record field read without rebuilding the helper as a template.
-- Observed: `[card: [h.insert] body]` in a runtime function or a module binding fails with `MOTH-INFRA-0001` at HIR lowering. In a `~[...]` fragment it failed with `MOTH-INFRA-0001` on base and now reports a misleading `MOTH-SYNTAX-0022` "cannot escape as a standalone runtime value", because statement-root templates keep the enclosing `Module` context kind. With `pattern #= (slot_value = [$in style: red])`, the constant `stored #= [card: [pattern.slot_value] body]` is rejected with `MOTH-SYNTAX-0022` as not fully foldable, and `[card: [pattern.slot_value] [n]]` in a runtime function fails with `MOTH-INFRA-0001`. `template-slots.mtf` says imported wrappers and constant-record projections preserve slot routing. Runtime value reads of these spellings outside templates are rejected with `MOTH-SYNTAX-0022`.
-- Investigate: rebuild a stored helper read through a namespace leaf or record projection as a template in composition positions, as identifier heads already do, then add success coverage for constant, runtime-template and `~[...]` composition.
+Measured lead, cause unverified. With release `timers` builds, `frontend.hir` for a module constant of 1,024 and 4,096 strings rises from 0.5 to 4.5 ms on both `fe87d5d5a` and the Phase 7 candidate. A folded map of 1,024 and 4,096 entries rises from 1.7 to 15.7 ms. Constant payload lowering in `hir_statement/declarations.rs` is linear, so profile the rest of HIR construction for that module before changing it.
 
-### Stored insert reads are gated by context kind rather than position
+### Nested ordinary calls can revisit an already dynamic prefix
 
-- Found: runtime template helper escape fix final review verification, 2026-11. Confirmed by source probes on base `84cc4c945` and the candidate.
-- Where: `ContextKind::admits_structural_helpers` in `src/compiler_frontend/ast/module_ast/scope_context.rs`, used by `reject_runtime_slot_insert_helper` in `src/compiler_frontend/ast/field_access/parse_chain.rs`. Template heads and call arguments inside them inherit the template parsing context, while `parse_statement_template` in `src/compiler_frontend/ast/statements/body_dispatch.rs` keeps the enclosing kind.
-- Observed: with `local #= [$in style: [: red]]` and `show |text String| -> String`, the expression template `x = [: [show(local)]]` fails with `MOTH-INFRA-0001` "non-renderable template constant", because the call argument is admitted as if it were a composition position. The statement root `~[: [show(local)]]` correctly rejects the read with `MOTH-SYNTAX-0022` (`MOTH-RULE-0052` on base). Parsing statement roots in the template context would fix the `~[...]` namespace diagnostic above but turn this correct rejection into `MOTH-INFRA-0001` and change catch eligibility in `~[...]` heads.
-- Investigate: admit stored helpers only in direct template head or body value positions, through a composition flag that call-argument and operand parsing do not inherit, then parse statement roots in the template context with a rejection fixture for catch in `~[...]` heads.
+Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I32: return wrap(wrap(wrap(n + one())))}` with runtime `wrap` and const `one` through `const_execution/rewrite.rs::complete` and `const_eval::constant_fold`. Distinguish source calls that cannot fold from host, Dec, multi-result and provenance obligations. Compare visited operands before changing any wider policy.
 
-### Constant collections of stored inserts reach HIR
+### Timer tests can report `CollectorBusy` under the parallel gate
 
-- Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe on the candidate and reported identical on checkpoint `df60b63ac`.
-- Where: runtime reads of constant collection elements, outside the stored-helper checks in `src/compiler_frontend/ast/field_access/`.
-- Observed: `items #= {[$in style: red], [$in style: blue]}` with `loop items |item|: ~out = item` in a runtime function fails with `MOTH-INFRA-0001` "Template constant reached HIR constant expression lowering before AST materialized it".
-- Investigate: classify a collection whose elements are stored `$in` helpers when it is read as a runtime value and report `MOTH-SYNTAX-0022` at the read.
+- `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
+- Unverified suspicion: a concurrent command test can start a collection without that lock. For example, `check_only_provider_discovery_does_not_change_the_canonical_artefact` in `src/projects/tests/check_tests.rs` invokes `run_build_command` without the lock; `src/projects/build_command.rs` starts a command timing scope when collection is enabled. Check which tests opened a session in the failing process before attributing the failure to this call path.
 
-### Borrow diagnostic names an internal HIR temporary
+### Imported text inserts only fill character-text slots
 
-- Found: runtime template helper escape fix final integration audit, 2026-11. Confirmed by a source probe.
-- Where: borrow diagnostics that render a compiler-introduced HIR temporary as a user name.
-- Observed: `items #= {[:red], [:blue]}` with `out ~= ""` and `loop items |item|: ~out = item` in a function reports `MOTH-BORROW-0003` "Cannot mutably access `out` while shared alias `__hir_tmp_0` is still needed later".
-- Investigate: whether the loop over a constant collection should borrow at all here, and render compiler temporaries by their authored source expression rather than their internal name.
+- In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
+- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Phase 8 supports imported collection inserts with matching ordered slots. Text inserts still need receiver-dependent operand facts. Track that extension under [builder slots and template constraints](roadmap/roadmap.md#builder-slot-and-template-constraints).
+
+### Receiver-dependent template operands need an operand draft
+
+- The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
+- Whole empty slot arguments now use the selected store-or-splice receiver just like empty body arguments. Nested literal entries must still wait for sibling evidence. Preserve both behaviours when changing receiver intake.
+- A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
+
+
+### Unmatched integration filters have different list and run exit statuses
+
+On `17eaa6626`, `moth tests --list --case aud_0114_no_such_case` printed that no cases matched and exited 0. `moth tests --case aud_0114_no_such_case --terse` reported a selection error and exited 1 (`src/compiler_tests/integration_test_runner/runner.rs:85-96`). [Testing standards](./developer-docs/style-guide/testing.mtf) describe shared selection but not the exit distinction. Clarify the two outcomes for scripts that use listing to preflight focused runs. The reproduction does not establish that the statuses should agree.
+
+### Integration testing standards leave backend order unspecified
+
+On `17eaa6626`, an isolated fixture with `[backends.html_wasm]` before `[backends.html]` listed `html` first. The expectation loader iterates backend keys in sorted order (`src/compiler_tests/integration_test_runner/expectations.rs:40,187-195`). [Testing standards](./developer-docs/style-guide/testing.mtf) require filters to preserve backend order at line 331 but do not distinguish canonical backend order from authored table order. Clarify that contract before making either interpretation a regression requirement.
+
+### Integration manifests accept metadata the CLI cannot select
+
+On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and `contract = "--contracted"` loaded and listed all three values. `--case --probe`, `--tag --tagged` and `--contract --contracted` each exited 1 with a missing-value error. The CLI also accepted a padded ordinary tag argument but found no matches, whereas the unpadded tag selected the case. Compare manifest validation (`src/compiler_tests/integration_test_runner/manifest.rs:54-65,92-135`) with value parsing (`crates/moth-cli/src/cli.rs:770-813`). No registered metadata currently uses a `--` prefix. Decide which values are valid at both boundaries before changing either parser.
+
+### Generic capture treats a body-local record label as a module reference
+
+- Originally confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captured the unrelated module wrapper and reported `MOTH-RULE-0052`.
+- Syntax Phase 8 made typed wrappers publishable, so that repro now succeeds. The over-capture remains. `stable_body_symbol_names` (`src/compiler_frontend/ast/generic_functions/materialisation/semantic_closure.rs:310-325`) collects every symbol not preceded by `.`, so the label still selects and freezes the module constant into the sidecar. Select only names that resolve as references.
+
+### Captured open wrappers keep no declaration sites
+
+Syntax Phase 8 publishes each exported template's declaration and slot sites, so an imported wrapper's mismatch labels its donor slot. A wrapper frozen into a generic sidecar or a captured content file is materialised with `materialize_owned_const_template(.., None, ..)` (`src/compiler_frontend/ast/file_value_resolution.rs`), and a generic sidecar constant goes through `convert_const_value_to_folded_value`, which drops sites. A mismatch raised against such a rebuilt wrapper would carry a label with no site. Generic definition checks catch the obvious cases first, so whether a specialised application can reach this is unverified. The fix is to carry the sites beside the sidecar constant.
+
+### Runtime borrow validation slows sharply with nested ordered constructions
+
+- Confirmed during the V4.3a r3 audit. At depth 12, borrow validation exceeded 1.5 s on base `db667b80b` when the construction had an explicit receiver. AST replay did not account for the slowdown.
+- The typed baseline repro in debug `moth check --terse` is `probe {n I64 -> I32:` followed by `items [I64] = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]`, `return items.length()` and the closing `}`.
+- A slot-free probe on `d67d73cfb` shows the same scaling with repeated runtime loops. In `@entry.moth` declare `rows {r [I32], rs [[I32]] -> [[I32]]: return [r, ..rs]}`. In one `~[:...]` body repeat `[loop rows([1, 2], [[3], [4, 5]]) |row|:([loop row |cell|:[cell]])]` two, four or eight times. Isolated debug checks took 167 ms, 1.89 s and more than 6 s, respectively. A larger slot-free fragment used to compare S17 lowering spent 460 ms in borrow convergence and took 570 ms end-to-end on the base compiler. Inspect how returned collection aliases interact with successive loop joins.
+
+The same-source receiverless timings used the following declaration and 100 copies of `f0` with distinct names.
+
+```moth
+take {n I64:}
+f0 {:
+    n = 3
+    items = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]
+    take(n)
+}
+```
+
+| Probe | Base wall time | V4.3a r2 wall time |
+| --- | ---: | ---: |
+| Const late-width nesting, 3 / 6 / 12 levels | 0.086 / 0.083 / 0.131 s | 0.069 / 0.084 / 0.121 s |
+| Const structural controls, 3 / 6 / 12 levels | 0.063 / 0.081 / 0.143 s | 0.055 / 0.059 / 0.076 s |
+| Declared ordered body, 2,000 children | 0.066 s | 0.066 s |
+| Receiverless body, 2,000 children | 0.076 s | 0.066 s |
+| Runtime late-width nesting, 3 / 6 / 12 levels | 0.030 / 0.031 / 0.032 s | 0.033 / 0.074 / >1 s |
+
+The base renders the receiverless probes as text. Those rows compare the same source, not the same result type. Check how nested collection materialisation grows the borrow validator's input on the explicitly typed probe.
+
+- Repeated catches inside collection loops grow faster still. Found during the 8B slot loop work and reproduced on `9dcc0cff7`. Debug `moth check --terse` on a function `probe {matrix [[I32]] -> String:` holding two, four or six distinct copies of `first [I32] = [loop matrix |row|:[row.get(0) catch then 0]]` took 0.05 s, 0.83 s and 35.6 s. The same count of plain mapping loops stayed near 0.1 s at four copies. Profile which validation stage owns the growth before changing it.
+- Runtime slot-loop applications compound the same growth. One function that built three `[String]` values with ordinary loops and returned `[:[cells:[a]]|[cells:[b]]|[cells:[c]]]`, where `cells` is a stored `[loop from [String] |cell, index|:...]` wrapper, took about 20 s to check. Each loop and application in its own function took 0.75 s in total. `slot_loop_local` keeps the split form.
+
+### JavaScript text may allocate cells on a final named handoff
+
+- Found in the V4.1 r5 storage audit. Each named form below makes four text cells over three iterations. Inline the template or put it directly in the `if` branches and the builder needs no cells. The existing optional-transfer facts do not prove either named handoff, so lowering keeps the conservative storage class to preserve sharing.
+
+```moth
+id {value String -> String:
+    return value
+}
+named_call {n I32 -> String:
+    out ~= ""
+    loop 0 to n:
+        new_text = [:x[out]]
+        ~out = id(new_text)
+    ;
+    return out
+}
+named_branch {n I32, flag Bool -> String:
+    out ~= ""
+    loop 0 to n:
+        new_text = [:x[out]]
+        ~out = if flag then new_text else new_text
+    ;
+    return out
+}
+~[:[named_call(3)]|[named_branch(3, true)]]
+```
+
+Replace the two loop bodies with `~out = id([:x[out]])` and `~out = if flag then [:x[out]] else [:x[out]]`, respectively.
+
+### A call may conservatively keep a map key live across its last use
+
+- A mutable call must preserve a retained map key if the caller or callee may still look it up. The checker does not yet distinguish the order of key observations and writes inside a callee. It therefore rejects `edit(~owned, seed)` below even though `contains` runs before the mutation and the caller never uses the table again. Ordered key-observation summaries could distinguish this from the unsafe reversed order.
+
+```moth
+Graph = |text String, table [String = I32]|
+edit {graph ~Graph, seed String -> Bool:
+    found = graph.table.contains(seed)
+    ~graph.text.push('!')
+    return found
+}
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    found = edit(~owned, seed)
+    return [:[found]/[owned.text]]
+}
+~[:[run("Hi")]]
+```
+
+The checker also assumes a callee may read keys whenever it receives the map. It rejects each call below even though `count` reads only the entry count and `ignore` reads nothing. A helper that only clears the map has the same gap. A per-parameter key-observation summary could rule out those reads without requiring ordering information for these helpers.
+
+```moth
+Graph = |text String, table [String = I32]|
+count {table [String = I32] -> I32:
+    return table.length
+}
+ignore {table [String = I32]:
+}
+run {seed String -> I32:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    ~owned.text.push('!')
+    ignore(owned.table)
+    return count(owned.table)
+}
+~[:[run("Hi")]]
+```
+
+Remove either call to reproduce the rejection with the other one alone. If you remove `count`, return `0` instead.
+
+### Disjoint edits check unrelated locals when an allocation edge exists
+
+In `transfer/access/conflicts.rs`, `matches_plain_origin` accepts every live plain local with nonempty value roots once the state has any allocation edge. Final borrow validation still runs the full overlap test for each candidate. This is conservative but can make a run of disjoint edits quadratic.
+
+For example, repeat each numbered line below for `0` through `255`, keeping the five groups in order. Include every `readN` in the returned template so the tables stay live through the edits.
+
+```moth
+run {seed String -> String:
+    key0 = [..seed]
+    tab0 = [key0 = 0]
+    edit0 ~= [..seed]
+    ~edit0.push('!')
+    read0 = tab0.contains(seed)
+    return [:[read0]]
+}
+~[:[run("Hi")]]
+```
+
+On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap calls and 413 ms in final borrow validation. The scalar-key control produced 769 calls and 64 ms. Non-text edges already trigger the same fallback on `f6fc85d51`: 64 `tabN [[I32]] = [keyN]` bindings, with `keyN [I32] = [seed]`, independent `[I32]` pushes and later `tabN.length()` reads produced 4,161 overlap calls, versus 65 with flat `[I32]` bindings holding scalar keys. Investigate indexing alias candidates by reachable allocation and retaining the existing fallback where provenance is incomplete.
+
+### Const freeze comment conflates access and result type validation
+
+- Found: Syntax Phase 0 Comments audit at `c62a51bbd` (AUD-0091). `freeze_live_values` in `src/compiler_frontend/ast/const_values/const_execution/values.rs` checks live access before staging, but validates ordered result types during staging, before publication.
+- Verify: `shared_result_validator_refuses_invalid_live_and_staged_slots_without_publishing` exercises the valid-access, mistyped-result path. Correct the comment in a separate const-execution change; no behavior failure was found.
+
+### Scaffold prompts treat end of input as an answer
+
+- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace; no process-level test was run.
+- Where: `TerminalPrompt::ask` and `confirm` in `crates/moth-cli/src/scaffold/prompt.rs`, and the existing-directory menu in `scaffold/target.rs`.
+- Observed: both prompt methods discard the byte count returned by `read_line`. End of input looks like an empty line, so the menu can keep prompting and other questions can accept defaults without an answer. The test double errors when its input runs out, masking the difference.
+- Verify: check that the real CLI exits promptly when input closes at the menu, and distinguishes end of input from pressing Enter where a default is offered. Separately, consider reporting an invalid yes/no answer rather than silently treating a typo as No.
+
+### “Create a new child folder” can reuse an existing empty folder
+
+- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace.
+- Where: the existing-directory menu in `crates/moth-cli/src/scaffold/target.rs`.
+- Observed: after validating the folder name, the menu returns the joined child path. An existing empty child does not trigger the non-empty directory warning, so it is reused without confirmation despite the menu promising a new folder.
+- Verify: exercise the child-folder option with an existing empty child. Require an explicit reuse choice or reject the existing name.
+
+### Scaffold summaries do not explain why `.gitignore` was skipped
+
+- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace.
+- Where: `crates/moth-cli/src/scaffold/files.rs` and the summary in `scaffold/mod.rs`.
+- Observed: declining creation, declining an append, and already having the default rules all print `Skipped: .gitignore`. A user cannot tell whether generated output is already ignored or still needs rules.
+- Verify: use real scaffold outcomes to test that the summary distinguishes rules already present from rules the user declined to add.
+
+### Duplicate-declaration label wording resolves the primary site per label
+
+- Found: frontend preparation merge QA pass, 2026-12. Read from source; not measured.
+- Where: `resolved_labels` in `src/compiler_frontend/compiler_messages/render/subject.rs`.
+- Observed: the same-source ordering check for a `PreviousDeclaration` label calls `context.site_position(primary_site)` once per comparable label, rebuilding that site's display path and line geometry, while terminal and dev-server rendering already resolve the primary site before formatting labels.
+- Investigate: pass the resolved primary position into label rendering so the wording check does not repeat that work. Measure only if a duplicate-declaration report with many comparable labels becomes common.
+
+### Dependency order for extended spans follows target declaration order
+
+- Found: 2026-12 shared frontend preparation, Task 1 fact-key review; narrowed in Task 5.
+- Where: Stage 3 hands each owner's prerequisites to `const_declaration_schedule.rs` in target declaration order, because `Header.local_ordering_hints` is a hash set and `module_dependencies.rs` sorts by `(source_order, path_text, hint_span_order_range(site))`. The scheduler orders a dependency group by inline byte range with a `(u32::MAX, u32::MAX)` fallback for extended spans.
+- Status: the recorded `Holder = (n I32 = right + left)` field-default witness is resolved by Task 3B because constant operands now defer until `parse_signature_default_expression` parses `right + left` directly (verified with >4 MiB padding in `task_5_extended_span_dependency_order_follows_authored_order`). On non-default module constants (`first #I32 = right + left` with `left` then `right` declared after `first`, both inline and padded >4.4 MiB), both inline and extended runs report `right` then `left` identically (same-file forward constant reference diagnostics preserve authored order). On forward const functions (`first #= right() + left()` with `left` before `right`), both inline and >4.4 MiB padded runs report `left` identically (target declaration order). No inline-vs-extended discrepancy reproduced, so Stage 3 was left unchanged.
+- Investigate: if extended-span module-constant diagnostic ordering becomes important, carry authored occurrence order from hint producers through the Stage 3 handoff without a per-insertion scan.
+
+### Repeated reads of a wide runtime template take longer during AST emission
+
+- Found: V4.4 audit r10. In an ordinary function `render {seed String -> String: ...}`, bind `line` to a text template containing 220 repetitions of `x[seed]`, then return a text template containing 220 `[line]` reads. Render the result of `render("z")` at entry.
+- Observed: six alternating warm `moth check --terse` runs per locked debug build with `detailed_timers`, comparing V4.3b (`90439221b`) with V4.4, increased the median from 185.390 ms to 195.020 ms. AST emission rose from 122.104 ms to 130.373 ms; HIR and borrow convergence were essentially unchanged. The one-wide-read and repeated-narrow-read controls rose by 0.420 ms and 0.270 ms respectively in AST emission.
+- Investigate: profile repeated wide-template intake and emission to isolate the extra AST work. A separate A/B build bypassing the runtime binding's storage verdict lookup did not recover the cost.
 
 ### Dev server snapshot containment checks and reads symlink targets by name
 
@@ -48,70 +231,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: if capture pauses after verifying a contained alias, the alias is retargeted to another contained file and its former target is replaced by an out-of-root symlink, the reopen publishes the external bytes under the alias's HTTP key. The directory branch also checks and reopens by name. An unowned hard link to an external file is served in both the old and new code; path containment cannot distinguish it.
 - Investigate: anchor traversal at the verified output-root handle and open entries beneath it (openat with no-follow semantics, or a capability-style filesystem crate), then read the same handles. This needs platform-specific APIs or a new dependency, so decide the approach before implementing. Decide separately whether hard links to external files are inside the boundary.
 
-### `$infallible` verification consumes release-folded HIR
-
-- Found: release/debug divergence investigation, 2026-11. Accepted outstanding correctness defect, confirmed by probes on this branch. The demonstrated cases are recorded in the implementation plan rather than as expected-failing tests.
-- Where: `rewrite_release_calls` in `src/compiler_frontend/ast/const_values/const_execution/rewrite.rs` runs from `src/compiler_frontend/ast/module_ast/finalization/finalizer.rs` and rewrites pure constant calls before HIR exists. `BlockLiteralFacts` and the constraint walkers in `src/compiler_frontend/hir/constraint_facts/` then verify the folded HIR through `src/compiler_frontend/hir/constraint_verification.rs`.
-- Observed: debug keeps the authored call and rejects, release folds it and accepts, for a local defined from a folded call, a direct folded divisor, an earlier local invalidated by a later folded call, a folded call inside an `Invoke` terminator, a multi-value return order, a wholesale fold that erases a checked argument and a cast-wrapped folded value. The constraints reference already requires checks before optional optimisation erases evidence. The overview currently has HIR receive the final folded AST.
-- Investigate: fix under the Release call folding after semantic verification plan. Move optional release call folding after HIR construction and semantic constraint verification, verify authored HIR, preserve control flow, evaluation order, failure evidence and cross-module constraint summaries and delete the pre-fold compensations that exist only for the current ordering.
-
 ### Repeated work in single-file namespace validation
 
 - Found: Core/Builder package namespace and config filename final review, 2026-11.
 - Where: `ModuleNamespaceSet::for_single_file` in `src/build_system/create_project_modules/module_namespace/mod.rs` and `single_file_namespace_inventory` / `eligible_child_directories` in `src/build_system/create_project_modules/source_tree_index.rs`.
 - Observed: a selected `@entry.moth` or `@mod.moth` builds a `ProjectModuleGraph` and project namespaces only to validate reserved-root claims, then discards them. The registered-prefix collision probe for an ordinary selected file can list the same parent directories again for each registered source package prefix. No user-visible cost has been measured.
 - Investigate only if measurements show a material cost. Bounded single-file mode uses the graph and namespaces to validate reserved-root claims, then discards them. Later synthetic traversal resolves dependencies from inventory keys and filesystem facts, so there are no later project namespaces to reuse. For ordinary files, the prefix probe already shares the root listing. Measure repeated listings below that root before grouping prefixes by shared parents.
-
-### Deferred catch eligibility skipped in inactive static-`if` branches
-
-- Found: failure-fact retention review follow-up, 2026-11. Confirmed defect; pre-dates this branch. Needs a design decision; see Investigate.
-- Where: `StaticIfCandidate::publish` in `src/compiler_frontend/ast/module_ast/finalization/static_if_specialization.rs` rewrites the AST before `AstBuiltinFailureSummaries::compute` in `src/compiler_frontend/ast/module_ast/finalization/finalizer.rs`, so a discarded branch never reaches failure classification.
-- Observed: a catch whose eligibility needs the deferred private-call check is rejected when live but accepted in an inactive static-`if` branch. Example: `flaky(1, 2) catch then 0` where an infallible generic `flaky` returns its divisor, placed inside `if false:`. Debug and release both accept it. Syntax, type and immediate catch-eligibility checks still run while parsing, so only the deferred private-call check is lost. The same ordering exists on `main` (read from code, not re-executed there), so this is not a `bug-fixes` regression.
-- Attempted fix (reverted, 2026-11): collect the discarded branch's deferred checks before selection and validate them in AST finalisation against the retained summaries, using a conservative Active/Unknown/Inactive call graph.
-  - Five review rounds each found a false rejection, where an inactive branch rejected what the live form accepts. Each came from AST summaries that differ from live convergence:
-    - trait-bound generic instances;
-    - unmaterialised generic instances reached through ordinary callers;
-    - recursion into the callable that owns the discarded region;
-    - handler reachability through that owner (`helper` comparing two `probe` calls under a safety catch);
-    - a caller with its own escaping failure that depends on the owner.
-  - Making every such dependency `Unknown` also skips live rejections for inactive custom-error compatibility and assertion-message checks.
-  - A scope-parenting slip in `create_branch` also leaked discarded `$safe_math` evidence into HIR (`inactive_static_branch_evidence_is_pruned_while_the_selected_branch_is_kept`).
-- Investigate: exact verdicts need the live, pre-selection facts. Options:
-  - compute failure summaries over both branches before static selection (changes summary ownership and ordering);
-  - carry the deferred checks across the AST/HIR boundary and validate them after convergence as validation-only facts, which needs a decision on how this squares with "inactive code publishes no generated request, HIR, effect";
-  - reuse the assertion-validation materialisation lane for discarded catches, subject to the same decision.
-
-  `docs/docs/branching/statement-if.mtf` requires both bodies to be frontend-validated before a known `Bool` selects one, and `tests/cases/catch_and_inactive_branch_source_validation_rejected` already pins syntax and type validation in discarded branches. Add matching debug/release rejection cases.
-
-### JS projected call arguments still retarget when a later argument rebinds the base
-
-- Found: projected-alias backend audit, 2026-11. Confirmed by Node probe on the current branch; pre-dates it. Needs a design decision; see Investigate.
-- Where: `src/compiler_frontend/hir/hir_expression/calls.rs` keeps an earlier projected or copied argument as an unevaluated place load while a later argument's nested call is flushed into the prelude before the enclosing call. The JS computed-place helpers capture their base storage when constructed (`src/backends/js/runtime/places.rs`), so the retarget comes from that construction happening after the hoisted later argument ran.
-- Observed: `read_count(holder.items, replace(~holder))` returns the replacement's length. The same ordering affects whole-place copies (`read_count(copy holder, replace_holder(~holder))` returns 3 instead of 2) and nested fields (`read_count(outer.inner.items, replace_inner(~outer.inner))`). Authored index projections cannot reach this path because places only carry field projections.
-- Attempted fix (reverted, 2026-11): capturing earlier operands into compiler locals in HIR before borrow checking fixed the runtime order but kept changing borrow verdicts relative to the existing behaviour. Four review rounds each found new divergences:
-  - mutable-capture actor (`old = pair.first; set_first(~pair.first, stamp())` accepted);
-  - alias liveness through a capture (`observe(writer.first, rewrite(~pair))` accepted);
-  - copy independence (`keep(copy pair, stamp())` falsely tied to `pair`);
-  - early shared borrow (`set_first(~pair.first, read_slot(writer))` rejected);
-  - same-call copy read (`f(copy pair, ~pair, stamp())` accepted);
-  - designated cells after scope exit;
-  - a copy checked at the capture instead of at the call;
-  - copy-source liveness across a branch merge;
-  - `__hir_tmp_*` named in a diagnostic.
-
-  The current borrow verdicts are computed on late-evaluation HIR, so any HIR-level capture alters what the checker sees.
-- Investigate: decide where source-order operand evaluation is owned. Options:
-  - borrow-check the existing HIR unchanged, then reorder operand evaluation in a post-borrow-check lowering step consumed by the JS backend (verdicts unchanged by construction);
-  - redefine borrow verdicts under source-order evaluation as a deliberate language decision, then capture in HIR.
-
-  Either way, add Node-executed cases for the projected, copied and nested-field shapes.
-
-### Rooted in-memory template sources may not reach disk resources on Windows
-
-- Found: template path simplification review, 2026-11. Unverified hypothesis from code reading; no Windows host was available.
-- Where: `src/projects/html_project/moth_template/input.rs` resource containment for in-memory `Sources` with rooted display paths.
-- Suspected: `portable_path_text` strips the `\\?\` verbatim prefix while `fs::canonicalize` returns it, so the containment check may reject a sibling resource such as `[@logo.svg]` that the same request accepts on Unix. `rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context` is Unix-only for this reason.
-- Investigate: run that case on Windows. If it fails, compare both sides of the containment check in one canonical spelling.
 
 ### Projected alias write targets keep the holder cell as a conservative identity
 
@@ -120,44 +245,73 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 - Observed: `holder ~= Pair({1}, {0}); writer ~= holder.first; ~holder = Pair({2}, {3}); read = holder.first.length(); return read + writer.length()` is rejected with MOTH-BORROW-0003 even though `writer` observes the old allocation and the read observes the replacement. The value-backed form `holder ~= same_pair(original)` is rejected the same way when the rebound holder is read before the final writer read (`mutable_projected_alias_rebound_holder_while_writer_live_rejected`). Allocation-root-only targets accepted unsafe programs wherever the fresh alternative was lost: a join (`mutable_projected_alias_join_fresh_alternative_rejected`), a whole-binding alias transport (`mutable_projected_alias_join_alias_chain_rejected`), a loop back edge (`mutable_projected_alias_loop_back_edge_rejected`) and a scope exit (`mutable_projected_alias_scope_exit_conflict_rejected`). Those rejection cases are now pinned in debug and release. A projection that is only read after the rebind, with no live mutable alias, still passes (`projected_alias_survives_source_rebinding_accepted`).
 - Investigate: represent a freshly built allocation as an explicit transported root, for example a generation carried with the projected referent, so targets can stay allocation-rooted through joins, alias chains, calls and scope exits. Then drop the holder-cell union and restore the accepted F1 shape.
 
-### Registered package roots below the project root are rediscovered as project sources
+### JavaScript function symbol construction repeatedly searches identity maps
 
-- Found: namespaced exports follow-up F5 audit, 2026-11. Confirmed by code trace and a fixture artefact; pre-dates this branch. Needs a design decision; see Investigate.
-- Where: the project source walk in `src/build_system/create_project_modules/source_tree_index.rs` does not exclude canonical roots already registered as source packages.
-- Observed: a registered package directory inside the project root is also indexed as a project-local support module, so its authored warnings appear twice; a co-located package `@entry.moth` could enter the project graph and become an active output. Directories at an exact registered prefix are also rejected as `EntryRootPackagePrefixCollision` (`src/vendor/lib` registered as `@vendor/lib`).
-- Attempted fixes (reverted, 2026-11), both meant to implement the decision to exclude these roots from the project walk:
-  - Skip-policy exclusion (registered canonical roots dropped from every walk). The folder vanished from consumers that still need it:
-    - file values and bounded single-file provider imports lost the package boundary;
-    - single-file prefix probing missed collisions;
-    - case-only siblings were dropped;
-    - synthetic fallback admitted package-private files;
-    - descendant scans followed directory cycles;
-    - first-error order changed.
-  - Package-owned identity marker (root kept as a non-compiled identity with a private boundary key). Remaining divergences:
-    - a `$export` route from the marker facade reaches an unfinished slot (internal error);
-    - a package registered at its own folder prefix (`src/lib` as `@lib`) reports `MOTH-IMPORT-0006`;
-    - self-match probes hide later real collisions;
-    - single-file mode accepts the marker's normal facade and binds where the existing code reports ambiguity;
-    - reserved-root diagnostics depend on the mode;
-    - a package root symlink into its own module is rejected;
-    - nested package validation order changes.
+- Found: 2026-12 audit sweep (AUD-0029 lead). The repeated scans are confirmed, and their cost is unmeasured.
+- Where: `build_function_symbols` in `src/backends/js/symbols.rs`.
+- Observed: for each emitted function the emitter can scan the public, module-private and generated identity maps. The build boundary supplies stable names for all generated sidecars on supported production paths.
+- Investigate: measure symbol construction on a large module before deciding whether to reuse an existing reverse lookup. Preserve stable generated names across module boundaries and the order of fallback name allocation.
 
-  The root sits inside the project tree, so it interacts with every Stage 0 consumer: routes, namespaces, reserved roots, single-file inventory, symlink validation and package indexing order.
-- Investigate: decide the ownership model before implementing. Options:
-  - reject a registered root inside the project walk with a typed configuration diagnostic (smallest; disallows vendoring inside `src`);
-  - split module identity from compile-graph membership (ModuleRootTable keeps package roots for privacy, the graph holds project modules only), which needs a Stage 0 contract change for dense `ModuleId`;
-  - keep the identity marker, but define each Stage 0 consumer's behaviour for marker roots explicitly first.
+### JS structured lowering omits plain `Relational` patterns
 
-### Unused generic function bodies accept standalone `$in` helpers
+- Found: 2026-12 audit sweep (AUD-0029 lead). Confirmed by source trace with unmeasured performance cost.
+- Where: the structured-lowering pattern allow-list in `src/backends/js/js_function.rs`.
+- Observed: ordinary relational patterns take the dispatcher. Both paths use the same condition lowerer, and the ordinary `match_relational_int` integration case passes.
+- Investigate: measure comparable acyclic numeric matches before changing dispatch strategy. Preserve comparison types, guard ordering and fallthrough.
 
-- Found: runtime template helper escape fix review, 2026-11. Confirmed by probes on this branch and pre-dates the fix.
-- Where: generic function body validation. A generic function's body is finalized only when an instance is materialised, so an unused generic body never reaches the final-value helper rejection in `normalize_expression_template_node`.
-- Observed: `render type T |value T| -> String: return [$in style: [: red]];` with no call is accepted, while `result = render("x"); ~[:[result]]` reports MOTH-SYNTAX-0022 at the helper. The same split occurs for a runtime-dependent helper: `render type T |value T, x String| -> String: return [$in style: [x]];` is accepted while unused and rejected once instantiated.
-- Investigate: validate the authored generic body once before instantiation or materialise every generic body for validation without publishing an instance. The helper shape is not type-dependent, so a pre-instantiation validation pass may suffice. Check that it does not reject generic bodies that are valid only under an instance's type arguments.
+### Cold generic span checks can run before their source owner is available
 
-### Imported const template helper defaults lack a donor `$in` label
+- Found: follow-up to AUD-0049 during the installed-donor span fix. Confirmed by source trace.
+- Where: `generate_hir_with_owner` in `src/compiler_frontend/pipeline.rs` and `ConstraintUniverse::verify` in `src/compiler_frontend/hir/constraint_verification.rs`. The declaring handle can be uninstalled during a cold cross-package build. Stage 0 also assembles final extended-span tables after base semantic compilation.
+- Observed by trace: both callers reduce an uninstalled declaring handle to an absent context, then use the requester's source database. The requester's compact IDs cannot identify the donor's source. A live database can also own a source slot before its extended rows are available.
+- Investigate: supply the exact declaring source resolver and its extended span tables when HIR and constraint checks consume them. Add a cold cross-package control with donor-authored extended spans. The loaded-donor regression proves the resolver honours an owner once supplied.
 
-- Found: runtime template helper escape fix verification, 2026-11. Confirmed by a two-module probe and pre-dates this branch.
-- Where: `fold_signature_default` in `src/compiler_frontend/ast/statements/functions.rs` validates the rebuilt default template, and `PublicConstTemplate` in `src/compiler_frontend/folded_value.rs` carries no donor `$in` site. The primary diagnostic correctly points at the importing reference because the stored const insert is legal in its donor, but there is no related label at the authored directive.
-- Observed: `helpers/utils.moth` declares `insert #= [$in style: [: red]]`, `helpers/@mod.moth` exports `@utils insert` and `@entry.moth` uses `@helpers insert` as `render |value String = insert| -> String`. The compiler reports one MOTH-SYNTAX-0022 on the `insert` reference in the default at `@entry.moth:3:24`. It does not point to the authored `$in` at `helpers/utils.moth:2:5`.
-- Investigate: carry diagnostic provenance for the donor `$in` site on public const templates, separate from semantic equality and fingerprints. Attach it as a related label and keep the primary at the invalid use site. The fallback to the use-site span is correct when no authored site is available.
+### Type display snapshots can render a raw `TypeId(N)`
+
+- Found: 2026-12 audit sweep (AUD-0045 and AUD-0047 leads). A remediation source trace in 2026-12 found no production witness.
+- Where: `TypeDisplaySnapshotBuilder::display_top_level` in `compiler_messages/diagnostic_types/type_display_snapshot_builder.rs` records an `UnresolvedTypeId` display record when a capture has no environment or the environment lacks the ID. Capture still rewrites the draft to a valid `TypeDisplayId`, and `display_for_render` in `type_display_snapshot.rs` prints the retained number as `TypeId(N)`.
+- Observed: data-layout `Snapshot algorithm` says renderers never fall back to printing an internal numeric ID. Unit tests pin the fallback spelling: `captured_unresolved_type_ids_preserve_their_raw_spelling`, `diagnosed_owner_without_a_type_environment_keeps_unresolved_type_ids`, the snapshot-builder unresolved-root test and the `frontend_pipeline_tests` deferred catch check that compacts a `MOTH-RULE-0051` draft without an environment.
+- Trace: production code reaches `prepare_draft` only through the `PreparedDiagnosticBatch` capture APIs and `PreparedFailure::capture_diagnosed`. The traced environment-free production captures hold config, discovery, route, path, capacity, Never-proof cycle and recursive-instantiation drafts. None of those drafts sets a type fact, pending type slot, typed label or substitution. Capture uses each typed draft's owning module or sidecar environment, which seeds builtins and resolves inherited IDs. Integration guards in `compilation_tests` and `package_materialisation_tests` assert no `TypeId(` in published warnings and generated-body failures.
+- Next: decide whether to reject an unresolved typed capture or amend the contract to allow the fallback spelling. Any change to the fallback updates the pinned tests. A rejection without a guard proof belongs in the infrastructure lane.
+
+### Diagnostic bag capture can accept an unchecked path table
+
+- Found: 2026-12 audit sweep (AUD-0045 leads). Remediation in 2026-12 moved the three remaining production callers that supplied a path table to `capture_from_bag` onto checked capture.
+- Where: the `path_table` parameter of `PreparedDiagnosticBatch::capture_from_bag` in `compiler_messages/prepared_batch.rs`.
+- Observed: route publication, package-cycle and module-cycle reporting now capture through `PreparedFailure::capture_diagnosed`, so a pairing failure stays in the infrastructure lane. No production caller supplies a path table to `capture_from_bag`. Seventeen test call sites and one forwarding test helper still do, and the parameter isn't test-gated.
+- Investigate: migrate those tests to `capture_with_required_paths` and remove the parameter.
+
+### Some diagnostic family facts have no production reader
+
+- Found: 2026-12 audit sweep (AUD-0047 lead).
+- Where: `UnknownNamespaceMember.namespace_kind`/`member_role`, `NestedDependencyTraversal.record_name` and `InvalidDependencyClause.clause_kind`; renderers discard them with `let _ =` in `render/declarations.rs:742` and `render/import_config.rs:1116`, `:1185`.
+- Investigate: whether retaining facts only for test assertions is intended family policy.
+
+### Dependency path validation edge cases
+
+- Found: 2026-12 audit sweep (AUD-0051 and AUD-0052 leads, plus a verifier lead). Unverified.
+- Where: `resolve_provider_prefix_to_canonical_path` in `src/build_system/create_project_modules/discovery_provider_imports.rs:228-288`; `validate_dependency_case_sensitivity` in `src/compiler_frontend/paths/dependency_resolution.rs:111-184`; source-kind derivation in `src/compiler_frontend/paths/path_resolution.rs:287-303`; `CompileTimePathBase::EntryRoot` in `path_resolution.rs::resolve_path_base` and `discovery_provider_imports.rs`.
+- Observed: provider prefixes call only `validate_dependency_boundary`, though the doc claims normal case rules apply. Exact component comparison would likely report a same-depth symlink alias as `CaseMismatch`. A `.moth` candidate symlinked to a non-source file would yield an `InfrastructureFailure` for user-authored layout. `EntryRoot` carries the entry root in one producer and a module root in the other, and the label feeds escape-reason selection.
+- Investigate: wrong-case provider prefixes on a case-insensitive filesystem, a symlinked helper and a symlink to a non-source file in test projects, then check the failure-lane contract.
+
+### Completed interfaces rely on producer ordering
+
+- Found: AUD-0056 follow-up, 2026-12. No current incorrect lookup reproduced.
+- Where: declaration lookup in `src/compiler_frontend/public_interface/model.rs` uses stable origin order. Closure sorts the completed interface, and the direct `@project` producer sorts its same-module constant origins by name. Publication checks duplicates and explicitly checks ordering for call descriptors.
+- Investigate: if another completed producer is introduced, consider checking the stable order at publication without restricting the transient closure input. The external-package helper re-export probe passed through SDK compilation and rendered its aliased value.
+
+### HIR catch merge inputs
+
+- Found: 2026-12 audit sweep (AUD-0057 lead). The effect on merge inputs remains unverified.
+- Where: `hir/hir_expression/fallible/catch.rs`.
+- Observed: catch success feeds merge temps directly. `ThenValue` materializes Place-kind results before its merge.
+- Investigate: find a fallible protected expression that produces a Place-kind success result. Keep the loop-pruning performance finding AUD-0058-F03 separate.
+
+### Stale comments found outside audited Comments areas
+
+- Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.
+- Where and observed:
+  - `src/backends/wasm/hir_to_lir/function.rs:248-249` justifies scanning for blocks by non-compacted ids (unverified).
+  - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
+  - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
+- Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.

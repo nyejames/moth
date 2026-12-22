@@ -1,0 +1,14 @@
+Graph = (text String, table [String = I32])
+edit {graph ~Graph, seed String -> Bool:
+    ~graph.text.push('!')
+    return graph.table.contains(seed)
+}
+run {seed String -> String:
+    key = [..seed]
+    graph = Graph(key, [key = 1])
+    owned ~= copy graph
+    found = edit(~owned, seed)
+    return [:[found]/[owned.text]]
+}
+$runtime
+[:[run("Hi")]]

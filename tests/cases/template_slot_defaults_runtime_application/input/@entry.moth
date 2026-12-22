@@ -1,10 +1,10 @@
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
-flag |value Bool| -> Bool:
+flag {value Bool  -> Bool:
     return value
-;
+}
 
 runtime_pos = identity("POS")
 title_a = identity("A-")
@@ -12,29 +12,29 @@ title_b = identity("B-")
 empty_text = identity("")
 empty_style = identity("")
 
-card #= [:named=[$slot title = "Named fallback"]|again=[$slot title = "Again fallback"]|pos=[$slot 1 = "Positional fallback"]|pos_again=[$slot 1 = "Second positional fallback"]|body=[$slot = "Body fallback"]|missing=[$slot absent]]
+card #= [:named=[from title = "Named fallback"]|again=[from title = "Again fallback"]|pos=[from 1 = "Positional fallback"]|pos_again=[from 1 = "Second positional fallback"]|body=[from = "Body fallback"]|missing=[from absent]]
 
--- Each occurrence in the runtime child wrapper owns its fallback. No routed
--- row_style contribution keeps both defaults; an explicit empty route suppresses
--- them instead of falling back.
-rows #= [$before [$html:<tr style="[$slot row_style = "background: red;"]" data-style="[$slot row_style = "color: blue;"]">], $after [$html:</tr>]:[$slot]]
+-- Each row repeats both occurrence defaults unless the caller supplies
+-- row_style, including an explicitly empty value.
+rows #String = [$html:[loop from [String] |cell|:<tr style="[from row_style = "background: red;"]" data-style="[from row_style = "color: blue;"]">[cell]</tr>]]
 
-plain #= [card]
-filled = [card, runtime_pos:[$in title:[title_a]][$in title:[title_b]]]
-emptied = [card, runtime_pos:[$in title:[empty_text]]]
-shell #= [:[$slot title = "fallback"][$slot]]
--- A selected authored fallback is output even when it is blank, so the shell
--- still renders for a false runtime child. The probe observes the empty case
--- through output-conditioned before/after wrappers.
-shell_whitespace #= [:[$slot title = " "][$slot]]
-shell_empty #= [:[$slot title = ""][$slot]]
-probe #= [$before [$html:<seen>], $after [$html:</seen>]:[$slot]]
+plain #= [card:]
+filled = [card, runtime_pos:[in title:[title_a]][in title:[title_b]]]
+emptied = [card, runtime_pos:[in title:[empty_text]]]
+shell #String = [:[from title = "fallback"][from]]
+-- A one-trip loop applies the probe only when its body selects output.
+-- The hidden child leaves only the occurrence fallback to select it.
+shell_whitespace #String = [:[from title = " "][from]]
+shell_empty #String = [:[from title = ""][from]]
+probe #String = [$html:<seen>[from]</seen>]
 
 conditional = [shell:[if flag(false):hidden]]
-conditional_whitespace = [shell_whitespace:[if flag(false):hidden]]
-wrapped_empty = [probe:[if flag(true):[shell_empty:[if flag(false):hidden]]]]
+conditional_whitespace = [probe, loop 0 to 1:[shell_whitespace:[if flag(false):hidden]]]
+wrapped_empty = [probe, loop 0 to 1:[if flag(true):[shell_empty:[if flag(false):hidden]]]]
+skipped = [probe, loop 0 to 1:[if flag(false):[shell_empty:[if flag(false):hidden]]]]
 
 runtime_rows = [rows:[:[identity("first")]][:[identity("second")]]]
-runtime_rows_empty = [rows:[$in row_style:[empty_style]][:[identity("first")]]]
+runtime_rows_empty = [rows:[in row_style:[empty_style]][:[identity("first")]]]
 
-~[:plain=[plain]|filled=[filled]|emptied=[emptied]|conditional=[conditional]|whitespace=[conditional_whitespace]|empty=[wrapped_empty]|rows=[runtime_rows]|rows_empty=[runtime_rows_empty]]
+$runtime
+[:plain=[plain]|filled=[filled]|emptied=[emptied]|conditional=[conditional]|whitespace=[conditional_whitespace]|empty=[wrapped_empty]|skipped=[skipped]|rows=[runtime_rows]|rows_empty=[runtime_rows_empty]]

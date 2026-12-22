@@ -1,0 +1,27 @@
+@baseline result as no_local
+@unused result as uncalled_local
+
+make #{-> [I32]: return [4]}
+row #[I32] = make()
+held #[[I32]] = [row, row]
+
+observe #{pairs [[I32]] -> I32:
+    owned ~= copy pairs
+    child ~= ~owned.remove(0) catch then []
+    ~child.push(9)
+    sibling = owned.get(0) catch then []
+    original = pairs.get(0) catch then []
+    return sibling.length() * 10 + original.length()
+}
+
+early #= observe(held)
+
+force #{-> I32:
+    local #[I32] = row
+    return local.length()
+}
+
+forced #= force()
+late #= observe(held)
+$runtime
+[:[no_local]/[uncalled_local]/[early]/[late]/[forced]]

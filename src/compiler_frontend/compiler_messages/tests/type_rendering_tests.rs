@@ -33,8 +33,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverDeclarationReason, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceTypeDefinition, ChoiceVariantDefinition, ChoiceVariantPayloadDefinition,
-    StructTypeDefinition,
+    CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -42,7 +41,7 @@ use crate::compiler_frontend::datatypes::ids::{
     BuiltinTypeConstructor, GenericParameterId, NominalTypeId, TypeConstructor, TypeId,
     builtin_type_ids,
 };
-use crate::compiler_frontend::symbols::path_interner::{PathInternerFork, PathTable};
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork, PathTable};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::sync::Arc;
@@ -202,7 +201,7 @@ fn receiver_declaration_reason_renders_the_receiver_type_identity() {
         guidance
             .iter()
             .any(|line| line
-                .contains("Function 'describe' uses unsupported receiver type '{String}'")),
+                .contains("Function 'describe' uses unsupported receiver type '[String]'")),
         "receiver declaration message must render the receiver type identity: {guidance:?}"
     );
 }
@@ -218,12 +217,12 @@ fn failure_handling_renderers_resolve_custom_types_and_recovery_guidance() {
         let path = path_fork
             .try_intern_portable_path(name, &mut string_table)
             .expect("test path fits");
-        let (_, type_id) = type_environment.register_nominal_struct(StructTypeDefinition {
+        let (_, type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
             id: NominalTypeId(0),
             path,
             fields: Box::new([]),
             generic_parameters: None,
-            const_record: false,
+            variants: Box::new([]),
         });
         error_types.push(type_id);
     }
@@ -358,12 +357,12 @@ fn frozen_snapshot_renders_nominal_struct_and_choice_names() {
     let point_path = path_fork
         .try_intern_portable_path("Point", &mut string_table)
         .expect("test path fits");
-    let (_, point_type) = type_environment.register_nominal_struct(StructTypeDefinition {
+    let (_, point_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: point_path,
         fields: Box::new([]),
         generic_parameters: None,
-        const_record: false,
+        variants: Box::new([]),
     });
 
     let status_path = path_fork
@@ -371,22 +370,25 @@ fn frozen_snapshot_renders_nominal_struct_and_choice_names() {
         .expect("test path fits");
     let ready = string_table.get_or_intern("Ready".to_owned());
     let failed = string_table.get_or_intern("Failed".to_owned());
-    let (_, status_type) = type_environment.register_nominal_choice(ChoiceTypeDefinition {
+    let (_, status_type) = type_environment.register_nominal_custom(CustomTypeDefinition {
         id: NominalTypeId(0),
         path: status_path,
+        fields: Box::new([]),
         variants: vec![
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: ready,
                 tag: 0,
-                payload: ChoiceVariantPayloadDefinition::Unit,
+                payload: Box::new([]),
                 span: None,
             },
-            ChoiceVariantDefinition {
+            CustomVariantDefinition {
                 name: failed,
                 tag: 1,
-                payload: ChoiceVariantPayloadDefinition::Record {
-                    fields: Box::new([]),
-                },
+                payload: Box::new([FieldDefinition {
+                    name: PathId::ROOT,
+                    type_id: builtin_type_ids::STRING,
+                    span: None,
+                }]),
                 span: None,
             },
         ]
@@ -429,7 +431,7 @@ fn frozen_snapshot_renders_constructed_type_names() {
         path_fork.snapshot_table(),
     );
 
-    assert_eq!(type_names, vec!["{I32}", "String?"]);
+    assert_eq!(type_names, vec!["[I32]", "String?"]);
 }
 
 #[test]
@@ -600,7 +602,10 @@ fn type_mismatch_constructor_carries_type_facts_without_rendering() {
         view.types().shape(facts.expected),
         TypeDisplayShape::FixedScalar(FixedScalar::I32)
     );
-    assert_eq!(view.types().shape(facts.found), TypeDisplayShape::String);
+    assert!(crate::compiler_frontend::datatypes::display::is_text_type(
+        view.types(),
+        facts.found
+    ));
 }
 
 #[test]

@@ -1,5 +1,6 @@
-InvalidScaleNames = |
+InvalidScaleNames = (
     leading_zero Dec01,
-|
+)
 
-~[: invalid Dec scale names rejected]
+$runtime
+[: invalid Dec scale names rejected]

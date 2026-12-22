@@ -8,7 +8,7 @@ diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 1
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/default_slot/@entry.moth"
 line = 3
 column = 26
@@ -16,31 +16,31 @@ column = 26
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 2
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/named_slot/@entry.moth"
 line = 3
-column = 36
+column = 35
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 3
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/nested_html_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 4
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/nested_implicit_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 5
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/positional_slot/@entry.moth"
 line = 3
 column = 26
@@ -50,15 +50,15 @@ code = "MOTH-RULE-0053"
 occurrence = 1
 path = "input/runtime_call/@entry.moth"
 line = 5
-column = 31
+column = 30
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 6
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/two_payloads/@entry.moth"
 line = 7
-column = 25
+column = 24
 
 [backends.html_wasm]
 mode = "failure"
@@ -68,7 +68,7 @@ diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 1
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/default_slot/@entry.moth"
 line = 3
 column = 26
@@ -76,31 +76,31 @@ column = 26
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 2
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/named_slot/@entry.moth"
 line = 3
-column = 36
+column = 35
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 3
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/nested_html_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 4
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/nested_implicit_formatter/@entry.moth"
 line = 5
-column = 25
+column = 24
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 5
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/positional_slot/@entry.moth"
 line = 3
 column = 26
@@ -110,12 +110,12 @@ code = "MOTH-RULE-0053"
 occurrence = 1
 path = "input/runtime_call/@entry.moth"
 line = 5
-column = 31
+column = 30
 
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 6
-reason = "invalid_template_structure.template_loop_source_not_const"
+reason = "invalid_template_structure.template_conditional_loop_const_true"
 path = "input/two_payloads/@entry.moth"
 line = 7
-column = 25
+column = 24

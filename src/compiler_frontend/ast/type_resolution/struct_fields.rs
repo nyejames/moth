@@ -45,48 +45,17 @@ impl From<Box<InfrastructureFailure>> for StructFieldResolutionError {
 /// Resolve all declared struct field types against visible declarations.
 pub(crate) fn resolve_struct_field_types(
     struct_path: &PathId,
-    fields: &[Declaration],
+    fields: &mut [Declaration],
     type_resolution_context: &mut TypeResolutionContext<'_>,
     string_table: &mut StringTable,
     path_fork: &PathInternerFork,
     scope_context: Option<&ScopeContext>,
-) -> Result<Vec<Declaration>, StructFieldResolutionError> {
-    let resolved_fields = resolve_struct_field_type_shells(
-        fields,
-        type_resolution_context,
-        string_table,
-        scope_context,
-    )?;
-    validate_struct_field_defaults(&resolved_fields, type_resolution_context)?;
+) -> Result<(), StructFieldResolutionError> {
+    resolve_struct_field_type_shells(fields, type_resolution_context, string_table, scope_context)?;
 
-    validate_resolved_field_parent_paths(struct_path, &resolved_fields, path_fork)?;
+    validate_resolved_field_parent_paths(struct_path, fields, path_fork)?;
 
-    Ok(resolved_fields)
-}
-
-/// Resolve struct field shell types for constant-time constructor parsing.
-///
-/// WHAT: turns parsed field type annotations into semantic `TypeId`s.
-/// WHY: constructors need canonical field types independently of the receiving owner's folded
-/// defaults. Default content lives in the phase constant store, never a field expression tree.
-pub(crate) fn resolve_struct_constructor_shell_types(
-    struct_path: &PathId,
-    fields: &[Declaration],
-    type_resolution_context: &mut TypeResolutionContext<'_>,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-    scope_context: Option<&ScopeContext>,
-) -> Result<Vec<Declaration>, StructFieldResolutionError> {
-    let resolved_fields = resolve_struct_field_type_shells(
-        fields,
-        type_resolution_context,
-        string_table,
-        scope_context,
-    )?;
-
-    validate_resolved_field_parent_paths(struct_path, &resolved_fields, path_fork)?;
-
-    Ok(resolved_fields)
+    Ok(())
 }
 
 fn validate_resolved_field_parent_paths(
@@ -120,18 +89,15 @@ fn validate_resolved_field_parent_paths(
 }
 
 fn resolve_struct_field_type_shells(
-    fields: &[Declaration],
+    fields: &mut [Declaration],
     type_resolution_context: &mut TypeResolutionContext<'_>,
     string_table: &mut StringTable,
     scope_context: Option<&ScopeContext>,
-) -> Result<Vec<Declaration>, StructFieldResolutionError> {
+) -> Result<(), StructFieldResolutionError> {
     // WHY: Struct fields enter AST/HIR with canonical `TypeId`s while authored syntax remains
     // available for later diagnostics and phase-specific re-resolution.
-    let mut resolved_fields = Vec::with_capacity(fields.len());
     for field in fields {
-        let mut resolved_field = field.to_owned();
-
-        resolved_field.type_id = if let Some(type_syntax) = &field.type_syntax {
+        field.type_id = if let Some(type_syntax) = &field.type_syntax {
             let type_id = if let Some(type_id) = reusable_type_id_for_parsed_ref(
                 type_syntax,
                 Some(field.type_id),
@@ -173,17 +139,15 @@ fn resolve_struct_field_type_shells(
             )
             .into());
         };
-
-        resolved_fields.push(resolved_field);
     }
 
-    Ok(resolved_fields)
+    Ok(())
 }
 
 /// The strict member pass has folded every authored struct default to canonical `Default` content,
 /// so an unfolded `Initializer` here is a compiler invariant failure. Type resolution also validates
 /// that each canonical handle belongs to the phase's constant owner.
-fn validate_struct_field_defaults(
+pub(crate) fn validate_struct_field_defaults(
     resolved_fields: &[Declaration],
     context: &TypeResolutionContext<'_>,
 ) -> Result<(), StructFieldResolutionError> {

@@ -83,6 +83,11 @@ fn write_project_outputs_inner(
         &project.cleanup_policy,
         diagnostic_strings,
     )?;
+    cleanup_state.reject_retained_path_conflicts(
+        output_root,
+        &prepared_write.canonical_output_root,
+        &prepared_write.managed_artifact_paths,
+    )?;
 
     fs::create_dir_all(output_root).map_err(|error| {
         file_error(

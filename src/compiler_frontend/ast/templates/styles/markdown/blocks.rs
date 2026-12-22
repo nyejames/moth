@@ -13,8 +13,9 @@ use super::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterOpaqueKind, FormatterOutputPiece,
+    FormatterAnchorId, FormatterOpaqueKind, FormatterOutputPiece,
 };
+use rustc_hash::FxHashSet;
 
 /// One inline-rendered unit inside a plain region or a list item.
 enum MarkdownInlineBlock<'a> {
@@ -98,6 +99,7 @@ impl<'a> InlineBlockBuilder<'a> {
 pub(super) fn render_plain_region(
     lines: &[MarkdownLine],
     default_tag: &str,
+    inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<Vec<FormatterOutputPiece>, TemplateError> {
     let mut builder = InlineBlockBuilder::default();
     for line in lines {
@@ -108,6 +110,7 @@ pub(super) fn render_plain_region(
         builder.finish(),
         Some(default_tag),
         BlockMarkerMode::PerParagraph,
+        inline_code_anchors,
     )?;
     Ok(rendered.pieces)
 }
@@ -116,6 +119,7 @@ pub(super) fn render_plain_region(
 pub(super) fn render_list_block(
     lines: &[MarkdownLine],
     default_tag: &str,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<(Vec<FormatterOutputPiece>, usize), TemplateError> {
     struct MarkdownRenderedListSection {
         kind: MarkdownListKind,
@@ -152,8 +156,11 @@ pub(super) fn render_list_block(
                     break;
                 }
 
-                let (nested_rendered, nested_consumed) =
-                    render_list_block(&lines[consumed_lines..], default_tag)?;
+                let (nested_rendered, nested_consumed) = render_list_block(
+                    &lines[consumed_lines..],
+                    default_tag,
+                    inline_code_anchors.as_deref_mut(),
+                )?;
                 if nested_consumed == 0 {
                     break;
                 }
@@ -167,7 +174,11 @@ pub(super) fn render_list_block(
             consumed_lines += 1;
         }
 
-        let rendered_item = render_list_item(item_blocks.finish(), default_tag)?;
+        let rendered_item = render_list_item(
+            item_blocks.finish(),
+            default_tag,
+            inline_code_anchors.as_deref_mut(),
+        )?;
 
         // Adjacent items of a different list kind start a new sibling list.
         match sections.last_mut() {
@@ -177,6 +188,10 @@ pub(super) fn render_list_block(
                 items: vec![rendered_item],
             }),
         }
+    }
+
+    if inline_code_anchors.is_some() {
+        return Ok((Vec::new(), consumed_lines));
     }
 
     let mut output = MarkdownOutputBuilder::default();
@@ -209,6 +224,7 @@ struct RenderedListItem {
 fn render_list_item(
     blocks: Vec<MarkdownInlineBlock<'_>>,
     default_tag: &str,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<RenderedListItem, TemplateError> {
     let paragraph_block_count = blocks
         .iter()
@@ -224,9 +240,15 @@ fn render_list_item(
         None
     };
 
-    let rendered =
-        render_inline_blocks(blocks, paragraph_tag, BlockMarkerMode::CollectForListItem)?;
-    ensure_at_most_one_marker(&rendered.markers)?;
+    let rendered = render_inline_blocks(
+        blocks,
+        paragraph_tag,
+        BlockMarkerMode::CollectForListItem,
+        inline_code_anchors.as_deref_mut(),
+    )?;
+    if inline_code_anchors.is_none() {
+        ensure_at_most_one_marker(&rendered.markers)?;
+    }
 
     Ok(RenderedListItem {
         pieces: rendered.pieces,
@@ -246,15 +268,22 @@ fn render_inline_blocks(
     blocks: Vec<MarkdownInlineBlock<'_>>,
     paragraph_tag: Option<&str>,
     marker_mode: BlockMarkerMode,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<RenderedInlineBlocks, TemplateError> {
-    let mut output = MarkdownOutputBuilder::default();
+    let mut output = MarkdownOutputBuilder::new(inline_code_anchors.is_some());
     let mut collected_markers = Vec::new();
 
     for block in blocks {
         match block {
             MarkdownInlineBlock::Paragraph(lines) => {
                 let atoms = join_paragraph_lines(&lines);
-                let rendered = super::inline::render_inline_atoms(atoms.view())?;
+                let rendered = super::inline::render_inline_atoms(
+                    atoms.view(),
+                    inline_code_anchors.as_deref_mut(),
+                )?;
+                if inline_code_anchors.is_some() {
+                    continue;
+                }
                 if marker_mode == BlockMarkerMode::PerParagraph {
                     ensure_at_most_one_marker(&rendered.markers)?;
                     append_owned_paragraph(&mut output, rendered, paragraph_tag);
@@ -269,7 +298,8 @@ fn render_inline_blocks(
             // here. It is deliberately unwrapped so a direct child template never gains
             // a paragraph its author did not write.
             MarkdownInlineBlock::StandaloneInline(atoms) => {
-                let rendered = super::inline::render_inline_atoms(atoms)?;
+                let rendered =
+                    super::inline::render_inline_atoms(atoms, inline_code_anchors.as_deref_mut())?;
                 output.append_pieces(rendered.pieces);
             }
 
@@ -330,9 +360,14 @@ fn append_unowned_paragraph(
 pub(super) fn render_heading_line(
     output: &mut MarkdownOutputBuilder,
     heading: &ParsedMarkdownHeadingLine<'_>,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<(), TemplateError> {
     let level = heading.level;
-    let content = super::inline::render_inline_atoms(heading.content)?;
+    let content =
+        super::inline::render_inline_atoms(heading.content, inline_code_anchors.as_deref_mut())?;
+    if inline_code_anchors.is_some() {
+        return Ok(());
+    }
     ensure_at_most_one_marker(&content.markers)?;
 
     output.push_raw(&format!("<h{level}"));

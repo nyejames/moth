@@ -465,10 +465,36 @@ fn concurrent_same_key_socket_reports_are_accepted_only_once() {
 }
 
 #[test]
+fn runtime_reports_preserve_long_published_entry_identity() {
+    let server = ReportServer::new("/");
+    let entry = format!("{}/index.html", vec!["é".repeat(100); 6].join("/"));
+    assert_eq!(entry.len(), 1216);
+    {
+        let mut build = server
+            .state
+            .build_state
+            .lock()
+            .expect("should lock build state");
+        Arc::make_mut(&mut build.served_html_entries).insert(entry.clone());
+    }
+    let mut report = entry_report();
+    report["entry"] = json!(&entry);
+    assert_status(&server.post("/__moth/runtime-report", &report), 204);
+    report["entry"] = json!(&entry[..1023]);
+    assert_status(&server.post("/__moth/runtime-report", &report), 409);
+    report["entry"] = json!(entry.replace("index.html", "other.html"));
+    assert_status(&server.post("/__moth/runtime-report", &report), 409);
+    report["entry"] = json!("");
+    assert_status(&server.post("/__moth/runtime-report", &report), 400);
+    report["entry"] = json!("a".repeat(MAX_REPORT_BODY_BYTES));
+    assert_status(&server.post("/__moth/runtime-report", &report), 413);
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
 fn runtime_reports_enforce_utf8_byte_and_invocation_limits() {
     let server = ReportServer::new("/");
     for (field, value) in [
-        ("entry", "é".repeat(513)),
         ("message", "é".repeat(2049)),
         ("invocation", "a".repeat(65)),
         ("invocation", String::new()),

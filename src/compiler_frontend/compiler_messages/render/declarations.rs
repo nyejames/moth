@@ -19,7 +19,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidDeclarationView, InvalidSignatureMemberView, InvalidStructDefaultValueView,
     MissingDeclarationInitializerView, ReservedBuiltinNameView, ReservedNameCollisionView,
     TypeUsedAsValueView, UnknownNameView, UnknownNamespaceMemberView, UnknownTypeNameView,
-    UnknownValueNameView, ValueUsedAsTypeView, decode_invalid_declaration_reason,
+    UnknownValueNameView, UnsupportedRuntimeMemberView, ValueUsedAsTypeView,
+    decode_invalid_declaration_reason,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
@@ -30,13 +31,24 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::display::builtin_type_annotation_spellings;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 
+pub(crate) fn render_unsupported_runtime_member(
+    _diagnostic: &DiagnosticView<'_>,
+    facts: &UnsupportedRuntimeMemberView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let path = context.string_table.resolve(facts.path);
+    RenderedPayload {
+        message: format!(
+            "The constant member `{path}` cannot be materialised at runtime. Project a runtime-eligible member instead."
+        ),
+        guidance: Vec::new(),
+    }
+}
+
 pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberReason) -> String {
     match reason {
-        InvalidSignatureMemberReason::ChoicePayloadMutable => {
-            "Choice payload fields cannot be marked mutable.".to_string()
-        }
-        InvalidSignatureMemberReason::ChoicePayloadDefaultValue => {
-            "Choice payload fields cannot have default values.".to_string()
+        InvalidSignatureMemberReason::MutableField => {
+            "Fields cannot be marked mutable. Use a mutable parent or capture and mark the write with `~`.".to_string()
         }
         InvalidSignatureMemberReason::CompileTimeParameterDeferred => {
             "The '#' binding marker is not supported in parameter or field lists. Compile-time parameters are deferred.".to_string()
@@ -44,9 +56,6 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         InvalidSignatureMemberReason::ThisNotAllowed => {
             "'this' is reserved for method receiver parameters and is not valid in this context."
                 .to_string()
-        }
-        InvalidSignatureMemberReason::TrailingComma => {
-            "Trailing comma is not allowed in this parameter list.".to_string()
         }
         InvalidSignatureMemberReason::TraitReceiverMustBeThis => {
             "Trait receiver parameters must use 'This' or '~This'.".to_string()
@@ -63,6 +72,15 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         }
         InvalidSignatureMemberReason::MissingDefaultValue => {
             "Expected a default value after '='.".to_string()
+        }
+        InvalidSignatureMemberReason::CallbackNestingLimit => {
+            "Callback signatures are nested too deeply.".to_string()
+        }
+        InvalidSignatureMemberReason::ExpectedHeadMemberBoundary => {
+            "Expected `,`, `->` or `}` after the parameter or receiver.".to_string()
+        }
+        InvalidSignatureMemberReason::ExpectedParameter => {
+            "Expected a parameter declaration (`name Type`).".to_string()
         }
     }
 }
@@ -84,15 +102,12 @@ fn identifier_naming_convention_message(
     string_table: &dyn StringTableResolver,
 ) -> String {
     let style_name = match expected_style {
-        NamingConvention::CamelCase => "CamelCase",
-        NamingConvention::LowercaseWithUnderscores => "lowercase_with_underscores",
-        NamingConvention::UppercaseWithUnderscores => "UPPER_CASE_WITH_UNDERSCORES",
-        NamingConvention::LowercaseOrUppercaseWithUnderscores => {
-            "lowercase_with_underscores or UPPER_CASE_WITH_UNDERSCORES"
-        }
+        NamingConvention::CamelCase => "PascalCase",
+        NamingConvention::LowercaseWithUnderscores => "snake_case",
+        NamingConvention::UppercaseWithUnderscores => "UPPER_CASE",
     };
     format!(
-        "Identifier '{}' should use {}",
+        "Identifier '{}' must use {}",
         string_table.resolve(name),
         style_name
     )
@@ -133,7 +148,7 @@ fn reserved_name_owner_label(reserved_by: ReservedNameOwner) -> &'static str {
         ReservedNameOwner::BuiltinType => "builtin type",
         ReservedNameOwner::Keyword => "keyword",
         ReservedNameOwner::CoreTrait => "core trait",
-        ReservedNameOwner::ParameterContract => "compiler-owned parameter contract",
+        ReservedNameOwner::PredefinedTypeAlias => "predefined type alias",
     }
 }
 
@@ -196,22 +211,13 @@ pub(crate) fn invalid_function_signature_message(
             )
         }
         InvalidFunctionSignatureReason::UnexpectedEndAfterParameters => {
-            "Function signature ended unexpectedly after parameters.".to_string()
+            "Expected `:` to begin the function body.".to_string()
         }
         InvalidFunctionSignatureReason::MissingReturnType => {
             "Function signature is missing a return type after '->'. Add a type followed by ':', or remove '->' for a no-value function.".to_string()
         }
         InvalidFunctionSignatureReason::MissingTraitRequirementReturnType => {
             "Trait requirement is missing a return type after '->'. Add a type, or remove '->' for a no-value requirement.".to_string()
-        }
-        InvalidFunctionSignatureReason::TrailingCommaInReturns => {
-            "Trailing commas are not allowed in function return declarations.".to_string()
-        }
-        InvalidFunctionSignatureReason::UnexpectedEndAfterComma => {
-            "Function return declarations cannot end after a comma.".to_string()
-        }
-        InvalidFunctionSignatureReason::UnexpectedEndInReturns => {
-            "Unexpected end of function signature while parsing return declarations.".to_string()
         }
         InvalidFunctionSignatureReason::MissingColonAfterReturns => {
             "Function return declarations must end with ':'.".to_string()
@@ -316,10 +322,6 @@ pub(crate) fn invalid_declaration_message(
             let type_name_str = string_table.resolve(type_name);
             format!("Cannot create a type alias for external type '{type_name_str}'. External types are opaque and cannot be aliased.")
         }
-        InvalidDeclarationReason::InvalidGenericParameterName { parameter_name } => {
-            let parameter_name_str = string_table.resolve(parameter_name);
-            format!("Invalid generic parameter name '{parameter_name_str}'. Generic parameter names must be PascalCase or a single uppercase letter.")
-        }
         InvalidDeclarationReason::DuplicateGenericParameter { parameter_name } => {
             let parameter_name_str = string_table.resolve(parameter_name);
             format!("Duplicate generic parameter '{parameter_name_str}'. Parameter names must be unique.")
@@ -335,9 +337,6 @@ pub(crate) fn invalid_declaration_message(
         InvalidDeclarationReason::GenericTraitsUnsupported => {
             "Generic trait declarations are outside Moth's trait design scope. Trait declarations cannot have generic parameters."
                 .to_string()
-        }
-        InvalidDeclarationReason::InvalidTraitName => {
-            format!("{name_text} is not a valid trait name. Trait names must use all-caps identifiers such as 'DISPLAYABLE'.")
         }
         InvalidDeclarationReason::TraitConformanceMissingTrait => {
             "Trait conformance declarations must name at least one trait after 'must'."
@@ -363,14 +362,9 @@ pub(crate) fn invalid_declaration_message(
                 "Const function {name_text} cannot declare generic parameters. Use a concrete signature or make it an ordinary function."
             )
         }
-        InvalidDeclarationReason::ConstFunctionCannotBeReceiverMethod => {
-            format!(
-                "Const function {name_text} cannot be a receiver method. Declare it as a free function."
-            )
-        }
         InvalidDeclarationReason::ConstFunctionUnsupportedParameter { parameter_name } => {
             format!(
-                "Const function {name_text} cannot use parameter '{}'. Const parameters must be ordinary immutable values, so remove any mutable marker or Wiring/Route contract.",
+                "Const function {name_text} cannot use mutable parameter '{}'. Remove the parameter's mutable marker or make it an ordinary function.",
                 string_table.resolve(parameter_name)
             )
         }
@@ -624,7 +618,7 @@ pub(crate) fn invalid_receiver_declaration_message(
                 .to_string()
         }
         Code::FieldNameConflict => {
-            "Struct declares both a field and a method with the same name.".to_string()
+            "A Custom Type cannot declare a field and a method with the same name.".to_string()
         }
         Code::DuplicateMethod => "Duplicate receiver method for this receiver and name.".to_string(),
         Code::DuplicateVisibleMethod => {
@@ -686,8 +680,6 @@ pub(crate) fn render_invalid_receiver_declaration(
     }
 }
 
-/// WHAT: renders a duplicate declaration from its compact facts.
-/// WHY: the record stores the declared name that `duplicate_declaration_message` consumes.
 pub(crate) fn render_duplicate_declaration(
     _diagnostic: &DiagnosticView<'_>,
     facts: &DuplicateDeclarationView,
@@ -737,8 +729,7 @@ pub(crate) fn render_unknown_namespace_member(
     facts: &UnknownNamespaceMemberView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    // Kind and role are stored for structured consumers; the source-visible
-    // message names the member and the exact namespace node.
+    // Tests assert kind and role; the message uses the names.
     let _ = (facts.namespace_kind, facts.member_role);
     let member = context.string_table.resolve(facts.member);
     let namespace = context.string_table.resolve(facts.namespace);

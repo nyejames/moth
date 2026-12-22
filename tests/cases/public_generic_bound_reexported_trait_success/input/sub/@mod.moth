@@ -4,6 +4,6 @@ $export
 @traits PUBLIC_DISPLAY
 
 $export
-identity type T is PUBLIC_DISPLAY |value T| -> T:
+identity type T is PUBLIC_DISPLAY {value T  -> T:
     return value
-;
+}

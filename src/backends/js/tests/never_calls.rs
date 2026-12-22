@@ -189,7 +189,6 @@ fn returning_external_never_function_throws_at_runtime() {
                     js: Some(ExternalJsLowering::InlineExpression(
                         "(() => { globalThis.__moth_never_calls = (globalThis.__moth_never_calls || 0) + 1; return 7; })()".to_owned(),
                     )),
-                    wasm: None,
                 },
             },
         )

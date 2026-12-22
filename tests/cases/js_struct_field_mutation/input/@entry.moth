@@ -1,10 +1,10 @@
 -- Test that struct field mutation routes through the JS computed-place layer.
 -- Validates that __moth_field and __moth_write are used for field assignment.
 
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
 p ~= Point(1, 2)
 ~p.x = 10

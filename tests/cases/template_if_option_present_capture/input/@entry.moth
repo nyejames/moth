@@ -1,10 +1,11 @@
-render |maybe_name String?| -> String:
+render {maybe_name String?  -> String:
     return [if maybe_name is |name|:
         hello [name]
     ]
-;
+}
 
-~[:
+$runtime
+[:
     template_if_option_present_capture
     [render("Priya")]
 ]

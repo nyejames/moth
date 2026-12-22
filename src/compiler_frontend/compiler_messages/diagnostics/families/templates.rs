@@ -25,11 +25,12 @@ use crate::compiler_frontend::compiler_messages::render::{
 use crate::compiler_frontend::compiler_messages::{
     CssTemplateWarning, DiagnosticSeverity, HtmlTemplateWarning, InvalidExportRouteReason,
     InvalidTemplateDirectiveReason, InvalidTemplateSlotReason, InvalidTemplateStructureReason,
-    MalformedTemplateReason, StoredTemplateHeadConflict, TemplateHeadConflictOwner,
-    TemplateHeadConflictReason, TemplateHeadItemKind,
+    MalformedTemplateReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
+    RetiredTemplateDirective, SlotLoopOperation, StoredTemplateHeadConflict,
+    TemplateHeadConflictOwner, TemplateHeadConflictReason, TemplateHeadItemKind,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::style_directives::DirectiveOccurrence;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -58,9 +59,11 @@ unit_code! {
         InsertTargetsUnknownPositionalSlot = 6,
         SlotDefinitionOutsideTemplateBody = 7,
         NamedInsertOutsideParentSlot = 8,
-        DefaultSlotInChildDecorator = 9,
-        PositionalSlotInChildDecorator = 10,
-        UnnamedSuppliedInChildDecorator = 11,
+        ArgumentTypeMismatch = 12,
+        ConflictingReceivingTypes = 13,
+        ReceiverOutputMismatch = 15,
+        TextCollectionArgumentMismatch = 16,
+        ImportedInsertNonTextOperand = 17,
     }
 }
 
@@ -73,7 +76,6 @@ unit_code! {
         UnexpectedArguments = 5,
         InvalidSlotTarget = 7,
         InvalidInsertTarget = 8,
-        InvalidChildDecoratorValue = 9,
         InvalidSlotDefault = 10,
         WrongContext = 11,
         DuplicateModifier = 12,
@@ -89,6 +91,20 @@ unit_code! {
         InvalidExportRouteCurrentDirectorySegment = 22,
         InvalidExportRouteParentDirectorySegment = 23,
         InvalidExportRouteExtensionSegment = 24,
+        MissingDirectiveBody = 25,
+        MissingFormatterBody = 26,
+        MissingEntryFormatterBody = 28,
+        InvalidTypedSlotDefault = 29,
+        RetiredSlotDirective = 31,
+        RetiredSuppliedDirective = 32,
+        RetiredInDirective = 33,
+        PipedSlotKey = 34,
+        PipedInsertKey = 35,
+        PipedGuardKey = 36,
+        PipedLoopSlotKey = 37,
+        RetiredBeforeDirective = 38,
+        RetiredAfterDirective = 39,
+        RetiredFreshDirective = 40,
     }
 }
 
@@ -101,6 +117,21 @@ impl InvalidTemplateDirectiveCode {
         match reason {
             InvalidTemplateDirectiveReason::UnknownDirective => (Self::UnknownDirective, None),
             InvalidTemplateDirectiveReason::MissingArgument => (Self::MissingArgument, None),
+            InvalidTemplateDirectiveReason::RetiredDirective { directive } => {
+                let code = match directive {
+                    RetiredTemplateDirective::Slot => Self::RetiredSlotDirective,
+                    RetiredTemplateDirective::Supplied => Self::RetiredSuppliedDirective,
+                    RetiredTemplateDirective::In => Self::RetiredInDirective,
+                    RetiredTemplateDirective::Before => Self::RetiredBeforeDirective,
+                    RetiredTemplateDirective::After => Self::RetiredAfterDirective,
+                    RetiredTemplateDirective::Fresh => Self::RetiredFreshDirective,
+                };
+                (code, None)
+            }
+            InvalidTemplateDirectiveReason::PipedSlotKey => (Self::PipedSlotKey, None),
+            InvalidTemplateDirectiveReason::PipedInsertKey => (Self::PipedInsertKey, None),
+            InvalidTemplateDirectiveReason::PipedGuardKey => (Self::PipedGuardKey, None),
+            InvalidTemplateDirectiveReason::PipedLoopSlotKey => (Self::PipedLoopSlotKey, None),
             InvalidTemplateDirectiveReason::InvalidArgument { detail } => {
                 (Self::InvalidArgument, detail)
             }
@@ -127,6 +158,9 @@ impl InvalidTemplateDirectiveCode {
             },
             InvalidTemplateDirectiveReason::InvalidSlotTarget => (Self::InvalidSlotTarget, None),
             InvalidTemplateDirectiveReason::InvalidSlotDefault => (Self::InvalidSlotDefault, None),
+            InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
+                (Self::InvalidTypedSlotDefault, None)
+            }
             InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
                 (Self::InvalidSuppliedTarget, None)
             }
@@ -136,11 +170,17 @@ impl InvalidTemplateDirectiveCode {
             InvalidTemplateDirectiveReason::MissingSuppliedBody => {
                 (Self::MissingSuppliedBody, None)
             }
+            InvalidTemplateDirectiveReason::MissingDirectiveBody => {
+                (Self::MissingDirectiveBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingFormatterBody => {
+                (Self::MissingFormatterBody, None)
+            }
+            InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
+                (Self::MissingEntryFormatterBody, None)
+            }
             InvalidTemplateDirectiveReason::InvalidInsertTarget => {
                 (Self::InvalidInsertTarget, None)
-            }
-            InvalidTemplateDirectiveReason::InvalidChildDecoratorValue => {
-                (Self::InvalidChildDecoratorValue, None)
             }
             InvalidTemplateDirectiveReason::WrongContext => (Self::WrongContext, None),
             InvalidTemplateDirectiveReason::DuplicateModifier => (Self::DuplicateModifier, None),
@@ -157,6 +197,28 @@ impl InvalidTemplateDirectiveCode {
         match self {
             Self::UnknownDirective => InvalidTemplateDirectiveReason::UnknownDirective,
             Self::MissingArgument => InvalidTemplateDirectiveReason::MissingArgument,
+            Self::RetiredSlotDirective => InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: RetiredTemplateDirective::Slot,
+            },
+            Self::RetiredSuppliedDirective => InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: RetiredTemplateDirective::Supplied,
+            },
+            Self::RetiredInDirective => InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: RetiredTemplateDirective::In,
+            },
+            Self::RetiredBeforeDirective => InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: RetiredTemplateDirective::Before,
+            },
+            Self::RetiredAfterDirective => InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: RetiredTemplateDirective::After,
+            },
+            Self::RetiredFreshDirective => InvalidTemplateDirectiveReason::RetiredDirective {
+                directive: RetiredTemplateDirective::Fresh,
+            },
+            Self::PipedSlotKey => InvalidTemplateDirectiveReason::PipedSlotKey,
+            Self::PipedInsertKey => InvalidTemplateDirectiveReason::PipedInsertKey,
+            Self::PipedGuardKey => InvalidTemplateDirectiveReason::PipedGuardKey,
+            Self::PipedLoopSlotKey => InvalidTemplateDirectiveReason::PipedLoopSlotKey,
             Self::InvalidArgument => InvalidTemplateDirectiveReason::InvalidArgument { detail },
             Self::DirectiveNotAllowedHere => {
                 InvalidTemplateDirectiveReason::DirectiveNotAllowedHere
@@ -187,13 +249,18 @@ impl InvalidTemplateDirectiveCode {
             }
             Self::InvalidSlotTarget => InvalidTemplateDirectiveReason::InvalidSlotTarget,
             Self::InvalidSlotDefault => InvalidTemplateDirectiveReason::InvalidSlotDefault,
+            Self::InvalidTypedSlotDefault => {
+                InvalidTemplateDirectiveReason::InvalidTypedSlotDefault
+            }
             Self::InvalidSuppliedTarget => InvalidTemplateDirectiveReason::InvalidSuppliedTarget,
             Self::InvalidSuppliedDefault => InvalidTemplateDirectiveReason::InvalidSuppliedDefault,
             Self::MissingSuppliedBody => InvalidTemplateDirectiveReason::MissingSuppliedBody,
-            Self::InvalidInsertTarget => InvalidTemplateDirectiveReason::InvalidInsertTarget,
-            Self::InvalidChildDecoratorValue => {
-                InvalidTemplateDirectiveReason::InvalidChildDecoratorValue
+            Self::MissingDirectiveBody => InvalidTemplateDirectiveReason::MissingDirectiveBody,
+            Self::MissingFormatterBody => InvalidTemplateDirectiveReason::MissingFormatterBody,
+            Self::MissingEntryFormatterBody => {
+                InvalidTemplateDirectiveReason::MissingEntryFormatterBody
             }
+            Self::InvalidInsertTarget => InvalidTemplateDirectiveReason::InvalidInsertTarget,
             Self::WrongContext => InvalidTemplateDirectiveReason::WrongContext,
             Self::DuplicateModifier => InvalidTemplateDirectiveReason::DuplicateModifier,
             Self::DanglingModifier => InvalidTemplateDirectiveReason::DanglingModifier,
@@ -324,8 +391,8 @@ unit_code! {
         MultipleFormatters = 1,
         DuplicateExclusiveDirective = 2,
         DiscardedCommentDirectiveMustBeOnlyMeaningfulItem = 3,
-        SuppliedDirectiveMustBeExclusive = 4,
-        SlotDirectiveMustBeExclusive = 5,
+        PresenceGuardMustBeExclusive = 4,
+        SlotDeclarationMustBeExclusive = 5,
     }
 }
 
@@ -339,16 +406,18 @@ unit_code! {
 unit_code! {
     impl TemplateHeadItemKind {
         Directive = 1,
-        Expression = 2,
-        ControlFlow = 3,
+        Keyword = 2,
+        Expression = 3,
+        ControlFlow = 4,
     }
 }
 
 /// One optional template-head conflict, packed into one word.
 ///
-/// Bits 0-2 hold the conflict reason, bit 3 the rule owner, bits 4-5 the incoming item kind and
-/// bits 6-7 the earlier item kind. Zero is absent. Directive names live in the family's
-/// string-id list; the kinds say which entries the list holds.
+/// Bits 0-2 hold the conflict reason, bit 3 the rule owner, bits 4-6 the incoming item kind and
+/// bits 7-9 the earlier item kind. Zero is absent.
+/// Directive names live in the family's string-id list; the kinds say which entries the list
+/// holds.
 pub(crate) struct OptTemplateHeadConflictFact;
 
 impl FactCodec for OptTemplateHeadConflictFact {
@@ -368,17 +437,17 @@ impl FactCodec for OptTemplateHeadConflictFact {
                     "conflict owners use codes 1 and 2"
                 );
                 debug_assert!(
-                    (1..=3).contains(&conflict.incoming_kind.code()),
-                    "head item kinds use codes 1 to 3"
+                    (1..=4).contains(&conflict.incoming_kind.code()),
+                    "head item kinds use codes 1 to 4"
                 );
                 debug_assert!(
-                    (1..=3).contains(&conflict.earlier_kind.code()),
-                    "head item kinds use codes 1 to 3"
+                    (1..=4).contains(&conflict.earlier_kind.code()),
+                    "head item kinds use codes 1 to 4"
                 );
                 conflict.reason.code()
                     | ((conflict.owner.code() - 1) << 3)
                     | (conflict.incoming_kind.code() << 4)
-                    | (conflict.earlier_kind.code() << 6)
+                    | (conflict.earlier_kind.code() << 7)
             }
             None => 0,
         };
@@ -390,14 +459,14 @@ impl FactCodec for OptTemplateHeadConflictFact {
         if word == 0 {
             return Some(None);
         }
-        if word >> 8 != 0 {
+        if word >> 10 != 0 {
             return None;
         }
         Some(Some(StoredTemplateHeadConflict {
             reason: TemplateHeadConflictReason::from_code(word & 0b111)?,
             owner: TemplateHeadConflictOwner::from_code(((word >> 3) & 0b1) + 1)?,
-            incoming_kind: TemplateHeadItemKind::from_code((word >> 4) & 0b11)?,
-            earlier_kind: TemplateHeadItemKind::from_code((word >> 6) & 0b11)?,
+            incoming_kind: TemplateHeadItemKind::from_code((word >> 4) & 0b111)?,
+            earlier_kind: TemplateHeadItemKind::from_code((word >> 7) & 0b111)?,
         }))
     }
 
@@ -431,7 +500,7 @@ unit_code! {
         TemplateMatchStyleControlFlowUnsupported = 22,
         TemplateIfConditionNotConst = 23,
         TemplateIfBranchNotConst = 24,
-        TemplateOptionCaptureConstDeferred = 25,
+        TemplatePatternSubjectNotConst = 25,
         TemplateLoopRangeBoundsNotConst = 26,
         TemplateLoopSourceNotConst = 27,
         TemplateLoopConditionNotConst = 28,
@@ -445,6 +514,28 @@ unit_code! {
         InvalidMarkdownSectionMarker = 36,
         DuplicateMarkdownSectionMarker = 37,
         SuppliedGuardAcrossSkippedWrapper = 38,
+        EmptyBody = 39,
+        OrdinaryEntryFragment = 41,
+        RedundantEmptyBody = 42,
+        BodyChildMustBeExpression = 43,
+        BodyChildMapMustBeOutsideText = 45,
+        OrderedConstruction = 46,
+        SpreadInSlotArgument = 47,
+        SpreadRequiresCollection = 48,
+        SpreadRequiresString = 49,
+        SpreadRequiresCompletedValue = 50,
+        SecondHeadReceiver = 51,
+        OpenHeadWrapperRequiresBody = 52,
+        SlotLoopMissingCollectionType = 53,
+        SlotLoopMapSource = 54,
+        SlotLoopFixedCapacitySource = 55,
+        SlotLoopSourceNotCollection = 56,
+        SlotLoopFallbackNotAllowed = 57,
+        SlotLoopStepNotSupported = 58,
+        SlotLoopUnsupportedOperation = 59,
+        SlotLoopSharedHead = 60,
+        SlotLoopTextSource = 61,
+        SlotLoopMissingItemBinding = 62,
     }
 }
 
@@ -544,8 +635,8 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::TemplateIfBranchNotConst => {
                 (Self::TemplateIfBranchNotConst, None, None)
             }
-            InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred => {
-                (Self::TemplateOptionCaptureConstDeferred, None, None)
+            InvalidTemplateStructureReason::TemplatePatternSubjectNotConst => {
+                (Self::TemplatePatternSubjectNotConst, None, None)
             }
             InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst => {
                 (Self::TemplateLoopRangeBoundsNotConst, None, None)
@@ -588,6 +679,91 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper => {
                 (Self::SuppliedGuardAcrossSkippedWrapper, None, None)
             }
+            InvalidTemplateStructureReason::EmptyBody { entry_fragment } => {
+                (Self::EmptyBody, None, Some(usize::from(entry_fragment)))
+            }
+            InvalidTemplateStructureReason::RedundantEmptyBody { repair } => {
+                let repair = match repair {
+                    RedundantTemplateBodyRepair::InterpolateText => 0,
+                    RedundantTemplateBodyRepair::ComposeText => 1,
+                    RedundantTemplateBodyRepair::SupplyContent => 2,
+                    RedundantTemplateBodyRepair::EntryTextBody => 3,
+                    RedundantTemplateBodyRepair::PreserveCollection => 4,
+                    RedundantTemplateBodyRepair::RemoveCollectionColon => 5,
+                };
+                (Self::RedundantEmptyBody, None, Some(repair))
+            }
+            InvalidTemplateStructureReason::BodyChildMustBeExpression => {
+                (Self::BodyChildMustBeExpression, None, None)
+            }
+            InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText => {
+                (Self::BodyChildMapMustBeOutsideText, None, None)
+            }
+            InvalidTemplateStructureReason::OrdinaryEntryFragment => {
+                (Self::OrdinaryEntryFragment, None, None)
+            }
+            InvalidTemplateStructureReason::SpreadInSlotArgument => {
+                (Self::SpreadInSlotArgument, None, None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresCollection { type_id } => {
+                (Self::SpreadRequiresCollection, Some(type_id), None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresString { type_id } => {
+                (Self::SpreadRequiresString, Some(type_id), None)
+            }
+            InvalidTemplateStructureReason::SpreadRequiresCompletedValue => {
+                (Self::SpreadRequiresCompletedValue, None, None)
+            }
+            InvalidTemplateStructureReason::SecondHeadReceiver => {
+                (Self::SecondHeadReceiver, None, None)
+            }
+            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
+                (Self::OpenHeadWrapperRequiresBody, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopMissingCollectionType => {
+                (Self::SlotLoopMissingCollectionType, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopMissingItemBinding => {
+                (Self::SlotLoopMissingItemBinding, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopMapSource => {
+                (Self::SlotLoopMapSource, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopFixedCapacitySource => {
+                (Self::SlotLoopFixedCapacitySource, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopSourceNotCollection => {
+                (Self::SlotLoopSourceNotCollection, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed => {
+                (Self::SlotLoopFallbackNotAllowed, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopStepNotSupported => {
+                (Self::SlotLoopStepNotSupported, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation } => {
+                let code = match operation {
+                    SlotLoopOperation::Field => 1,
+                    SlotLoopOperation::Call => 2,
+                    SlotLoopOperation::Arithmetic => 3,
+                    SlotLoopOperation::Condition => 4,
+                    SlotLoopOperation::Source => 5,
+                    SlotLoopOperation::Step => 6,
+                    SlotLoopOperation::Other => 7,
+                };
+                (Self::SlotLoopUnsupportedOperation, None, Some(code))
+            }
+            InvalidTemplateStructureReason::SlotLoopSharedHead => {
+                (Self::SlotLoopSharedHead, None, None)
+            }
+            InvalidTemplateStructureReason::SlotLoopTextSource => {
+                (Self::SlotLoopTextSource, None, None)
+            }
+            InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
+                Self::OrderedConstruction,
+                None,
+                Some(ordered_construction_restriction_code(restriction)),
+            ),
         }
     }
 
@@ -654,8 +830,8 @@ impl InvalidTemplateStructureCode {
             Self::TemplateIfBranchNotConst => {
                 InvalidTemplateStructureReason::TemplateIfBranchNotConst
             }
-            Self::TemplateOptionCaptureConstDeferred => {
-                InvalidTemplateStructureReason::TemplateOptionCaptureConstDeferred
+            Self::TemplatePatternSubjectNotConst => {
+                InvalidTemplateStructureReason::TemplatePatternSubjectNotConst
             }
             Self::TemplateLoopRangeBoundsNotConst => {
                 InvalidTemplateStructureReason::TemplateLoopRangeBoundsNotConst
@@ -696,9 +872,111 @@ impl InvalidTemplateStructureCode {
             Self::SuppliedGuardAcrossSkippedWrapper => {
                 InvalidTemplateStructureReason::SuppliedGuardAcrossSkippedWrapper
             }
+            Self::EmptyBody => InvalidTemplateStructureReason::EmptyBody {
+                entry_fragment: limit? == 1,
+            },
+            Self::RedundantEmptyBody => InvalidTemplateStructureReason::RedundantEmptyBody {
+                repair: match limit? {
+                    0 => RedundantTemplateBodyRepair::InterpolateText,
+                    1 => RedundantTemplateBodyRepair::ComposeText,
+                    2 => RedundantTemplateBodyRepair::SupplyContent,
+                    3 => RedundantTemplateBodyRepair::EntryTextBody,
+                    4 => RedundantTemplateBodyRepair::PreserveCollection,
+                    5 => RedundantTemplateBodyRepair::RemoveCollectionColon,
+                    _ => return None,
+                },
+            },
+            Self::BodyChildMustBeExpression => {
+                InvalidTemplateStructureReason::BodyChildMustBeExpression
+            }
+            Self::BodyChildMapMustBeOutsideText => {
+                InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
+            }
+            Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
+            Self::SpreadInSlotArgument => InvalidTemplateStructureReason::SpreadInSlotArgument,
+            Self::SpreadRequiresCollection => {
+                InvalidTemplateStructureReason::SpreadRequiresCollection { type_id: type_id? }
+            }
+            Self::SpreadRequiresString => {
+                InvalidTemplateStructureReason::SpreadRequiresString { type_id: type_id? }
+            }
+            Self::SpreadRequiresCompletedValue => {
+                InvalidTemplateStructureReason::SpreadRequiresCompletedValue
+            }
+            Self::SecondHeadReceiver => InvalidTemplateStructureReason::SecondHeadReceiver,
+            Self::OpenHeadWrapperRequiresBody => {
+                InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody
+            }
+            Self::SlotLoopMissingCollectionType => {
+                InvalidTemplateStructureReason::SlotLoopMissingCollectionType
+            }
+            Self::SlotLoopMissingItemBinding => {
+                InvalidTemplateStructureReason::SlotLoopMissingItemBinding
+            }
+            Self::SlotLoopMapSource => InvalidTemplateStructureReason::SlotLoopMapSource,
+            Self::SlotLoopFixedCapacitySource => {
+                InvalidTemplateStructureReason::SlotLoopFixedCapacitySource
+            }
+            Self::SlotLoopSourceNotCollection => {
+                InvalidTemplateStructureReason::SlotLoopSourceNotCollection
+            }
+            Self::SlotLoopFallbackNotAllowed => {
+                InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed
+            }
+            Self::SlotLoopStepNotSupported => {
+                InvalidTemplateStructureReason::SlotLoopStepNotSupported
+            }
+            Self::SlotLoopUnsupportedOperation => {
+                let operation = match limit? {
+                    1 => SlotLoopOperation::Field,
+                    2 => SlotLoopOperation::Call,
+                    3 => SlotLoopOperation::Arithmetic,
+                    4 => SlotLoopOperation::Condition,
+                    5 => SlotLoopOperation::Source,
+                    6 => SlotLoopOperation::Step,
+                    7 => SlotLoopOperation::Other,
+                    _ => return None,
+                };
+                InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation }
+            }
+            Self::SlotLoopSharedHead => InvalidTemplateStructureReason::SlotLoopSharedHead,
+            Self::SlotLoopTextSource => InvalidTemplateStructureReason::SlotLoopTextSource,
+            Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
+                restriction: ordered_construction_restriction_from_code(limit?)?,
+            },
         })
     }
 }
+
+fn ordered_construction_restriction_code(restriction: OrderedConstructionRestriction) -> usize {
+    match restriction {
+        OrderedConstructionRestriction::Formatter => 6,
+        OrderedConstructionRestriction::Wrapper => 7,
+        OrderedConstructionRestriction::RawText => 8,
+        OrderedConstructionRestriction::RawFormatter => 10,
+        OrderedConstructionRestriction::ConflictingEvidence => 12,
+        OrderedConstructionRestriction::EmptyBody => 13,
+        OrderedConstructionRestriction::EmptyScalarChild => 14,
+        OrderedConstructionRestriction::MissingEvidence => 15,
+    }
+}
+
+fn ordered_construction_restriction_from_code(
+    code: usize,
+) -> Option<OrderedConstructionRestriction> {
+    Some(match code {
+        6 => OrderedConstructionRestriction::Formatter,
+        7 => OrderedConstructionRestriction::Wrapper,
+        8 => OrderedConstructionRestriction::RawText,
+        10 => OrderedConstructionRestriction::RawFormatter,
+        12 => OrderedConstructionRestriction::ConflictingEvidence,
+        13 => OrderedConstructionRestriction::EmptyBody,
+        14 => OrderedConstructionRestriction::EmptyScalarChild,
+        15 => OrderedConstructionRestriction::MissingEvidence,
+        _ => return None,
+    })
+}
+
 diagnostic_family! {
     MALFORMED_CSS_TEMPLATE {
         internal: 1004,
@@ -795,8 +1073,11 @@ diagnostic_family! {
         labels: [
             LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
             LabelMessageCode::TEMPLATE_STARTS_HERE,
+            LabelMessageCode::SLOT_LOOP_STARTS_HERE,
+            LabelMessageCode::TEMPLATE_INSERT_APPLICATION,
             LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
             LabelMessageCode::EARLIER_SECTION_MARKER,
+            LabelMessageCode::PREVIOUS_DECLARATION,
         ],
         extra: StringIds,
         ctor: manual,
@@ -832,14 +1113,44 @@ diagnostic_family! {
         facts: [
             reason: UnitFact<InvalidTemplateSlotReason>,
             slot_name: OptStringFact,
-            insert_name: OptStringFact,
+            expected_type: OptTypeFact,
+            actual_type: OptTypeFact,
         ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_template_slot,
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION, LabelMessageCode::TEMPLATE_INSERT_APPLICATION],
+        extra: StringIds,
+        ctor: manual,
         reason_key: reason,
         view: InvalidTemplateSlotView,
         render: render_invalid_template_slot,
+    }
+}
+
+pub(crate) fn invalid_template_slot(
+    reason: InvalidTemplateSlotReason,
+    slot_name: Option<StringId>,
+    insert_name: Option<StringId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    invalid_template_slot_with_types(reason, slot_name, insert_name, None, None, span)
+}
+
+pub(crate) fn invalid_template_slot_with_types(
+    reason: InvalidTemplateSlotReason,
+    slot_name: Option<StringId>,
+    insert_name: Option<StringId>,
+    expected_type: Option<TypeId>,
+    actual_type: Option<TypeId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let draft = DiagnosticDraft::with_facts(&INVALID_TEMPLATE_SLOT, span, |cursor| {
+        cursor.push::<UnitFact<InvalidTemplateSlotReason>>(&reason)?;
+        cursor.push::<OptStringFact>(&slot_name)?;
+        cursor.push::<OptTypeFact>(&expected_type)?;
+        cursor.push::<OptTypeFact>(&actual_type)
+    });
+    match insert_name {
+        Some(name) => draft.with_string_ids(vec![name]),
+        None => draft,
     }
 }
 
@@ -906,20 +1217,21 @@ pub(crate) fn note_outside_template_body(
     )
 }
 
-/// Builds the `$supplied` placement diagnostic for a guard outside a template body.
+/// Builds the `if from` placement diagnostic for a guard outside a template body.
 ///
 /// WHAT: one constructor for every owner that rejects a parsed root guard at its directive.
 /// WHY: expression, statement and fragment owners each reject a misplaced guard, so the
 ///      directive name and reason live here once instead of at every site.
-pub(crate) fn supplied_outside_template_body(
-    supplied_name: StringId,
-    span: Option<SourceSpan>,
+pub(crate) fn presence_guard_outside_template_body(
+    guard_name: StringId,
+    span: SourceSpanCover,
 ) -> DiagnosticDraft {
     invalid_template_directive(
-        Some(supplied_name),
+        Some(guard_name),
         InvalidTemplateDirectiveReason::WrongContext,
-        span,
+        span.anchor,
     )
+    .with_local_primary_span_end(span.end)
 }
 
 /// Builds the truncation diagnostic for a template that reaches end of file before its `]`.
@@ -963,7 +1275,7 @@ pub(crate) fn invalid_template_structure(
         _ => None,
     };
     let head_conflict = InvalidTemplateStructureCode::head_conflict(&reason);
-    let primary_span = conflict.map_or(span, |conflict| Some(conflict.incoming_span));
+    let primary_span = conflict.map_or(span, |conflict| conflict.incoming_span.anchor);
     let (reason, type_id, limit) = InvalidTemplateStructureCode::split(reason);
     let draft = DiagnosticDraft::with_facts(&INVALID_TEMPLATE_STRUCTURE, primary_span, |cursor| {
         cursor.push::<UnitFact<InvalidTemplateStructureCode>>(&reason)?;
@@ -973,10 +1285,11 @@ pub(crate) fn invalid_template_structure(
     });
     if let Some(conflict) = conflict {
         return draft
+            .with_local_primary_span_end(conflict.incoming_span.end)
             .with_primary_label(LabelDraftMessage::ConflictsWithEarlierHeadItem)
-            .with_label(
-                Some(conflict.earlier_span),
-                Some(LabelDraftMessage::EarlierTemplateHeadItem),
+            .with_local_label_cover(
+                conflict.earlier_span,
+                LabelDraftMessage::EarlierTemplateHeadItem,
             )
             .with_string_ids(conflict.head_item_names());
     }

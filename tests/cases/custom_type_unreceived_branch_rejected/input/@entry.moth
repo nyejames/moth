@@ -1,0 +1,3 @@
+choose {flag Bool:
+    value = if flag then (count = 1) else (count = 2)
+}

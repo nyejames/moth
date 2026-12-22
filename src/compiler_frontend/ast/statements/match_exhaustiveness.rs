@@ -19,6 +19,7 @@ use crate::compiler_frontend::ast::statements::match_patterns::{
 use crate::compiler_frontend::compiler_messages::NonExhaustiveMatchReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -35,7 +36,7 @@ use rustc_hash::FxHashSet;
 #[derive(Default)]
 pub(crate) struct MatchExhaustivenessFacts {
     matched_choice_variants: FxHashSet<StringId>,
-    has_guarded_arms: bool,
+    has_unguarded_common_pattern: bool,
     option_patterns: OptionExhaustivenessFacts,
 }
 
@@ -47,12 +48,13 @@ struct OptionExhaustivenessFacts {
 }
 
 impl MatchExhaustivenessFacts {
-    fn record_choice_variant(&mut self, variant_name: StringId) -> bool {
-        self.matched_choice_variants.insert(variant_name)
-    }
-
-    fn record_guard(&mut self, guard_is_present: bool) {
-        self.has_guarded_arms |= guard_is_present;
+    /// Returns whether an earlier unguarded arm already covered this variant.
+    fn record_choice_variant(&mut self, variant_name: StringId, guard_is_present: bool) -> bool {
+        if guard_is_present {
+            self.matched_choice_variants.contains(&variant_name)
+        } else {
+            !self.matched_choice_variants.insert(variant_name)
+        }
     }
 
     fn record_unguarded_pattern(&mut self, pattern: &MatchPattern) {
@@ -88,8 +90,6 @@ impl MatchExhaustivenessFacts {
 pub(crate) struct MatchArmCoverageTracker {
     facts: MatchExhaustivenessFacts,
     matched_unguarded_literal_patterns: FxHashSet<LiteralPatternKey>,
-    seen_unguarded_none: bool,
-    seen_unguarded_present_capture: bool,
 }
 
 pub(crate) struct MatchArmCoverageRecord {
@@ -157,17 +157,22 @@ impl MatchArmCoverageTracker {
                 const_values,
             ),
             DeferredArmPattern::Retained(_) => {
-                // Guard presence still feeds the choice-subject `else` requirement; the literal
-                // duplicate policy waits for the materialised scalar.
-                self.facts.record_guard(guard_is_present);
-                MatchArmCoverageRecord { unreachable: false }
+                // The literal duplicate policy waits for the materialised scalar.
+                MatchArmCoverageRecord {
+                    unreachable: self.facts.has_unguarded_common_pattern,
+                }
             }
-            DeferredArmPattern::PendingChoice(_) => {
-                // The declared owner names the variant before the subject instance is selected, so
-                // the duplicate rule runs now, exactly as it does for a built choice pattern.
-                let unreachable = matched_choice_variant
-                    .is_some_and(|variant_name| !self.facts.record_choice_variant(variant_name));
-                self.facts.record_guard(guard_is_present);
+            DeferredArmPattern::PendingChoice(pending) => {
+                // The declared owner fixes the tag and common-field coverage before the instance
+                // is selected, so retained and completed patterns share the same coverage rule.
+                let unreachable = self.facts.has_unguarded_common_pattern
+                    || matched_choice_variant.is_some_and(|variant_name| {
+                        self.facts
+                            .record_choice_variant(variant_name, guard_is_present)
+                    });
+                if !unreachable && pending.tag.is_none() && !guard_is_present {
+                    self.facts.has_unguarded_common_pattern = true;
+                }
                 MatchArmCoverageRecord { unreachable }
             }
             DeferredArmPattern::PendingOption(pending) => {
@@ -188,17 +193,14 @@ impl MatchArmCoverageTracker {
         pattern: &PendingOptionPattern,
         guard_is_present: bool,
     ) -> MatchArmCoverageRecord {
-        let unreachable = self.seen_unguarded_present_capture;
+        let unreachable = self.facts.option_patterns.seen_unguarded_present_capture;
 
         if !unreachable
             && !guard_is_present
             && matches!(pattern, PendingOptionPattern::PresentCapture(_))
         {
-            self.seen_unguarded_present_capture = true;
             self.facts.record_unguarded_present_capture();
         }
-
-        self.facts.record_guard(guard_is_present);
 
         MatchArmCoverageRecord { unreachable }
     }
@@ -210,19 +212,25 @@ impl MatchArmCoverageTracker {
         matched_choice_variant: Option<StringId>,
         const_values: &ConstValueStore,
     ) -> MatchArmCoverageRecord {
-        let option_present_arm_after_catch_all = self.seen_unguarded_present_capture
-            && matches!(
-                pattern,
-                MatchPattern::OptionValue { .. }
-                    | MatchPattern::Relational { .. }
-                    | MatchPattern::OptionPresentCapture { .. }
-            );
+        let option_present_arm_after_catch_all =
+            self.facts.option_patterns.seen_unguarded_present_capture
+                && matches!(
+                    pattern,
+                    MatchPattern::OptionValue { .. }
+                        | MatchPattern::Relational { .. }
+                        | MatchPattern::OptionPresentCapture { .. }
+                );
 
-        let mut unreachable = option_present_arm_after_catch_all;
+        let mut unreachable = option_present_arm_after_catch_all
+            || self.facts.has_unguarded_common_pattern
+            || (self.facts.option_patterns.seen_unguarded_none
+                && matches!(pattern, MatchPattern::OptionNone { .. }));
 
         if !unreachable {
             if let Some(variant_name) = matched_choice_variant
-                && !self.facts.record_choice_variant(variant_name)
+                && self
+                    .facts
+                    .record_choice_variant(variant_name, guard_is_present)
             {
                 unreachable = true;
             }
@@ -238,25 +246,19 @@ impl MatchArmCoverageTracker {
             }
 
             match pattern {
-                MatchPattern::OptionPresentCapture { .. } if !guard_is_present => {
-                    self.seen_unguarded_present_capture = true;
-                    self.facts.record_unguarded_pattern(pattern);
+                MatchPattern::Custom { tag: None, .. } if !guard_is_present => {
+                    self.facts.has_unguarded_common_pattern = true;
                 }
 
-                MatchPattern::OptionNone { .. } if !guard_is_present => {
-                    if self.seen_unguarded_none {
-                        unreachable = true;
-                    }
-
-                    self.seen_unguarded_none = true;
+                MatchPattern::OptionPresentCapture { .. } | MatchPattern::OptionNone { .. }
+                    if !guard_is_present =>
+                {
                     self.facts.record_unguarded_pattern(pattern);
                 }
 
                 _ => {}
             }
         }
-
-        self.facts.record_guard(guard_is_present);
 
         MatchArmCoverageRecord { unreachable }
     }
@@ -322,8 +324,8 @@ pub(crate) struct MatchExhaustivenessCheck<'a> {
 
 /// Verify that a match statement covers all possible values.
 ///
-/// WHAT: for choice scrutinees, checks that every declared variant has an arm or an
-/// `else` fallback exists; for non-choice types, requires an explicit `else =>` arm.
+/// WHAT: an unguarded common pattern covers the whole subject. Otherwise require all
+/// variants, both option cases or an explicit fallback.
 /// WHY: exhaustiveness at parse time prevents silent fallthrough bugs and gives users
 /// actionable diagnostics listing the specific missing variants.
 pub(crate) fn enforce_match_exhaustiveness(
@@ -335,6 +337,10 @@ pub(crate) fn enforce_match_exhaustiveness(
         | MatchExhaustivenessSubject::PendingNumeric { span }
         | MatchExhaustivenessSubject::PendingOption { span } => *span,
     };
+
+    if check.has_default || check.facts.has_unguarded_common_pattern {
+        return Ok(());
+    }
 
     // A pending generic choice fixes its variant set from its declared owner before the subject
     // instance is selected, so it shares the choice rule with a known choice subject.
@@ -351,12 +357,12 @@ pub(crate) fn enforce_match_exhaustiveness(
         &check.subject,
         MatchExhaustivenessSubject::PendingOption { .. }
     ) {
-        if check.has_default || check.facts.option_arms_cover() {
+        if check.facts.option_arms_cover() {
             return Ok(());
         }
 
         return Err(choices_control_flow::non_exhaustive_match(
-            NonExhaustiveMatchReason::MissingOptionalPatterns,
+            NonExhaustiveMatchReason::OptionalPatterns,
             vec![],
             subject_span,
         ));
@@ -364,18 +370,14 @@ pub(crate) fn enforce_match_exhaustiveness(
 
     if let MatchExhaustivenessSubject::Known { type_id, .. } = &check.subject {
         let subject_type_id = *type_id;
-        // A subject with a declared variant set follows the choice rule. Generic struct
-        // instances are also `GenericInstance`, so the variant set decides, not the kind.
+        // A subject with a closed variant set follows the choice rule. Field-only custom types
+        // also answer `variants_for`, so the variant set itself decides, not the kind.
         if check
             .type_environment
-            .variants_for(subject_type_id)
-            .is_some()
+            .custom_type_for(subject_type_id)
+            .is_some_and(CustomTypeDefinition::has_variants)
         {
             return enforce_choice_variants(subject_type_id, subject_span, &check);
-        }
-
-        if check.has_default {
-            return Ok(());
         }
 
         // For optional scrutinees, unguarded `none` + unguarded `|name|` covers all cases.
@@ -388,9 +390,9 @@ pub(crate) fn enforce_match_exhaustiveness(
         }
 
         let reason = if is_option {
-            NonExhaustiveMatchReason::MissingOptionalPatterns
+            NonExhaustiveMatchReason::OptionalPatterns
         } else {
-            NonExhaustiveMatchReason::MissingElseArm
+            NonExhaustiveMatchReason::ElseArm
         };
 
         return Err(choices_control_flow::non_exhaustive_match(
@@ -402,12 +404,8 @@ pub(crate) fn enforce_match_exhaustiveness(
 
     // A pending numeric origin can never be a choice or an option, and its domain is unbounded:
     // only an explicit `else` arm makes the match exhaustive.
-    if check.has_default {
-        return Ok(());
-    }
-
     Err(choices_control_flow::non_exhaustive_match(
-        NonExhaustiveMatchReason::MissingElseArm,
+        NonExhaustiveMatchReason::ElseArm,
         vec![],
         subject_span,
     ))
@@ -415,22 +413,22 @@ pub(crate) fn enforce_match_exhaustiveness(
 
 /// Verify the choice rule for a subject whose variant set is fixed.
 ///
-/// WHAT: accepts an explicit `else`; otherwise rejects guarded arms and reports every declared
-/// variant that no arm names.
+/// WHAT: accepts an explicit `else`; otherwise reports variants without an unguarded arm.
 /// WHY: a known choice and a pending generic choice share one variant set, so they share one rule.
 fn enforce_choice_variants(
     subject_type_id: TypeId,
     subject_span: Option<SourceSpan>,
     check: &MatchExhaustivenessCheck<'_>,
 ) -> Result<(), DiagnosticDraft> {
-    // `else` intentionally acts as an explicit "future variants" fallback in Alpha.
-    if check.has_default {
-        return Ok(());
-    }
-
-    if check.facts.has_guarded_arms {
+    // A retained generic field-only Custom Type has no tags to enumerate; it still needs a
+    // common-only pattern or a fallback, rather than vacuous variant coverage.
+    if check
+        .type_environment
+        .variants_for(subject_type_id)
+        .is_some_and(|variants| variants.is_empty())
+    {
         return Err(choices_control_flow::non_exhaustive_match(
-            NonExhaustiveMatchReason::GuardedArmsRequireElse,
+            NonExhaustiveMatchReason::ElseArm,
             vec![],
             subject_span,
         ));
@@ -453,7 +451,7 @@ fn enforce_choice_variants(
     }
 
     Err(choices_control_flow::non_exhaustive_match(
-        NonExhaustiveMatchReason::MissingVariants,
+        NonExhaustiveMatchReason::Variants,
         missing_variants,
         subject_span,
     ))

@@ -8,8 +8,8 @@
 @nan_float.js fallible_nan
 
 code ~U32 = 0
-value = fallible_nan() catch |err|:
-    ~code = err.code
+value = fallible_nan() catch |err| {
+    ~code = copy err.code
     then 0.0
-;
+}
 io.line([: external_native_float64_start_nonfinite code=[code]])

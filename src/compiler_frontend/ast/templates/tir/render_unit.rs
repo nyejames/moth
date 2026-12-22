@@ -16,15 +16,17 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Style;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 
+use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::formatter_view::{
     TirFormatterResult, format_tir_body_node_root, format_tir_template,
 };
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
 use crate::compiler_frontend::ast::templates::tir::overlays::TemplateViewContext;
-use crate::compiler_frontend::ast::templates::tir::slot_composition::compose_tir_head_chain_from_root;
+use crate::compiler_frontend::ast::templates::tir::slot_composition::{
+    HeadReceiver, WrapperApplicationInputs, apply_head_receiver,
+};
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::TemplateTirPhase;
 
@@ -34,8 +36,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 //  Aggregate-wrapper candidates
 // ------------------------------
 
-/// Builds a loop aggregate-wrapper candidate root node for head-chain
-/// composition.
+/// Builds a loop aggregate-wrapper candidate root for receiver application.
 ///
 /// WHAT: reuses the owning template's already-materialized head-prefix TIR
 ///       nodes and appends a compiler-internal `AggregateOutput` node as the
@@ -51,9 +52,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_aggregate_wrapper_cand
     let mut children = Vec::with_capacity(head_prefix_nodes.len() + 1);
     let root_span = head_prefix_node_span(store, head_prefix_nodes).map_err(TemplateError::from)?;
 
-    for &node_id in head_prefix_nodes {
-        children.push(node_id);
-    }
+    children.extend_from_slice(head_prefix_nodes);
 
     children.push(store.push_node(TemplateIrNode::new(
         TemplateIrNodeKind::AggregateOutput,
@@ -66,7 +65,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_aggregate_wrapper_cand
     )))
 }
 
-/// Builds a conditional body-root candidate node for head-chain composition.
+/// Builds a conditional body-root candidate for receiver application.
 ///
 /// WHAT: reuses the owning template's parser-emitted head-prefix TIR nodes
 ///       and appends the already-materialized body-only children as the body
@@ -77,15 +76,16 @@ pub(in crate::compiler_frontend::ast::templates) fn build_aggregate_wrapper_cand
 ///      referencing identity.
 pub(in crate::compiler_frontend::ast::templates) fn build_conditional_body_candidate_root_from_tir_nodes(
     head_prefix_nodes: &[TemplateIrNodeId],
-    body_children: &[TemplateIrNodeId],
+    body_root: TemplateIrNodeId,
     store: &mut TemplateIrStore,
 ) -> Result<TemplateIrNodeId, TemplateError> {
-    let mut children = Vec::with_capacity(head_prefix_nodes.len() + body_children.len());
+    let body_children = store.sequence_children(body_root)?;
     let root_span = conditional_body_candidate_span(store, head_prefix_nodes, body_children)
         .map_err(TemplateError::from)?;
 
     // Reuse each parser-emitted head-prefix node directly. Parser template
     // values are structural nodes before render-unit preparation begins.
+    let mut children = Vec::with_capacity(head_prefix_nodes.len() + body_children.len());
     children.extend_from_slice(head_prefix_nodes);
     children.extend_from_slice(body_children);
 
@@ -187,11 +187,11 @@ pub(in crate::compiler_frontend::ast::templates) fn run_tir_formatter_with_warni
     Ok(root)
 }
 
-/// Formats a control-flow body TIR root using the template's style formatter.
+/// Formats a structural body TIR root using the template's style formatter.
 ///
 /// WHAT: runs the TIR-native formatter directly on the body root node without
 ///       pushing a scratch template. Returns the formatted root node ID.
-/// WHY: control-flow body roots are nodes, not top-level templates, but they
+/// WHY: structural body roots are nodes, not top-level templates, but they
 ///      still need the same formatter treatment as linear template bodies.
 ///      Formatting the node root directly avoids a scratch `TemplateIr` that
 ///      would remain in the durable store without a referencing identity.
@@ -225,43 +225,6 @@ pub(in crate::compiler_frontend::ast::templates) fn format_tir_body_root(
 }
 
 // ------------------------------
-//  Sequence and whitespace helpers
-// ------------------------------
-
-/// Returns the children of a `Sequence` node, or an internal `InfrastructureFailure`
-/// when the node is missing or not a sequence.
-///
-/// WHAT: extracts the flat child list so it can be appended after head-prefix
-///       nodes in a conditional body candidate.
-/// WHY: parser-emitted body roots are sealed under a `Sequence` node; flattening
-///      that wrapper keeps the body nodes at the same level as the head-prefix
-///      nodes so head-chain composition can partition them correctly.
-pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
-    store: &TemplateIrStore,
-    node_id: TemplateIrNodeId,
-) -> Result<Vec<TemplateIrNodeId>, InfrastructureFailure> {
-    let node = store.get_node(node_id).ok_or_else(|| {
-        InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "TIR sequence-children lookup: node {} was missing from the store.",
-                node_id
-            ),
-        )
-    })?;
-    match &node.kind {
-        TemplateIrNodeKind::Sequence { children } => Ok(children.clone()),
-        _ => Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "TIR sequence-children lookup: node {} was not a Sequence root.",
-                node_id
-            ),
-        )),
-    }
-}
-
-// ------------------------------
 //  Loop aggregate-wrapper preparation
 // ------------------------------
 
@@ -269,17 +232,17 @@ pub(in crate::compiler_frontend::ast::templates) fn sequence_children(
 ///
 /// WHAT: derives the head-prefix TIR nodes from the owning template's
 ///       parser-emitted root children, builds an aggregate-wrapper
-///       candidate root, composes it through `compose_tir_head_chain_from_root`, and
-///       returns its authoritative composed root.
+///       candidate root and applies the selected receiver to its aggregate marker.
 /// WHY: loop aggregate wrapping should consume the exact parser-emitted TIR
 ///      nodes so one structural authority owns aggregate preparation.
 pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapper(
     root_children: &[TemplateIrNodeId],
-    string_table: &StringTable,
+    receiver: Option<&HeadReceiver>,
+    body: &mut TemplateIrNodeId,
     template_ir_store: &mut TemplateIrStore,
-    expression_builder: &AstExpressionBuilder,
-    const_values: &ConstValueStore,
-    external_package_registry: Option<&ExternalPackageRegistry>,
+    inputs: &WrapperApplicationInputs<'_>,
+    environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+    scope: &crate::compiler_frontend::ast::ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     // Derive the head-prefix TIR nodes from the owning template's parser-emitted
     // root children. Reusing those exact nodes preserves parser identity and
@@ -288,42 +251,71 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
         head_prefix_tir_nodes(template_ir_store, root_children).map_err(TemplateError::from)?;
 
     let aggregate_root = build_aggregate_wrapper_candidate_root_from_tir_nodes(
-        &head_prefix_nodes,
+        head_prefix_nodes,
         template_ir_store,
     )?;
-    // The candidate root is the authored head prefix followed by the aggregate
-    // output marker, so its head boundary is the prefix length.
-    let composed_root = compose_tir_head_chain_from_root(
+    apply_head_receiver(
         template_ir_store,
-        expression_builder,
-        const_values,
         aggregate_root,
-        head_prefix_nodes.len(),
-        string_table,
-        true,
-        external_package_registry,
-    )?;
-    Ok(composed_root)
+        receiver,
+        Some(body),
+        inputs,
+        environment,
+        scope,
+    )
 }
 
-/// Extracts the head-prefix TIR nodes from the owning template's parser-emitted
-/// root children.
+/// Gives each rebuilt text slot loop its aggregate-wrapper replay marker.
 ///
-/// WHAT: returns all root children before the first control-flow node (`Loop`
-///       or `Conditional`). These are the same TIR nodes the parser
-///       materialized from the shared head-prefix atoms, so reusing them
-///       avoids rebuilding TIR from content.
-/// WHY: loop aggregate wrappers and conditional body roots both wrap the
-///      shared head prefix around their respective body output. The
-///      head-prefix nodes are structurally everything before the control-flow
-///      node in the owning template's root sequence, so one extractor serves
-///      both control-flow kinds.
-pub(in crate::compiler_frontend::ast::templates) fn head_prefix_tir_nodes(
+/// WHAT: attaches the marker-only wrapper so the loop body appends at its
+///       authored position. Ordered outputs stream directly and need no text
+///       wrapper. Surrounding prefix and suffix children stay in place.
+/// WHY: rebuilt public patterns retain each slot loop as its own structural
+///      child, matching authored templates whose loop sits in a structural
+///      child instead of sharing an outer head prefix.
+pub(in crate::compiler_frontend::ast::templates) fn prepare_rebuilt_slot_loop_aggregate_wrapper(
+    store: &mut TemplateIrStore,
+    children: &mut [TemplateIrNodeId],
+    output: ConstructionOutput,
+) -> Result<(), TemplateError> {
+    if output.is_ordered() {
+        return Ok(());
+    }
+    for child_id in children.iter().copied() {
+        let needs_wrapper = matches!(
+            store.get_node(child_id).map(|node| &node.kind),
+            Some(TemplateIrNodeKind::Loop {
+                slot_source: Some(_),
+                aggregate_wrapper: None,
+                ..
+            })
+        );
+        if !needs_wrapper {
+            continue;
+        }
+        let wrapper = build_aggregate_wrapper_candidate_root_from_tir_nodes(&[], store)?;
+        let TemplateIrNodeKind::Loop {
+            aggregate_wrapper, ..
+        } = &mut store.node_mut(child_id)?.kind
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "Rebuilt slot loop node changed kind during aggregate-wrapper preparation"
+            );
+        };
+        *aggregate_wrapper = Some(wrapper);
+    }
+    Ok(())
+}
+
+/// Reuse the shared head prefix up to the first control, including a
+/// retained header that will become a conditional or loop. The control
+/// body and its aggregate wrapper must not become part of that prefix.
+pub(in crate::compiler_frontend::ast::templates) fn head_prefix_tir_nodes<'a>(
     store: &TemplateIrStore,
-    root_children: &[TemplateIrNodeId],
-) -> Result<Vec<TemplateIrNodeId>, InfrastructureFailure> {
-    let mut prefix = Vec::new();
-    for &node_id in root_children {
+    root_children: &'a [TemplateIrNodeId],
+) -> Result<&'a [TemplateIrNodeId], InfrastructureFailure> {
+    for (index, &node_id) in root_children.iter().enumerate() {
         let node = store.get_node(node_id).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -340,9 +332,8 @@ pub(in crate::compiler_frontend::ast::templates) fn head_prefix_tir_nodes(
             &node.kind,
             TemplateIrNodeKind::RetainedNumericIntake(role) if role.completes_into_control_flow()
         ) {
-            break;
+            return Ok(&root_children[..index]);
         }
-        prefix.push(node_id);
     }
-    Ok(prefix)
+    Ok(root_children)
 }

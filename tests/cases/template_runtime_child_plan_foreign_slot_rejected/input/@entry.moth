@@ -1,18 +1,14 @@
--- Regression: `rows` contains an already-materialized runtime child application
--- as a fixed child. The child's `$before` decorator declares `tone`, but that
--- occurrence belongs to the child's own runtime plan and handoff. The enclosing
--- application may not address it: its immediate receiving interface is `rows`
--- alone, whose receiver-root fill deliberately stops at an independently
--- planned child. Routing must therefore reject the outer `$in tone` as an
--- unknown immediate-parent target instead of accepting it and leaving the
--- nested handoff with a marker from a foreign plan.
+-- A runtime child application declares its own `tone` slot. Passing that
+-- application into `rows` cannot add `tone` to the outer receiver's schema.
+-- The outer `in tone` must be rejected as an unknown immediate target.
 
-identity |value String| -> String:
+identity {value String  -> String:
     return value
-;
+}
 
-inner #= [$before [$html:<b style="[$slot tone]">], $after [$html:</b>]:[$slot]]
+inner #String = [$html:<b style="[from tone]">[from]</b>]
 
-rows = [:$html:<div>[inner:[$in tone:inner-red][:[identity("body")]]]</div>[$slot]]
+rows #String = [$html:<div>[from child]</div>[from]]
 
-~[rows:[$in tone:[identity("outer-red")]][:outer-body]]
+$runtime
+[rows:[in child:[inner:[in tone:inner-red][:[identity("body")]]]][in tone:[identity("outer-red")]][:outer-body]]

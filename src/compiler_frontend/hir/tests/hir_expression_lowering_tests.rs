@@ -7,6 +7,7 @@ use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, LoopBindings, NodeKind, RangeEndKind, RangeLoopSpec,
 };
+use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueField, ConstValueMetadata, ConstValuePayload, ConstValueStore,
 };
@@ -22,7 +23,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     PlaceRecord,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
-    CastHandling, ConstRecordState, ConstValueKind, FallibleExpressionHandling, FallibleHandling,
+    CastHandling, ConstValueKind, FallibleExpressionHandling, FallibleHandling,
     ResolvedCastEvidence,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::FailureDisposition;
@@ -42,11 +43,13 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
-use crate::compiler_frontend::datatypes::definitions::{ChoiceTypeDefinition, TypeDefinition};
+use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::definitions::{
+    CustomTypeDefinition, FieldDefinition, TypeDefinition,
+};
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use crate::compiler_frontend::declaration_syntax::choice::{ChoiceVariant, ChoiceVariantPayload};
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -67,7 +70,7 @@ use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::statements::{
-    HirLocalDestination, HirStatementKind, HirWriteTarget,
+    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
@@ -77,7 +80,9 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::ast_fixture_support::{
     reference_expr_with_type_id, runtime_template_handoff_expr,
 };
-use crate::compiler_frontend::tests::hir_fixture_support::raw_template_expression_for_hir_invariant;
+use crate::compiler_frontend::tests::hir_fixture_support::{
+    PreparedHirFixture, raw_template_expression_for_hir_invariant,
+};
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     choice_construct_expr, const_record_reference_expr, option_none_expr, runtime_expr,
     runtime_operand_item, runtime_operator_item,
@@ -215,7 +220,6 @@ fn runtime_template_option_capture_expression(
     builder: &mut AstExpressionBuilder,
     constants: &ConstValueStore,
     scrutinee: ExprId,
-    capture_name: crate::compiler_frontend::symbols::string_interning::StringId,
     capture_path: PathId,
     inner_type_id: TypeId,
     then_content: Vec<ExprId>,
@@ -223,10 +227,10 @@ fn runtime_template_option_capture_expression(
     string_table: &StringTable,
 ) -> ExprId {
     let body = OwnedRuntimeTemplateNode::Conditional {
-        selector: Box::new(TemplateBranchSelector::OptionPresentCapture {
+        selector: Box::new(TemplateBranchSelector::Pattern {
             scrutinee,
             pattern: Box::new(MatchPattern::OptionPresentCapture {
-                name: capture_name,
+                mutable: false,
                 binding_path: capture_path,
                 inner_type_id,
                 span,
@@ -269,6 +273,7 @@ fn runtime_template_range_loop_expression(
         text_aggregate_wrapper_node(aggregate_prefix, aggregate_suffix, string_table, &span);
 
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Range {
             bindings: Box::new(bindings),
             range: Box::new(range),
@@ -306,6 +311,7 @@ fn runtime_template_collection_loop_expression(
         text_aggregate_wrapper_node(aggregate_prefix, aggregate_suffix, string_table, &span);
 
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Collection {
             bindings: Box::new(bindings),
             iterable,
@@ -342,6 +348,7 @@ fn runtime_template_conditional_loop_expression(
         text_aggregate_wrapper_node(aggregate_prefix, aggregate_suffix, string_table, &span);
 
     let node = OwnedRuntimeTemplateNode::Loop {
+        slot_source: None,
         header: TemplateLoopHeader::Conditional { condition },
         body: Box::new(body),
         aggregate_wrapper: Some(Box::new(aggregate_wrapper)),
@@ -1775,8 +1782,7 @@ fn lowers_receiver_method_call_with_receiver_as_first_argument() {
 
     builder.test_register_function_name(method_path, FunctionId(22));
 
-    let receiver_type_id =
-        builder.test_register_nominal_struct_type(receiver_struct, vec![], false);
+    let receiver_type_id = builder.test_register_nominal_struct_type(receiver_struct, vec![]);
     builder.test_register_struct_with_fields(
         StructId(21),
         receiver_struct,
@@ -1802,8 +1808,9 @@ fn lowers_receiver_method_call_with_receiver_as_first_argument() {
     let seven = int_expr(&mut expressions, &mut builder.module_const_values, 7, span);
     let method_expression = expressions
         .method_call_with_typed_arguments(
-            expressions.own(receiver),
+            (expressions.own(receiver), CallAccessMode::Mutable),
             method_path,
+            CallableEvaluation::Runtime,
             vec![CallArgument::positional(
                 expressions.own(seven),
                 CallAccessMode::Shared,
@@ -1872,8 +1879,9 @@ fn lowers_builtin_scalar_receiver_method_call_with_receiver_as_first_argument() 
     );
     let method_expression = expressions
         .method_call_with_typed_arguments(
-            expressions.own(receiver),
+            (expressions.own(receiver), CallAccessMode::Shared),
             method_path,
+            CallableEvaluation::Runtime,
             vec![],
             vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
             span,
@@ -2024,6 +2032,388 @@ fn preserves_left_to_right_call_prelude_order_in_nested_call_args() {
             CallTarget::Local(FunctionId(3)),
         ]
     );
+}
+
+#[test]
+fn residual_comparison_is_staged_before_later_prelude_and_keeps_whole_argument() {
+    let mut path_fork = super::PathInternerFork::empty();
+    let mut string_table = StringTable::new();
+    let slot_name = super::symbol("slot", &mut path_fork, &mut string_table);
+    let later = super::symbol("later", &mut path_fork, &mut string_table);
+    let outer = super::symbol("outer", &mut path_fork, &mut string_table);
+    let span = None;
+    let mut builder = setup_builder(&mut string_table, &mut path_fork);
+    builder.test_register_function_name(later, FunctionId(1));
+    builder.test_register_function_name(outer, FunctionId(2));
+    register_local(
+        &mut builder,
+        slot_name,
+        LocalId(4),
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        span,
+    );
+
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let slot = reference_expr_with_type_id(
+        &mut expressions,
+        slot_name,
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        span,
+        ValueMode::MutableReference,
+    );
+    let compared = int_expr(&mut expressions, &mut builder.module_const_values, 2, span);
+    let comparison = runtime_expr(
+        &mut expressions,
+        &mut builder.module_const_values,
+        vec![
+            runtime_operand_item(slot),
+            runtime_operand_item(compared),
+            runtime_operator_item(Operator::Equality, span),
+        ],
+        builtin_type_ids::BOOL,
+        span,
+        ValueMode::ImmutableOwned,
+        &builder.type_environment,
+    );
+    let later_call = expressions
+        .function_call_with_typed_arguments(
+            later,
+            vec![],
+            vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
+            span,
+        )
+        .expect("later call should construct");
+    let call = expressions
+        .function_call_with_typed_arguments(
+            outer,
+            vec![
+                CallArgument::positional(expressions.own(slot), CallAccessMode::Mutable, span)
+                    .with_passing_mode(CallPassingMode::MutablePlace),
+                CallArgument::positional(expressions.own(comparison), CallAccessMode::Shared, span),
+                CallArgument::positional(later_call, CallAccessMode::Shared, span),
+            ],
+            vec![],
+            span,
+        )
+        .expect("outer call should construct");
+
+    let lowered = builder
+        .lower_expression_results(
+            expressions
+                .view_owned(call)
+                .expect("call should have a view"),
+        )
+        .expect("residual comparison lowering should succeed");
+    let [reserve, comparison_def, later_call, dispatch] = &lowered.prelude[..] else {
+        panic!("expected whole start, comparison definition, nested call and dispatch");
+    };
+    let HirStatementKind::ReserveCallOperand { key, operand } = reserve.kind else {
+        panic!("expected the whole marker first");
+    };
+    assert_eq!(key.abi_slot, 0);
+    let reserved = expression_row(&builder, operand);
+    assert_eq!(reserved.value_kind, ValueKind::Place);
+    assert!(matches!(reserved.kind, HirExpressionKind::Load(place)
+        if place.root == LocalId(4) && place.projections.is_empty()));
+
+    let HirStatementKind::Write {
+        target: HirWriteTarget::DefineLocal(comparison_local),
+        value,
+    } = comparison_def.kind
+    else {
+        panic!("expected the comparison definition before the nested call");
+    };
+    assert!(matches!(
+        expression_row(&builder, value).kind,
+        HirExpressionKind::BinOp {
+            op: HirBinOp::Eq,
+            ..
+        }
+    ));
+    let HirStatementKind::Call { target, .. } = &later_call.kind else {
+        panic!("expected the nested call after the comparison");
+    };
+    assert_eq!(*target, CallTarget::Local(FunctionId(1)));
+    let HirStatementKind::Call { target, args, .. } = &dispatch.kind else {
+        panic!("expected dispatch after the staged comparison");
+    };
+    assert_eq!(*target, CallTarget::Local(FunctionId(2)));
+    let args = builder.module.expressions.values(*args);
+    let [whole, comparison, tail] = args else {
+        panic!("expected the original whole argument and two value arguments");
+    };
+    assert_eq!(*whole, operand);
+    let comparison = expression_row(&builder, *comparison);
+    assert_eq!(comparison.value_kind, ValueKind::RValue);
+    assert!(matches!(comparison.kind, HirExpressionKind::Load(place)
+        if place.root == comparison_local && place.projections.is_empty()));
+    assert!(matches!(
+        expression_row(&builder, *tail).kind,
+        HirExpressionKind::Load(_)
+    ));
+}
+
+#[test]
+fn named_call_stages_pins_and_values_in_authored_order_but_passes_abi_slots() {
+    let fixture = PreparedHirFixture::new(
+        r"Leaf = (item I32)
+Holder = (inner Leaf)
+mark {  -> I32:
+    return 3
+}
+later {  -> I32:
+    return 4
+}
+consume {marker I32, slot ~I32, fixed ~I32, fresh ~I32, snapshot [I32], tail I32, link ~I32 :
+    ~fixed = marker
+}
+probe {holder ~Holder, slot ~I32, list [I32], owner ~I32 :
+    alias ~= owner
+    consume(fixed = ~holder.inner.item, slot = ~slot, link = ~alias, snapshot = copy list, fresh = 7, marker = mark(), tail = later())
+}
+",
+    );
+    let module = &fixture.hir;
+    let leaf_name = |path| {
+        fixture
+            .strings
+            .resolve(fixture.paths.component(path).unwrap())
+    };
+    let function = |name: &str| {
+        module
+            .functions
+            .iter()
+            .find(|function| {
+                module
+                    .side_table
+                    .function_name_path(function.id)
+                    .is_some_and(|path| leaf_name(path) == name)
+            })
+            .expect("fixture function")
+    };
+    let probe = function("probe");
+    let [holder, slot, list, owner] = probe.params[..] else {
+        panic!("unexpected probe signature");
+    };
+    let block = &module.blocks[probe.entry.0 as usize];
+    let [
+        alias_def,
+        pin_def,
+        reserve_slot,
+        reserve_alias,
+        copy_def,
+        fresh_def,
+        mark,
+        later,
+        dispatch,
+    ] = &block.statements[..]
+    else {
+        panic!(
+            "expected the authored alias, projected pin, two whole starts, copy, fresh definition and three calls"
+        );
+    };
+    let whole_operand = |statement: &HirStatement, abi_slot, root| {
+        let HirStatementKind::ReserveCallOperand { key, operand } = statement.kind else {
+            panic!("expected a check-only whole start for ABI slot {abi_slot}");
+        };
+        assert_eq!(key.abi_slot, abi_slot);
+        let reserved = module.expressions.expression(operand);
+        assert_eq!(reserved.value_kind, ValueKind::Place);
+        assert!(matches!(reserved.kind, HirExpressionKind::Load(place)
+            if place.root == root && place.projections.is_empty()));
+        operand
+    };
+    let definition = |statement: &HirStatement| {
+        let HirStatementKind::Write {
+            target: HirWriteTarget::DefineLocal(local),
+            value,
+        } = statement.kind
+        else {
+            panic!("expected a local definition, got {:?}", statement.kind);
+        };
+        (local, module.expressions.expression(value))
+    };
+    let (alias, original) = definition(alias_def);
+    assert_eq!(original.value_kind, ValueKind::Place);
+    assert!(matches!(original.kind, HirExpressionKind::Load(place)
+        if place.root == owner && place.projections.is_empty()));
+
+    let (pin, source) = definition(pin_def);
+    let HirExpressionKind::Load(place) = source.kind else {
+        panic!("the pin must acquire the authored place rather than snapshot its value");
+    };
+    assert_eq!(source.value_kind, ValueKind::Place);
+    assert_eq!(place.root, holder);
+    let [HirProjection::Field(inner), HirProjection::Field(item)] =
+        module.expressions.projections(place.projections)
+    else {
+        panic!("the pin must retain both field projections");
+    };
+    for (field, name) in [(*inner, "inner"), (*item, "item")] {
+        assert_eq!(
+            leaf_name(module.side_table.field_name_path(field).unwrap()),
+            name
+        );
+    }
+    assert!(
+        block
+            .locals
+            .iter()
+            .any(|local| local.id == pin && local.mutable)
+    );
+    assert_eq!(
+        module.side_table.local_origin_kind(pin),
+        Some(HirLocalOriginKind::User)
+    );
+    assert_eq!(
+        leaf_name(module.side_table.local_display_path(pin).unwrap()),
+        "holder.inner.item"
+    );
+
+    let (snapshot, copied) = definition(copy_def);
+    assert!(matches!(copied.kind, HirExpressionKind::Copy(place)
+        if place.root == list && place.projections.is_empty()));
+    assert_eq!(
+        module.side_table.local_origin_kind(snapshot),
+        Some(HirLocalOriginKind::CompilerTemp)
+    );
+    let (fresh, produced) = definition(fresh_def);
+    assert!(
+        matches!(produced.kind, HirExpressionKind::FixedScalar(value) if value == i32_value(7))
+    );
+    let origin = module
+        .side_table
+        .local_origin(fresh)
+        .expect("fresh argument origin");
+    assert_eq!(origin.kind, HirLocalOriginKind::CompilerFreshMutableArg);
+    assert_eq!(
+        origin.argument_index,
+        Some(3),
+        "origin indexes the ABI slot"
+    );
+
+    let call_result = |statement: &HirStatement, name: &str| {
+        let HirStatementKind::Call {
+            target, results, ..
+        } = &statement.kind
+        else {
+            panic!("expected call to {name}");
+        };
+        assert_eq!(*target, CallTarget::Local(function(name).id));
+        let [HirLocalDestination::Define(local)] = results.as_slice() else {
+            panic!("expected exactly one call result");
+        };
+        assert_eq!(
+            module.side_table.local_origin_kind(*local),
+            Some(HirLocalOriginKind::CompilerTemp)
+        );
+        *local
+    };
+    let marker = call_result(mark, "mark");
+    let tail = call_result(later, "later");
+    let HirStatementKind::Call { target, args, .. } = &dispatch.kind else {
+        panic!("expected dispatch after the operand preludes");
+    };
+    assert_eq!(*target, CallTarget::Local(function("consume").id));
+    let args = module.expressions.values(*args);
+    assert_eq!(args[1], whole_operand(reserve_slot, 1, slot));
+    assert_eq!(args[6], whole_operand(reserve_alias, 6, alias));
+    let expected = [
+        (marker, ValueKind::RValue),
+        (slot, ValueKind::Place),
+        (pin, ValueKind::Place),
+        (fresh, ValueKind::RValue),
+        (snapshot, ValueKind::RValue),
+        (tail, ValueKind::RValue),
+        (alias, ValueKind::Place),
+    ];
+    assert_eq!(args.len(), expected.len());
+    for (&argument, (root, kind)) in args.iter().zip(expected) {
+        let row = module.expressions.expression(argument);
+        assert_eq!(row.value_kind, kind);
+        assert!(matches!(row.kind, HirExpressionKind::Load(place)
+            if place.root == root && place.projections.is_empty()));
+    }
+}
+
+#[test]
+fn fallible_source_method_acquires_receiver_before_authored_arguments() {
+    use crate::compiler_frontend::compiler_messages::DiagnosticBag;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::InvalidMutableAccessView;
+    use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+    use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+    use crate::compiler_frontend::tests::borrow_fixture_support::run_prepared_borrow_checker;
+
+    for (receiver, mode, changed, later_error, rejects) in [
+        ("~bucket.pair", "~", "bucket", false, true),
+        ("bucket.pair", "", "bucket", false, true),
+        ("~bucket.pair", "~", "other", false, false),
+        ("~bucket", "~", "bucket", true, true),
+    ] {
+        let (change_type, initial, replacement, read) = if later_error {
+            ("Pair", "Pair(2, 3)", "Pair(8, 9)", "bucket.left")
+        } else {
+            (
+                "Holder",
+                "Holder(Pair(2, 3))",
+                "Holder(Pair(8, 9))",
+                "bucket.pair.left",
+            )
+        };
+        let (error_slot, later_return) = if later_error {
+            (", Error!", "return! Error(\"abandon\")")
+        } else {
+            ("", "return 4")
+        };
+        let source = format!(
+            r#"Pair = (left I32, right I32)
+Holder = (pair Pair)
+use_pair {{this {mode}Pair, amount I32, spare I32 = 0  -> I32, Error!:
+    return this.left + amount + spare
+}}
+change {{target ~{change_type}  -> I32{error_slot}:
+    ~target = {replacement}
+    {later_return}
+}}
+probe {{  -> I32:
+    bucket ~= {initial}
+    other ~= {initial}
+    result = {receiver}.use_pair(amount = change(~{changed})) catch then 0
+    return result + {read}
+}}
+$runtime
+[:[probe()]]
+"#
+        );
+        let fixture = PreparedHirFixture::new(&source);
+        let result = run_prepared_borrow_checker(&fixture);
+        if !rejects {
+            result.expect("an independent later mutation must succeed");
+            continue;
+        }
+        let draft = result
+            .expect_err("the earlier receiver must block mutation during the later operand")
+            .into_draft_or_infrastructure()
+            .expect("borrow diagnostic");
+        let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let diagnostic = bag.first().expect("borrow diagnostic");
+        assert!(
+            diagnostic
+                .family_view::<InvalidMutableAccessView>()
+                .is_some()
+        );
+        let operation = format!("change(~{changed})");
+        let start = source.find(&operation).expect("later operation");
+        let end = start + operation.len();
+        assert!(
+            matches!(
+                diagnostic.primary_site(),
+                SiteRef::Local(span) if span.local().inline_range()
+                    .is_some_and(|range| (start..end).contains(&(range.start() as usize)))
+            ),
+            "expected the conflict at {operation}, not the earlier receiver"
+        );
+    }
 }
 
 #[test]
@@ -2496,7 +2886,6 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let maybe_name = super::symbol("maybe_name", &mut path_fork, &mut string_table);
-    let capture_name = string_table.intern("name");
     let capture_path = super::symbol("name", &mut path_fork, &mut string_table);
     let span = None;
     let mut builder = setup_builder(&mut string_table, &mut path_fork);
@@ -2525,7 +2914,6 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
         &mut expressions,
         &constants,
         scrutinee,
-        capture_name,
         capture_path,
         builtin_type_ids::STRING,
         then_content,
@@ -2549,34 +2937,17 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
         1,
         "option template should initialize exactly one runtime accumulator"
     );
-    assert_eq!(
-        entry_block
-            .statements
-            .iter()
-            .filter(|statement| {
-                matches!(
-                    &statement.kind,
-                    HirStatementKind::Write {
-                        target: HirWriteTarget::DefineLocal(_),
-                        value,
-                    }
-                        if matches!(
-                            &builder.module.expressions.expression(*value).kind,
-                            HirExpressionKind::Load(place) | HirExpressionKind::Copy(place)
-                                if super::is_local_place(place)
-                        )
-                )
-            })
-            .count(),
-        1,
-        "option template should materialize the scrutinee exactly once before matching"
-    );
-
     let (present_block_id, absent_block_id) = match &entry_block.terminator {
-        HirTerminator::Match { arms, .. } => {
+        HirTerminator::Match { scrutinee, arms } => {
+            assert!(
+                matches!(&builder.module.expressions.expression(*scrutinee).kind,
+                    HirExpressionKind::Load(place) if place.root == LocalId(12) && super::is_local_place(place)
+                ),
+                "the predicate must test the authored option place"
+            );
             assert_eq!(arms.len(), 2);
             assert!(matches!(arms[0].pattern, HirPattern::OptionPresent));
-            assert!(matches!(arms[1].pattern, HirPattern::OptionNone));
+            assert!(matches!(arms[1].pattern, HirPattern::Wildcard));
             (arms[0].body, arms[1].body)
         }
         other => panic!("expected option-present template if match terminator, got {other:?}"),
@@ -2612,16 +2983,14 @@ fn runtime_template_control_flow_option_capture_lowers_match_and_payload_binding
                 }
                 if matches!(
                         &builder.module.expressions.expression(*value).kind,
-                        HirExpressionKind::VariantPayloadGet {
-                            carrier: HirVariantCarrier::Option,
-                            variant_index: OPTION_SOME_VARIANT_INDEX,
-                            field_index: 0,
-                            ..
-                        }
+                        HirExpressionKind::Load(place) if place.root == LocalId(12) && matches!(
+                            builder.module.expressions.projections(place.projections),
+                            [HirProjection::OptionInner]
+                        )
                     )
             )
         }),
-        "present branch should define the option some payload in the capture local"
+        "present branch must alias the option interior rather than extract a value"
     );
     assert!(
         absent_block.locals.is_empty(),
@@ -3400,17 +3769,13 @@ fn nominal_struct_identity_uses_field_parent_path() {
     let mut builder = setup_builder(&mut string_table, &mut path_fork);
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
+    let struct_type_id =
+        builder.test_register_nominal_struct_type(struct_path, vec![(field_path, int_type, span)]);
     builder.test_register_struct_with_fields(
         StructId(1),
         struct_path,
-        int_type,
+        struct_type_id,
         vec![(FieldId(3), field_path, int_type)],
-    );
-
-    let struct_type_id = builder.test_register_nominal_struct_type(
-        struct_path,
-        vec![(field_path, int_type, span)],
-        false,
     );
 
     let mut expressions = AstExpressionBuilder::new().unwrap();
@@ -3420,12 +3785,12 @@ fn nominal_struct_identity_uses_field_parent_path() {
             vec![ConstructorField {
                 name: field_path,
                 slot: 0,
+                authored_ordinal: None,
                 value: expressions.own(value),
             }],
             struct_type_id,
             span,
             ValueMode::MutableOwned,
-            false,
         )
         .expect("struct instance should construct");
 
@@ -3446,59 +3811,6 @@ fn nominal_struct_identity_uses_field_parent_path() {
         }
         other => panic!("expected StructConstruct, got {other:?}"),
     }
-}
-
-#[test]
-fn rejects_const_record_struct_instance_runtime_lowering() {
-    let mut path_fork = super::PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let span = None;
-    let struct_path = super::symbol("Palette", &mut path_fork, &mut string_table);
-    let field_path = field_symbol(&struct_path, "red", &mut path_fork, &mut string_table);
-    let field_value = string_table.intern("red");
-    let mut builder = setup_builder(&mut string_table, &mut path_fork);
-
-    let const_record_type_id = builder.test_register_nominal_struct_type(
-        struct_path,
-        vec![(field_path, builtin_type_ids::STRING, span)],
-        true,
-    );
-
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut constants = ConstValueStore::default();
-    let value = expressions
-        .string_slice(&mut constants, field_value, span, ValueMode::ImmutableOwned)
-        .expect("const record field value should construct");
-    let expression = expressions
-        .struct_instance(
-            vec![ConstructorField {
-                name: field_path,
-                slot: 0,
-                value,
-            }],
-            const_record_type_id,
-            span,
-            ValueMode::ImmutableOwned,
-            true,
-        )
-        .expect("const record struct instance should construct");
-
-    let error = expect_infrastructure_error(
-        builder
-            .lower_expression(
-                expressions
-                    .view_owned(expression)
-                    .expect("const record struct instance should have a view"),
-            )
-            .expect_err("const record should not lower as a runtime struct construct"),
-    );
-
-    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
-    assert!(
-        error
-            .message
-            .contains("Const record reached runtime HIR struct lowering")
-    );
 }
 
 #[test]
@@ -3572,25 +3884,28 @@ fn field_access_uses_base_struct_identity_not_global_leaf_lookup() {
         .try_intern_child(struct_b, field_leaf)
         .expect("test path fits");
     let local_name = super::symbol("my_struct", &mut path_fork, &mut string_table);
+    let struct_c = super::symbol("StructC", &mut path_fork, &mut string_table);
+    let field_c = path_fork.try_intern_child(struct_c, field_leaf).unwrap();
     let mut builder = setup_builder(&mut string_table, &mut path_fork);
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
+    let local_struct_type_id =
+        builder.test_register_nominal_struct_type(struct_a, vec![(field_a, int_type, span)]);
+    let other_type_id =
+        builder.test_register_nominal_struct_type(struct_b, vec![(field_b, int_type, span)]);
     builder.test_register_struct_with_fields(
         StructId(10),
         struct_a,
-        int_type,
+        local_struct_type_id,
         vec![(FieldId(100), field_a, int_type)],
     );
     builder.test_register_struct_with_fields(
         StructId(11),
         struct_b,
-        int_type,
+        other_type_id,
         vec![(FieldId(101), field_b, int_type)],
     );
-
-    let local_struct_type_id =
-        builder.test_register_nominal_struct_type(struct_a, vec![(field_a, int_type, span)], false);
     register_local(
         &mut builder,
         local_name,
@@ -3603,6 +3918,7 @@ fn field_access_uses_base_struct_identity_not_global_leaf_lookup() {
         .append_place_projections(
             vec![PlaceProjection::Field {
                 field: field_leaf,
+                common_index: 0,
                 result_type: int_type,
             }],
             span,
@@ -3635,6 +3951,115 @@ fn field_access_uses_base_struct_identity_not_global_leaf_lookup() {
         builder.module.expressions.projections(place.projections),
         &[HirProjection::Field(FieldId(100))]
     );
+    assert_eq!(
+        builder.struct_id_for_type(local_struct_type_id).unwrap(),
+        StructId(10)
+    );
+    assert_eq!(
+        builder.struct_id_for_type(local_struct_type_id).unwrap(),
+        StructId(10)
+    );
+    assert_ne!(
+        builder.struct_id_for_type(other_type_id).unwrap(),
+        StructId(10)
+    );
+    assert_eq!(
+        builder
+            .common_field_id_for_type(other_type_id, 0, int_type)
+            .unwrap(),
+        FieldId(101)
+    );
+    assert!(
+        builder
+            .common_field_id_for_type(local_struct_type_id, 1, int_type)
+            .is_err()
+    );
+    assert!(
+        builder
+            .common_field_id_for_type(local_struct_type_id, 0, builtin_type_ids::BOOL)
+            .is_err()
+    );
+
+    let third_type =
+        builder.test_register_nominal_struct_type(struct_c, vec![(field_c, int_type, span)]);
+    let third_id = builder.struct_id_for_type(third_type).unwrap();
+    assert_eq!(builder.struct_id_for_type(third_type).unwrap(), third_id);
+    assert_ne!(third_id, StructId(10));
+    assert_ne!(third_id, StructId(11));
+    let field = builder
+        .common_field_id_for_type(third_type, 0, int_type)
+        .unwrap();
+    assert_eq!(
+        builder
+            .common_field_id_for_type(third_type, 0, int_type)
+            .unwrap(),
+        field
+    );
+    assert_ne!(field, FieldId(100));
+    assert_ne!(field, FieldId(101));
+}
+
+#[test]
+fn generic_nominal_registration_uses_completed_type_identity() {
+    use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
+
+    let mut paths = PathInternerFork::empty();
+    let mut strings = StringTable::new();
+    let path = super::symbol("Envelope", &mut paths, &mut strings);
+    let value_name = strings.intern("value");
+    let value_path = paths.try_intern_child(path, value_name).unwrap();
+    let parameter_name = strings.intern("T");
+    let mut builder = setup_builder(&mut strings, &mut paths);
+    let parameters = builder.type_environment.register_generic_parameter_list(
+        [(TypeParameterId(0), parameter_name)].into_iter(),
+        &Default::default(),
+    );
+    let parameter = parameters.canonical_by_local[&TypeParameterId(0)];
+    let parameter_type = builder
+        .type_environment
+        .type_id_for_generic_parameter(parameter)
+        .unwrap();
+    let (base, _) = builder
+        .type_environment
+        .register_nominal_custom(CustomTypeDefinition {
+            id: NominalTypeId(0),
+            path,
+            generic_parameters: Some(parameters.list_id),
+            fields: vec![FieldDefinition {
+                name: value_path,
+                type_id: parameter_type,
+                span: None,
+            }]
+            .into_boxed_slice(),
+            variants: Box::new([]),
+        });
+    let first_type = builder
+        .type_environment
+        .intern_generic_instance(base, Box::new([builtin_type_ids::BOOL]));
+    let second_type = builder
+        .type_environment
+        .intern_generic_instance(base, Box::new([builtin_type_ids::STRING]));
+    let first = builder.struct_id_for_type(first_type).unwrap();
+    let second = builder.struct_id_for_type(second_type).unwrap();
+    assert_eq!(builder.struct_id_for_type(first_type).unwrap(), first);
+    assert_ne!(first, second);
+    let first_field = builder
+        .common_field_id_for_selector(first_type, 0, value_name, builtin_type_ids::BOOL)
+        .unwrap();
+    let second_field = builder
+        .common_field_id_for_selector(second_type, 0, value_name, builtin_type_ids::STRING)
+        .unwrap();
+    assert_ne!(first_field, second_field);
+    assert!(
+        builder
+            .common_field_id_for_selector(first_type, 0, parameter_name, builtin_type_ids::BOOL)
+            .is_err()
+    );
+    assert!(
+        builder
+            .common_field_id_for_selector(first_type, 0, value_name, builtin_type_ids::STRING)
+            .is_err()
+    );
 }
 
 #[test]
@@ -3655,17 +4080,15 @@ fn field_access_from_module_constant_base_materializes_temp_place() {
 
     let template_type = builtin_type_ids::STRING;
 
-    builder.test_register_struct_with_fields(
-        StructId(20),
-        format_struct,
-        template_type,
-        vec![(FieldId(200), center_field, template_type)],
-    );
-
     let format_type_id = builder.test_register_nominal_struct_type(
         format_struct,
         vec![(center_field, builtin_type_ids::STRING, span)],
-        false,
+    );
+    builder.test_register_struct_with_fields(
+        StructId(20),
+        format_struct,
+        format_type_id,
+        vec![(FieldId(200), center_field, template_type)],
     );
 
     let center_constant = constants
@@ -3700,10 +4123,10 @@ fn field_access_from_module_constant_base_materializes_temp_place() {
         .field_access(
             expressions.own(format_reference),
             center_leaf,
+            0,
             builtin_type_ids::STRING,
             span,
             ValueMode::ImmutableReference,
-            ConstRecordState::RuntimeValue,
         )
         .expect("module constant field access fits expression store");
 
@@ -3743,7 +4166,7 @@ fn field_access_from_module_constant_base_materializes_temp_place() {
 }
 
 #[test]
-fn const_record_module_constant_field_access_lowers_field_value_without_struct_construct() {
+fn folded_record_field_access_materialises_its_nominal_owner() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let span = None;
@@ -3761,7 +4184,6 @@ fn const_record_module_constant_field_access_lowers_field_value_without_struct_c
     let palette_type_id = builder.test_register_nominal_struct_type(
         palette_struct,
         vec![(red_field, builtin_type_ids::STRING, span)],
-        true,
     );
 
     let red_constant = constants
@@ -3773,7 +4195,6 @@ fn const_record_module_constant_field_access_lowers_field_value_without_struct_c
         .expect("const-record field value should be resolved");
     let mut palette_metadata =
         ConstValueMetadata::resolved(palette_type_id, span, ValueMode::ImmutableOwned);
-    palette_metadata.const_record_state = ConstRecordState::ConstRecord;
     palette_metadata.value_kind = ConstValueKind::Composite;
     let palette_constant = constants
         .insert_value(
@@ -3800,10 +4221,10 @@ fn const_record_module_constant_field_access_lowers_field_value_without_struct_c
         .field_access(
             expressions.own(palette_reference),
             red_leaf,
+            0,
             builtin_type_ids::STRING,
             span,
             ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
         )
         .expect("const-record field access fits expression store");
 
@@ -3815,15 +4236,11 @@ fn const_record_module_constant_field_access_lowers_field_value_without_struct_c
         )
         .expect("const-record field access should lower the selected field value");
 
-    assert!(
-        lowered.prelude.is_empty(),
-        "const-record field access should not materialize the whole record"
-    );
-
-    match &expression_row(&builder, lowered.value).kind {
-        HirExpressionKind::StringLiteral(value) if value == "red" => {}
-        other => panic!("expected direct string field value, got {other:?}"),
-    }
+    assert!(matches!(
+        &expression_row(&builder, lowered.value).kind,
+        HirExpressionKind::Load(place)
+            if matches!(builder.module.expressions.projections(place.projections), [HirProjection::Field(_)])
+    ));
 }
 
 #[test]
@@ -4337,7 +4754,11 @@ fn lowers_choice_variant_expression_to_hir_variant_construct() {
             fields,
         } => {
             assert!(
-                fields.len() == 0,
+                builder
+                    .module
+                    .expressions
+                    .variant_fields(*fields)
+                    .is_empty(),
                 "unit variant should have no payload fields"
             );
             (*choice_id, *variant_index)
@@ -4358,7 +4779,7 @@ fn lowers_choice_variant_expression_to_hir_variant_construct() {
     assert!(
         matches!(
             hir_type,
-            Some(TypeDefinition::Choice(ChoiceTypeDefinition {
+            Some(TypeDefinition::Custom(CustomTypeDefinition {
                 id: NominalTypeId(0),
                 ..
             }))
@@ -4462,7 +4883,14 @@ fn lowers_option_none_to_hir_variant_construct() {
             variant_index: 0,
             fields,
         } => {
-            assert!(fields.len() == 0, "Option none should have no fields");
+            assert!(
+                builder
+                    .module
+                    .expressions
+                    .variant_fields(*fields)
+                    .is_empty(),
+                "Option none should have no fields"
+            );
         }
         other => panic!("expected VariantConstruct(Option, 0, []), got {other:?}"),
     }

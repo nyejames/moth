@@ -8,13 +8,13 @@
 //! runs against one transient combined index over every completed interface and a
 //! declaration/evidence work queue, so it never scans every provider for each selected fact.
 
+use super::model::OrderedCallDescriptorRecord;
 use super::model::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
-    PublicChoiceSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
+    PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicEvidenceRecord, PublicFunctionCategory, PublicFunctionSemantics,
     PublicGenericParameterSurface, PublicInterfaceDraft, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicStructSemantics,
-    PublicTraitSemantics,
+    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicTraitSemantics,
 };
 use super::{ProviderInterfaceId, SourceProviderDependencySet};
 use crate::compiler_frontend::canonical_type_identity::{
@@ -28,6 +28,7 @@ use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginFunctionId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 impl PublicSemanticInterface {
     /// Close one completed local surface over the immutable interfaces selected by Stage 0.
@@ -39,6 +40,7 @@ impl PublicSemanticInterface {
         let LocalPublicInterface {
             draft,
             concrete_call_summaries,
+            ordered_call_descriptors,
         } = local;
         let PublicInterfaceDraft {
             module_origin,
@@ -57,15 +59,17 @@ impl PublicSemanticInterface {
             declarations,
             reusable_evidence,
             concrete_call_summaries,
+            ordered_call_descriptors,
         };
+        // Direct ordered rows must own their exact authority now; only genuinely
+        // absent provider layouts can wait for the closed publication check.
         direct.validate_closure_input()?;
 
         let mut providers: Vec<(ProviderInterfaceId, &PublicSemanticInterface)> =
             provider_dependencies.providers().collect();
         providers.sort_by(|left, right| left.1.module_origin.cmp(&right.1.module_origin));
         // Collapse repeated references to one completed interface by its exact provider ID.
-        // Two distinct interfaces that claim the same module origin stay separate so the
-        // closure agreement check rejects their disagreement deterministically.
+        // Provider registration already collapses or rejects equal-origin interfaces.
         providers.dedup_by(|left, right| left.0 == right.0);
 
         let mut closure = InterfaceClosure::new(&direct, providers);
@@ -73,7 +77,7 @@ impl PublicSemanticInterface {
             closure.work.enqueue_declaration(binding.origin().clone());
         }
         closure.compute()?;
-        let (declarations, reusable_evidence, concrete_call_summaries) =
+        let (declarations, reusable_evidence, concrete_call_summaries, ordered_call_descriptors) =
             closure.into_selection().materialize(&mut direct)?;
 
         let interface = Self {
@@ -84,6 +88,7 @@ impl PublicSemanticInterface {
             declarations,
             reusable_evidence,
             concrete_call_summaries,
+            ordered_call_descriptors,
         };
         interface.validate_for_publication()?;
         interface.validate_binding_targets(external_registry)?;
@@ -91,11 +96,12 @@ impl PublicSemanticInterface {
     }
 }
 
-/// The three closed fact vectors produced by one interface closure.
+/// The closed fact vectors produced by one interface closure.
 type ClosedInterfaceRecords = (
     Vec<PublicDeclarationRecord>,
     Vec<PublicEvidenceRecord>,
     Vec<ConcreteCallSummaryRecord>,
+    Vec<OrderedCallDescriptorRecord>,
 );
 
 /// Index position of one record inside one source interface.
@@ -318,10 +324,24 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
             ))
         })?;
         let first = self.summary_at(references[0])?;
+        let authority = |reference: RecordRef| {
+            let source = if reference.source == 0 {
+                self.direct
+            } else {
+                self.providers[reference.source - 1]
+            };
+            source.ordered_call_descriptor(origin)
+        };
+        let first_authority = authority(references[0]);
 
         for reference in &references[1..] {
             let candidate = self.summary_at(*reference)?;
-            if first != candidate {
+            let same_authority = match (first_authority, authority(*reference)) {
+                (None, None) => true,
+                (Some(first), Some(candidate)) => Arc::ptr_eq(first, candidate),
+                _ => false,
+            };
+            if first != candidate || !same_authority {
                 return Err(closure_error(format!(
                     "provider interfaces disagree on concrete call summary {:?}",
                     origin
@@ -427,10 +447,7 @@ impl ClosureWork {
             PublicDeclarationSemantics::Function(function) => {
                 self.enqueue_function_dependencies(function)
             }
-            PublicDeclarationSemantics::Struct(structure) => {
-                self.enqueue_struct_dependencies(structure)
-            }
-            PublicDeclarationSemantics::Choice(choice) => self.enqueue_choice_dependencies(choice),
+            PublicDeclarationSemantics::Custom(custom) => self.enqueue_custom_dependencies(custom),
             PublicDeclarationSemantics::TransparentAlias(alias) => {
                 self.enqueue_type(&alias.target_type_identity)
             }
@@ -446,9 +463,7 @@ impl ClosureWork {
 
     fn enqueue_function_dependencies(&mut self, function: &PublicFunctionSemantics) {
         for parameter in &function.parameters {
-            for identity in parameter.semantic_type_identities() {
-                self.enqueue_type(identity);
-            }
+            self.enqueue_type(&parameter.type_identity);
             if let Some(default) = &parameter.folded_default {
                 self.enqueue_folded_value(default);
             }
@@ -467,36 +482,27 @@ impl ClosureWork {
         }
     }
 
-    fn enqueue_struct_dependencies(&mut self, structure: &PublicStructSemantics) {
-        self.enqueue_generic_parameters(&structure.generic_parameters);
-        for field in &structure.fields {
+    fn enqueue_custom_dependencies(&mut self, custom: &PublicCustomSemantics) {
+        self.enqueue_generic_parameters(&custom.generic_parameters);
+        for field in custom.fields.iter().chain(
+            custom
+                .variants
+                .iter()
+                .flat_map(|variant| variant.payload_fields.iter()),
+        ) {
             self.enqueue_type(&field.type_identity);
             if let Some(default) = &field.folded_default {
                 self.enqueue_folded_value(default);
             }
         }
-        for method in &structure.receiver_methods {
-            self.enqueue_receiver_method_dependencies(method);
-        }
-    }
-
-    fn enqueue_choice_dependencies(&mut self, choice: &PublicChoiceSemantics) {
-        self.enqueue_generic_parameters(&choice.generic_parameters);
-        for variant in &choice.variants {
-            for field in &variant.payload_fields {
-                self.enqueue_type(&field.type_identity);
-            }
-        }
-        for method in &choice.receiver_methods {
+        for method in &custom.receiver_methods {
             self.enqueue_receiver_method_dependencies(method);
         }
     }
 
     fn enqueue_receiver_method_dependencies(&mut self, method: &PublicReceiverMethodSemantics) {
         for parameter in &method.parameters {
-            for identity in parameter.semantic_type_identities() {
-                self.enqueue_type(identity);
-            }
+            self.enqueue_type(&parameter.type_identity);
             if let Some(default) = &parameter.folded_default {
                 self.enqueue_folded_value(default);
             }
@@ -555,8 +561,7 @@ impl ClosureWork {
             | CanonicalTypeIdentity::Collection { .. }
             | CanonicalTypeIdentity::OrderedMap { .. }
             | CanonicalTypeIdentity::Option(_)
-            | CanonicalTypeIdentity::GenericParameter(_)
-            | CanonicalTypeIdentity::AnonymousConstRecord => {}
+            | CanonicalTypeIdentity::GenericParameter(_) => {}
         }
     }
 
@@ -769,6 +774,8 @@ impl<'provider> ClosureSelection<'provider> {
             &mut moved_summaries,
             &mut concrete_call_summaries,
         );
+        let mut ordered_call_descriptors = std::mem::take(&mut direct.ordered_call_descriptors);
+        ordered_call_descriptors.retain(|(origin, _)| moved_summaries.contains(origin));
         for origin in self
             .selected_summaries
             .iter()
@@ -802,6 +809,9 @@ impl<'provider> ClosureSelection<'provider> {
                         origin, reference.record
                     ))
                 })?;
+            if let Some(descriptor) = source.ordered_call_descriptor(origin) {
+                ordered_call_descriptors.push((origin.clone(), descriptor.clone()));
+            }
             let summary = record.summary.clone();
             concrete_call_summaries.push(ConcreteCallSummaryRecord {
                 origin: origin.clone(),
@@ -810,7 +820,13 @@ impl<'provider> ClosureSelection<'provider> {
         }
         concrete_call_summaries.sort_by(|left, right| left.origin.cmp(&right.origin));
 
-        Ok((declarations, reusable_evidence, concrete_call_summaries))
+        ordered_call_descriptors.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        Ok((
+            declarations,
+            reusable_evidence,
+            concrete_call_summaries,
+            ordered_call_descriptors,
+        ))
     }
 }
 
@@ -888,11 +904,8 @@ fn collect_concrete_callable_origins(
                 origins.push(origin.clone());
             }
         }
-        PublicDeclarationSemantics::Struct(structure) => {
-            collect_concrete_receiver_origins(&structure.receiver_methods, origins)
-        }
-        PublicDeclarationSemantics::Choice(choice) => {
-            collect_concrete_receiver_origins(&choice.receiver_methods, origins)
+        PublicDeclarationSemantics::Custom(custom) => {
+            collect_concrete_receiver_origins(&custom.receiver_methods, origins)
         }
         PublicDeclarationSemantics::TransparentAlias(_)
         | PublicDeclarationSemantics::Constant(_)
@@ -905,7 +918,7 @@ fn collect_concrete_receiver_origins(
     origins: &mut Vec<OriginFunctionId>,
 ) {
     for method in methods {
-        if matches!(method.category, PublicReceiverMethodCategory::ConcreteLocal) {
+        if method.has_concrete_runtime_body() {
             origins.push(method.method_origin.clone());
         }
     }
@@ -931,8 +944,7 @@ fn collect_type_origins(identity: &CanonicalTypeIdentity, origins: &mut Vec<Orig
         | CanonicalTypeIdentity::Collection { .. }
         | CanonicalTypeIdentity::OrderedMap { .. }
         | CanonicalTypeIdentity::Option(_)
-        | CanonicalTypeIdentity::GenericParameter(_)
-        | CanonicalTypeIdentity::AnonymousConstRecord => {}
+        | CanonicalTypeIdentity::GenericParameter(_) => {}
     });
 }
 

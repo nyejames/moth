@@ -1,0 +1,182 @@
+A constant holds a completed value of its ordinary type. `#` requires
+compile-time evaluation. It does not turn a Custom Type into another
+aggregate family.
+
+[codeblock, $code "moth":
+    Defaults = (
+        title String,
+        year I32,
+    )
+
+    defaults #= Defaults("Moth", 2026)
+    site_title #= defaults.title
+]
+
+`defaults` retains the named `Defaults` identity. Anonymous constants
+likewise retain their hidden nominal identity.
+
+### Compile-time construction
+
+Every supplied value must complete at compile time. Field projection can
+participate in another constant expression. Construction, selected variants
+and omitted defaults follow the ordinary
+@../custom-types/#construction-and-fields (Custom Type contract).
+
+Anonymous literals use named entries:
+
+[codeblock, $code "moth":
+    labels #= (
+        first = "Priya",
+        second = "Rob",
+    )
+
+    single #= (name = "Moth")
+    empty #= ()
+]
+
+Each entry has a unique name and an expression. Its value determines the
+field type unless an established anonymous receiving type supplies one.
+Labels create fields, not local declarations. Initialisers use the
+surrounding scope and cannot refer to earlier labels as new bindings.
+
+Const literals may establish their own hidden identity, including empty
+literals. Their eligible runtime materialisation preserves that identity.
+Every runtime anonymous literal instead needs an established anonymous
+receiving type, recursively, whether its fields happen to fold or not.
+See @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
+
+Ordinary `=` does not become a constant binding merely because its
+initialiser could fold. `settings = (width = 1280)` cannot invent a runtime
+type, while `settings #= (width = 1280)` establishes a const-owned type.
+The value still belongs to the same source type family.
+
+### Nested values
+
+Constants can contain anonymous children and explicitly constructed named
+values when their contents satisfy constant rules:
+
+[codeblock, $code "moth":
+    Size = (
+        width I32,
+        height I32,
+    )
+
+    settings #= (
+        window = (
+            size = Size(width = 1280, height = 720),
+            title = "Strategy",
+        ),
+    )
+
+    width #= settings.window.size.width
+]
+
+All nested initialisers must complete at compile time. Nesting adds no
+arbitrary compile-time execution or shape conversion into named types.
+Declared const callable eligibility, finite graph restrictions, resource
+anchors, unresolved resource-text rules and callback and opaque-value limits
+remain in force. Already supported folded map values retain their ordinary
+constant uses. Custom Types add no new const-function map operations beyond
+the existing callable eligibility rules.
+
+See @#constant-folding (Constant folding) for dependency order, bounded
+evaluation and the distinction between a completed structural string and
+its final output text. Exhausting a construction or graph materialisation
+budget reports a source error without publishing a partial value.
+
+### Whole-value runtime materialisation
+
+An eligible constant can supply an ordinary runtime value:
+
+[codeblock, $code "moth":
+    defaults #= (
+        width = 1280,
+        height = 720,
+    )
+
+    first ~= defaults
+    second ~= defaults
+    ~first.width = 1920
+    alias = first
+]
+
+`first` and `second` have the constant's same nominal type but independent
+runtime graphs. Their types come from `defaults` rather than new runtime
+literal sites. The write changes only `first`. `alias` is an ordinary
+shared alias of `first`, with no additional materialisation.
+
+Each independent runtime occurrence of the completed constant creates its
+own allocations. Within that occurrence, repeated references to one stored
+allocation remain shared and distinct equal allocations remain distinct.
+This is the same graph-preserving rule used for field defaults.
+
+Materialisation consumes the completed frozen value, with no live interpreter
+reference or mutable evaluation state. Ordinary receiving access and
+provenance apply to the resulting value. Later reads of an already
+materialised runtime binding do not copy it again.
+
+A named constant produces an ordinary value of its named type, including its
+receiver methods. Named values can be passed, returned and stored wherever
+their ordinary type permits. Anonymous values keep the placement rules in
+@../custom-types/#anonymous-custom-types (Anonymous Custom Types).
+
+### Runtime eligibility
+
+Whole-value runtime use requires runtime-eligible content. If a nested member
+is compile-time-only or unsupported by the receiving target, the diagnostic
+identifies that member's path.
+
+A permitted projection or compile-time use can still consume such a member
+without materialising the whole aggregate at runtime. Resource and opaque
+values retain their own capability rules. Being in a constant neither grants
+mutation of readonly runtime inputs nor removes an unsupported target
+capability.
+
+The runtime value follows ordinary reference and copy semantics. Use
+`copy place` when an existing runtime value needs an independent graph.
+See @../memory (Memory).
+
+### Exported and imported constants
+
+An anonymous constant can be exported from an ordinary public facade:
+
+[codeblock, $code "moth":
+    $export
+    settings #= (
+        width = 1280,
+        height = 720,
+    )
+]
+
+Imports, constant aliases and re-exports preserve the original nominal
+identity, including nested hidden types. They do not invent a source-visible
+type name or re-infer an equivalent shape in each module.
+
+Each eligible runtime use still has its own materialisation scope.
+Publishing hidden constant types does not make unrelated private named types
+public. Ordinary @../packages/#public-reexports (public re-export) and
+@../project-structure/#public-api (public API) rules apply.
+
+### Access during const execution
+
+Const execution uses the same resolved fields, tags and patterns as runtime
+code. Its access checks follow actual executed storage generations instead
+of runtime static exclusivity. An invalidated reference cannot be used,
+including across a guarded pattern selection.
+
+The complete dynamic access contract belongs to
+@../functions/#function-declarations (Function declarations) and
+@../memory/#reference-semantics (Reference semantics).
+Runtime materialisation carries values and graph identity across the
+boundary, not the interpreter's access state.
+
+### Configuration and MON
+
+Build inputs belong to declarations rather than anonymous entries.
+@../project-structure/#build-inputs (Build configuration values) owns their
+exact placement and processing rules.
+
+The @../mon/#mon-format (MON format) owns literal-data serialisation.
+Its field-record representation is a codec data shape, not another Moth
+source type family. The codec evaluates no Moth expressions and promises
+finite owned data rather than runtime allocation identity.

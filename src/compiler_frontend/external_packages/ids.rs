@@ -20,6 +20,7 @@ pub const COLLECTION_GET_HOST_NAME: &str = "__moth_collection_get";
 pub const COLLECTION_SET_HOST_NAME: &str = "__moth_collection_set";
 pub const COLLECTION_PUSH_GROWABLE_HOST_NAME: &str = "__moth_collection_push_growable";
 pub const COLLECTION_PUSH_FIXED_HOST_NAME: &str = "__moth_collection_push_fixed";
+pub const COLLECTION_APPEND_PROVEN_HOST_NAME: &str = "__moth_collection_append_proven";
 pub const COLLECTION_REMOVE_HOST_NAME: &str = "__moth_collection_remove";
 pub const COLLECTION_LENGTH_HOST_NAME: &str = "__moth_collection_length";
 
@@ -40,6 +41,7 @@ pub enum ExternalFunctionId {
     IoDebug,
     IoWarn,
     IoError,
+    IoTaskYield,
     IoInputNew,
     IoInputUpdate,
     IoInputClose,
@@ -59,6 +61,8 @@ pub enum ExternalFunctionId {
     CollectionSet,
     CollectionPushGrowable,
     CollectionPushFixed,
+    /// Internal fixed construction only; no source member or host ABI exposes it.
+    CollectionAppendProven,
     CollectionRemove,
     CollectionLength,
     /// Synthetic functions registered by tests. Never emitted by production parsers.
@@ -74,6 +78,7 @@ impl ExternalFunctionId {
             Self::IoDebug => "__moth_io_debug",
             Self::IoWarn => "__moth_io_warn",
             Self::IoError => "__moth_io_error",
+            Self::IoTaskYield => "__moth_io_task_yield",
             Self::IoInputNew => "__moth_io_input_new",
             Self::IoInputUpdate => "__moth_io_input_update",
             Self::IoInputClose => "__moth_io_input_close",
@@ -93,6 +98,7 @@ impl ExternalFunctionId {
             Self::CollectionSet => COLLECTION_SET_HOST_NAME,
             Self::CollectionPushGrowable => COLLECTION_PUSH_GROWABLE_HOST_NAME,
             Self::CollectionPushFixed => COLLECTION_PUSH_FIXED_HOST_NAME,
+            Self::CollectionAppendProven => COLLECTION_APPEND_PROVEN_HOST_NAME,
             Self::CollectionRemove => COLLECTION_REMOVE_HOST_NAME,
             Self::CollectionLength => COLLECTION_LENGTH_HOST_NAME,
             Self::Synthetic(_) => "<synthetic>",

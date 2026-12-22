@@ -1,5 +1,8 @@
-DISPLAYABLE must:
-    display |This| -> String
-;
+MARKER = {}
+
+DISPLAYABLE = {
+    display {This -> String},
+    identifier {This -> I32}
+}
 
 io.line("trait declaration parsed")

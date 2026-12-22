@@ -12,31 +12,36 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Branching"]]
-[$in description:["If statements, value-producing control flow, pattern matching and exhaustiveness in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Branching"]]
+[in description:["If statements, value-producing control flow, pattern matching and exhaustiveness in Moth."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Branching
 
     Use statement `if` for a Boolean decision. Use a full match when one value
-    can take distinct literal, range, option or choice forms.
+    can take distinct literal, range, option or Custom Type forms.
 
-    Unlike C-style `switch`, Moth never falls through between arms. `else =>`
-    alone marks the catch-all, and exhaustive matches can omit it when the
-    compiler can prove every case appears.
+    A full match runs the first arm whose pattern and guard succeed. A final
+    `else:` catches the cases that remain. Unguarded patterns can instead cover
+    every variant, both option shapes or the common fields of an exact Custom Type.
+
+    With no subject, `if` uses `case` arms to test independent predicates in
+    order or `when` arms to choose fairly among ready channel operations.
+    See @#pattern-matching (Pattern matching) and @../async (Channels and readiness).
 ]
 
 [section:
     [doc_level:
-        [$in key:statement-if]
-        [$in title:Statement if]
-        [$in advanced:[statement_if]]
+        [in key:statement-if]
+        [in title:Statement if]
+        [in advanced:[statement_if]]
 
         [statement_if_basic]
     ]
@@ -44,9 +49,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:value-producing-if]
-        [$in title:Value-producing if]
-        [$in advanced:[value_producing_if]]
+        [in key:value-producing-if]
+        [in title:Value-producing if]
+        [in advanced:[value_producing_if]]
 
         [value_producing_if_basic]
     ]
@@ -54,9 +59,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:pattern-matching]
-        [$in title:Pattern matching]
-        [$in advanced:[pattern_matching]]
+        [in key:pattern-matching]
+        [in title:Pattern matching]
+        [in advanced:[pattern_matching]]
 
         [pattern_matching_basic]
     ]
@@ -64,9 +69,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:patterns-and-exhaustiveness]
-        [$in title:Patterns and exhaustiveness]
-        [$in advanced:[patterns_and_exhaustiveness]]
+        [in key:patterns-and-exhaustiveness]
+        [in title:Patterns and exhaustiveness]
+        [in advanced:[patterns_and_exhaustiveness]]
 
         [patterns_and_exhaustiveness_basic]
     ]
@@ -74,9 +79,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../functions/]
-        [$in previous_title:Functions]
-        [$in next_path:../loops/]
-        [$in next_title:Loops]
+        [in previous_path:../functions/]
+        [in previous_title:Functions]
+        [in next_path:../loops/]
+        [in next_title:Loops]
     ]
 ]

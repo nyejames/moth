@@ -1,14 +1,15 @@
-Status :: Ready, Busy, Offline;
+Status = (: Ready, Busy, Offline)
 
-label_for |current Status| -> String:
-    return if current is:
-        Ready => then "ready"
-        Busy => then "busy"
-        Ready => then "ready again"
-        Offline => then "offline"
-    ;
-;
+label_for {current Status  -> String:
+    return if current {
+        case Ready: then "ready"
+        case Busy: then "busy"
+        case Ready: then "ready again"
+        case Offline: then "offline"
+    }
+}
 
 label = label_for(Status::Busy)
 
-~[:value_match_duplicate_warning result=[label]]
+$runtime
+[:value_match_duplicate_warning result=[label]]

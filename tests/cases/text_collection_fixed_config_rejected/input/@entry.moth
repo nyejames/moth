@@ -1,0 +1,5 @@
+$config
+caption #[4 Char]
+
+$runtime
+[:unreachable]

@@ -4,11 +4,11 @@ $export
 @square Square
 
 $export
-make_circle || -> Circle:
+make_circle {  -> Circle:
     return Circle(2)
-;
+}
 
 $export
-make_square || -> Square:
+make_square {  -> Square:
     return Square(3)
-;
+}

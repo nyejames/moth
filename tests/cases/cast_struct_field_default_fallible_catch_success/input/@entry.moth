@@ -1,9 +1,10 @@
-CountBox = |
-    count I32 = cast "8" catch:
+CountBox = (
+    count I32 = cast "8" catch {
         then 8
-    ,
-|
+    },
+)
 
 value = CountBox()
 
-~[: struct field fallible default cast: [value.count]]
+$runtime
+[: struct field fallible default cast: [value.count]]

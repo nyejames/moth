@@ -1,3 +1,4 @@
 @sub
 
-~[:export_directive_conformance_rejected]
+$runtime
+[:export_directive_conformance_rejected]

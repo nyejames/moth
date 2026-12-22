@@ -99,7 +99,6 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
                         js: Some(ExternalJsLowering::RuntimeFunction(
                             function.js_name.to_owned(),
                         )),
-                        wasm: None,
                     },
                 },
             )

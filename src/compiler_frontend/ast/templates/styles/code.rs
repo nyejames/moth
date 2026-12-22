@@ -10,9 +10,9 @@
 //!
 //! The shared template formatter pipeline owns whitespace normalization before code reaches this
 //! module. This module owns presentation and the `<code>` wrapper; HTML character escaping is
-//! shared with `$escape_html` through `styles/escape_html.rs`. Exact Moth source-word classification
-//! comes from the shared `moth_lexical::words` inventory; this module never keeps a second current
-//! Moth word list.
+//! shared with `$escape_html` through `styles/escape_html.rs`. Moth word roles reuse
+//! `moth_lexical::words` with presentation-only adjustments for accepted syntax whose
+//! compiler grammar migration is still pending.
 //!
 //! The production scanner is one byte-indexed pass over borrowed source slices. It batches plain
 //! runs, escapes directly into one owned output string per text piece and uses maximal munch for
@@ -208,9 +208,7 @@ struct CodeScanner<'source> {
     language: CodeLanguage,
     contract_state: ContractState,
     generic_declaration: bool,
-    moth_delimiter_depth: usize,
-    loop_header_depth: Option<usize>,
-    in_pipe_group: bool,
+    moth_delimiter_closers: Vec<u8>,
     css_brace_depth: usize,
     expected_word_role: Option<ExpectedWordRole>,
     dependency_state: DependencyHighlightState,
@@ -227,9 +225,7 @@ impl<'source> CodeScanner<'source> {
             language,
             contract_state: ContractState::None,
             generic_declaration: false,
-            moth_delimiter_depth: 0,
-            loop_header_depth: None,
-            in_pipe_group: false,
+            moth_delimiter_closers: Vec::new(),
             css_brace_depth: 0,
             expected_word_role: None,
             dependency_state: DependencyHighlightState::None,
@@ -239,10 +235,11 @@ impl<'source> CodeScanner<'source> {
 
     fn scan(&mut self, output: &mut String) {
         while self.index < self.bytes.len() {
+            if self.skip_template_body_text() {
+                continue;
+            }
             let byte = self.bytes[self.index];
-            if self.in_template_body() && !matches!(byte, b'[' | b']') {
-                self.skip_template_body_text();
-            } else if byte.is_ascii() {
+            if byte.is_ascii() {
                 self.scan_ascii_byte(byte, output);
             } else {
                 self.scan_non_ascii_scalar(output);
@@ -254,6 +251,7 @@ impl<'source> CodeScanner<'source> {
 
     fn scan_ascii_byte(&mut self, byte: u8, output: &mut String) {
         match byte {
+            b'\'' if self.language == CodeLanguage::Moth => self.scan_moth_char_literal(output),
             // A Rust lifetime or label (`'a`, `'static`) is not a character literal.
             b'\''
                 if self.language == CodeLanguage::Rust && !self.rust_char_literal_starts_here() =>
@@ -261,10 +259,9 @@ impl<'source> CodeScanner<'source> {
                 self.skip_rust_lifetime();
             }
             b'"' | b'\'' => self.scan_quoted_run(output),
-            // JavaScript and TypeScript template literals are strings, not operators.
             b'`' if matches!(
                 self.language,
-                CodeLanguage::JavaScript | CodeLanguage::TypeScript
+                CodeLanguage::Moth | CodeLanguage::JavaScript | CodeLanguage::TypeScript
             ) =>
             {
                 self.scan_quoted_run(output)
@@ -356,9 +353,7 @@ impl<'source> CodeScanner<'source> {
                 }
 
                 if self.language == CodeLanguage::Moth {
-                    // Each structural `|` opens or closes a paired pipe group.
                     if byte == b'|' {
-                        self.in_pipe_group = !self.in_pipe_group;
                         self.scan_delimiter(output);
                         return;
                     }
@@ -371,7 +366,6 @@ impl<'source> CodeScanner<'source> {
                         self.index += 1;
                         return;
                     }
-
                     if byte == b'$' && self.moth_directive_starts_here() {
                         self.scan_moth_directive(output);
                         return;
@@ -382,7 +376,7 @@ impl<'source> CodeScanner<'source> {
                         return;
                     }
 
-                    if matches!(byte, b':' | b';') {
+                    if byte == b':' {
                         if self.operator_length().is_some() {
                             self.scan_operator(output);
                         } else {
@@ -637,13 +631,15 @@ impl<'source> CodeScanner<'source> {
 
     fn scan_quoted_run(&mut self, output: &mut String) {
         let quote = self.bytes[self.index];
+        // Moth backticks are raw: a backslash cannot hide the closing backtick.
+        let allows_escapes = quote != b'`' || self.language != CodeLanguage::Moth;
         let run_start = self.index;
         let mut end = self.index + 1;
 
         while end < self.bytes.len() {
             let byte = self.bytes[end];
             if byte.is_ascii() {
-                if byte == b'\\' && end + 1 < self.bytes.len() {
+                if allows_escapes && byte == b'\\' && end + 1 < self.bytes.len() {
                     end += 1;
                     let escaped_len = if self.bytes[end].is_ascii() {
                         1
@@ -703,11 +699,7 @@ impl<'source> CodeScanner<'source> {
         }
 
         if self.language == CodeLanguage::Moth {
-            self.update_moth_delimiter_depth();
-            self.update_template_frames();
-            if matches!(self.bytes[self.index], b'|' | b':') {
-                self.end_loop_header_at_top_level();
-            }
+            self.update_moth_delimiters();
             self.reset_declaration_context();
         }
 

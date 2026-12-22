@@ -1,12 +1,12 @@
 @traits RENDERABLE
 
-Card = |
+Card = (
     title String,
-|
+)
 
-render |this Card| -> String:
+render {this Card  -> String:
     return this.title
-;
+}
 
 Card must RENDERABLE
 

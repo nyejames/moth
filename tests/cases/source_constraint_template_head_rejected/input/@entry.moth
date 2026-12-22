@@ -1,1 +1,2 @@
-~[: [$fast_math: body] ]
+$runtime
+[: [$fast_math: body] ]

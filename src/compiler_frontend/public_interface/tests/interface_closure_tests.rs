@@ -7,16 +7,16 @@
 //! WHY: these hidden join invariants are not visible through end-to-end output.
 
 use super::super::model::{
-    ConcreteCallSummaryRecord, PublicAliasSemantics, PublicChoiceSemantics,
-    PublicChoiceVariantSurface, PublicConstantSemantics, PublicFieldTypeSlot,
+    ConcreteCallSummaryRecord, PublicAliasSemantics, PublicChoiceVariantSurface,
+    PublicConstantSemantics, PublicCustomSemantics, PublicFieldTypeSlot,
     PublicGenericParameterSurface,
 };
 use super::super::{
     LocalPublicInterface, PublicCallableReturnContract, PublicDeclarationRecord,
     PublicDeclarationSemantics, PublicEvidenceOwnership, PublicEvidenceRecord,
     PublicEvidenceRequirementMapping, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicInterfaceDraft, PublicParameterTypeSlot, PublicSemanticInterface, PublicStructSemantics,
-    PublicTraitSemantics, SourceProviderDependency, SourceProviderDependencySet,
+    PublicInterfaceDraft, PublicParameterTypeSlot, PublicSemanticInterface, PublicTraitSemantics,
+    SourceProviderDependency, SourceProviderDependencySet,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
@@ -25,14 +25,20 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_value::{PublicFoldedField, PublicFoldedValue};
+use crate::compiler_frontend::folded_value::{
+    FoldedAllocationDefinition, PublicFoldedField, PublicFoldedValue,
+};
+use crate::compiler_frontend::public_call_summary::typed::{
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
+};
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, ModuleRootRole, OriginConstantId, OriginDeclarationId, OriginFunctionId,
-    OriginTraitId, OriginTypeCategory, OriginTypeId, PublicExportRoute, StableModuleOriginIdentity,
-    StablePackageIdentity,
+    ConstSiteOrigin, ConstSiteOwner, CustomTypeMemberRouteSegment, ExportBinding, ModuleRootRole,
+    OriginConstantId, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeCategory,
+    OriginTypeId, PublicExportRoute, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
@@ -50,11 +56,11 @@ fn provider_origin(module_name: &str) -> StableModuleOriginIdentity {
 }
 
 fn type_origin(module: &StableModuleOriginIdentity, name: &str) -> OriginTypeId {
-    OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Struct)
+    OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Custom)
 }
 
 fn choice_origin(module: &StableModuleOriginIdentity, name: &str) -> OriginTypeId {
-    OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Choice)
+    OriginTypeId::new(module.clone(), name.to_owned(), OriginTypeCategory::Custom)
 }
 
 fn alias_type_origin(module: &StableModuleOriginIdentity, name: &str) -> OriginTypeId {
@@ -76,7 +82,10 @@ fn trait_origin(module: &StableModuleOriginIdentity, name: &str) -> OriginTraitI
 fn empty_summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Returning(Product::default()),
+            ..Default::default()
+        })),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,
@@ -100,7 +109,6 @@ fn function_record(
                 )),
                 access: crate::compiler_frontend::public_call_summary::PublicCallParameterAccess::Shared,
                 folded_default: None,
-                contract: crate::compiler_frontend::public_interface::PublicParameterContract::Value,
             })
             .collect(),
         return_contract: PublicCallableReturnContract::Returns {
@@ -118,9 +126,10 @@ fn struct_record(
     PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(type_origin(module, name)),
         synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields,
+            variants: Vec::new(),
             receiver_methods: Vec::new(),
         }),
     }
@@ -179,6 +188,7 @@ fn provider_interface(
         declarations,
         reusable_evidence: evidence,
         concrete_call_summaries: summaries,
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -193,6 +203,7 @@ fn local_interface(bindings: Vec<ExportBinding>) -> LocalPublicInterface {
             reusable_evidence: Vec::new(),
         },
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -291,11 +302,7 @@ impl DeepReexportFixture {
         let beta = provider_interface(
             &beta,
             vec![
-                alias_record(
-                    &beta,
-                    "Label",
-                    CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
-                ),
+                alias_record(&beta, "Label", CanonicalTypeIdentity::string()),
                 alias_record(
                     &beta,
                     "Other",
@@ -391,12 +398,34 @@ fn deep_reexport_closure_visits_each_record_once() {
 fn nested_canonical_and_folded_identities_select_origins() {
     let module = provider_origin("nested");
     let container_origin = type_origin(&module, "Container");
+    let hidden_origin = container_origin.with_member(CustomTypeMemberRouteSegment::CommonField(
+        "child".to_owned(),
+    ));
+    let hidden_record = PublicDeclarationRecord {
+        origin: OriginDeclarationId::Type(hidden_origin.clone()),
+        synthetic_interface_provenance: Default::default(),
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+            generic_parameters: Vec::new(),
+            fields: Vec::new(),
+            variants: Vec::new(),
+            receiver_methods: Vec::new(),
+        }),
+    };
     let box_origin = type_origin(&module, "Box");
     let argument_origin = type_origin(&module, "Argument");
     let folded_only_origin = type_origin(&module, "FoldedOnly");
     let choice_origin = choice_origin(&module, "FoldedChoice");
     let map_value_origin = type_origin(&module, "MapValue");
+    let payload_default_origin = type_origin(&module, "PayloadDefaultOnly");
     let constant_origin = OriginConstantId::new(module.clone(), "NESTED".to_owned());
+    let const_origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+        owner: ConstSiteOwner::Declaration(OriginDeclarationId::Constant(constant_origin.clone())),
+        ordinal: 1,
+    });
+    let nested_const_origin = OriginTypeId::from_const_site(ConstSiteOrigin {
+        owner: ConstSiteOwner::Declaration(OriginDeclarationId::Constant(constant_origin.clone())),
+        ordinal: 0,
+    });
     let display_text = trait_origin(&module, "DISPLAY_TEXT");
 
     let nested_field_identity = CanonicalTypeIdentity::Collection {
@@ -412,8 +441,14 @@ fn nested_canonical_and_folded_identities_select_origins() {
     let folded_only_identity = CanonicalTypeIdentity::Option(Box::new(
         CanonicalTypeIdentity::SourceNominal(folded_only_origin.clone()),
     ));
+    let shared_record_type = CanonicalTypeIdentity::Collection {
+        element: Box::new(CanonicalTypeIdentity::SourceNominal(
+            nested_const_origin.clone(),
+        )),
+        fixed_capacity: None,
+    };
     let nested_map_identity = CanonicalTypeIdentity::OrderedMap {
-        key: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String)),
+        key: Box::new(CanonicalTypeIdentity::string()),
         value: Box::new(CanonicalTypeIdentity::SourceNominal(
             map_value_origin.clone(),
         )),
@@ -424,12 +459,41 @@ fn nested_canonical_and_folded_identities_select_origins() {
     let provider_interface = provider_interface(
         &module,
         vec![
-            struct_record(&module, "Container", Vec::new()),
+            struct_record(
+                &module,
+                "Container",
+                vec![PublicFieldTypeSlot {
+                    name: "child".to_owned(),
+                    type_identity: CanonicalTypeIdentity::SourceNominal(hidden_origin.clone()),
+                    folded_default: None,
+                }],
+            ),
+            hidden_record,
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(const_origin.clone()),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: Vec::new(),
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                }),
+            },
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(nested_const_origin.clone()),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: Vec::new(),
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                }),
+            },
             PublicDeclarationRecord {
                 origin: OriginDeclarationId::Constant(constant_origin.clone()),
                 synthetic_interface_provenance: Default::default(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                    type_identity: CanonicalTypeIdentity::AnonymousConstRecord,
+                    type_identity: CanonicalTypeIdentity::SourceNominal(const_origin.clone()),
                     folded_value: PublicFoldedValue::Record(vec![
                         PublicFoldedField {
                             name: "nested".to_owned(),
@@ -437,11 +501,32 @@ fn nested_canonical_and_folded_identities_select_origins() {
                             value: PublicFoldedValue::Collection(Vec::new()),
                         },
                         PublicFoldedField {
-                            name: "optional".to_owned(),
-                            type_identity: folded_only_identity,
-                            value: PublicFoldedValue::OptionSome(Box::new(
-                                PublicFoldedValue::Record(Vec::new()),
-                            )),
+                            name: "definition".to_owned(),
+                            type_identity: shared_record_type.clone(),
+                            value: PublicFoldedValue::AllocationDefinition {
+                                index: 0,
+                                definition: Box::new(FoldedAllocationDefinition {
+                                    type_identity: shared_record_type.clone(),
+                                    value: PublicFoldedValue::Collection(vec![
+                                        PublicFoldedValue::Record(vec![PublicFoldedField {
+                                            name: "optional".to_owned(),
+                                            type_identity: folded_only_identity,
+                                            value: PublicFoldedValue::OptionSome(Box::new(
+                                                PublicFoldedValue::Record(Vec::new()),
+                                            )),
+                                        }]),
+                                    ]),
+                                    provenance: SyntheticInterfaceProvenance::empty(),
+                                }),
+                            },
+                        },
+                        PublicFoldedField {
+                            name: "reference".to_owned(),
+                            type_identity: shared_record_type,
+                            value: PublicFoldedValue::AllocationReference {
+                                index: 0,
+                                provenance: SyntheticInterfaceProvenance::empty(),
+                            },
                         },
                         PublicFoldedField {
                             name: "choice".to_owned(),
@@ -457,12 +542,13 @@ fn nested_canonical_and_folded_identities_select_origins() {
                             },
                         },
                     ]),
+                    template_sites: Vec::new(),
                 }),
             },
             PublicDeclarationRecord {
                 origin: OriginDeclarationId::Type(box_origin.clone()),
                 synthetic_interface_provenance: Default::default(),
-                semantics: PublicDeclarationSemantics::Struct(PublicStructSemantics {
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                     generic_parameters: vec![PublicGenericParameterSurface {
                         identity: ExportedGenericParameterIdentity::new(
                             GenericDeclarationOrigin::nominal_type(box_origin.clone())
@@ -473,6 +559,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                         bounds: Vec::new(),
                     }],
                     fields: Vec::new(),
+                    variants: Vec::new(),
                     receiver_methods: Vec::new(),
                 }),
             },
@@ -481,20 +568,39 @@ fn nested_canonical_and_folded_identities_select_origins() {
             PublicDeclarationRecord {
                 origin: OriginDeclarationId::Type(choice_origin.clone()),
                 synthetic_interface_provenance: Default::default(),
-                semantics: PublicDeclarationSemantics::Choice(PublicChoiceSemantics {
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                     generic_parameters: Vec::new(),
+                    fields: Vec::new(),
                     variants: vec![PublicChoiceVariantSurface {
                         name: "WithMap".to_owned(),
-                        payload_fields: vec![PublicFieldTypeSlot {
-                            name: "entries".to_owned(),
-                            type_identity: optional_map_identity,
-                            folded_default: None,
-                        }],
+                        payload_fields: vec![
+                            PublicFieldTypeSlot {
+                                name: "entries".to_owned(),
+                                type_identity: optional_map_identity,
+                                folded_default: None,
+                            },
+                            PublicFieldTypeSlot {
+                                name: "defaulted".to_owned(),
+                                type_identity: CanonicalTypeIdentity::SourceNominal(
+                                    nested_const_origin.clone(),
+                                ),
+                                folded_default: Some(PublicFoldedValue::Record(vec![
+                                    PublicFoldedField {
+                                        name: "child".to_owned(),
+                                        type_identity: CanonicalTypeIdentity::SourceNominal(
+                                            payload_default_origin.clone(),
+                                        ),
+                                        value: PublicFoldedValue::Record(Vec::new()),
+                                    },
+                                ])),
+                            },
+                        ],
                     }],
                     receiver_methods: Vec::new(),
                 }),
             },
             struct_record(&module, "MapValue", Vec::new()),
+            struct_record(&module, "PayloadDefaultOnly", Vec::new()),
             trait_record(&module, "DISPLAY_TEXT"),
         ],
         Vec::new(),
@@ -530,11 +636,15 @@ fn nested_canonical_and_folded_identities_select_origins() {
         .collect::<Vec<_>>();
     let mut expected_origins = vec![
         OriginDeclarationId::Type(container_origin),
+        OriginDeclarationId::Type(hidden_origin),
+        OriginDeclarationId::Type(const_origin),
+        OriginDeclarationId::Type(nested_const_origin),
         OriginDeclarationId::Type(box_origin),
         OriginDeclarationId::Type(argument_origin),
         OriginDeclarationId::Type(folded_only_origin),
         OriginDeclarationId::Type(choice_origin),
         OriginDeclarationId::Type(map_value_origin),
+        OriginDeclarationId::Type(payload_default_origin),
         OriginDeclarationId::Constant(constant_origin),
         OriginDeclarationId::Trait(trait_origin(&module, "DISPLAY_TEXT")),
     ];
@@ -708,7 +818,7 @@ fn disagreeing_provider_summaries_fail_deterministically() {
     let module = provider_origin("shared");
     let origin = function_origin(&module, "make_card");
     let mut differing_summary = empty_summary();
-    differing_summary.return_alias = FunctionReturnAliasSummary::AliasParams(vec![0]);
+    differing_summary.return_alias = FunctionReturnAliasSummary::Known(Box::default());
 
     let first = provider_interface(
         &module,

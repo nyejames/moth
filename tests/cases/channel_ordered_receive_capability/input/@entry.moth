@@ -1,0 +1,4 @@
+if {
+    case << reader is |item|: io.line(item)
+    else:
+}

@@ -14,32 +14,33 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Collections and maps"]]
-[$in description:["Collections, fixed capacity, builtin operations and insertion-ordered maps in Moth."]]
-[$in head:[language_theme_head]]
+[in title:["Collections and maps"]]
+[in description:["Collections, fixed capacity, builtin operations and insertion-ordered maps in Moth."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Collections and maps
 
     Collections store one element type in order. Maps associate one value type
-    with scalar keys and preserve insertion order.
+    with scalar or text keys and preserve insertion order.
 
-    Both use braces because square brackets build Moth templates. Unlike many
-    languages, indexing doesn't form part of the source surface. Fallible
+    Both use square brackets. A direct key/value entry selects a map.
+    Read and update stored items through methods. Fallible
     methods such as `get`, `set` and `remove` make bounds and lookup failure
     explicit.
 ]
 
 [section:
     [doc_level:
-        [$in key:collection-literals]
-        [$in title:Collection literals]
-        [$in advanced:[collection_literals]]
+        [in key:collection-literals]
+        [in title:Collection literals]
+        [in advanced:[collection_literals]]
 
         [collection_literals_basic]
     ]
@@ -47,9 +48,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:growable-collections]
-        [$in title:Growable collections]
-        [$in advanced:[growable_collections]]
+        [in key:growable-collections]
+        [in title:Growable collections]
+        [in advanced:[growable_collections]]
 
         [growable_collections_basic]
     ]
@@ -57,9 +58,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:fixed-collections]
-        [$in title:Fixed collections]
-        [$in advanced:[fixed_collections]]
+        [in key:fixed-collections]
+        [in title:Fixed collections]
+        [in advanced:[fixed_collections]]
 
         [fixed_collections_basic]
     ]
@@ -67,9 +68,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:collection-operations]
-        [$in title:Collection operations]
-        [$in advanced:[collection_operations]]
+        [in key:collection-operations]
+        [in title:Collection operations]
+        [in advanced:[collection_operations]]
 
         [collection_operations_basic]
     ]
@@ -77,9 +78,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:hash-maps]
-        [$in title:Hash maps]
-        [$in advanced:[hash_maps]]
+        [in key:hash-maps]
+        [in title:Hash maps]
+        [in advanced:[hash_maps]]
 
         [hash_maps_basic]
     ]
@@ -87,9 +88,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../errors/]
-        [$in previous_title:Errors, options and assertions]
-        [$in next_path:../templates/]
-        [$in next_title:Templates]
+        [in previous_path:../errors/]
+        [in previous_title:Errors, options and assertions]
+        [in next_path:../templates/]
+        [in next_title:Templates]
     ]
 ]

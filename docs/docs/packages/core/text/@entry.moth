@@ -6,28 +6,28 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Core text"]]
-[$in description:["Text helper functions for String values."]]
-[$in head:[language_theme_head]]
+[in title:["Core text"]]
+[in description:["Text helper functions for string values."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Core text
 
     `@core/text` provides checks for `String` length, emptiness and substrings.
-    Length counts Unicode scalar values rather than UTF-16 code units, which
-    keeps the result aligned with Moth's `Char` model across backends.
+    Length counts `Char` elements. Each one is a Unicode scalar value.
 ]
 
 [section:
     [doc_level:
-        [$in key:text-helpers]
-        [$in title:Text helpers]
-        [$in advanced:[text_advanced]]
+        [in key:text-helpers]
+        [in title:Text helpers]
+        [in advanced:[text_advanced]]
 
         [text_basic]
     ]
@@ -35,9 +35,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../math/]
-        [$in previous_title:Core math]
-        [$in next_path:../random/]
-        [$in next_title:Core random]
+        [in previous_path:../math/]
+        [in previous_title:Core math]
+        [in next_path:../random/]
+        [in next_title:Core random]
     ]
 ]

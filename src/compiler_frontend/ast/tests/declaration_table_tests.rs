@@ -395,9 +395,9 @@ fn declaration_lanes_reject_missing_semantic_records() {
                 initializer_references: Vec::new(),
             },
         },
-        HeaderKind::Struct {
+        HeaderKind::Custom {
             generic_parameters: Default::default(),
-            fields: Vec::new(),
+            members: Default::default(),
         },
     ];
 

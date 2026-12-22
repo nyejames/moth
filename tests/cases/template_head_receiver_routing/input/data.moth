@@ -1,0 +1,6 @@
+receiver #= [:<i>[from]</i>]
+alias #= receiver
+lead #Char = 'a'
+palette #= (lead = 'b')
+loop_card #= [:<p>[from]</p>]
+trace_card #= [:[from]|[from 1]|[from note]|[from 1]]

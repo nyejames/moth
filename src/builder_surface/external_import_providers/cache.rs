@@ -1,23 +1,18 @@
 //! Build-owned cache for external import provider results.
 //!
-//! WHAT: stores resolved external imports keyed by canonical source path and provider kind
-//!       so repeated imports of the same file within one build reuse the first result.
-//! WHY: avoids re-parsing the same external file multiple times when several Moth
-//!      source files import it.
+//! Reuses provider work within one build when the physical file, logical source identity
+//! and provider kind are the same.
 
 use super::provider::{ExternalImportProviderKind, ResolvedExternalImport};
+use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// Cache key that uniquely identifies one external source file + provider combination.
-///
-/// WHAT: the same canonical path resolved by different provider kinds (e.g. a file that
-///       happens to match both `.js` and `.ts` registrations) must produce distinct cache
-///       entries so providers do not collide.
-/// WHY: preserves correct isolation when multiple providers are registered.
+/// A provider result depends on both the bytes it reads and the logical identity it registers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExternalImportCacheKey {
     pub canonical_source_path: PathBuf,
+    pub(crate) logical_source_path: PortableResourcePath,
     pub provider_kind: ExternalImportProviderKind,
 }
 

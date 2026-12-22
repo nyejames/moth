@@ -1,7 +1,7 @@
-CountBox = |
+CountBox = (
     height I32 = 100,
     width I32,
-|
+)
 
 -- Skip 'height' (uses default 100), provide only 'width' by name
 c = CountBox(width = 80)

@@ -8,7 +8,8 @@ use super::super::schema::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    OptPlaceFact, OptStringFact, OptTypeFact, PlaceFact, StringFact, TypeFact, UnitFact, unit_code,
+    OptPlaceFact, OptStringFact, OptTypeFact, OptUnitFact, PlaceFact, StringFact, TypeFact,
+    UnitFact, unit_code,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     LabelDraftMessage, LabelMessageCode,
@@ -18,14 +19,14 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_empty_collection_type_ambiguity, render_incompatible_choice_comparison,
-    render_invalid_mutable_access, render_invalid_route_output, render_multiple_mutable_borrows,
+    render_invalid_const_access, render_invalid_mutable_access, render_multiple_mutable_borrows,
     render_shared_mutable_conflict, render_type_mismatch, render_unsupported_backend_feature,
     render_unsupported_external_function, render_unsupported_operator_types,
     render_use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
-    IncompatibleChoiceComparisonReason, InvalidMutableAccessReason, InvalidRouteOutputReason,
+    IncompatibleChoiceComparisonReason, InvalidConstAccessReason, InvalidMutableAccessReason,
     TypeMismatchContext, UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -57,6 +58,7 @@ unit_code! {
         CatchRecoveryCollectionElement = 21,
         CatchRecoveryMapKey = 22,
         CatchRecoveryMapValue = 23,
+        RoutedSlotLiteralEntry = 24,
     }
 }
 
@@ -87,6 +89,7 @@ unit_code! {
         Shared = 1,
         Mutable = 2,
         Move = 3,
+        GuardSelection = 4,
     }
 }
 
@@ -95,18 +98,34 @@ unit_code! {
         ImmutablePlace = 1,
         OverlappingAccess = 2,
         AliasedValueRequiresExclusiveAccess = 3,
+        RetainedMapKey = 4,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadOnlyAccess {
+    /// The access path is read-only without a known restriction on a stored edge.
+    Inherited,
+    /// The path traverses a reference retained by an aggregate or collection.
+    RetainedReference,
+}
+
+unit_code! {
+    impl ReadOnlyAccess {
+        Inherited = 1,
+        RetainedReference = 2,
     }
 }
 
 unit_code! {
-    impl InvalidRouteOutputReason {
-        NotChoiceOrGeneric = 1,
+    impl InvalidConstAccessReason {
+        InvalidatedReference = 1,
+        ExpiredProjection = 2,
     }
 }
 
 unit_code! {
     impl UnsupportedBackendFeatureReason {
-        ConstructorRoutes = 1,
         HashmapConstruction = 2,
         HashmapOperation = 3,
         RuntimeCasts = 4,
@@ -133,6 +152,8 @@ unit_code! {
         MatchTerminators = 25,
         ProjectedAssignmentTargets = 26,
         PayloadFreeVariantValues = 27,
+        CustomTypeCopy = 28,
+        CustomTypeEquality = 29,
     }
 }
 
@@ -177,12 +198,48 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Type mismatch",
         facts: [expected: TypeFact, found: TypeFact, context: UnitFact<TypeMismatchContext>],
-        labels: [],
+        labels: [LabelMessageCode::EXPECTED_TYPE_ORIGIN, LabelMessageCode::FOUND_TYPE_ORIGIN],
         extra: None,
         ctor: generated type_mismatch,
         view: TypeMismatchView,
         render: render_type_mismatch,
     }
+}
+
+/// Attach local anonymous origins while the semantic environment is still alive.
+pub(crate) fn attach_anonymous_type_origins(
+    mut draft: DiagnosticDraft,
+    environment: &crate::compiler_frontend::datatypes::environment::TypeEnvironment,
+) -> DiagnosticDraft {
+    if !std::ptr::eq(draft.core.family, &TYPE_MISMATCH) || draft.core.pending_facts & 0b11 != 0b11 {
+        return draft;
+    }
+    for (type_id, message) in [
+        (
+            TypeId(draft.core.facts[0]),
+            LabelDraftMessage::ExpectedTypeOrigin,
+        ),
+        (
+            TypeId(draft.core.facts[1]),
+            LabelDraftMessage::FoundTypeOrigin,
+        ),
+    ] {
+        if let Some(span) = environment.anonymous_diagnostic_origin(type_id) {
+            draft = draft.with_label(Some(span), Some(message));
+        }
+    }
+    draft
+}
+
+/// A receiving caller can retain the exact operand span while replacing a
+/// literal-entry mismatch with its own receiving-boundary diagnostic.
+pub(crate) fn draft_routed_slot_literal_mismatch(draft: &DiagnosticDraft) -> Option<TypeId> {
+    use super::super::facts::FactCodec;
+    if !std::ptr::eq(draft.core.family, &TYPE_MISMATCH) || draft.core.pending_facts & 0b10 == 0 {
+        return None;
+    }
+    let context = UnitFact::<TypeMismatchContext>::decode(&draft.core.facts[2..3])?;
+    (context == TypeMismatchContext::RoutedSlotLiteralEntry).then_some(TypeId(draft.core.facts[1]))
 }
 
 diagnostic_family! {
@@ -209,6 +266,26 @@ pub(crate) fn use_of_uninitialized_local(
     DiagnosticDraft::with_facts(&USE_OF_UNINITIALIZED_LOCAL, span, |cursor| {
         cursor.push::<PlaceFact>(&place)
     })
+}
+
+diagnostic_family! {
+    INVALID_CONST_ACCESS {
+        internal: 5010,
+        stable: "MOTH-BORROW-0010",
+        category: DiagnosticCategory::Borrow,
+        severity: DiagnosticSeverity::Error,
+        title: "Invalid const access",
+        facts: [reason: UnitFact<InvalidConstAccessReason>],
+        labels: [
+            LabelMessageCode::CONST_REFERENCE_ACQUIRED,
+            LabelMessageCode::CONST_INVALIDATING_WRITE,
+        ],
+        extra: None,
+        ctor: generated invalid_const_access,
+        reason_key: reason,
+        view: InvalidConstAccessView,
+        render: render_invalid_const_access,
+    }
 }
 
 pub(crate) fn incompatible_choice_comparison(
@@ -285,12 +362,44 @@ pub(crate) fn invalid_mutable_access(
     conflicting_span: Option<SourceSpan>,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
-    let draft = DiagnosticDraft::with_facts(&INVALID_MUTABLE_ACCESS, span, |cursor| {
+    let draft = invalid_mutable_access_draft(place, reason, conflicting_place, None, span);
+    if reason == InvalidMutableAccessReason::RetainedMapKey {
+        return match conflicting_span {
+            Some(span) => draft.with_label(Some(span), Some(LabelDraftMessage::MapKeyUse)),
+            None => draft,
+        };
+    }
+    with_conflicting_access_label(draft, conflicting_span)
+}
+
+pub(crate) fn read_only_mutable_access(
+    place: DiagnosticPlace,
+    restriction: ReadOnlyAccess,
+    source: Option<DiagnosticPlace>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    invalid_mutable_access_draft(
+        place,
+        InvalidMutableAccessReason::ImmutablePlace,
+        source,
+        Some(restriction),
+        span,
+    )
+}
+
+fn invalid_mutable_access_draft(
+    place: DiagnosticPlace,
+    reason: InvalidMutableAccessReason,
+    related_place: Option<DiagnosticPlace>,
+    read_only_access: Option<ReadOnlyAccess>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&INVALID_MUTABLE_ACCESS, span, |cursor| {
         cursor.push::<PlaceFact>(&place)?;
         cursor.push::<UnitFact<InvalidMutableAccessReason>>(&reason)?;
-        cursor.push::<OptPlaceFact>(&conflicting_place)
-    });
-    with_conflicting_access_label(draft, conflicting_span)
+        cursor.push::<OptPlaceFact>(&related_place)?;
+        cursor.push::<OptUnitFact<ReadOnlyAccess>>(&read_only_access)
+    })
 }
 
 fn with_conflicting_access_label(
@@ -303,17 +412,34 @@ fn with_conflicting_access_label(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EmptyLiteralProblem {
+    MissingType,
+    ExpectedMap,
+    ExpectedSequence,
+    ExpectedFixedSequence,
+}
+
+unit_code! {
+    impl EmptyLiteralProblem {
+        MissingType = 1,
+        ExpectedMap = 2,
+        ExpectedSequence = 3,
+        ExpectedFixedSequence = 4,
+    }
+}
+
 diagnostic_family! {
     EMPTY_COLLECTION_TYPE_AMBIGUITY {
         internal: 2002,
         stable: "MOTH-TYPE-0002",
         category: DiagnosticCategory::Type,
         severity: DiagnosticSeverity::Error,
-        title: "Empty collection type ambiguity",
-        facts: [],
+        title: "Empty collection type error",
+        facts: [problem: UnitFact<EmptyLiteralProblem>],
         labels: [],
         extra: None,
-        ctor: generated empty_collection_type_ambiguity,
+        ctor: generated empty_literal_error,
         view: EmptyCollectionTypeAmbiguityView,
         render: render_empty_collection_type_ambiguity,
     }
@@ -358,26 +484,6 @@ diagnostic_family! {
         reason_key: reason,
         view: IncompatibleChoiceComparisonView,
         render: render_incompatible_choice_comparison,
-    }
-}
-
-diagnostic_family! {
-    INVALID_ROUTE_OUTPUT {
-        internal: 2006,
-        stable: "MOTH-TYPE-0006",
-        category: DiagnosticCategory::Type,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid route output type",
-        facts: [
-            reason: UnitFact<InvalidRouteOutputReason>,
-            output: TypeFact,
-        ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_route_output,
-        reason_key: reason,
-        view: InvalidRouteOutputView,
-        render: render_invalid_route_output,
     }
 }
 
@@ -547,9 +653,12 @@ diagnostic_family! {
         facts: [
             place: PlaceFact,
             reason: UnitFact<InvalidMutableAccessReason>,
-            conflicting_place: OptPlaceFact,
+            // The permission source when read_only_access is present, the conflicting alias for
+            // AliasedValueRequiresExclusiveAccess and absent for the other cases.
+            related_place: OptPlaceFact,
+            read_only_access: OptUnitFact<ReadOnlyAccess>,
         ],
-        labels: [LabelMessageCode::CONFLICTING_ACCESS],
+        labels: [LabelMessageCode::CONFLICTING_ACCESS, LabelMessageCode::MAP_KEY_USE],
         extra: None,
         ctor: manual,
         reason_key: reason,
@@ -561,10 +670,10 @@ diagnostic_family! {
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     TYPE_MISMATCH,
     USE_OF_UNINITIALIZED_LOCAL,
+    INVALID_CONST_ACCESS,
     EMPTY_COLLECTION_TYPE_AMBIGUITY,
     UNSUPPORTED_OPERATOR_TYPES,
     INCOMPATIBLE_CHOICE_COMPARISON,
-    INVALID_ROUTE_OUTPUT,
     UNSUPPORTED_EXTERNAL_FUNCTION,
     UNSUPPORTED_BACKEND_FEATURE,
     BORROW_CONFLICT,

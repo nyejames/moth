@@ -1,61 +1,97 @@
-`$fast_math`, `$safe_math` and `$infallible` are compiler-owned numeric
-constraints. They refine how a function or complete statement computes and
-which numeric guarantees it exposes. Ordinary checked arithmetic stays the
-default, so a program needs no constraint to get the existing checked
-behaviour.
-
-Each constraint adds one guarantee. It does not make every operation succeed,
-make a call faster or widen target support. The Progress matrix owns
-implementation status: @../progress (Progress).
-
-### Placement and reach
-
-The three names are parameterless source modifiers. Write `$fast_math`, never
-`$fast_math()`. They follow the ordinary source-directive attachment rules and
-may share a line with whitespace in any order:
+Suppose you want to add two numbers without passing a possible overflow
+on to the caller. One way is to choose types whose sum always fits.
 
 [codeblock, $code "moth":
-    $fast_math $infallible
-    increment |value I32| -> I32:
-        return value + 1
-    ;
-
-    $safe_math
-    recover |left I32, right I32| -> I32:
-        value = left + right catch then 0
-        return value
-    ;
+    sum_small {
+        must NOT_USE_FAST_MATH,
+        must NOT_FAIL,
+        left I8, right U8 -> I16
+    :
+        return left + right
+    }
 ]
 
-A blank physical line, a scope boundary or the end of the file breaks
-attachment. Repeating a name on one target is an error that identifies both
-occurrences, including repetition without arguments.
+The smallest sum is -128 and the largest is 382. Both fit in `I16`.
+The first constraint checks how the function computes the sum. The second
+checks how it can fail. Neither changes the arithmetic or adds a runtime
+check. Moth rejects the declaration if either proof fails.
 
-Valid targets are functions, methods, generic functions and complete executable
-statements. A compound statement includes its condition, branches and body.
-A function annotation covers the function body. A runtime root statement is a
-valid target.
+### Where to write a constraint
 
-Imports, parameters, fields, types, export groups, compile-time-only
-declarations and template heads are not targets. Compile-time function bodies
-are not constraint targets either, so `$fast_math`, `$safe_math` and
-`$infallible` on any statement inside a `#` function body, at any depth, are
-rejected, as they are on a `#` function header. Moth has no file-level numeric
-mode.
+Start a runtime function, method or generic function head with one
+`must` item per guarantee. Use commas and keep all the constraints before
+the parameters and result arrow. A head can contain only constraints.
+Order doesn't matter. Repeating a name in one list is an error at both
+sites. Constraints cover invocation, including calls made by the body.
+Arguments belong to the caller and parameter defaults are compile-time
+expressions.
 
-An annotation applies to the lexical scope of its target. It covers
-caller-authored operands, binding initialisers, right-hand expressions and
-compound write-backs in that scope. A callee body keeps its own contract, and a
-call never propagates the caller's mode into the callee. Explicit `cast`,
-comparisons, logical operations, assertions, collection operations, memory
-checks and foreign validation keep their current contracts.
+For one complete runtime statement, write each constraint on a separate
+line without a comma. This includes top-level entry work.
+
+[codeblock, $code "moth":
+    increase {
+        amount I32 -> I32
+    :
+        must NOT_USE_FAST_MATH
+        must NOT_FAIL
+        next = 10 + amount catch then 0
+        return next
+    }
+]
+
+If `amount` is the largest `I32`, addition fails. The handler supplies zero, so no failure
+leaves the statement. A statement constraint covers initialisers, operands,
+compound write-backs, control headers and nested bodies. When combined with
+`$region`, the constraint includes the header even though the region begins
+only on body entry. See @../memory/#declared-regions (Declared regions).
+
+Ordinary comment lines may intervene. A blank line, scope boundary or end
+of file breaks attachment. A prefix can't target an individual arm, an
+expression, an import, a type or a function declaration. Use the function
+head for the last of these. `NOT_SUSPEND` applies only to callables.
+Neither numeric constraints nor `$fast_math` apply to compile-time functions
+or statements anywhere in their bodies. There's no file-wide mode.
+
+The directive `$fast_math` goes above a runtime function or complete
+statement. It can't go inside a signature. Its mode applies to operations
+written in that scope. Each callee keeps its own mode. Casts, comparisons,
+logical operations, assertions, collection operations, memory checks and
+foreign validation retain their usual rules.
+
+### Requiring a guarantee from a callback
+
+[codeblock, $code "moth":
+    process {
+        must NOT_FAIL,
+        transform {must NOT_FAIL, value I32 -> I32},
+        input I32 -> I32
+    :
+        return transform(input)
+    }
+
+    result = process({must NOT_FAIL, candidate:
+        return candidate
+    }, 42)
+]
+
+The outer constraint covers `process`. The inner one lets it rely on every
+call to `transform`. Moth checks the callback when you supply, forward or
+replace it. A literal can add guarantees before its binders. Its receiver
+still supplies the types. With no inputs, write `{must NOT_FAIL: ...}`.
+
+Forming or storing a closure doesn't run its body. Each closure starts
+with checked arithmetic, even inside a fast statement. To choose fast
+arithmetic inside the closure, mark a statement or scope there.
+See @../closures/ (Closures) and @../traits/#trait-requirements
+(Trait requirements) for nested contracts.
 
 ### `$fast_math`
 
 `$fast_math` selects fast semantics only for resolved fixed-integer and
 binary-float arithmetic. It does not make unrelated calls, `cast` or `Dec`
-operations fast. A fast numeric failure traps rather than taking an implicit
-recoverable `Error` edge. In a required-const context, a fast operation that
+operations fast. Eligible integer operations wrap on overflow. Other fast numeric
+failures trap instead of returning a recoverable `Error`. In a required-const context, a fast operation that
 cannot fold is a compile-time diagnostic instead of a trap. Fast mode never
 weakens storage or bounds invariants.
 
@@ -65,9 +101,9 @@ operation is vacuous. The exact operator rules, compound write-back rules,
 range-loop traps and backend parity contract live in
 @../../developer-docs/numeric-backend-contract (Numeric backend contract).
 
-### `$safe_math`
+### `must NOT_USE_FAST_MATH`
 
-`$safe_math` guarantees that no executed or statically selected reachable
+`must NOT_USE_FAST_MATH` guarantees that no executed or statically selected reachable
 computation uses fast numeric semantics. The guarantee follows direct, generic,
 recursive and module calls, and any trusted provider contract that exposes fast
 behaviour. A fast range guard counts as fast use even when the loop header
@@ -78,18 +114,18 @@ A generic function's constraints are verified separately for each materialised
 instance. A dormant generic template has no executable body, so it publishes no
 guarantee until an instance is materialised.
 
-An unclassified external call rejects `$safe_math` because its fast behaviour
+An unclassified external call rejects `must NOT_USE_FAST_MATH` because its fast behaviour
 cannot be certified absent. Replace the callable or use an officially trusted
 implementation whose closed numeric contract proves the required absence.
 
-`$safe_math` does not guarantee that arithmetic succeeds. An ordinary checked
+`must NOT_USE_FAST_MATH` does not guarantee that arithmetic succeeds. An ordinary checked
 operation can still fail, and a boundary can still return an error or trap for
 an unrelated reason. A value that previously wrapped is an ordinary valid value
 with no history taint.
 
-### `$infallible`
+### `must NOT_FAIL`
 
-`$infallible` guarantees that no recoverable error escapes its boundary and no
+`must NOT_FAIL` guarantees that no recoverable error escapes its boundary and no
 reachable Moth semantic panic or trap can execute. It admits proven-total
 operations and locally recovered errors only when the complete recovery path
 satisfies the guarantee. It excludes environmental exhaustion, external
@@ -97,7 +133,7 @@ termination and implementation faults, and it does not prove termination.
 
 A statement boundary ends at statement completion or escape. A function
 boundary ends at its return. A missing error slot does not make a function
-infallible. An `Error!` function can satisfy `$infallible` while keeping its
+infallible. An `Error!` function can satisfy `must NOT_FAIL` while keeping its
 declared return contract. The slot stays in the ABI and keeps catch
 eligibility even when no failure escapes.
 
@@ -116,14 +152,15 @@ the annotation.
 ### Combining constraints
 
 Names may share a target and their order does not change the result.
-`$safe_math $fast_math` first selects the lexical fast mode, then rejects the
-boundary only when an actual relevant fast operation or contract is reachable.
-A Dec-only computation remains valid when its transitive calls also meet the
-safe guarantee, because Dec never enters fast mode. `$fast_math $infallible`
+You can combine `$fast_math` with `must NOT_USE_FAST_MATH`. Moth rejects
+the combination only if the code actually selects fast arithmetic or
+reaches a call that can't meet the guarantee.
+A computation using only `Dec` stays checked, so it qualifies when its
+callees also meet the guarantee. `$fast_math` with `must NOT_FAIL`
 is valid when the fast computation is proved trap-free.
 
 A fast range guard is a fast operation for this check. Combining `$fast_math`
-with `$safe_math` rejects a fast range even when the loop body contains no
+with `must NOT_USE_FAST_MATH` rejects a fast range even when the loop body contains no
 authored arithmetic.
 
 ### Proof policy
@@ -134,19 +171,23 @@ Accepted local facts are a nonzero literal or folded divisor, a signed divisor
 whose literal or folded value is not `-1` and a non-negative literal or folded
 exponent. A fast operation with no trap cause counts as total. Nothing else
 proves an operation safe. An unproved potential error or semantic trap fails
-`$infallible`. It never runs SMT, general loop induction or whole-program path
+`must NOT_FAIL`. It never runs SMT, general loop induction or whole-program path
 solving.
 
 A reachable assertion, unknown external call, caller-side validation of an
 external float result, a store conversion that can trap, an unproved fast trap
-or an escaping recoverable edge rejects `$infallible`. The check follows direct,
+or an escaping recoverable edge rejects `must NOT_FAIL`. The check follows direct,
 generic, recursive and module calls through the existing monotone convergence.
 
-Semantic reachability is checked after static selection, but before optional
-optimisation erases evidence. A selected fast operation counts even when a
-later fold or dead-result elimination removes it. Inactive ordinary branches
-still receive syntax and type validation, and call provenance survives a fold
-that happens before constraint verification.
+A selected fast operation counts against `must NOT_USE_FAST_MATH` even if its result
+folds to a constant or goes unused. Invalid arithmetic evaluated at compile
+time can stop compilation. A successful compile-time calculation cannot trap
+or return an error at runtime.
+
+Inactive branches still undergo syntax and type checks. Their catches,
+assertions and authored uses of fast arithmetic must meet the same validation
+rules. Optimisation cannot change static selection or constraint checks.
+Debug and release builds apply the same rules.
 
 Private and exported annotations are checked at their declaration, even when
 no selected caller reaches the function. Facades, public interfaces and
@@ -163,24 +204,20 @@ Ordinary builder SDK and source registrations cannot grant that authority.
 
 Trust belongs to a known implementation, while the closed numeric contract
 belongs to each callable. An approved implementation must declare which
-behaviours are possible rather than receiving `$safe_math` or `$infallible`
-automatically. A trusted callable with known fast behaviour fails `$safe_math`.
-A trusted callable with possible traps or escaping errors fails `$infallible`.
+behaviours are possible rather than receiving `must NOT_USE_FAST_MATH` or `must NOT_FAIL`
+automatically. A trusted callable with known fast behaviour fails `must NOT_USE_FAST_MATH`.
+A trusted callable with possible traps or escaping errors fails `must NOT_FAIL`.
 An unknown callable fails both guarantees when reachable, including through a
 Moth-source wrapper. Unused foreign imports do not taint unrelated functions.
-The compiler propagates the evidence through ordinary call summaries, facades
-and public interfaces before target optimisation can discard it.
 
 This evidence concerns Moth semantic traps and recoverable errors, including
 required compiler-generated foreign value guards. Native host panics,
 operational adapter faults and external termination remain separate runtime
-faults outside the `$infallible` proof. Approval of a Rust implementation
-requires separate review of those risks rather than treating the directive as
-a promise that arbitrary Rust execution cannot panic.
+faults outside the `must NOT_FAIL` proof.
 
 Declared guarantees, known positive hazards, proved absence and provisional or
 unknown summaries stay distinct. An unknown summary cannot prove absence for
-`$infallible`.
+`must NOT_FAIL`.
 
 ### Trap boundary
 
@@ -192,61 +229,47 @@ invocation publishes none of its runtime fragments.
 
 A trap ends the current guest call and invalidates the execution instance
 selected by the builder's lifecycle. That instance cannot run later Moth code.
-The host may construct a replacement instance. The quarantine contract and
-the JavaScript and Wasm transport rules, including the rule that no reset
-helper exists, belong to
-@../../developer-docs/numeric-backend-contract (Numeric backend contract)
-and `crates/lappet/docs/host-abi.md` > `Faults`.
+The host may construct a replacement instance.
 
-### Examples
-
-These are the minimum valid examples:
+### Which calls pass?
 
 [codeblock, $code "moth":
-    $safe_math $infallible
-    sum_small |left I8, right U8| -> I16:
+    $fast_math
+    wrap_small {
+        must NOT_FAIL,
+        left U8, right U8 -> U8
+    :
         return left + right
-    ;
+    }
 
-    $fast_math $infallible
-    wrap_small |left U8, right U8| -> U8:
-        return left + right
-    ;
-
-    $fast_math $safe_math
-    dec_only |left Dec4, right Dec4| -> Dec4:
-        return left + right
-    ;
-]
-
-The first function is valid because every `I8 + U8` sum fits `I16`. Equal
-narrow types do not widen, so `I8 + I8` and `U8 + U8` may overflow in ordinary
-mode. The second function is infallible because wrapping addition cannot trap.
-The third is safe because Dec uses ordinary semantics.
-
-These combinations are invalid:
-
-[codeblock, $code "moth":
-    -- INVALID: reaches wrap_small's fast arithmetic
-    $safe_math
-    call_wrapper |left U8, right U8| -> U8:
+    -- Rejected because wrap_small uses fast addition.
+    call_wrapper {
+        must NOT_USE_FAST_MATH,
+        left U8, right U8 -> U8
+    :
         return wrap_small(left, right)
-    ;
+    }
 
-    -- INVALID: the divisor is not proved nonzero
-    $fast_math $infallible
-    divide |left I32, right I32| -> I32:
-        return left // right
-    ;
-
-    -- INVALID: the handler's checked arithmetic can overflow
-    $infallible
-    halve_or_step |left I32, right I32| -> I32:
+    -- Rejected because the recovery path can overflow.
+    halve_or_step {
+        must NOT_FAIL,
+        left I32, right I32 -> I32
+    :
         value I32 = left // right catch then left - 1
         return value
-    ;
+    }
 ]
 
-The division failure is caught, but the handler's checked `left - 1` can
-overflow when `left` is `I32` minimum. That failure escapes the `$infallible`
-boundary.
+Wrapping addition can't trap, so `wrap_small` meets its guarantee.
+Calling it still uses fast arithmetic. In `halve_or_step`, try the
+smallest `I32` and a divisor of zero. Division fails and subtracting one
+in the handler fails again. Use a fallback such as `left` to handle both
+cases safely.
+
+### Preventing suspension
+
+Use `must NOT_SUSPEND` on a function, method or generic function to require that it
+cannot suspend. Moth checks every reachable call, including recursive calls,
+implicit child joins and cancellation cleanup. Unknown external effects
+prevent that proof. Ordinary functions need no suspension marker. The
+constraint leaves failure handling unchanged. See @../async (Channels).

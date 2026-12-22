@@ -1,3 +1,6 @@
+//! Checks which head items can appear together and where the parser
+//! reports conflicting items, unresolved names and missing delimiters.
+
 use super::*;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
@@ -15,10 +18,51 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidExpressionReason, InvalidTemplateStructureReason, TemplateHeadConflictOwner,
     TemplateHeadConflictReason, TemplateHeadItemKind,
 };
-use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::parse_support::{
+    assert_ast_diagnostic, parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+#[test]
+fn matched_template_head_in_callable_reports_its_unexpected_brace() {
+    let source = "render { count I32 -> String:\n    return [$md, count } :text]\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0001", None);
+    let SiteRef::Local(span) = diagnostic.primary_site() else {
+        panic!("expected the template head brace's source site");
+    };
+    let range = span.local().inline_range().expect("brace range");
+    let bad_brace = source.find('}').expect("fixture has a template head brace");
+    assert_eq!(range.start() as usize, bad_brace);
+    assert_eq!(range.end() as usize, bad_brace + 1);
+}
+
+#[test]
+fn unrouted_scalar_head_is_rejected_at_the_scalar() {
+    let assert_scalar_span = |site: SiteRef<'_>, source: &str, scalar: &str| {
+        let SiteRef::Local(span) = site else {
+            panic!("expected the unrouted scalar's source site");
+        };
+        let range = span.local().inline_range().expect("scalar range");
+        let start = source.find(scalar).expect("fixture has a scalar");
+        assert_eq!(range.start() as usize, start);
+        assert_eq!(range.end() as usize, start + scalar.len());
+    };
+    const UNSUPPORTED: &str = "invalid_template_structure.unsupported_type_in_template_head";
+
+    for (template, scalar) in [
+        ("[42: body]", "42"),
+        ("[42, $md:Body]", "42"),
+        ("[1, $md:\n# Hello\n]", "1"),
+    ] {
+        let source = format!("text String = {template}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0022", Some(UNSUPPORTED));
+        assert_scalar_span(diagnostic.primary_site(), &source, scalar);
+    }
+}
 
 #[test]
 fn template_head_rejects_source_modifier_directive() {
@@ -70,7 +114,6 @@ fn template_head_unknown_symbol_reports_unknown_value_name_not_unexpected_token(
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -96,121 +139,6 @@ fn template_head_unknown_symbol_reports_unknown_value_name_not_unexpected_token(
     assert_eq!(
         &source[range.start() as usize..range.end() as usize],
         "unknown_name"
-    );
-}
-
-#[test]
-fn incompatible_head_item_retains_exact_multibyte_source_span() {
-    let style_directives = StyleDirectiveRegistry::built_ins();
-    let source = "// π\n[$raw, $escape_html: body]";
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let mut expression_builder = AstExpressionBuilder::new().unwrap();
-    let mut const_values = ConstValueStore::default();
-    let file_tokens = template_tokens_from_source_with_style_directives(
-        source,
-        &style_directives,
-        &mut string_table,
-        &mut span_builder,
-        &mut path_fork,
-    );
-    let source_path = file_tokens.source_path;
-    let context =
-        new_constant_context_with_style_directives(source_path, &style_directives, &path_fork);
-    let canonical_owner = file_tokens.canonical_owner();
-    let canonical_range = canonical_owner
-        .full_range()
-        .expect("test token stream must expose canonical source range");
-    let mut token_stream = AstCursor::from_source_tokens(&canonical_owner, canonical_range)
-        .expect("test token stream must expose an AST cursor");
-    token_stream
-        .set_position(file_tokens.opener_index)
-        .expect("test token stream position must remain in canonical range");
-
-    let diagnostic = expect_template_diagnostic(
-        Template::new(
-            &mut token_stream,
-            source_path,
-            &context,
-            &mut expression_builder,
-            &mut const_values,
-            vec![],
-            &mut string_table,
-            &mut path_fork,
-        )
-        .expect_err("incompatible formatter directives should fail"),
-    );
-    let view = diagnostic
-        .first()
-        .expect("incompatible head item should compact to one record");
-    let facts = view
-        .family_view::<InvalidTemplateStructureView>()
-        .expect("incompatible head item should retain typed structure facts");
-    assert_eq!(
-        facts.reason,
-        InvalidTemplateStructureCode::IncompatibleHeadItem
-    );
-    let conflict = facts
-        .head_conflict
-        .expect("incompatible head item should retain its typed conflict");
-    assert_eq!(
-        conflict.reason,
-        TemplateHeadConflictReason::MultipleFormatters
-    );
-    assert_eq!(conflict.owner, TemplateHeadConflictOwner::EarlierItem);
-    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Directive);
-    assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Directive);
-    assert_eq!(
-        view.string_ids(),
-        [
-            string_table.intern("escape_html"),
-            string_table.intern("raw"),
-        ]
-        .as_slice()
-    );
-    let label = view
-        .durable_labels()
-        .next()
-        .expect("the earlier conflicting item should carry a secondary label");
-    assert!(matches!(
-        label.message,
-        DurableLabelMessage::EarlierTemplateHeadItem
-    ));
-    let SiteRef::Local(earlier_span) = label.site else {
-        panic!("the earlier head item label should retain its local source span");
-    };
-    let earlier_range =
-        earlier_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!(
-        &source[earlier_range.start() as usize..earlier_range.end() as usize],
-        "$raw"
-    );
-
-    let SiteRef::Local(primary_span) = view.primary_site() else {
-        panic!("incompatible head item should retain its local source span");
-    };
-    assert!(
-        matches!(
-            view.primary_label_message(),
-            Some(DurableLabelMessage::ConflictsWithEarlierHeadItem)
-        ),
-        "the rejected head item should say why it was rejected",
-    );
-    assert_eq!(primary_span.source(), SourceId::COMPILATION_ROOT);
-    let range = primary_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
-    let target = "$escape_html";
-    let expected_start = source
-        .find(target)
-        .expect("the formatter directive should occur in the source")
-        as u32;
-    assert_eq!(
-        (range.start(), range.end()),
-        (expected_start, expected_start + target.len() as u32)
-    );
-    assert_eq!(
-        &source[range.start() as usize..range.end() as usize],
-        target
     );
 }
 
@@ -259,9 +187,11 @@ fn template_head_expression_preserves_infrastructure_failure() {
         &expression_builder,
     );
     let style_directives = frontend_test_style_directives();
+    // Const head intake resolves the initializer, exercising stale TIR classification
+    // rather than accepting an unrelated runtime reference.
     let context = with_test_path_context(
         ScopeContext::new_for_tests(
-            ContextKind::Template,
+            ContextKind::ConstTemplate,
             scope,
             Rc::new(TopLevelDeclarationTable::new(vec![declaration], &path_fork)),
             Arc::new(ExternalPackageRegistry::default()),
@@ -293,6 +223,8 @@ fn template_head_expression_preserves_infrastructure_failure() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     ) {
         Err(error) => error,
@@ -382,6 +314,8 @@ fn template_head_path_lookup_preserves_infrastructure_failure() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             opening_span,
+            single_expression_child: false,
+            position: TemplatePosition::Value,
         },
     ) {
         Err(error) => error,
@@ -410,7 +344,7 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let file_tokens = template_tokens_from_source(
-        "[@docs/intro.mtf]",
+        r#"[$html, ..@docs/intro.mtf:[""]]"#,
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
@@ -486,6 +420,7 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
         module_origin: None,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     }))
@@ -506,7 +441,6 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -585,6 +519,7 @@ fn template_head_extensionless_path_retains_exact_span() {
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
         module_origin: None,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle: FrozenIdentityHandle::new(),
     }))
@@ -606,7 +541,6 @@ fn template_head_extensionless_path_retains_exact_span() {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -658,11 +592,8 @@ fn single_item_template_head_with_close_is_foldable() {
         .push_static(TokenTag::TEMPLATE_HEAD, LocalSpan::source_start())
         .expect("template-head fixture token should be valid");
     builder
-        .push_numeric(
-            NumericLiteralToken::test_new("3", &mut string_table),
-            LocalSpan::source_start(),
-        )
-        .expect("numeric fixture token should be valid");
+        .push_char(TokenTag::CHAR_LITERAL, '3', LocalSpan::source_start())
+        .expect("Char fixture token should be valid");
     builder
         .push_static(TokenTag::TEMPLATE_CLOSE, LocalSpan::source_start())
         .expect("template-close fixture token should be valid");
@@ -693,7 +624,6 @@ fn single_item_template_head_with_close_is_foldable() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -744,7 +674,6 @@ fn parsed_template_tir_reference_carries_empty_view_context() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -791,7 +720,6 @@ fn template_control_flow_suffix_requires_comma_after_head_items() {
         &context,
         &mut expression_builder,
         &mut const_values,
-        vec![],
         &mut string_table,
         &mut path_fork,
     )
@@ -863,7 +791,6 @@ fn template_if_suffix_separator_retains_exact_multibyte_span() {
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -957,7 +884,6 @@ fn parse_template_failure(
             &context,
             &mut expression_builder,
             &mut const_values,
-            vec![],
             &mut string_table,
             &mut path_fork,
         )
@@ -982,21 +908,74 @@ fn rendered_diagnostic_message(
 }
 
 #[test]
-fn template_head_formatter_conflict_keeps_the_reversed_order() {
-    let style_directives = frontend_test_style_directives();
-    let (diagnostic, mut string_table, _) =
-        parse_template_failure("[$raw, $md: body]", &style_directives);
-    let view = diagnostic
-        .first()
-        .expect("formatter conflict should compact to one record");
-    assert_eq!(
-        view.string_ids(),
-        [string_table.intern("md"), string_table.intern("raw"),].as_slice()
-    );
-    assert_eq!(
-        rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$raw` and `$md` cannot be combined because both control template body formatting. Choose one formatter."
-    );
+fn formatter_conflicts_keep_authored_names_and_spans_in_both_orders() {
+    let directives = frontend_test_style_directives();
+    for earlier in ["raw", "md", "html", "css", "escape_html", "code"] {
+        for incoming in ["raw", "md", "html", "css", "escape_html", "code"] {
+            if earlier == incoming {
+                continue;
+            }
+            let source = format!("// π\n[${earlier}, ${incoming}: body]");
+            let (diagnostic, mut strings, spans) = parse_template_failure(&source, &directives);
+            let view = diagnostic.first().expect("formatter conflict");
+            let facts = view
+                .family_view::<InvalidTemplateStructureView>()
+                .expect("typed conflict facts");
+            assert_eq!(
+                facts.reason,
+                InvalidTemplateStructureCode::IncompatibleHeadItem
+            );
+            let conflict = facts.head_conflict.expect("conflict");
+            assert_eq!(
+                conflict.reason,
+                TemplateHeadConflictReason::MultipleFormatters,
+                "{source}"
+            );
+            assert_eq!(conflict.owner, TemplateHeadConflictOwner::EarlierItem);
+            assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Directive);
+            assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Directive);
+            if earlier == "raw" && incoming == "md" {
+                assert_eq!(
+                    rendered_diagnostic_message(&diagnostic, &strings),
+                    "`$raw` and `$md` cannot be combined because both control template body formatting. Choose one formatter."
+                );
+            }
+            assert_eq!(
+                view.string_ids(),
+                [strings.intern(incoming), strings.intern(earlier)].as_slice(),
+                "{source}"
+            );
+            let SiteRef::Local(primary) = view.primary_site() else {
+                panic!("formatter conflict needs a primary span");
+            };
+            assert_eq!(primary.source(), SourceId::COMPILATION_ROOT);
+            assert!(matches!(
+                view.primary_label_message(),
+                Some(DurableLabelMessage::ConflictsWithEarlierHeadItem)
+            ));
+            let primary = primary.resolve_with(spans.resolver_for(SourceId::COMPILATION_ROOT));
+            assert_eq!(
+                &source[primary.start() as usize..primary.end() as usize],
+                format!("${incoming}")
+            );
+            let label = view
+                .durable_labels()
+                .next()
+                .expect("earlier formatter label");
+            assert!(matches!(
+                label.message,
+                DurableLabelMessage::EarlierTemplateHeadItem
+            ));
+            let SiteRef::Local(previous) = label.site else {
+                panic!("formatter conflict needs an earlier span");
+            };
+            let previous = previous.resolve_with(spans.resolver_for(SourceId::COMPILATION_ROOT));
+            assert_eq!(
+                &source[previous.start() as usize..previous.end() as usize],
+                format!("${earlier}")
+            );
+        }
+    }
 }
 
 #[test]
@@ -1008,30 +987,6 @@ fn duplicate_formatter_directive_names_the_repeated_directive() {
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
         "`$md` cannot appear more than once in a template head because each formatter controls template body formatting. Choose one formatter."
-    );
-}
-
-#[test]
-fn repeated_fresh_directive_is_rejected() {
-    let style_directives = frontend_test_style_directives();
-    let (diagnostic, string_table, _) =
-        parse_template_failure("[$fresh, $fresh: body]", &style_directives);
-    let view = diagnostic
-        .first()
-        .expect("duplicate fresh directive should compact to one record");
-    let facts = view
-        .family_view::<InvalidTemplateStructureView>()
-        .expect("duplicate fresh directive should retain typed structure facts");
-    assert_eq!(
-        facts
-            .head_conflict
-            .expect("duplicate fresh should retain its typed conflict")
-            .reason,
-        TemplateHeadConflictReason::DuplicateExclusiveDirective
-    );
-    assert_eq!(
-        rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$fresh` cannot appear more than once in a template head."
     );
 }
 
@@ -1060,10 +1015,10 @@ fn repeated_comment_directive_uses_duplicate_wording() {
 }
 
 #[test]
-fn repeated_slot_directive_uses_duplicate_wording() {
+fn repeated_slot_declaration_uses_duplicate_wording() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =
-        parse_template_failure("[$slot, $slot: body]", &style_directives);
+        parse_template_failure("[from, from: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("duplicate slot directive should compact to one record");
@@ -1075,18 +1030,18 @@ fn repeated_slot_directive_uses_duplicate_wording() {
             .head_conflict
             .expect("duplicate slot should retain its typed conflict")
             .reason,
-        TemplateHeadConflictReason::SlotDirectiveMustBeExclusive
+        TemplateHeadConflictReason::SlotDeclarationMustBeExclusive
     );
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$slot` cannot appear more than once in a template head."
+        "`from` cannot appear more than once in a template head."
     );
 }
 
 #[test]
 fn required_absent_conflict_labels_the_earlier_expression() {
     let style_directives = frontend_test_style_directives();
-    let source = "[\"x\", $slot]";
+    let source = "[\"x\", from]";
     let (diagnostic, string_table, span_builder) =
         parse_template_failure(source, &style_directives);
     let view = diagnostic
@@ -1100,14 +1055,14 @@ fn required_absent_conflict_labels_the_earlier_expression() {
         .expect("slot exclusivity should retain its typed conflict");
     assert_eq!(
         conflict.reason,
-        TemplateHeadConflictReason::SlotDirectiveMustBeExclusive
+        TemplateHeadConflictReason::SlotDeclarationMustBeExclusive
     );
     assert_eq!(conflict.owner, TemplateHeadConflictOwner::IncomingItem);
-    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Directive);
+    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Keyword);
     assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Expression);
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$slot` cannot be combined with an expression because a slot declaration must be the template head's only meaningful item."
+        "`from` cannot be combined with an expression because a `[from ...]` slot declaration must be the template head's only meaningful item."
     );
 
     let mut labels = view.durable_labels();
@@ -1132,7 +1087,25 @@ fn required_absent_conflict_labels_the_earlier_expression() {
 
 #[test]
 fn compatible_head_items_still_parse_together() {
-    assert_eq!(folded_template_output("[$fresh, \"x\"]"), "x");
+    assert_eq!(folded_template_output("[..\"x\", $raw:y]"), "xy");
+}
+
+#[test]
+fn balanced_formatter_output_survives_parent_wrappers() {
+    assert_eq!(
+        folded_wrapper_application(
+            "[:<b>[from]</b>]",
+            "[wrapper:[$code \"text\":[$not_a_directive]]]"
+        ),
+        "<b><code class='codeblock'>[$not_a_directive]</code></b>"
+    );
+    assert_eq!(
+        folded_wrapper_application(
+            "[:<b>[from]</b>]",
+            "[wrapper:[$css:.button[data-kind=\"cta\"] { color: red; }]]"
+        ),
+        "<b>.button[data-kind=\"cta\"] { color: red; }</b>"
+    );
 }
 
 /// Asserts one truncated template reports `MissingClosingBracket` at EOF and labels its opening.
@@ -1204,24 +1177,45 @@ fn unclosed_nested_template_labels_its_own_opening() {
 }
 
 #[test]
-fn supplied_directive_shares_head_with_a_formatter() {
-    // The guards stay unresolved here, so each accepted head folds to no output; the
-    // assertion is that both head orders parse with a formatter directive present.
+fn presence_guard_shares_head_only_with_a_preceding_formatter() {
+    // The guard stays unresolved here, so the accepted head folds to no output; the
+    // assertion is that a preceding formatter parses with the guard.
     assert_eq!(
-        folded_template_output("[:[$html, $supplied title:[\" x\"]]]"),
+        folded_template_output("[:[$html, if from title:[\" x\"]]]"),
         ""
     );
+
+    // A formatter after the guard is a conflict owned by the guard, labelled at the formatter.
+    let style_directives = frontend_test_style_directives();
+    let (diagnostic, string_table, _) =
+        parse_template_failure("[:[if from title, $html:[\" x\"]]]", &style_directives);
+    let view = diagnostic
+        .first()
+        .expect("a guard before a formatter should compact to one record");
+    let facts = view
+        .family_view::<InvalidTemplateStructureView>()
+        .expect("a guard before a formatter should retain typed structure facts");
+    let conflict = facts
+        .head_conflict
+        .expect("a guard before a formatter should retain its typed conflict");
     assert_eq!(
-        folded_template_output("[:[$supplied title, $html:[\" x\"]]]"),
-        ""
+        conflict.reason,
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
+    );
+    assert_eq!(conflict.owner, TemplateHeadConflictOwner::EarlierItem);
+    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Directive);
+    assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Keyword);
+    assert_eq!(
+        rendered_diagnostic_message(&diagnostic, &string_table),
+        "`if from` cannot be combined with `$html`. An `[if from ...]` guard may share a template head only with a preceding formatter directive."
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_preceding_head_expression() {
+fn presence_guard_rejects_a_preceding_head_expression() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =
-        parse_template_failure("[\"x\", $supplied title: body]", &style_directives);
+        parse_template_failure("[\"x\", if from title: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("supplied head conflict should compact to one record");
@@ -1233,22 +1227,22 @@ fn supplied_directive_rejects_a_preceding_head_expression() {
         .expect("supplied head conflict should retain its typed conflict");
     assert_eq!(
         conflict.reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
     assert_eq!(conflict.owner, TemplateHeadConflictOwner::IncomingItem);
-    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Directive);
+    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Keyword);
     assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Expression);
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$supplied` cannot be combined with an expression. A `$supplied` directive may share a template head only with a formatter directive."
+        "`if from` cannot be combined with an expression. An `[if from ...]` guard may share a template head only with a preceding formatter directive."
     );
 }
 
 #[test]
-fn supplied_directive_rejects_an_earlier_slot_directive() {
+fn presence_guard_rejects_an_earlier_slot_declaration() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, _string_table, _) =
-        parse_template_failure("[$slot 1, $supplied title: body]", &style_directives);
+        parse_template_failure("[from 1, if from title: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("slot and supplied conflict should compact to one record");
@@ -1260,16 +1254,16 @@ fn supplied_directive_rejects_an_earlier_slot_directive() {
         .expect("slot and supplied conflict should retain its typed conflict");
     assert_eq!(
         conflict.reason,
-        TemplateHeadConflictReason::SlotDirectiveMustBeExclusive,
+        TemplateHeadConflictReason::SlotDeclarationMustBeExclusive,
         "the slot directive owns its exclusivity rule"
     );
 }
 
 #[test]
-fn supplied_directive_blocks_a_later_slot_directive() {
+fn presence_guard_blocks_a_later_slot_declaration() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =
-        parse_template_failure("[$supplied title, $slot 1: body]", &style_directives);
+        parse_template_failure("[if from title, from 1: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("supplied and slot conflict should compact to one record");
@@ -1281,22 +1275,22 @@ fn supplied_directive_blocks_a_later_slot_directive() {
         .expect("supplied and slot conflict should retain its typed conflict");
     assert_eq!(
         conflict.reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
     assert_eq!(conflict.owner, TemplateHeadConflictOwner::EarlierItem);
-    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Directive);
-    assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Directive);
+    assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::Keyword);
+    assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Keyword);
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$supplied` cannot be combined with `$slot`. A `$supplied` directive may share a template head only with a formatter directive."
+        "`if from` cannot be combined with `from`. An `[if from ...]` guard may share a template head only with a preceding formatter directive."
     );
 }
 
 #[test]
-fn supplied_directive_conflicts_with_insert_directives_in_both_orders() {
+fn presence_guard_conflicts_with_inserts_in_both_orders() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, _, _) =
-        parse_template_failure("[$in x, $supplied title: body]", &style_directives);
+        parse_template_failure("[in x, if from title: body]", &style_directives);
     let facts = diagnostic
         .first()
         .expect("insert before supplied should compact to one record")
@@ -1307,11 +1301,11 @@ fn supplied_directive_conflicts_with_insert_directives_in_both_orders() {
             .head_conflict
             .expect("insert before supplied should retain its conflict")
             .reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
 
     let (diagnostic, _, _) =
-        parse_template_failure("[$supplied title, $in x: body]", &style_directives);
+        parse_template_failure("[if from title, in x: body]", &style_directives);
     let facts = diagnostic
         .first()
         .expect("supplied before insert should compact to one record")
@@ -1322,39 +1316,15 @@ fn supplied_directive_conflicts_with_insert_directives_in_both_orders() {
             .head_conflict
             .expect("supplied before insert should retain its conflict")
             .reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
 }
 
 #[test]
-fn supplied_directive_conflicts_with_fresh_and_before_directives() {
-    let style_directives = frontend_test_style_directives();
-    for source in [
-        "[$fresh, $supplied title: body]",
-        "[$before [:<b>], $supplied title: body]",
-    ] {
-        let (diagnostic, _, _) = parse_template_failure(source, &style_directives);
-        let facts = diagnostic
-            .first()
-            .unwrap_or_else(|| panic!("{source} should compact to one record"))
-            .family_view::<InvalidTemplateStructureView>()
-            .unwrap_or_else(|| panic!("{source} should retain typed structure facts"));
-        assert_eq!(
-            facts
-                .head_conflict
-                .unwrap_or_else(|| panic!("{source} should retain its conflict"))
-                .reason,
-            TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive,
-            "unexpected conflict reason for {source}"
-        );
-    }
-}
-
-#[test]
-fn repeated_supplied_directive_uses_duplicate_wording() {
+fn repeated_presence_guard_uses_duplicate_wording() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =
-        parse_template_failure("[$supplied title, $supplied 1: body]", &style_directives);
+        parse_template_failure("[if from title, if from 1: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("duplicate supplied directive should compact to one record");
@@ -1366,19 +1336,19 @@ fn repeated_supplied_directive_uses_duplicate_wording() {
             .head_conflict
             .expect("duplicate supplied should retain its typed conflict")
             .reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$supplied` cannot appear more than once in a template head."
+        "`if from` cannot appear more than once in a template head."
     );
 }
 
 #[test]
-fn supplied_directive_rejects_a_control_flow_suffix() {
+fn presence_guard_rejects_a_control_flow_suffix() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =
-        parse_template_failure("[$supplied title, if true: body]", &style_directives);
+        parse_template_failure("[if from title, if true: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("supplied if suffix should compact to one record");
@@ -1390,20 +1360,18 @@ fn supplied_directive_rejects_a_control_flow_suffix() {
         .expect("supplied if suffix should retain its typed conflict");
     assert_eq!(
         conflict.reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
     assert_eq!(conflict.owner, TemplateHeadConflictOwner::EarlierItem);
     assert_eq!(conflict.incoming_kind, TemplateHeadItemKind::ControlFlow);
-    assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Directive);
+    assert_eq!(conflict.earlier_kind, TemplateHeadItemKind::Keyword);
     assert_eq!(
         rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$supplied` cannot be combined with a template control-flow suffix. A `$supplied` directive may share a template head only with a formatter directive."
+        "`if from` cannot be combined with a template control-flow suffix. An `[if from ...]` guard may share a template head only with a preceding formatter directive."
     );
 
-    let (diagnostic, _, _) = parse_template_failure(
-        "[$supplied title, loop 0 to 3 |i|: body]",
-        &style_directives,
-    );
+    let (diagnostic, _, _) =
+        parse_template_failure("[if from title, loop 0 to 3 |i|: body]", &style_directives);
     let facts = diagnostic
         .first()
         .expect("supplied loop suffix should compact to one record")
@@ -1414,6 +1382,6 @@ fn supplied_directive_rejects_a_control_flow_suffix() {
             .head_conflict
             .expect("supplied loop suffix should retain its conflict")
             .reason,
-        TemplateHeadConflictReason::SuppliedDirectiveMustBeExclusive
+        TemplateHeadConflictReason::PresenceGuardMustBeExclusive
     );
 }

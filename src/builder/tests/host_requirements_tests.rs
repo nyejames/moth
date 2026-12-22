@@ -14,7 +14,8 @@ use crate::builder::{
 };
 use moth_host::{
     HostBindingIdentity, HostExportRequirement, HostExportSelection, HostExports, HostFunction,
-    HostImplementation, HostRequirements, HostSignature, HostType, PreflightError, preflight,
+    HostImplementation, HostRequirements, HostSignature, HostSlotCategory, HostType,
+    PreflightError, preflight,
 };
 use std::cell::RefCell;
 use std::fs;
@@ -28,10 +29,10 @@ const IMPORTING_FACADE_SOURCE: &str = "\
 @builder/test/platform has_prefix, log
 
 $export
-update |text String| -> Bool:
+update {text String  -> Bool:
     log(text)
     return has_prefix(text, \"pre\")
-;
+}
 ";
 
 /// The facade a preflight test compiles. `load` declares the builtin `Error!` channel.
@@ -39,25 +40,25 @@ const FALLIBLE_IMPORT_FACADE_SOURCE: &str = "\
 @builder/test/platform has_prefix, load
 
 $export
-update |text String| -> I32, Error!:
-    if has_prefix(text, \"pre\"):
+update {text String  -> I32, Error!:
+    if has_prefix(text, \"pre\") {
         return load()!
-    ;
+    }
     return 0
-;
+}
 ";
 
 /// The facade an export test compiles. `secret` and `label` are never selected.
 const SELECTION_FACADE_SOURCE: &str = "\
 $export
-update || -> I32:
+update {  -> I32:
     return 1
-;
+}
 
 $export
-secret || -> I32:
+secret {  -> I32:
     return 2
-;
+}
 
 $export
 label #= \"facade\"
@@ -66,9 +67,9 @@ label #= \"facade\"
 /// The facade a multi-slot export test compiles.
 const MULTI_SLOT_FACADE_SOURCE: &str = "\
 $export
-pair |value I32, flag Bool| -> I32, String, Error!:
+pair {value I32, flag Bool  -> I32, String, Error!:
     return value, \"ok\"
-;
+}
 ";
 
 /// The facade a rejection test compiles. It exposes one declaration of each rejected shape.
@@ -77,30 +78,30 @@ $export
 label #= \"facade\"
 
 $export
-identity type T |value T| -> T:
+identity type T {value T  -> T:
     return value
-;
+}
 
 $export
-Failure = | text String |
+Failure = ( text String )
 
 $export
-risky || -> I32, Failure!:
+risky {  -> I32, Failure!:
     return 1
-;
+}
 
 $export
-Point = | x I32 |
+Point = ( x I32 )
 
 $export
-take_point |point Point| -> I32:
+take_point {point Point  -> I32:
     return point.x
-;
+}
 
 $export
-make_point || -> Point:
+make_point {  -> Point:
     return Point(1)
-;
+}
 ";
 
 /// The facade a Core-binding test compiles. `io.line` is a compiler Core binding, not a native
@@ -109,40 +110,18 @@ const CORE_BINDING_FACADE_SOURCE: &str = "\
 @builder/test/platform has_prefix
 
 $export
-update |text String| -> Bool:
+update {text String  -> Bool:
     io.line(\"checking\")
     return has_prefix(text, \"pre\")
-;
-";
-
-/// A facade whose selected export takes a `Wire` parameter. The language accepts the contract,
-/// but the V1 host ABI cannot carry a binding identity.
-const WIRE_PARAMETER_FACADE_SOURCE: &str = "\
-$export
-update |value Wire of String| -> String:
-    return value
-;
-";
-
-/// A facade whose selected export takes a zero-input `Route` parameter.
-const ROUTE_PARAMETER_FACADE_SOURCE: &str = "\
-$export
-Message ::
-    Delete,
-;
-
-$export
-update |on_delete Route of Message| -> I32:
-    return 0
-;
+}
 ";
 
 /// A facade whose selected export takes a mutable parameter.
 const MUTABLE_PARAMETER_FACADE_SOURCE: &str = "\
 $export
-update |value ~String| -> I32:
+update {value ~String  -> I32:
     return 0
-;
+}
 ";
 
 /// The child module whose exported function the project package facade re-exports.
@@ -150,9 +129,9 @@ const REEXPORTED_IMPORT_MODULE_SOURCE: &str = "\
 @builder/test/platform has_prefix
 
 $export
-update |text String| -> Bool:
+update {text String  -> Bool:
     return has_prefix(text, \"pre\")
-;
+}
 ";
 
 /// The project package facade that re-exports the child module's function without a wrapper.
@@ -397,8 +376,9 @@ fn preflight_rejects_a_wrong_parameter_type() {
 
     assert_eq!(
         errors.errors(),
-        [PreflightError::ParameterTypeMismatch {
+        [PreflightError::SlotTypeMismatch {
             import: HostBindingIdentity::new("@builder/test/platform", ["has_prefix"]),
+            category: HostSlotCategory::Parameter,
             index: 0,
             required: HostType::String,
             declared: HostType::U8,
@@ -427,8 +407,9 @@ fn preflight_rejects_a_wrong_parameter_count() {
 
     assert_eq!(
         errors.errors(),
-        [PreflightError::ParameterCountMismatch {
+        [PreflightError::SlotCountMismatch {
             import: HostBindingIdentity::new("@builder/test/platform", ["has_prefix"]),
+            category: HostSlotCategory::Parameter,
             required: 2,
             declared: 1,
         }]
@@ -562,9 +543,9 @@ fn a_selection_naming_a_generic_function_is_a_build_error() {
 fn a_selection_naming_a_compile_time_function_is_a_build_error() {
     const CONST_FACADE_SOURCE: &str = "\
 $export
-tally #|| -> I32:
+tally #{  -> I32:
     return 1
-;
+}
 ";
     let builder = RequirementBuilder::new(definition(&[]), selection(&[("tally", "tally_export")]));
 
@@ -596,6 +577,12 @@ fn a_selection_naming_an_unsupported_parameter_or_success_type_is_a_build_error(
         parameter_error.to_string().contains("take_point_export"),
         "{parameter_error}"
     );
+    assert!(
+        parameter_error
+            .to_string()
+            .contains("parameter 0 has a type the V1 host ABI cannot carry"),
+        "{parameter_error}"
+    );
 
     let success_builder = RequirementBuilder::new(
         definition(&[]),
@@ -607,37 +594,11 @@ fn a_selection_naming_an_unsupported_parameter_or_success_type_is_a_build_error(
         success_error.to_string().contains("make_point_export"),
         "{success_error}"
     );
-}
-
-#[test]
-fn an_export_with_a_wire_parameter_is_a_build_error() {
-    let builder =
-        RequirementBuilder::new(definition(&[]), selection(&[("update", "update_export")]));
-
-    let error =
-        build_error(builder.requirements(&[("@package.moth", WIRE_PARAMETER_FACADE_SOURCE)]));
-
     assert!(
-        error
+        success_error
             .to_string()
-            .contains("parameter 0 is a wire, which the V1 host ABI cannot carry"),
-        "{error}"
-    );
-}
-
-#[test]
-fn an_export_with_a_route_parameter_is_a_build_error() {
-    let builder =
-        RequirementBuilder::new(definition(&[]), selection(&[("update", "update_export")]));
-
-    let error =
-        build_error(builder.requirements(&[("@package.moth", ROUTE_PARAMETER_FACADE_SOURCE)]));
-
-    assert!(
-        error.to_string().contains(
-            "parameter 0 is a routing constructor parameter, which the V1 host ABI cannot carry"
-        ),
-        "{error}"
+            .contains("success value 0 has a type the V1 host ABI cannot carry"),
+        "{success_error}"
     );
 }
 
@@ -682,23 +643,23 @@ fn canonical_identity_and_order_do_not_depend_on_declaration_order() {
 @builder/test/alpha ping
 
 $export
-update |text String| -> Bool:
+update {text String  -> Bool:
     log(text)
     ping()
     return has_prefix(text, \"pre\")
-;
+}
 ";
     const SECOND_FACADE: &str = "\
 @builder/test/alpha ping
 @builder/test/platform log, has_prefix
 
 $export
-update |text String| -> Bool:
+update {text String  -> Bool:
     ping()
     matched = has_prefix(text, \"pre\")
     log(text)
     return matched
-;
+}
 ";
 
     let first = first_builder
@@ -763,13 +724,13 @@ fn capability_isolation_names_only_the_definitions_own_host_packages() {
     let alpha_requirements = alpha_builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/alpha alpha_only\n\n$export\nupdate ||:\n    alpha_only()\n;\n",
+            "@builder/test/alpha alpha_only\n\n$export\nupdate { :\n    alpha_only()\n}\n",
         )])
         .expect("the alpha project should compile against its own definition");
     let beta_requirements = beta_builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/beta beta_only\n\n$export\nupdate ||:\n    beta_only()\n;\n",
+            "@builder/test/beta beta_only\n\n$export\nupdate { :\n    beta_only()\n}\n",
         )])
         .expect("the beta project should compile against its own definition");
 
@@ -798,7 +759,7 @@ fn an_optional_host_type_crosses_both_conversion_directions() {
     let requirements = builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/platform find\n\n$export\nlookup |name String| -> U32?:\n    return find(name)\n;\n",
+            "@builder/test/platform find\n\n$export\nlookup {name String  -> U32?:\n    return find(name)\n}\n",
         )])
         .expect("the registered and public optional types should both convert");
 
@@ -821,7 +782,7 @@ fn a_host_import_reached_through_a_linked_source_package_module_is_included() {
     let package_dir = tempfile::tempdir().expect("should create package directory");
     fs::write(
         package_dir.path().join("@package.moth"),
-        "@builder/test/platform has_prefix\n\n$export\nscore || -> Bool:\n    return has_prefix(\"pre\", \"prefix\")\n;\n",
+        "@builder/test/platform has_prefix\n\n$export\nscore {  -> Bool:\n    return has_prefix(\"pre\", \"prefix\")\n}\n",
     )
     .expect("should write the source package module");
     let builder = RequirementBuilder::new(
@@ -836,7 +797,7 @@ fn a_host_import_reached_through_a_linked_source_package_module_is_included() {
     let requirements = builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/game score\n\n$export\nupdate || -> Bool:\n    return score()\n;\n",
+            "@builder/test/game score\n\n$export\nupdate {  -> Bool:\n    return score()\n}\n",
         )])
         .expect("a linked source-package module may reach a host binding");
 
@@ -886,14 +847,14 @@ fn a_host_binding_is_required_only_once_a_calling_export_is_selected() {
 @builder/test/platform has_prefix, log
 
 $export
-selected |text String| -> Bool:
+selected {text String  -> Bool:
     return has_prefix(text, \"pre\")
-;
+}
 
 $export
-unselected |text String|:
+unselected {text String :
     log(text)
-;
+}
 ";
     let only_selected = RequirementBuilder::new(
         definition(&[platform_package()]),
@@ -932,14 +893,14 @@ fn a_binding_reached_from_two_selected_exports_appears_once() {
 @builder/test/platform has_prefix
 
 $export
-first |text String| -> Bool:
+first {text String  -> Bool:
     return has_prefix(text, \"a\")
-;
+}
 
 $export
-second |text String| -> Bool:
+second {text String  -> Bool:
     return has_prefix(text, \"b\")
-;
+}
 ";
     let requirements = RequirementBuilder::new(
         definition(&[platform_package()]),
@@ -966,7 +927,7 @@ fn a_binding_reached_from_the_facade_and_a_linked_module_appears_once() {
     let package_dir = tempfile::tempdir().expect("should create package directory");
     fs::write(
         package_dir.path().join("@package.moth"),
-        "@builder/test/platform has_prefix\n\n$export\nscore || -> Bool:\n    return has_prefix(\"pre\", \"prefix\")\n;\n",
+        "@builder/test/platform has_prefix\n\n$export\nscore {  -> Bool:\n    return has_prefix(\"pre\", \"prefix\")\n}\n",
     )
     .expect("should write the source package module");
     let builder = RequirementBuilder::new(
@@ -981,7 +942,7 @@ fn a_binding_reached_from_the_facade_and_a_linked_module_appears_once() {
     let requirements = builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/game score\n@builder/test/platform has_prefix\n\n$export\nupdate |text String| -> Bool:\n    if has_prefix(text, \"pre\"):\n        return score()\n    ;\n    return false\n;\n",
+            "@builder/test/game score\n@builder/test/platform has_prefix\n\n$export\nupdate {text String  -> Bool:\n    if has_prefix(text, \"pre\") {\n        return score()\n    }\n    return false\n}\n",
         )])
         .expect("the facade and a linked module may reach the same binding");
 
@@ -1044,7 +1005,7 @@ fn a_linked_module_call_joins_the_facades_host_imports() {
     let package_dir = tempfile::tempdir().expect("should create package directory");
     fs::write(
         package_dir.path().join("@package.moth"),
-        "@builder/test/platform has_prefix\n\n$export\nscore || -> Bool:\n    return has_prefix(\"pre\", \"prefix\")\n;\n",
+        "@builder/test/platform has_prefix\n\n$export\nscore {  -> Bool:\n    return has_prefix(\"pre\", \"prefix\")\n}\n",
     )
     .expect("should write the source package module");
     let builder = RequirementBuilder::new(
@@ -1062,7 +1023,7 @@ fn a_linked_module_call_joins_the_facades_host_imports() {
     let requirements = builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/game score\n@builder/test/platform log\n\n$export\nupdate |text String|:\n    log(text)\n    score()\n;\n",
+            "@builder/test/game score\n@builder/test/platform log\n\n$export\nupdate {text String :\n    log(text)\n    score()\n}\n",
         )])
         .expect("a linked module's host call should join the facade's imports");
 
@@ -1091,7 +1052,7 @@ fn a_byte_host_binding_and_export_keep_their_identity() {
     let requirements = builder
         .requirements(&[(
             "@package.moth",
-            "@builder/test/platform octet\n\n$export\ntake_byte |value Byte| -> Byte:\n    return octet(value)\n;\n",
+            "@builder/test/platform octet\n\n$export\ntake_byte {value Byte  -> Byte:\n    return octet(value)\n}\n",
         )])
         .expect("Byte stays Byte through registration, requirement production and export");
 

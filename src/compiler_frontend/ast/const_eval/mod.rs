@@ -8,7 +8,8 @@ mod external_calls;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValueCandidate, ConstValueField, ConstValueId,
-    ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    ConstValueMetadata, ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
@@ -24,6 +25,8 @@ use crate::compiler_frontend::ast::field_access::project_explicit_const_record_f
 use crate::compiler_frontend::ast::statements::value_production::expression_build::commit_constant_result_block;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::template_folding::TemplateWorkBudget;
+use crate::compiler_frontend::builtins::casts::policies::BuiltinCastError;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::builtins::casts::{BuiltinCastLiteral, apply_builtin_cast_policy};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
@@ -39,7 +42,7 @@ pub(crate) use crate::compiler_frontend::datatypes::const_budget::{
     ConstBudgetCategory, ConstBudgetUnit,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::number::{NumberArithmeticError, NumberValue};
 use crate::compiler_frontend::datatypes::numeric_operators::{
     NumericComparisonDomain, NumericOperator,
@@ -65,8 +68,8 @@ use std::borrow::Cow;
 pub(crate) enum ConstantFoldError {
     Diagnostic(DiagnosticDraft),
     NumericFailure(DiagnosticDraft),
-    /// A bound refused evaluation. Release speculation converts this to an advisory Note and
-    /// retains the runtime call; required evaluation converts it to an Error.
+    /// A bound refused evaluation. Every evaluation path surfaces this as an error: speculative
+    /// binding folds never swallow a budget refusal, so it always reaches the module build.
     Budget(ConstBudgetExhaustion),
     Infrastructure(Box<InfrastructureErrors>),
 }
@@ -86,15 +89,10 @@ pub(crate) struct ConstBudgetExhaustion {
     pub unit: ConstBudgetUnit,
     pub limit: u64,
     pub setting: Option<&'static str>,
-    pub aggregate: bool,
     /// Innermost source location that spent the allowance.
     pub span: Option<SourceSpan>,
     /// Declaring-domain owner of `span`, when the allowance was spent in a provider body.
     pub span_owner: Option<FrozenIdentityHandle>,
-    /// Innermost refused call site, which owns Note deduplication and display.
-    pub call_span: Option<SourceSpan>,
-    /// Declaring-domain owner of `call_span`.
-    pub call_span_owner: Option<FrozenIdentityHandle>,
     /// Active const-call sites, outermost first, retained for required diagnostics.
     pub call_chain: Vec<OwnedConstCallSite>,
 }
@@ -151,10 +149,25 @@ pub(crate) enum ConstantFoldOutcome {
     },
 }
 
+/// The result of folding an expression for its value alone; no expression row is written.
+#[derive(Debug)]
+pub(crate) enum ConstantValueFold {
+    Value(ConstValueId),
+    NotConstant,
+    Refused(ConstantFoldRefusalReason),
+}
+
 #[derive(Debug)]
 pub(crate) enum ConstantFoldRefusalReason {
     StructuralTextUnavailable(DiagnosticDraft),
     EvaluationOutputBoundExceeded(DiagnosticDraft),
+    /// A supported cast failed on a value discovered in an active const catch.
+    CastConversion {
+        error: BuiltinCastError,
+        source: TypeId,
+        target: TypeId,
+        span: Option<SourceSpan>,
+    },
 }
 
 impl ConstantFoldRefusalReason {
@@ -162,6 +175,17 @@ impl ConstantFoldRefusalReason {
         match self {
             Self::StructuralTextUnavailable(diagnostic)
             | Self::EvaluationOutputBoundExceeded(diagnostic) => diagnostic,
+            Self::CastConversion {
+                source,
+                target,
+                span,
+                ..
+            } => calls_data::invalid_cast(
+                InvalidCastReason::BuiltinCastFailedInConst,
+                Some(source),
+                Some(target),
+                span,
+            ),
         }
     }
 }
@@ -177,6 +201,8 @@ pub(crate) struct FoldServices<'a> {
     pub(crate) string_table: &'a mut StringTable,
     pub(crate) scope: Option<&'a ScopeContext>,
     pub(crate) registry: Option<&'a ExternalPackageRegistry>,
+    recover_cast_failure: bool,
+    comparison_work: Option<&'a TemplateWorkBudget>,
 }
 
 impl<'a> FoldServices<'a> {
@@ -189,7 +215,19 @@ impl<'a> FoldServices<'a> {
             string_table,
             scope,
             registry,
+            recover_cast_failure: false,
+            comparison_work: None,
         }
+    }
+
+    pub(crate) fn recover_cast_failure(mut self, active_handler: bool) -> Self {
+        self.recover_cast_failure = active_handler;
+        self
+    }
+
+    pub(crate) fn comparison_work(mut self, work: &'a TemplateWorkBudget) -> Self {
+        self.comparison_work = Some(work);
+        self
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +237,7 @@ pub(crate) enum ConstStringRequirement {
     CompileTimeMapKey,
     DuplicateKeyValidation,
     ExternalCall,
+    CharacterObservation,
 }
 
 impl ConstStringRequirement {
@@ -209,6 +248,7 @@ impl ConstStringRequirement {
             Self::CompileTimeMapKey => "compile-time map key",
             Self::DuplicateKeyValidation => "duplicate map-key validation",
             Self::ExternalCall => "Core Text operation",
+            Self::CharacterObservation => "character access",
         }
     }
 }
@@ -256,7 +296,13 @@ impl From<TemplateError> for ConstantFoldError {
             | TemplateError::NonConstantReferenceInConstant(diagnostic) => {
                 Self::Diagnostic(diagnostic)
             }
+            TemplateError::Diagnostics(_) => {
+                Self::from(TemplateError::unlowered_statement_diagnostics())
+            }
             TemplateError::Budget(exhaustion) => Self::Budget(exhaustion),
+            TemplateError::DeferredConstruction(_) | TemplateError::DirectiveOperand(_) => {
+                TemplateError::unlowered_construction().into()
+            }
             TemplateError::Infrastructure(error) => Self::Infrastructure(error),
         }
     }
@@ -293,14 +339,19 @@ pub(crate) fn require_concrete_text(
     };
     concrete_payload_text(payload, value.span(), requirement, strings)
 }
-pub(super) fn concrete_payload_text(
+pub(crate) fn concrete_payload_text(
     payload: &ConstValuePayload,
     span: Option<SourceSpan>,
     requirement: ConstStringRequirement,
     strings: &mut StringTable,
 ) -> Result<Option<StringId>, DiagnosticDraft> {
-    let ConstValuePayload::String(value) = payload else {
-        return Ok(None);
+    let value = match payload {
+        ConstValuePayload::String(value)
+        | ConstValuePayload::Template {
+            folded: Some(value),
+            ..
+        } => value,
+        _ => return Ok(None),
     };
     match value {
         ConstStringValue::Text(text) => Ok(Some(*text)),
@@ -310,18 +361,26 @@ pub(super) fn concrete_payload_text(
                 match piece {
                     ConstStringPiece::Text(part) => text.push_str(strings.resolve(*part)),
                     ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
-                        let operation = strings.intern(requirement.operation_name());
-                        return Err(choices_control_flow::compile_time_evaluation_error(
-                            CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
-                            Some(operation),
-                            span,
-                        ));
+                        return Err(unavailable_text_diagnostic(requirement, span, strings));
                     }
                 }
             }
             Ok(Some(strings.get_or_intern(text)))
         }
     }
+}
+
+pub(crate) fn unavailable_text_diagnostic(
+    requirement: ConstStringRequirement,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+) -> DiagnosticDraft {
+    let operation = strings.intern(requirement.operation_name());
+    choices_control_flow::compile_time_evaluation_error(
+        CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
+        Some(operation),
+        span,
+    )
 }
 
 use crate::compiler_frontend::ast::expressions::expression_rewrite::rewrite_expression_children;
@@ -345,10 +404,10 @@ impl<'a> FoldBoundary<'a> {
     }
 
     fn folds_composites(self) -> bool {
-        matches!(self, Self::Content { .. })
+        !matches!(self, Self::Runtime { .. })
     }
 
-    /// The type environment that composite folds consult; only constant content boundaries carry one.
+    /// Only content boundaries materialize composite values.
     fn types(self) -> Result<&'a TypeEnvironment, InfrastructureFailure> {
         match self {
             Self::Content { types, .. } => Ok(types),
@@ -375,6 +434,8 @@ struct FoldContext<'a, 'prefix, F> {
     strings: &'a mut StringTable,
     lookup: F,
     boundary: FoldBoundary<'a>,
+    recover_cast_failure: bool,
+    comparison_work: Option<&'a TemplateWorkBudget>,
     scope: Option<&'a ScopeContext>,
     registry: Option<&'a ExternalPackageRegistry>,
     /// Expression rows the walk reads. The fold never mutates them.
@@ -433,7 +494,7 @@ impl FoldWalk {
         self.steps[child_start..].reverse();
     }
 }
-impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
+impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
     fn insert(
         &mut self,
         expression: ExpressionView<'_>,
@@ -500,9 +561,15 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                     policy,
                 } => {
                     let view = expressions.view(expression)?;
-                    let value = self.complete_cast(view, policy, &walk.results[base..])?;
+                    let result = self.complete_cast(view, policy, &walk.results[base..])?;
+                    if matches!(
+                        self.refusal,
+                        Some(ConstantFoldRefusalReason::CastConversion { .. })
+                    ) {
+                        return Ok(None);
+                    }
                     walk.results.truncate(base);
-                    walk.results.push(value);
+                    walk.results.push(result);
                 }
                 FoldStep::EnterDecPowerExponent => {
                     let Some(depth) = self.dec_power_exponent_depth.checked_add(1) else {
@@ -633,7 +700,7 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 return Ok(FoldEntry::Settled(Some(value)));
             }
             Operation::Reference(path) => {
-                let Some(id) = (self.lookup)(path) else {
+                let Some(id) = (self.lookup)(path, self.values.prefix) else {
                     return Ok(FoldEntry::Settled(None));
                 };
                 if self.values.metadata(id).map(|metadata| metadata.type_id) != Some(type_id) {
@@ -718,13 +785,25 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                     [value.id()],
                 );
             }
-            Operation::Collection(items) if self.boundary.folds_composites() => {
+            Operation::Collection(items)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
                 walk.defer(
                     FoldStep::Complete {
                         expression: expression.id(),
                         base,
                     },
                     items.iter().map(|item| item.id()),
+                );
+            }
+            Operation::Map(entries) if self.boundary.folds_composites() => {
+                walk.defer(
+                    FoldStep::Complete {
+                        expression: expression.id(),
+                        base,
+                    },
+                    entries.keys_and_values().map(|child| child.id()),
                 );
             }
             Operation::Struct { fields } if self.boundary.folds_composites() => {
@@ -809,34 +888,11 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
     ) -> Result<Option<BuiltinCastPolicyId>, ConstantFoldError> {
         #[cfg(feature = "benchmark_counters")]
         increment_frontend_counter(FrontendCounter::CensusCastFoldAttempts);
-        match facts.evidence {
-            ResolvedCastEvidence::Builtin { policy } if policy.is_const_foldable() => {
-                Ok(Some(policy))
-            }
-            ref evidence => {
-                if self.boundary.requirement() == FoldRequirement::Opportunistic {
-                    return Ok(None);
-                }
-                let reason = match evidence {
-                    ResolvedCastEvidence::Builtin { .. } => {
-                        InvalidCastReason::BuiltinEvidenceNotConstFoldable
-                    }
-                    ResolvedCastEvidence::UserDefined { .. } => {
-                        InvalidCastReason::UserDefinedEvidenceNotConstFoldable
-                    }
-                    ResolvedCastEvidence::GenericBound => {
-                        InvalidCastReason::GenericBoundEvidenceNotConstFoldable
-                    }
-                };
-                Err(calls_data::invalid_cast(
-                    reason,
-                    Some(facts.source_type_id),
-                    Some(facts.target_type_id),
-                    original.span(),
-                )
-                .into())
-            }
-        }
+        Ok(const_cast_policy(
+            facts,
+            original.span(),
+            self.boundary.requirement(),
+        )?)
     }
 
     /// Combines the settled children of an expression that [`Self::enter`] parked. `children`
@@ -889,6 +945,44 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 };
                 let left_payload = numeric_operand(self.values, left);
                 let right_payload = numeric_operand(self.values, right);
+                if matches!(facts.operator, Operator::Equality | Operator::NotEqual)
+                    && [left_payload, right_payload].into_iter().any(|payload| {
+                        matches!(
+                            payload,
+                            ConstValuePayload::Record(_)
+                                | ConstValuePayload::Choice { .. }
+                                | ConstValuePayload::OptionSome(_)
+                                | ConstValuePayload::OptionNone
+                        )
+                    })
+                {
+                    let equal = match folded_aggregate_equality(
+                        self.values,
+                        left,
+                        right,
+                        expression.span(),
+                        self.strings,
+                        self.comparison_work,
+                    ) {
+                        Ok(Some(equal)) => equal,
+                        Ok(None) => return Ok(None),
+                        Err(ConstantFoldError::Diagnostic(diagnostic)) => {
+                            self.refusal.get_or_insert(
+                                ConstantFoldRefusalReason::StructuralTextUnavailable(diagnostic),
+                            );
+                            return Ok(None);
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    return self.insert(
+                        expression,
+                        ConstValuePayload::Bool(
+                            equal == matches!(facts.operator, Operator::Equality),
+                        ),
+                        ConstValueKind::Literal,
+                        None,
+                    );
+                }
                 match binary_payload(
                     left_payload,
                     right_payload,
@@ -984,13 +1078,77 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
                 };
                 return self.insert(expression, payload, ConstValueKind::Composite, None);
             }
-            Operation::Collection(_) if self.boundary.folds_composites() => {
+            Operation::Collection(_)
+                if self.boundary.folds_composites()
+                    || expression.success_types() == [builtin_type_ids::STRING] =>
+            {
+                if expression.value_type_id()? == builtin_type_ids::STRING {
+                    let mut text = String::with_capacity(children.len());
+                    for value in children {
+                        let Some(value) = value else { return Ok(None) };
+                        let Some(ConstValuePayload::Char(scalar)) = self.values.payload(*value)
+                        else {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::ConstantEvaluation,
+                                "Text construction retained a non-character element.",
+                            )
+                            .into());
+                        };
+                        text.push(*scalar);
+                    }
+                    let text = self.strings.get_or_intern(text);
+                    return self.insert(
+                        expression,
+                        ConstValuePayload::String(ConstStringValue::Text(text)),
+                        ConstValueKind::Composite,
+                        None,
+                    );
+                }
                 let Some(values) = children.iter().copied().collect::<Option<Vec<_>>>() else {
                     return Ok(None);
                 };
                 return self.insert(
                     expression,
                     ConstValuePayload::Collection(values),
+                    ConstValueKind::Composite,
+                    None,
+                );
+            }
+            Operation::Map(authored) if self.boundary.folds_composites() => {
+                let Some(entries) = children
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[key, value]| {
+                        Some(MapEntry {
+                            key: key?,
+                            value: value?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Ok(None);
+                };
+                // Authored keys were checked by the literal, but a staged call can
+                // complete as resource text after that check.
+                for (entry, authored) in entries.iter().zip(authored.iter()) {
+                    let Some(key) = self.values.payload(entry.key) else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::ConstantEvaluation,
+                            "Folded map key has no stored payload.",
+                        )
+                        .into());
+                    };
+                    concrete_payload_text(
+                        key,
+                        authored.key().span(),
+                        ConstStringRequirement::CompileTimeMapKey,
+                        self.strings,
+                    )?;
+                }
+                return self.insert(
+                    expression,
+                    ConstValuePayload::Map(entries),
                     ConstValueKind::Composite,
                     None,
                 );
@@ -1094,14 +1252,24 @@ impl<F: FnMut(PathId) -> Option<ConstValueId>> FoldContext<'_, '_, F> {
             },
             _ => return Ok(None),
         };
-        let literal = apply_builtin_cast_policy(policy, &literal).map_err(|_| {
-            calls_data::invalid_cast(
-                InvalidCastReason::BuiltinCastFailedInConst,
-                Some(facts.source_type_id),
-                Some(facts.target_type_id),
-                original.span(),
-            )
-        })?;
+        let literal = match apply_builtin_cast_policy(policy, &literal) {
+            Ok(literal) => literal,
+            Err(error) => {
+                let failure = ConstantFoldRefusalReason::CastConversion {
+                    error,
+                    source: facts.source_type_id,
+                    target: facts.target_type_id,
+                    span: original.span(),
+                };
+                // Source folding must diagnose a known-invalid conversion even under a catch.
+                // An already validated body can discover a recoverable failure on frame values.
+                if self.recover_cast_failure {
+                    self.refusal.get_or_insert(failure);
+                    return Ok(None);
+                }
+                return Err(failure.into_draft().into());
+            }
+        };
         let payload = match literal {
             BuiltinCastLiteral::Bool(value) => ConstValuePayload::Bool(value),
             BuiltinCastLiteral::Fixed(value) => ConstValuePayload::FixedScalar(value),
@@ -1183,6 +1351,33 @@ fn cast_operands(
         }
         _ => Ok(None),
     }
+}
+
+/// Check resolved cast eligibility without evaluating an operand.
+pub(crate) fn const_cast_policy(
+    facts: &CastFacts,
+    span: Option<SourceSpan>,
+    requirement: FoldRequirement,
+) -> Result<Option<BuiltinCastPolicyId>, DiagnosticDraft> {
+    let reason = match facts.evidence {
+        ResolvedCastEvidence::Builtin { policy } if policy.is_const_foldable() => {
+            return Ok(Some(policy));
+        }
+        _ if requirement == FoldRequirement::Opportunistic => return Ok(None),
+        ResolvedCastEvidence::Builtin { .. } => InvalidCastReason::BuiltinEvidenceNotConstFoldable,
+        ResolvedCastEvidence::UserDefined { .. } => {
+            InvalidCastReason::UserDefinedEvidenceNotConstFoldable
+        }
+        ResolvedCastEvidence::GenericBound => {
+            InvalidCastReason::GenericBoundEvidenceNotConstFoldable
+        }
+    };
+    Err(calls_data::invalid_cast(
+        reason,
+        Some(facts.source_type_id),
+        Some(facts.target_type_id),
+        span,
+    ))
 }
 
 enum PayloadFoldOutcome {
@@ -1705,32 +1900,17 @@ fn binary_payload(
             Operator::NotEqual => Some(left != right),
             _ => invalid_operator_for_compile_time_type(&facts.operator, strings, facts.span)?,
         },
-        (ConstValuePayload::FixedScalar(left), ConstValuePayload::FixedScalar(right))
-            if left.scalar() == FixedScalar::Byte && right.scalar() == FixedScalar::Byte =>
-        {
-            left.as_u64()
-                .zip(right.as_u64())
-                .and_then(|(left, right)| comparison_result(&facts.operator, left.cmp(&right)))
+        (ConstValuePayload::FixedScalar(_), ConstValuePayload::FixedScalar(_))
+        | (ConstValuePayload::Char(_), ConstValuePayload::Char(_)) => {
+            fold_nonnumeric_order(left, right, &facts.operator)
         }
         (ConstValuePayload::String(_), ConstValuePayload::String(_)) => {
             if !matches!(facts.operator, Operator::Equality | Operator::NotEqual) {
                 invalid_operator_for_compile_time_type::<()>(&facts.operator, strings, facts.span)?;
             }
-            let requirement = ConstStringRequirement::EqualityComparison;
-            let left = concrete_payload_text(left, span, requirement, strings);
-            let right = concrete_payload_text(right, span, requirement, strings);
-            match (left, right) {
-                (Ok(Some(left)), Ok(Some(right))) => {
-                    Some(if matches!(facts.operator, Operator::Equality) {
-                        left == right
-                    } else {
-                        left != right
-                    })
-                }
-                (Err(diagnostic), _) | (_, Err(diagnostic)) => {
-                    return Ok(PayloadFoldOutcome::TextUnavailable(diagnostic));
-                }
-                _ => None,
+            match fold_text_equality(left, right, &facts.operator, span, strings) {
+                Ok(value) => value,
+                Err(diagnostic) => return Ok(PayloadFoldOutcome::TextUnavailable(diagnostic)),
             }
         }
         _ => None,
@@ -1750,6 +1930,7 @@ fn binary_payload(
 pub(crate) enum ExplicitConstantPayload {
     Numeric,
     Text,
+    Any,
 }
 
 impl ExplicitConstantPayload {
@@ -1760,6 +1941,7 @@ impl ExplicitConstantPayload {
                 ConstValuePayload::FixedScalar(_) | ConstValuePayload::Number(_)
             ),
             Self::Text => matches!(payload, ConstValuePayload::String(_)),
+            Self::Any => true,
         }
     }
 }
@@ -1767,9 +1949,9 @@ impl ExplicitConstantPayload {
 /// Replace an operand that names an explicit `#` constant with that constant's value.
 ///
 /// WHAT: a reference, a zero-projection copy, or a field of an explicit record constant becomes a
-/// constant occurrence that keeps the operand's span and value mode. Returns `None` for an operand
-/// without one result, and when no explicit constant of the operand's type and an accepted payload
-/// backs the operand.
+/// constant occurrence that keeps the authored metadata and the selected value's provenance.
+/// Returns `None` unless the operand has one result backed by an explicit constant of the same
+/// type and an accepted payload.
 /// WHY: an explicit constant has one value wherever it is named, so operators, template
 /// interpolation, and trusted host calls must read the same value.
 pub(crate) fn explicit_constant_operand(
@@ -1787,65 +1969,67 @@ pub(crate) fn explicit_constant_operand(
     let Some(type_id) = view.success_shape().single() else {
         return Ok(None);
     };
-    let span = view.span();
-    let mode = view.value_mode();
-    let replacement = match view.operation_id() {
-        ExpressionOp::Reference(path) => context
-            .explicit_constant_value(&path, path_fork, const_values)
-            .filter(|&value| admits_constant(value, type_id, payloads, const_values))
-            .map(|value| expressions.constant(value, type_id, span, mode))
-            .transpose()?,
-        ExpressionOp::Copy(place) if expressions.place(place)?.projections().len() == 0 => {
-            let path = expressions.place(place)?.metadata().root;
-            context
-                .explicit_constant_value(&path, path_fork, const_values)
-                .filter(|&value| admits_constant(value, type_id, payloads, const_values))
-                .map(|value| expressions.constant(value, type_id, span, mode))
-                .transpose()?
+    let path = match view.operation() {
+        ExpressionOperationView::Reference(path) => path,
+        ExpressionOperationView::Copy(place) if place.projections().len() == 0 => {
+            place.metadata().root
         }
-        ExpressionOp::FieldAccess { .. } | ExpressionOp::Copy(_) => {
-            project_explicit_const_record_field(
+        ExpressionOperationView::FieldAccess { .. } | ExpressionOperationView::Copy(_) => {
+            let Some(replacement) = project_explicit_const_record_field(
                 operand,
                 context,
                 path_fork,
                 expressions,
                 const_values,
             )?
+            else {
+                return Ok(None);
+            };
+            let replacement_view = expressions.view_owned(replacement)?;
+            let ExpressionOp::Constant(value) = replacement_view.operation_id() else {
+                return Ok(None);
+            };
+            if replacement_view.success_shape().single() != Some(type_id)
+                || admitted_constant_metadata(value, type_id, payloads, const_values).is_none()
+            {
+                return Ok(None);
+            }
+            return Ok(Some(
+                expressions.preserve_authored_metadata(replacement, operand)?,
+            ));
         }
-        _ => None,
+        _ => return Ok(None),
     };
-    let Some(replacement) = replacement else {
+    let Some(value) = context.explicit_constant_value(&path, path_fork, const_values) else {
         return Ok(None);
     };
-    let replacement_view = expressions.view_owned(replacement)?;
-    let admitted = match replacement_view.operation_id() {
-        ExpressionOp::Constant(value) => {
-            replacement_view.success_shape().single() == Some(type_id)
-                && admits_constant(value, type_id, payloads, const_values)
-        }
-        _ => false,
-    };
-    if !admitted {
+    let Some(metadata) = admitted_constant_metadata(value, type_id, payloads, const_values) else {
         return Ok(None);
+    };
+    let mut input = view.to_completed_input(expressions)?;
+    input.operation = ExpressionOp::Constant(value);
+    input.error_type = None;
+    let value_provenance = &metadata.synthetic_interface_provenance;
+    // The fold engine combines occurrence dependencies when evaluating a selected expression.
+    if !value_provenance.is_empty() {
+        let occurrence = input.occurrence.get_or_insert_with(|| OccurrenceFacts {
+            provenance: SyntheticInterfaceProvenance::empty(),
+            diagnostic_spelling: None,
+        });
+        occurrence.provenance.merge(value_provenance);
     }
-    Ok(Some(
-        expressions.preserve_authored_metadata(replacement, operand)?,
-    ))
+    Ok(Some(expressions.commit_replacement(input)?))
 }
 
-fn admits_constant(
+fn admitted_constant_metadata(
     value: ConstValueId,
     type_id: TypeId,
     payloads: ExplicitConstantPayload,
     const_values: &ConstValueStore,
-) -> bool {
-    let Some(metadata) = const_values.metadata(value) else {
-        return false;
-    };
-    let Some(payload) = const_values.payload(value) else {
-        return false;
-    };
-    metadata.type_id == type_id && payloads.accepts(payload)
+) -> Option<&ConstValueMetadata> {
+    let metadata = const_values.metadata(value)?;
+    let payload = const_values.payload(value)?;
+    (metadata.type_id == type_id && payloads.accepts(payload)).then_some(metadata)
 }
 
 pub(crate) fn constant_fold(
@@ -1856,6 +2040,44 @@ pub(crate) fn constant_fold(
     requirement: FoldRequirement,
 ) -> Result<ConstantFoldOutcome, ConstantFoldError> {
     constant_fold_with_dec_power_exponent_depth(root, builder, constants, services, requirement, 0)
+}
+
+/// Fold a required initializer with its composite operands available for comparison.
+pub(crate) fn constant_fold_initializer(
+    root: ExprId,
+    builder: &mut AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    services: FoldServices<'_>,
+    types: &TypeEnvironment,
+    paths: &PathInternerFork,
+) -> Result<ConstantFoldOutcome, ConstantFoldError> {
+    let scope = services.scope;
+    // Folding replaces the authored operation. Apply const-body eligibility before that
+    // replacement, including operands that a short circuit would skip.
+    if scope.is_some_and(ScopeContext::is_const_body)
+        && let Some(refusal) =
+            crate::compiler_frontend::ast::const_values::binding::visit_ingestion_operands(
+                root,
+                builder,
+                true,
+                |_| {},
+                services.string_table,
+            )?
+    {
+        return Err(refusal.into());
+    }
+    fold_root(
+        root,
+        builder,
+        constants,
+        services,
+        FoldBoundary::Content {
+            types,
+            requirement: FoldRequirement::Required,
+        },
+        |path, prefix| scope?.explicit_constant_value(&path, paths, prefix),
+        0,
+    )
 }
 
 /// Fold a completed expression that is already known to sit inside a `Dec` power's exponent.
@@ -1880,7 +2102,7 @@ pub(crate) fn constant_fold_with_dec_power_exponent_depth(
         constants,
         services,
         FoldBoundary::Runtime { requirement },
-        |_| None,
+        |_, _| None,
         initial_dec_power_exponent_depth,
     )?;
     #[cfg(feature = "benchmark_counters")]
@@ -1898,6 +2120,12 @@ pub(crate) fn constant_fold_with_dec_power_exponent_depth(
     Ok(outcome)
 }
 
+#[derive(Clone, Copy)]
+enum BindingFoldCoverage {
+    Changed,
+    All,
+}
+
 /// Scope, registry and failure policy for one loop-binding substitution.
 #[derive(Clone, Copy)]
 pub(crate) struct BindingFold<'a> {
@@ -1905,6 +2133,7 @@ pub(crate) struct BindingFold<'a> {
     registry: Option<&'a ExternalPackageRegistry>,
     requirement: FoldRequirement,
     speculative: bool,
+    coverage: BindingFoldCoverage,
 }
 
 impl<'a> BindingFold<'a> {
@@ -1919,6 +2148,22 @@ impl<'a> BindingFold<'a> {
             registry,
             requirement: FoldRequirement::Opportunistic,
             speculative: true,
+            coverage: BindingFoldCoverage::Changed,
+        }
+    }
+
+    /// A selected aggregate subject must settle every operand, even when binding
+    /// substitution left that operand unchanged.
+    pub(crate) fn selected_subject(
+        scope: Option<&'a ScopeContext>,
+        registry: Option<&'a ExternalPackageRegistry>,
+    ) -> Self {
+        Self {
+            scope,
+            registry,
+            requirement: FoldRequirement::Opportunistic,
+            speculative: true,
+            coverage: BindingFoldCoverage::All,
         }
     }
 
@@ -1932,6 +2177,7 @@ impl<'a> BindingFold<'a> {
             registry,
             requirement: FoldRequirement::Required,
             speculative: false,
+            coverage: BindingFoldCoverage::Changed,
         }
     }
 }
@@ -1965,7 +2211,8 @@ enum SubstituteStep {
 /// Work stack and results for one substitution walk. A settled expression pushes one
 /// `(original, replacement)` pair, so a parent's pairs are the slice from its `base`.
 #[derive(Default)]
-struct SubstituteWalk {
+pub(crate) struct SubstituteWalk {
+    rewritten: rustc_hash::FxHashMap<ExprId, ExprId>,
     steps: Vec<SubstituteStep>,
     results: Vec<(ExprId, ExprId)>,
     children: Vec<ExprId>,
@@ -1986,126 +2233,241 @@ pub(crate) fn fold_expression_with_bindings(
     folding: BindingFold<'_>,
     mut lookup: impl FnMut(PathId) -> Option<ExprId>,
 ) -> Result<BindingFoldResult, ConstantFoldError> {
-    let mut rewritten = rustc_hash::FxHashMap::default();
-    let mut walk = SubstituteWalk::default();
-    walk.steps.push(SubstituteStep::Enter(root));
-    while let Some(step) = walk.steps.pop() {
-        match step {
-            SubstituteStep::Enter(expression) => {
-                if let Some(&result) = rewritten.get(&expression) {
-                    walk.results.push((expression, result));
-                    continue;
-                }
-                let view = builder.view(expression)?;
-                if let ExpressionOperationView::Reference(path) = view.operation() {
-                    let result = lookup(path).unwrap_or(expression);
-                    builder.view(result)?;
-                    rewritten.insert(expression, result);
-                    walk.results.push((expression, result));
-                    continue;
-                }
-                let can_fold = match view.operation() {
-                    ExpressionOperationView::Call(_) => {
-                        registered_external_const_eval_op(view, folding.registry).is_some()
+    let mut walk = SubstituteWalk::new(root);
+    while let Some((original, replacement)) =
+        walk.next(builder, constants, strings, folding, &mut lookup)?
+    {
+        walk.settle(original, replacement);
+    }
+    walk.finish()
+}
+
+impl SubstituteWalk {
+    pub(crate) fn new(root: ExprId) -> Self {
+        Self {
+            steps: vec![SubstituteStep::Enter(root)],
+            ..Self::default()
+        }
+    }
+
+    /// Yield a rewritten parent before memoising it. The template reducer can now
+    /// materialise a projection with its own work meter and nested template context.
+    pub(crate) fn next(
+        &mut self,
+        builder: &mut AstExpressionBuilder,
+        constants: &mut ConstValueStore,
+        strings: &mut StringTable,
+        folding: BindingFold<'_>,
+        mut lookup: impl FnMut(PathId) -> Option<ExprId>,
+    ) -> Result<Option<(ExprId, ExprId)>, ConstantFoldError> {
+        while let Some(step) = self.steps.pop() {
+            match step {
+                SubstituteStep::Enter(expression) => {
+                    if let Some(&result) = self.rewritten.get(&expression) {
+                        self.results.push((expression, result));
+                        continue;
                     }
-                    ExpressionOperationView::NumericUnary { .. }
-                    | ExpressionOperationView::NumericBinary { .. }
-                    | ExpressionOperationView::LogicalNot { .. }
-                    | ExpressionOperationView::LogicalBinary { .. }
-                    | ExpressionOperationView::Compare { .. }
-                    | ExpressionOperationView::Range { .. } => true,
-                    _ => false,
-                };
-                let base = walk.results.len();
-                view.visit_children(|child| walk.children.push(child.id()));
-                walk.steps.push(SubstituteStep::Complete {
+                    let view = builder.view(expression)?;
+                    if let ExpressionOperationView::Reference(path) = view.operation() {
+                        let result = lookup(path).unwrap_or(expression);
+                        builder.view(result)?;
+                        self.rewritten.insert(expression, result);
+                        self.results.push((expression, result));
+                        continue;
+                    }
+                    let can_fold = match view.operation() {
+                        ExpressionOperationView::Call(_) => {
+                            registered_external_const_eval_op(view, folding.registry).is_some()
+                        }
+                        ExpressionOperationView::NumericUnary { .. }
+                        | ExpressionOperationView::NumericBinary { .. }
+                        | ExpressionOperationView::LogicalNot { .. }
+                        | ExpressionOperationView::LogicalBinary { .. }
+                        | ExpressionOperationView::Compare { .. }
+                        | ExpressionOperationView::Range { .. } => true,
+                        _ => false,
+                    };
+                    let base = self.results.len();
+                    view.visit_children(|child| self.children.push(child.id()));
+                    self.steps.push(SubstituteStep::Complete {
+                        expression,
+                        base,
+                        can_fold,
+                    });
+                    self.steps
+                        .extend(self.children.drain(..).rev().map(SubstituteStep::Enter));
+                }
+                SubstituteStep::Complete {
                     expression,
                     base,
                     can_fold,
-                });
-                walk.steps
-                    .extend(walk.children.drain(..).rev().map(SubstituteStep::Enter));
-            }
-            SubstituteStep::Complete {
-                expression,
-                base,
-                can_fold,
-            } => {
-                let root = builder.own(expression);
-                let replacements = builder.own_slice(&walk.results[base..]);
-                let result = rewrite_expression_children(builder, root, replacements)?.id();
-                let result = if result != expression && can_fold {
-                    // A refused speculative fold leaves the operator for runtime lowering, and the
-                    // walk keeps the reason so its caller never folds the same row twice.
-                    match constant_fold(
-                        result,
-                        builder,
-                        constants,
-                        FoldServices::new(&mut *strings, folding.scope, folding.registry),
-                        folding.requirement,
-                    ) {
-                        Ok(ConstantFoldOutcome::Refused { reason, .. }) if !folding.speculative => {
-                            return Err(reason.into_draft().into());
+                } => {
+                    let root = builder.own(expression);
+                    let replacements = builder.own_slice(&self.results[base..]);
+                    let result = rewrite_expression_children(builder, root, replacements)?.id();
+                    let result = if can_fold
+                        && (result != expression
+                            || matches!(folding.coverage, BindingFoldCoverage::All))
+                    {
+                        // A refused speculative fold leaves the operator for runtime lowering, and the
+                        // walk keeps the reason so its caller never folds the same row twice.
+                        match constant_fold(
+                            result,
+                            builder,
+                            constants,
+                            FoldServices::new(&mut *strings, folding.scope, folding.registry),
+                            folding.requirement,
+                        ) {
+                            Ok(ConstantFoldOutcome::Refused { reason, .. })
+                                if !folding.speculative =>
+                            {
+                                return Err(reason.into_draft().into());
+                            }
+                            Ok(ConstantFoldOutcome::Refused { reason, root }) => {
+                                self.refusal.get_or_insert(reason);
+                                if matches!(folding.coverage, BindingFoldCoverage::All) {
+                                    // A required selector cannot publish a parent after a refused child.
+                                    self.results.clear();
+                                    self.results.push((expression, root));
+                                    return Ok(None);
+                                }
+                                root
+                            }
+                            Ok(outcome) => outcome_root(outcome),
+                            // Capacity exhaustion is never a speculative refusal: it must reach the module build.
+                            Err(ConstantFoldError::Diagnostic(diagnostic))
+                                if folding.speculative
+                                    && diagnostic.code() != "MOTH-SYNTAX-0037" =>
+                            {
+                                result
+                            }
+                            Err(ConstantFoldError::NumericFailure(diagnostic))
+                                if folding.speculative
+                                    && diagnostic.code() != "MOTH-SYNTAX-0037" =>
+                            {
+                                result
+                            }
+                            Err(error) => return Err(error),
                         }
-                        Ok(ConstantFoldOutcome::Refused { reason, root }) => {
-                            walk.refusal.get_or_insert(reason);
-                            root
-                        }
-                        Ok(outcome) => outcome_root(outcome),
-                        // Capacity exhaustion is never a speculative refusal: it must reach the module build.
-                        Err(ConstantFoldError::Diagnostic(diagnostic))
-                            if folding.speculative && diagnostic.code() != "MOTH-SYNTAX-0037" =>
-                        {
-                            result
-                        }
-                        Err(ConstantFoldError::NumericFailure(diagnostic))
-                            if folding.speculative && diagnostic.code() != "MOTH-SYNTAX-0037" =>
-                        {
-                            result
-                        }
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    result
-                };
-                rewritten.insert(expression, result);
-                walk.results.truncate(base);
-                walk.results.push((expression, result));
+                    } else {
+                        result
+                    };
+                    self.results.truncate(base);
+                    return Ok(Some((expression, result)));
+                }
             }
         }
+        Ok(None)
     }
-    match walk.results.pop() {
-        Some((_, expression)) => Ok(BindingFoldResult {
-            expression,
-            refusal: walk.refusal,
-        }),
-        None => Err(InfrastructureFailure::internal(
-            CompilerStage::ConstantEvaluation,
-            "Binding substitution finished without a root result.",
-        )
-        .into()),
+
+    pub(crate) fn settle(&mut self, original: ExprId, result: ExprId) {
+        self.rewritten.insert(original, result);
+        self.results.push((original, result));
+    }
+
+    pub(crate) fn finish(mut self) -> Result<BindingFoldResult, ConstantFoldError> {
+        match self.results.pop() {
+            Some((_, expression)) => Ok(BindingFoldResult {
+                expression,
+                refusal: self.refusal,
+            }),
+            None => Err(InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Binding substitution finished without a root result.",
+            )
+            .into()),
+        }
     }
 }
 
-pub(crate) fn fold_expression_with_constants(
+/// Fold `root` as constant content, returning its value without writing expression rows.
+///
+/// WHY: const execution and constant resolution consume only the value; a replacement row
+///      committed here would never be referenced.
+pub(crate) fn fold_value_with_constants(
     root: ExprId,
-    builder: &mut AstExpressionBuilder,
+    builder: &AstExpressionBuilder,
     constants: &mut ConstValueStore,
     services: FoldServices<'_>,
     types: &TypeEnvironment,
     requirement: FoldRequirement,
-    lookup: impl FnMut(PathId) -> Option<ConstValueId>,
-) -> Result<ConstantFoldOutcome, ConstantFoldError> {
-    fold_root(
+    mut lookup: impl FnMut(PathId) -> Option<ConstValueId>,
+) -> Result<ConstantValueFold, ConstantFoldError> {
+    fold_value(
         root,
         builder,
         constants,
         services,
         FoldBoundary::Content { types, requirement },
-        lookup,
+        |path, _| lookup(path),
         0,
     )
 }
+
+/// Complete one original expression from already settled child values, without rewriting its row.
+///
+/// A cast takes the source as its single slot and inherits only source provenance.
+/// Other operands have already executed in authored order and arrive here in resolved slot order.
+pub(crate) fn fold_completed_content(
+    root: ExprId,
+    builder: &AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    services: FoldServices<'_>,
+    types: &TypeEnvironment,
+    children: &[Option<ConstValueId>],
+    dec_power_exponent_depth: u32,
+) -> Result<ConstantValueFold, ConstantFoldError> {
+    stage_fold_value(
+        builder,
+        constants,
+        services,
+        FoldBoundary::Content {
+            types,
+            requirement: FoldRequirement::Required,
+        },
+        |_, _| None,
+        dec_power_exponent_depth,
+        |context| {
+            let expression = builder.view(root)?;
+            if !matches!(expression.success_shape(), SuccessShape::One(_)) {
+                return Ok(None);
+            }
+            match expression.operation() {
+                ExpressionOperationView::Constant(_) => {
+                    child_slots::<0>(children)?;
+                    let mut walk = FoldWalk::default();
+                    match context.enter(&mut walk, expression)? {
+                        FoldEntry::Settled(value) => Ok(value),
+                        FoldEntry::Deferred => unreachable!("constant entry must settle"),
+                    }
+                }
+                ExpressionOperationView::Cast { facts, .. } => {
+                    let Some(policy) = context.cast_policy(expression, facts)? else {
+                        return Ok(None);
+                    };
+                    context.complete_cast(expression, policy, children)
+                }
+                _ => {
+                    let mut provenance = SyntheticInterfaceProvenance::default();
+                    for &child in children.iter().flatten() {
+                        if let Some(metadata) = context.values.metadata(child) {
+                            provenance.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    let Some(result) = context.complete(expression, children)? else {
+                        return Ok(None);
+                    };
+                    Ok(Some(
+                        context
+                            .values
+                            .with_completed_root_provenance(result, &provenance)?,
+                    ))
+                }
+            }
+        },
+    )
+}
+
 /// Fold one constant-boundary expression (a declaration or signature default).
 ///
 /// Unlike [`constant_fold`], this materialises every foldable constructor (collections, records, choices,
@@ -2126,7 +2488,7 @@ pub(crate) fn fold_constant_content(
             types,
             requirement: FoldRequirement::Required,
         },
-        |_| None,
+        |_, _| None,
         0,
     )
 }
@@ -2155,64 +2517,37 @@ fn multi_result_host_op(
     }
 }
 
+/// Fold `root` and commit the rows that carry its constant result.
 fn fold_root(
     root: ExprId,
     builder: &mut AstExpressionBuilder,
     constants: &mut ConstValueStore,
     services: FoldServices<'_>,
     boundary: FoldBoundary<'_>,
-    lookup: impl FnMut(PathId) -> Option<ConstValueId>,
+    lookup: impl FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>,
     initial_dec_power_exponent_depth: u32,
 ) -> Result<ConstantFoldOutcome, ConstantFoldError> {
-    let FoldServices {
-        string_table: strings,
-        scope,
-        registry,
-    } = services;
-    let (existing_constant, success, span, value_mode, classification, occurrence) = {
-        let view = builder.view(root)?;
-        let existing = match view.operation() {
-            ExpressionOperationView::Constant(id) => Some(id),
-            _ => None,
-        };
-        (
-            existing,
-            view.success_shape(),
-            view.span(),
-            view.value_mode(),
-            view.classification(),
-            view.occurrence_facts().cloned(),
-        )
-    };
     let view = builder.view(root)?;
-    // Baseline fold_resolved_cast kept authored eligibility for every fold except a Catch with a Handler.
-    let eligibility = match view.operation() {
-        ExpressionOperationView::ValueBlock(ValueBlock::Catch(block))
-            if matches!(block.handler, FallibleHandling::Handler { .. }) =>
-        {
-            None
-        }
-        _ => view
-            .failure_facts()
-            .map(ExpressionFailureFacts::folded_constant_eligibility)
-            .filter(|facts| *facts != ExpressionFailureFacts::default()),
-    };
-    let cast_root = matches!(
-        view.operation(),
-        ExpressionOperationView::Cast { .. }
-            | ExpressionOperationView::ValueBlock(ValueBlock::Catch(_))
-    );
-    let mut refusal = None;
-    if let Some(operation) = multi_result_host_op(boundary, view, registry) {
+    if let Some(operation) = multi_result_host_op(boundary, view, services.registry) {
         // A Host call with zero or several results folds into one constant result block. Its slot
         // rows commit as one unit; a refused or unsettled call leaves the authored call intact.
+        let FoldServices {
+            string_table: strings,
+            scope,
+            registry,
+            recover_cast_failure,
+            comparison_work,
+        } = services;
         let block_scope = scope.map(|context| context.scope);
+        let mut refusal = None;
         let slots = constants.stage_values(|values| {
             let mut context = FoldContext {
                 values,
                 strings,
                 lookup,
                 boundary,
+                recover_cast_failure,
+                comparison_work,
                 scope,
                 registry,
                 expressions: &*builder,
@@ -2234,64 +2569,153 @@ fn fold_root(
         let (Some(slots), Some(block_scope)) = (slots, block_scope) else {
             return Ok(ConstantFoldOutcome::NotConstant(root));
         };
+        let eligibility = folded_constant_eligibility(view);
         return Ok(ConstantFoldOutcome::Folded(
             commit_constant_result_block(builder, root, &slots, block_scope, eligibility)?.id(),
         ));
     }
-    let value = constants.stage_values(|values| {
-        let mut context = FoldContext {
-            values,
-            strings,
-            lookup,
-            boundary,
-            scope,
-            registry,
-            expressions: &*builder,
-            refusal: None,
-            external_calls: ExternalCallScratch::default(),
-            dec_power_exponent_depth: initial_dec_power_exponent_depth,
-        };
-        let value = context.fold_walk(view.id())?;
-        refusal = context.refusal;
-        Ok::<_, ConstantFoldError>(if refusal.is_some() { None } else { value })
-    })?;
-    if let Some(reason) = refusal {
-        return Ok(ConstantFoldOutcome::Refused { root, reason });
-    }
-    let Some(value) = value else {
-        return Ok(ConstantFoldOutcome::NotConstant(root));
+    let value = match fold_value(
+        root,
+        builder,
+        constants,
+        services,
+        boundary,
+        lookup,
+        initial_dec_power_exponent_depth,
+    )? {
+        ConstantValueFold::Value(value) => value,
+        ConstantValueFold::NotConstant => return Ok(ConstantFoldOutcome::NotConstant(root)),
+        ConstantValueFold::Refused(reason) => {
+            return Ok(ConstantFoldOutcome::Refused { root, reason });
+        }
     };
-    if existing_constant == Some(value) {
+    if matches!(
+        view.operation(),
+        ExpressionOperationView::Constant(existing) if existing == value
+    ) {
         return Ok(ConstantFoldOutcome::Folded(root));
     }
     // A builtin cast result, including a Catch that resolves to one, carries only its source's
     // provenance. The handler named by a Catch occurrence is never part of the success value.
-    let occurrence = match occurrence {
-        Some(mut facts) if cast_root => {
+    let cast_root = matches!(
+        view.operation(),
+        ExpressionOperationView::Cast { .. }
+            | ExpressionOperationView::ValueBlock(ValueBlock::Catch(_))
+    );
+    let occurrence = view.occurrence_facts().map(|facts| {
+        let mut facts = facts.clone();
+        if cast_root {
             facts.provenance = constants
                 .metadata(value)
                 .map(|source| source.synthetic_interface_provenance.clone())
                 .unwrap_or_default();
-            Some(facts)
         }
-        other => other,
-    };
-    // A folded constant cannot fail at runtime; it keeps only the authored eligibility of the
-    // operation it replaces, never origins or witnesses.
+        facts
+    });
     let input = CompletedExpressionInput {
         operation: ExpressionOp::Constant(value),
-        success,
+        success: view.success_shape(),
         error_type: None,
-        span,
-        value_mode,
-        classification,
-        failure: eligibility,
+        span: view.span(),
+        value_mode: view.value_mode(),
+        classification: view.classification(),
+        failure: folded_constant_eligibility(view),
         occurrence,
     };
     Ok(ConstantFoldOutcome::Folded(
         builder.commit_replacement(input)?.id(),
     ))
 }
+
+/// The failure facts a folded replacement of `view` keeps.
+///
+/// WHY: a folded constant cannot fail at runtime, so it keeps only the authored eligibility of the
+///      operation it replaces, never origins or witnesses. A Catch with a Handler keeps none,
+///      matching baseline `fold_resolved_cast`.
+fn folded_constant_eligibility(view: ExpressionView<'_>) -> Option<ExpressionFailureFacts> {
+    match view.operation() {
+        ExpressionOperationView::ValueBlock(ValueBlock::Catch(block))
+            if matches!(block.handler, FallibleHandling::Handler { .. }) =>
+        {
+            None
+        }
+        _ => view
+            .failure_facts()
+            .map(ExpressionFailureFacts::folded_constant_eligibility)
+            .filter(|facts| *facts != ExpressionFailureFacts::default()),
+    }
+}
+
+/// Run one staged fold walk over `root` without writing expression rows.
+///
+/// The walk's reachable values commit to `constants` only when it settles to a value; a refusal
+/// or non-constant result publishes nothing.
+fn fold_value(
+    root: ExprId,
+    builder: &AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    services: FoldServices<'_>,
+    boundary: FoldBoundary<'_>,
+    lookup: impl FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>,
+    initial_dec_power_exponent_depth: u32,
+) -> Result<ConstantValueFold, ConstantFoldError> {
+    stage_fold_value(
+        builder,
+        constants,
+        services,
+        boundary,
+        lookup,
+        initial_dec_power_exponent_depth,
+        |context| context.fold_walk(root),
+    )
+}
+
+/// Stage either a walk or a completed node under the same publication and refusal rules.
+fn stage_fold_value<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>>(
+    builder: &AstExpressionBuilder,
+    constants: &mut ConstValueStore,
+    services: FoldServices<'_>,
+    boundary: FoldBoundary<'_>,
+    lookup: F,
+    initial_dec_power_exponent_depth: u32,
+    evaluate: impl FnOnce(
+        &mut FoldContext<'_, '_, F>,
+    ) -> Result<Option<ConstValueId>, ConstantFoldError>,
+) -> Result<ConstantValueFold, ConstantFoldError> {
+    let FoldServices {
+        string_table: strings,
+        scope,
+        registry,
+        recover_cast_failure,
+        comparison_work,
+    } = services;
+    let mut refusal = None;
+    let value = constants.stage_values(|values| {
+        let mut context = FoldContext {
+            values,
+            strings,
+            lookup,
+            boundary,
+            recover_cast_failure,
+            comparison_work,
+            scope,
+            registry,
+            expressions: builder,
+            refusal: None,
+            external_calls: ExternalCallScratch::default(),
+            dec_power_exponent_depth: initial_dec_power_exponent_depth,
+        };
+        let value = evaluate(&mut context)?;
+        refusal = context.refusal;
+        Ok::<_, ConstantFoldError>(if refusal.is_some() { None } else { value })
+    })?;
+    Ok(match (refusal, value) {
+        (Some(reason), _) => ConstantValueFold::Refused(reason),
+        (None, Some(value)) => ConstantValueFold::Value(value),
+        (None, None) => ConstantValueFold::NotConstant,
+    })
+}
+
 fn attach_source_config_origin_labels(
     mut diagnostic: DiagnosticDraft,
     provenances: &[&SyntheticInterfaceProvenance],
@@ -2820,6 +3244,125 @@ fn fold_numeric_binary(
     Ok(float_result_payload(domain, value))
 }
 
+/// Compare completed nominal and option graphs without expanding shared subgraphs repeatedly.
+/// The type checker establishes equality eligibility before this fold.
+fn folded_aggregate_equality(
+    values: &ConstValueCandidate<'_>,
+    left: ConstValueId,
+    right: ConstValueId,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+    work: Option<&TemplateWorkBudget>,
+) -> Result<Option<bool>, ConstantFoldError> {
+    let mut budget = values.comparison_budget(span, work);
+    let mut pending = Vec::new();
+    let mut seen = rustc_hash::FxHashMap::default();
+    let mut seen_bytes = 0;
+    budget.push(&mut pending, (left, right))?;
+    while let Some((left, right)) = pending.pop() {
+        budget.step()?;
+        let left_value = values.payload(left).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Missing equality operand.",
+            )
+        })?;
+        let right_value = values.payload(right).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "Missing equality operand.",
+            )
+        })?;
+        match (left_value, right_value) {
+            (ConstValuePayload::Coerced(inner), _) => {
+                budget.push(&mut pending, (*inner, right))?;
+            }
+            (_, ConstValuePayload::Coerced(inner)) => {
+                budget.push(&mut pending, (left, *inner))?;
+            }
+            (ConstValuePayload::OptionNone, ConstValuePayload::OptionNone) => {}
+            (ConstValuePayload::OptionSome(left), ConstValuePayload::OptionSome(right)) => {
+                budget.push(&mut pending, (*left, *right))?;
+            }
+            (ConstValuePayload::OptionNone, _) | (_, ConstValuePayload::OptionNone) => {
+                return Ok(Some(false));
+            }
+            (ConstValuePayload::OptionSome(inner), _) => {
+                budget.push(&mut pending, (*inner, right))?;
+            }
+            (_, ConstValuePayload::OptionSome(inner)) => {
+                budget.push(&mut pending, (left, *inner))?;
+            }
+            (ConstValuePayload::Record(left_fields), ConstValuePayload::Record(right_fields))
+            | (
+                ConstValuePayload::Choice {
+                    fields: left_fields,
+                    ..
+                },
+                ConstValuePayload::Choice {
+                    fields: right_fields,
+                    ..
+                },
+            ) => {
+                if values.metadata(left).map(|metadata| metadata.type_id)
+                    != values.metadata(right).map(|metadata| metadata.type_id)
+                {
+                    return Ok(Some(false));
+                }
+                if let (
+                    ConstValuePayload::Choice {
+                        nominal_path: left_path,
+                        tag: left_tag,
+                        ..
+                    },
+                    ConstValuePayload::Choice {
+                        nominal_path: right_path,
+                        tag: right_tag,
+                        ..
+                    },
+                ) = (left_value, right_value)
+                    && (left_path != right_path || left_tag != right_tag)
+                {
+                    return Ok(Some(false));
+                }
+                if left_fields.len() != right_fields.len()
+                    || left_fields
+                        .iter()
+                        .zip(right_fields)
+                        .any(|(left, right)| left.name != right.name)
+                {
+                    return Ok(Some(false));
+                }
+                let pair = (
+                    values.allocation_definition(left).unwrap_or(left),
+                    values.allocation_definition(right).unwrap_or(right),
+                );
+                if seen.contains_key(&pair) {
+                    continue;
+                }
+                budget.reserve_map(&mut seen, &mut seen_bytes)?;
+                seen.insert(pair, ());
+                for (left, right) in left_fields.iter().zip(right_fields).rev() {
+                    budget.push(&mut pending, (left.value, right.value))?;
+                }
+            }
+            _ => match fold_pattern_comparison(
+                left_value,
+                right_value,
+                &Operator::Equality,
+                span,
+                strings,
+            ) {
+                Ok(Some(true)) => {}
+                Ok(Some(false)) => return Ok(Some(false)),
+                Ok(None) => return Ok(None),
+                Err(diagnostic) => return Err(ConstantFoldError::Diagnostic(diagnostic)),
+            },
+        }
+    }
+    Ok(Some(true))
+}
+
 fn comparison_result(op: &Operator, ordering: std::cmp::Ordering) -> Option<bool> {
     match op {
         Operator::Equality => Some(ordering.is_eq()),
@@ -2838,21 +3381,127 @@ fn fold_numeric_comparison(
     op: &Operator,
     comparison: &ResolvedComparisonOperation,
 ) -> Option<bool> {
-    let ordering = match comparison.domain {
+    fold_numeric_comparison_in_domain(
+        lhs,
+        rhs,
+        op,
+        comparison.domain,
+        (comparison.left_conversion, comparison.right_conversion),
+    )
+}
+
+fn fold_numeric_comparison_in_domain(
+    lhs: &ConstValuePayload,
+    rhs: &ConstValuePayload,
+    op: &Operator,
+    domain: NumericComparisonDomain,
+    (left_conversion, right_conversion): (Option<NumericScalar>, Option<NumericScalar>),
+) -> Option<bool> {
+    let ordering = match domain {
         NumericComparisonDomain::ExactInteger => {
             // Both values widen exactly into i128, including the complete U64 range.
             integer_value_from_payload(lhs)?.cmp(&integer_value_from_payload(rhs)?)
         }
         NumericComparisonDomain::BinaryFloat => {
-            float_value_from_payload(lhs)?.partial_cmp(&float_value_from_payload(rhs)?)?
+            let left = float_value_from_payload(lhs)?;
+            let right = float_value_from_payload(rhs)?;
+            let Some(ordering) = left.partial_cmp(&right) else {
+                // IEEE unordered values never match an equality or relational pattern, but
+                // compare unequal under the ordinary `!=` operator.
+                return Some(matches!(op, Operator::NotEqual));
+            };
+            ordering
         }
         NumericComparisonDomain::Number(scale) => {
-            let left = number_operand_in_domain(lhs, scale, comparison.left_conversion)?;
-            let right = number_operand_in_domain(rhs, scale, comparison.right_conversion)?;
+            let left = number_operand_in_domain(lhs, scale, left_conversion)?;
+            let right = number_operand_in_domain(rhs, scale, right_conversion)?;
             left.coefficient().cmp(right.coefficient())
         }
     };
     comparison_result(op, ordering)
+}
+
+fn fold_nonnumeric_order(
+    left: &ConstValuePayload,
+    right: &ConstValuePayload,
+    op: &Operator,
+) -> Option<bool> {
+    let ordering = match (left, right) {
+        (ConstValuePayload::FixedScalar(left), ConstValuePayload::FixedScalar(right))
+            if left.scalar() == FixedScalar::Byte && right.scalar() == FixedScalar::Byte =>
+        {
+            left.as_u64()?.cmp(&right.as_u64()?)
+        }
+        (ConstValuePayload::Char(left), ConstValuePayload::Char(right)) => left.cmp(right),
+        (ConstValuePayload::Bool(left), ConstValuePayload::Bool(right))
+            if matches!(op, Operator::Equality | Operator::NotEqual) =>
+        {
+            left.cmp(right)
+        }
+        _ => return None,
+    };
+    comparison_result(op, ordering)
+}
+
+fn fold_text_equality(
+    left: &ConstValuePayload,
+    right: &ConstValuePayload,
+    op: &Operator,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+) -> Result<Option<bool>, DiagnosticDraft> {
+    let requirement = ConstStringRequirement::EqualityComparison;
+    let left = concrete_payload_text(left, span, requirement, strings)?;
+    let right = concrete_payload_text(right, span, requirement, strings)?;
+    Ok(left
+        .zip(right)
+        .map(|(left, right)| (left == right) == matches!(op, Operator::Equality)))
+}
+
+/// Compare a match scrutinee with one pattern value of the same value type.
+///
+/// WHAT: `op` is `Equality` for a literal pattern or the relational pattern's operator. Returns
+///       `Ok(None)` when the payloads are not one comparable family.
+/// WHY: a pattern value materialises at its subject's value type, so the payload selects the
+///      comparison domain without resolved comparison facts. Text compares only as final text,
+///      exactly like an equality operator.
+pub(crate) fn fold_pattern_comparison(
+    scrutinee: &ConstValuePayload,
+    pattern: &ConstValuePayload,
+    op: &Operator,
+    span: Option<SourceSpan>,
+    strings: &mut StringTable,
+) -> Result<Option<bool>, DiagnosticDraft> {
+    let domain = match (scrutinee, pattern) {
+        (ConstValuePayload::FixedScalar(left), ConstValuePayload::FixedScalar(right))
+            if left.scalar() == right.scalar() =>
+        {
+            match left.scalar().class() {
+                FixedScalarClass::BinaryFloat => Some(NumericComparisonDomain::BinaryFloat),
+                FixedScalarClass::SignedInteger | FixedScalarClass::UnsignedInteger => {
+                    Some(NumericComparisonDomain::ExactInteger)
+                }
+                FixedScalarClass::Octet => None,
+            }
+        }
+        (ConstValuePayload::Number(left), ConstValuePayload::Number(right))
+            if left.scale() == right.scale() =>
+        {
+            Some(NumericComparisonDomain::Number(left.scale()))
+        }
+        (ConstValuePayload::String(_), ConstValuePayload::String(_))
+            if matches!(op, Operator::Equality) =>
+        {
+            return fold_text_equality(scrutinee, pattern, op, span, strings);
+        }
+        _ => None,
+    };
+    Ok(match domain {
+        Some(domain) => {
+            fold_numeric_comparison_in_domain(scrutinee, pattern, op, domain, (None, None))
+        }
+        None => fold_nonnumeric_order(scrutinee, pattern, op),
+    })
 }
 
 #[cfg(test)]

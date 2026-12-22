@@ -1,5 +1,5 @@
 /**
- * @moth.sig throw_foreign |mode String| -> String, Error!
+ * @moth.sig throw_foreign {mode String -> String, Error!}
  */
 export function throwForeign(mode) {
     if (mode === "error") throw new Error("foreign thrown failure");

@@ -33,6 +33,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::StyleDirectiveArgumentValue;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 mod blocks;
@@ -52,13 +53,73 @@ impl TemplateFormatter for MarkdownTemplateFormatter {
         true
     }
 
+    fn accepts_slot_anchors(&self) -> bool {
+        true
+    }
+
+    fn inline_slot_anchors(
+        &self,
+        input: FormatterInput,
+        string_table: &StringTable,
+    ) -> Result<Vec<FormatterAnchorId>, TemplateError> {
+        let mut lines = split_formatter_input_into_lines(input, string_table);
+        let mut anchors = Vec::new();
+        // A code span ends on its line and a link cannot cross a slot. The
+        // first line with a non-code slot therefore settles the prefix through
+        // that line. Its suffix starts a new block, even inside a heading.
+        let mut start = 0;
+        let mut end = 0;
+        let mut window = 1;
+        let mut captured = FxHashSet::default();
+        while end < lines.len() {
+            let next = (start + window).min(lines.len());
+            if !lines[end..next].iter().any(|line| line.atoms.iter().any(|atom| matches!(atom,
+                MarkdownInlineAtom::Opaque(anchor) if anchor.kind == FormatterOpaqueKind::SlotBoundary))) {
+                end = next;
+                window *= 2;
+                continue;
+            }
+            // Grow geometrically while a paragraph continues. In particular,
+            // N code-only slot lines must not render N increasing prefixes.
+            captured.clear();
+            render_markdown_stream(&lines[start..next], "p", Some(&mut captured))?;
+            // Nested lists may render children before parents. Select by ID,
+            // then return occurrences in source order.
+            for line in &mut lines[end..next] {
+                let mut boundary = 0;
+                for (index, atom) in line.atoms.iter_mut().enumerate() {
+                    if let MarkdownInlineAtom::Opaque(anchor) = atom
+                        && anchor.kind == FormatterOpaqueKind::SlotBoundary
+                    {
+                        if captured.contains(&anchor.id) {
+                            anchors.push(anchor.id);
+                            anchor.kind = FormatterOpaqueKind::DynamicExpression;
+                        } else {
+                            boundary = index + 1;
+                        }
+                    }
+                }
+                end += 1;
+                if boundary != 0 {
+                    line.atoms.drain(..boundary);
+                    // Only the final runs issue diagnostics with authored spans.
+                    line.marker_origins.clear();
+                    start = end - 1;
+                    break;
+                }
+            }
+            window = (end - start) * 2;
+        }
+        Ok(anchors)
+    }
+
     fn format(
         &self,
         input: FormatterInput,
         diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
     ) -> Result<FormatterResult, TemplateError> {
         let lines = split_formatter_input_into_lines(input, diagnostic_strings.strings());
-        let pieces = render_markdown_stream(&lines, "p")?;
+        let pieces = render_markdown_stream(&lines, "p", None)?;
 
         Ok(FormatterResult {
             output: FormatterOutput { pieces },
@@ -189,8 +250,9 @@ fn close_marker_origin_segment(
 fn render_markdown_stream(
     lines: &[MarkdownLine],
     default_tag: &str,
+    mut inline_code_anchors: Option<&mut FxHashSet<FormatterAnchorId>>,
 ) -> Result<Vec<FormatterOutputPiece>, TemplateError> {
-    let mut output = MarkdownOutputBuilder::default();
+    let mut output = MarkdownOutputBuilder::new(inline_code_anchors.is_some());
     let mut line_index = 0usize;
     let mut has_rendered_block = false;
 
@@ -214,8 +276,11 @@ fn render_markdown_stream(
         }
 
         if parsing::parse_list_item_line(&lines[line_index]).is_some() {
-            let (rendered, consumed_lines) =
-                blocks::render_list_block(&lines[line_index..], default_tag)?;
+            let (rendered, consumed_lines) = blocks::render_list_block(
+                &lines[line_index..],
+                default_tag,
+                inline_code_anchors.as_deref_mut(),
+            )?;
             if consumed_lines == 0 {
                 break;
             }
@@ -227,7 +292,7 @@ fn render_markdown_stream(
         }
 
         if let Some(heading) = parsing::parse_heading_line(&lines[line_index]) {
-            blocks::render_heading_line(&mut output, &heading)?;
+            blocks::render_heading_line(&mut output, &heading, inline_code_anchors.as_deref_mut())?;
             has_rendered_block = true;
             line_index += 1;
             continue;
@@ -247,6 +312,7 @@ fn render_markdown_stream(
         output.append_pieces(blocks::render_plain_region(
             &lines[region_start..line_index],
             default_tag,
+            inline_code_anchors.as_deref_mut(),
         )?);
         has_rendered_block = true;
     }

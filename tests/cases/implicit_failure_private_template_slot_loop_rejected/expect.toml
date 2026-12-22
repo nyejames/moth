@@ -19,7 +19,7 @@ column = 12
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 line = 4
-column = 50
+column = 49
 
 [backends.html_wasm]
 mode = "failure"
@@ -42,4 +42,4 @@ column = 12
 [[backends.html_wasm.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 line = 4
-column = 50
+column = 49

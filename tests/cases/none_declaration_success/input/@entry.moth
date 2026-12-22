@@ -3,6 +3,6 @@
 
 name String? = none
 
-if name is none:
+if name is none {
     io.line("none-declaration=absent")
-;
+}

@@ -1,9 +1,10 @@
 $config
 enabled #Bool = true
 result ~= 0
-if enabled:
+if enabled {
     ~result = 1
-else
+else:
     ~result = 2
-;
-~[:source_config result=[result]]
+}
+$runtime
+[:source_config result=[result]]

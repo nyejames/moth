@@ -1,13 +1,14 @@
-Point = |
+Point = (
     x I32,
     y I32,
-|
+)
 
-get_x |this Point| -> I32:
+get_x {this Point  -> I32:
     return this.x
-;
+}
 
 p = Point(1, 2)
 result = p.get_x()
 
-~[: valid_receiver_method result=[result]]
+$runtime
+[: valid_receiver_method result=[result]]

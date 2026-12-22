@@ -1,0 +1,6 @@
+@core/math sin as sine, pi as PI
+
+sine_result = sine(0.0)
+pi_value = PI
+io.line([: [sine_result]])
+io.line([: [pi_value]])

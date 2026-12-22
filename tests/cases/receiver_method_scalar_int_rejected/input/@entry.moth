@@ -1,7 +1,8 @@
-is_even |this I32| -> Bool:
+is_even {this I32  -> Bool:
     return this % 2 is 0
-;
+}
 
 n = 4
 m = 5
-~[:scalar_int n=[n.is_even()] m=[m.is_even()]]
+$runtime
+[:scalar_int n=[n.is_even()] m=[m.is_even()]]

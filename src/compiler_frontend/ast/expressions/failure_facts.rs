@@ -510,7 +510,7 @@ impl ExpressionFailureFacts {
                     facts.merge_child(entry.value(), true);
                 }
             }
-            V::Struct { fields } | V::Choice { fields, .. } | V::RouteConstruct { fields, .. } => {
+            V::Struct { fields } | V::Choice { fields, .. } => {
                 for field in fields.iter() {
                     facts.merge_child(field.value(), false);
                 }
@@ -519,6 +519,7 @@ impl ExpressionFailureFacts {
             // not inherit the eligibility or witnesses of their declaration's initializer.
             V::Constant(_)
             | V::Reference(_)
+            | V::PendingDefault(_)
             | V::Copy(_)
             | V::ValueBlock(_)
             | V::Template(_)

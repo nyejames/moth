@@ -27,7 +27,6 @@
 //! JS path calls it.
 
 use crate::backends::js::{JsLoweringConfig, lower_hir_to_js};
-use crate::build_system::BuildProfile;
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
@@ -63,9 +62,9 @@ const CONFIG_SOURCE: &str = concat!(
 const FINITE_SOURCE: &str = concat!(
     "@builder/test/default raw_f64_finite\n",
     "\n",
-    "finite_width || -> F64:\n",
+    "finite_width {  -> F64:\n",
     "    return raw_f64_finite()\n",
-    ";\n",
+    "}\n",
 );
 
 /// Fallible lane: the raw boundary declares the builtin `Error!` slot and the source forwards the
@@ -73,9 +72,9 @@ const FINITE_SOURCE: &str = concat!(
 const FORWARD_SOURCE: &str = concat!(
     "@builder/test/default raw_f64_forward\n",
     "\n",
-    "forward || -> F64, Error!:\n",
+    "forward {  -> F64, Error!:\n",
     "    return raw_f64_forward()!\n",
-    ";\n",
+    "}\n",
 );
 
 /// One directly registered raw fixed F64 external function for a fixture.
@@ -107,10 +106,7 @@ impl RawFixedF64Function {
                 js: Some(ExternalJsLowering::RuntimeFunction(
                     self.js_helper.to_owned(),
                 )),
-                // A raw Wasm lowering would keep the guard too, but this fixture declares no Wasm
-                // lowering at all: the JS runtime helper is the only lowering, so HIR owns the
-                // guard for the raw Fixed F64 result.
-                wasm: None,
+                // HIR owns the finite guard for the raw Fixed F64 result.
             },
         }
     }
@@ -156,13 +152,13 @@ fn compile_raw_fixed_f64_fixture(
     let mut project_source_builder = None;
     let frontend = compile_project_frontend_with_inputs(
         &mut config,
-        BuildProfile::Dev,
         None,
         &style_directives,
         &mut surface,
         &mut warning_owner,
         &mut project_source_files,
         &mut project_source_builder,
+        Default::default(),
         &build_config_inputs,
         FrontendCompilationMode::Canonical,
     );

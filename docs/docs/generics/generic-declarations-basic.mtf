@@ -1,25 +1,42 @@
-A generic declaration describes a family of types or functions using a placeholder type.
-
-### A generic struct
-
-[codeblock, $code "moth":
-    Box type A = |
-        value A,
-    |
-]
-
-`A` stands for some concrete type. Later you can make a `Box of I32`, a `Box of String` and so on.
-
-### A generic function
+Use `Item = {}` to declare a generic that accepts any eligible type.
+Each call chooses a concrete type for `Item`.
 
 [codeblock, $code "moth":
-    identity type A |value A| -> A:
+    Item = {}
+
+    identity {
+        value Item -> Item
+    :
         return value
-    ;
+    }
+
+    count I32 = identity(42)
+    word = identity("Moth")
 ]
 
-`identity` returns whatever type it receives.
+The argument and result use the same name, so each call returns a value
+of the type it received. The first call uses `I32` and the second uses
+`String`.
 
-### The placeholder is scoped
+### Reusing the name
 
-The parameter name is meaningful only inside that declaration. You cannot use `A` as a value or refer to it from another declaration.
+In the same file you can also use `Item` to declare a Custom Type.
+List the generic after `of` and give the constructor a receiving type.
+
+[codeblock, $code "moth":
+    Box of Item = (value Item)
+    label Box of String = Box("Moth")
+]
+
+`Box` has its own parameter. The calls to `identity` don't affect it.
+
+### Choosing a limit
+
+Write one limit after `=`. For example, `Number = NUMERIC` allows arithmetic
+that works for every member of the numeric family. `Item = {}` promises
+no such operations. Use `#=` for a constant value such as `width #= 80`.
+Writing `Item #= {}` cannot declare a generic.
+
+The generic declaration stays private to the file. You can export
+`identity` from a facade. A caller imports the function without importing
+`Item`.

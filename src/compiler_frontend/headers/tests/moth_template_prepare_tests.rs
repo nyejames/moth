@@ -4,16 +4,13 @@
 //! `content #String` constant with compact directive and body-range facts.
 use super::prepare_moth_template_file;
 use crate::builder_surface::PackageOrigin;
-use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry};
-use crate::compiler_frontend::FrontendBuildProfile;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::{
     Ast, AstBuildContext, AstBuildInput, FileValueResolutionServices,
 };
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
-};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureErrors,
 };
@@ -384,7 +381,7 @@ fn ast_from_moth_template_source(source: &str) -> (Ast, StringTable, PathInterne
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(&project_path_resolver),
         &source_files,
@@ -420,7 +417,6 @@ fn ast_from_moth_template_source(source: &str) -> (Ast, StringTable, PathInterne
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             entry_dir,
-            build_profile: FrontendBuildProfile::Dev,
             file_value_resolution: None,
             config_resolution: None,
             build_config_values: Arc::new(Default::default()),
@@ -455,6 +451,7 @@ fn empty_core_prelude_interface(package_prefix: &str) -> PublicSemanticInterface
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -489,10 +486,11 @@ fn core_prelude_interface_with_root_and_nested_constant(
         origin: nested_origin,
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-            type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+            type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                 nested_text.to_owned(),
             )),
+            template_sites: Vec::new(),
         }),
     });
     interface
@@ -531,14 +529,16 @@ fn constant_core_prelude_interface(
             origin: constant_origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     folded_text.to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -613,7 +613,7 @@ impl MothTemplateScopeFixture {
         fs::write(
             &html_root_file,
             r#"$export
-p #String = [$html:<p style="[$slot style]">[$slot]</p>]
+p #String = [$html:<p style="[from style]">[from]</p>]
 $export
 collision #= "html"
 $export
@@ -621,11 +621,11 @@ html_defaults #= HtmlDefaults(color = "green")
 $export @forms
 nested_html #= "nested"
 $export
-HtmlDefaults = | color String |
+HtmlDefaults = (color String)
 $export
-render_html || -> String:
+render_html {  -> String:
     return "runtime"
-;
+}
 "#,
         )
         .expect("HTML source-backed package root should be written");
@@ -636,13 +636,13 @@ render_html || -> String:
         fs::write(
             &css_root_file,
             r#"$export
-center #String = [$in style:text-align: center;]
+center #String = [in style:text-align: center;]
 $export
-css_runtime || -> String:
+css_runtime {  -> String:
     return "runtime"
-;
+}
 $export
-CssToken = | color String |
+CssToken = (color String)
 css_private #= "private"
 "#,
         )
@@ -676,6 +676,7 @@ css_private #= "private"
             crate::build_system::create_project_modules::source_package_discovery::
                 build_source_package_boundary_indexes(
                     &source_packages,
+                    None,
                     &source_file_kinds,
                     &crate::builder_surface::external_import_providers::registry::
                         ExternalImportProviderRegistry::default(),
@@ -810,6 +811,7 @@ css_private #= "private"
                 module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
                 qualified_reference_targets,
                 module_origin: None,
+                literal_domain: None,
                 public_source_trait_origins: Arc::default(),
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             })
@@ -832,7 +834,6 @@ css_private #= "private"
                 string_table: &mut string_table,
                 path_fork: &mut path_fork,
                 entry_dir,
-                build_profile: FrontendBuildProfile::Dev,
                 file_value_resolution,
                 config_resolution: None,
                 build_config_values: Arc::new(Default::default()),
@@ -1080,7 +1081,7 @@ css_private #= "private"
         let headers = bind_module_headers(
             prepared_syntax,
             &external_package_registry,
-            &ExternalImportResolutionTable::default(),
+            ExternalImportSourceResolutions::default(),
             source_provider_dependencies,
             Some(&self.project_path_resolver),
             &self.source_files,
@@ -1415,7 +1416,7 @@ fn folded_constant_value(
 
 #[test]
 fn moth_template_preparation_produces_private_content_constant() {
-    let (output, _string_table, _span_builder) = prepare_directly("# Heading");
+    let (output, string_table, _span_builder) = prepare_directly("# Heading");
     let header = content_header(&output);
     let declaration = content_constant(&output);
     assert_eq!(
@@ -1451,9 +1452,10 @@ fn moth_template_preparation_produces_private_content_constant() {
     assert_ne!(header.declaration_path, PathId::ROOT);
     assert_eq!(source_owner.source(), output.file_id);
     assert_eq!(declaration.binding_mode, BindingMode::CompileTimeConstant);
-    let ParsedTypeRef::BuiltinString { span } = &declaration.type_annotation else {
-        panic!("expected builtin String annotation");
+    let ParsedTypeRef::Named { name, span, .. } = &declaration.type_annotation else {
+        panic!("expected the predefined String alias annotation");
     };
+    assert_eq!(string_table.resolve(*name), "String");
     assert_eq!(*span, declaration.span);
 }
 #[test]
@@ -1532,16 +1534,6 @@ fn explicit_nested_raw_directive_overrides_moth_template_markdown_default() {
 }
 
 #[test]
-fn explicit_nested_non_formatter_directive_overrides_moth_template_markdown_default() {
-    let (ast, string_table, path_fork) = ast_from_moth_template_source("[$fresh:# Nested]");
-
-    assert_eq!(
-        folded_content_value(&ast, &string_table, &path_fork),
-        "# Nested"
-    );
-}
-
-#[test]
 fn moth_template_compile_time_if_folds_inside_content_constant() {
     let (ast, string_table, path_fork) = ast_from_moth_template_source("[if true: visible]");
 
@@ -1551,7 +1543,7 @@ fn moth_template_compile_time_if_folds_inside_content_constant() {
 #[test]
 fn moth_template_compile_time_collection_loop_folds_inside_content_constant() {
     let (ast, string_table, path_fork) =
-        ast_from_moth_template_source(r#"[loop {"one", "two"} |item|: [item] ]"#);
+        ast_from_moth_template_source(r#"[loop ["one", "two"] |item|: [item] ]"#);
 
     let content = folded_content_value(&ast, &string_table, &path_fork);
     assert!(
@@ -1591,16 +1583,11 @@ fn unescaped_outer_close_diagnostic_flows_through_pipeline_preparation() {
     else {
         panic!("unescaped implicit Moth template close should fail during preparation");
     };
-    let FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-        warnings,
-        diagnostic,
-        ..
-    }) = error
+    let FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError { diagnostic, .. }) = error
     else {
         panic!("unescaped template close must be a source diagnostic");
     };
 
-    assert!(warnings.as_slice().is_empty());
     let diagnostic_bag = diagnostic_view_for_test(diagnostic);
     let diagnostic = diagnostic_bag
         .first()
@@ -1678,7 +1665,7 @@ fn module_root_export_syntax_can_target_moth_template_content() {
 
 #[test]
 fn moth_template_body_sees_flat_html_prelude_constants() {
-    let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[p]")]);
+    let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[p:]")]);
     let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
         "src/intro.mtf",
         &["@core/html/@package.moth", "src/intro.mtf"],
@@ -1848,7 +1835,7 @@ fn html_prelude_constant_does_not_collide_with_an_explicit_qualified_selection()
     // spelled like an `@core/html` prelude constant must not be treated as a collision.
     let fixture = MothTemplateScopeFixture::new(&[
         ("src/docs/home_constants.moth", "p #= \"local p\"\n"),
-        ("src/docs/intro.mtf", "[p][@home_constants p]"),
+        ("src/docs/intro.mtf", "[p:][@home_constants p]"),
     ]);
     let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
         "src/docs/intro.mtf",
@@ -2052,6 +2039,7 @@ fn cross_package_constant_reexport_does_not_enter_the_flat_prelude() {
         declarations: vec![reexported_declaration],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     css_interface
         .validate_for_publication()
@@ -2119,14 +2107,16 @@ fn same_package_constant_reexport_enters_the_flat_prelude() {
             origin: constant_origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::String),
+                type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "from css constants".to_owned(),
                 )),
+                template_sites: Vec::new(),
             }),
         }],
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     };
     css_interface
         .validate_for_publication()
@@ -2516,7 +2506,7 @@ fn moth_template_folded_output_matches_authored_markdown_template() {
     let headers = bind_module_headers(
         prepared_syntax,
         &external_package_registry,
-        &ExternalImportResolutionTable::default(),
+        ExternalImportSourceResolutions::default(),
         &SourceProviderDependencySet::default(),
         Some(&project_path_resolver),
         &crate::compiler_frontend::source::SourceDatabase::empty(),
@@ -2552,7 +2542,6 @@ fn moth_template_folded_output_matches_authored_markdown_template() {
             string_table: &mut string_table,
             path_fork: &mut path_fork,
             entry_dir,
-            build_profile: FrontendBuildProfile::Dev,
             file_value_resolution: None,
             config_resolution: None,
             build_config_values: Arc::new(Default::default()),
@@ -2642,7 +2631,7 @@ fn nested_moth_template_heads_record_ordered_occurrences() {
 /// A newline ends the selection inside a template head too.
 #[test]
 fn newline_between_moth_template_path_and_symbol_records_no_occurrence() {
-    let source = "[@settings\nsite_name]";
+    let source = "[:[@settings\nsite_name]]";
     let (output, _string_table, _span_builder) = prepare_directly(source);
 
     assert!(

@@ -6,29 +6,29 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Core math"]]
-[$in description:["F64 math constants and helper functions."]]
-[$in head:[language_theme_head]]
+[in title:["Core math"]]
+[in description:["F64 constants, numeric selection and mathematical functions."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Core math
 
     `@core/math` provides finite `F64` constants and functions for
-    trigonometry, powers, rounding and clamping. Unlike host math libraries,
-    every result must satisfy Moth's finite-number contract before source code
-    observes it.
+    trigonometry, powers and rounding. Selection and magnitude preserve
+    the input numeric type.
 ]
 
 [section:
     [doc_level:
-        [$in key:math-helpers]
-        [$in title:Math helpers]
-        [$in advanced:[math_advanced]]
+        [in key:math-helpers]
+        [in title:Math helpers]
+        [in advanced:[math_advanced]]
 
         [math_basic]
     ]
@@ -36,9 +36,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../collections/]
-        [$in previous_title:Core collections]
-        [$in next_path:../text/]
-        [$in next_title:Core text]
+        [in previous_path:../collections/]
+        [in previous_title:Core collections]
+        [in next_path:../text/]
+        [in next_title:Core text]
     ]
 ]

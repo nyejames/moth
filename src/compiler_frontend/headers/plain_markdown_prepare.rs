@@ -8,7 +8,6 @@
 
 use crate::compiler_frontend::arena::TokenStats;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::headers::synthetic_content_header::{
     SyntheticContentHeaderInput, synthetic_content_header,
 };
@@ -66,6 +65,7 @@ pub(crate) fn prepare_plain_markdown_file(
         token_stats: TokenStats::default(),
         file_role: FileRole::Normal,
         file_dependency_clauses: Vec::new(),
+        external_package_declarations: Vec::new(),
         structural_file_references: Default::default(),
         qualified_references: Vec::new(),
         dependency_selections: Vec::new(),
@@ -75,7 +75,6 @@ pub(crate) fn prepare_plain_markdown_file(
         const_template_count: 0,
         runtime_fragment_count: 0,
         start_body_binding_spans: rustc_hash::FxHashMap::default(),
-        warnings: DiagnosticBag::new(),
     })
 }
 

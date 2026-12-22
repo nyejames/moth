@@ -85,6 +85,7 @@ pub(super) enum StableNamespaceTypeMember {
 /// enter file visibility.
 #[derive(Clone)]
 pub(super) struct StableReceiverMethod {
+    pub(super) evaluation: crate::compiler_frontend::datatypes::CallableEvaluation,
     pub(super) visible_name: Option<String>,
     pub(super) local_path: PathId,
     pub(super) target: StableFunctionTarget,
@@ -171,10 +172,17 @@ impl StableReceiverMethod {
 pub(super) fn collect_namespace_source_paths(
     record: &NamespaceRecord,
     selected: &mut FxHashSet<PathId>,
+    mut calls: Option<(&FxHashSet<String>, &StringTable, &mut FxHashSet<PathId>)>,
 ) {
-    for member in record.value_members.values() {
+    for (name, member) in &record.value_members {
         if let NamespaceValueMember::SourceDeclaration(target) = member {
-            selected.insert(*target.local_path());
+            let path = *target.local_path();
+            selected.insert(path);
+            if let Some((members, strings, called_paths)) = calls.as_mut()
+                && members.contains(strings.resolve(*name))
+            {
+                called_paths.insert(path);
+            }
         }
     }
     for member in record.type_members.values() {
@@ -183,7 +191,7 @@ pub(super) fn collect_namespace_source_paths(
         }
     }
     for child in record.child_namespaces.values() {
-        collect_namespace_source_paths(child, selected);
+        collect_namespace_source_paths(child, selected, None);
     }
 }
 impl StableFileVisibility {

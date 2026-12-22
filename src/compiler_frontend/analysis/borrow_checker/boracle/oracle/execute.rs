@@ -97,6 +97,16 @@ pub(super) fn execute_block<'problem, 'path>(
         context.trace_index = trace_index;
 
         let result = dispatch_event(context, event)?;
+        if let Err(reason) = conflicts::propagate_capture_subjects(
+            problem,
+            context.place_index,
+            context.state,
+            event,
+            trace_index,
+            context.bounds.max_dynamic_generations,
+        )? {
+            return Ok(EventExecutionResult::Inconclusive(reason));
+        }
         match result {
             EventExecutionResult::Continue => {
                 cursor.event_index += 1;
@@ -227,7 +237,7 @@ fn dispatch_event<'problem, 'path>(
                     use_id, use_row.point, event.point
                 )));
             }
-            match execute_access(context, event, *use_id, None)? {
+            match execute_access(context, event, *use_id)? {
                 AccessExecutionResult::Continue => Ok(EventExecutionResult::Continue),
                 AccessExecutionResult::RuntimeConflict(witness) => {
                     Ok(EventExecutionResult::RuntimeConflict(witness))
@@ -1020,7 +1030,6 @@ pub(super) fn execute_access(
     context: &mut OracleExecutionContext<'_, '_>,
     event: &Event,
     use_id: UseId,
-    call: Option<CallId>,
 ) -> Result<AccessExecutionResult, InfrastructureFailure> {
     let problem = context.problem;
     let place_index = context.place_index;
@@ -1031,6 +1040,8 @@ pub(super) fn execute_access(
     let use_row = require_use(problem, use_id, "access")?;
     require_place(problem, use_row.place, "access place")?;
     let access_kind = use_row.kind.access_kind();
+    let reservation = matches!(&event.kind, EventKind::CallArgument { argument, .. }
+        if argument.reserve_then_activate);
     let binding_destination = use_row.kind.binding_destination();
     let explicit_definition = binding_destination.is_some_and(BindingDestination::defines);
     let pending_result = state.pending_call_results.contains_key(&use_row.place);
@@ -1067,34 +1078,28 @@ pub(super) fn execute_access(
         }
     };
 
-    let mut exercised = conflicts::exercise_capabilities(
-        problem,
-        state,
-        use_row.place,
-        &target,
-        trace_index,
-        call,
-    )?
-    .into_vec();
-    // Explicit Define accesses retire capabilities without reporting conflicts. Update accesses
+    let mut exercised =
+        conflicts::exercise_capabilities(problem, state, use_row.place, &target, trace_index)?
+            .into_vec();
+    // Define accesses retire ordinary capabilities without reporting conflicts. Update accesses
     // retain independent generation-replacement evidence for slots, while updates through an
     // alias remain conflict-checked mutations. Untagged internal writes use the same generation
-    // evidence. The post-hoc interval scan mirrors Define by marking every capability
-    // its target could overlap, not only capabilities already held by its place. This is
-    // bookkeeping only: it marks the scanned entry, it does not extend any capability interval.
+    // evidence. The trace marks the ordinary overlapping capabilities without extending them;
+    // a definition does not exercise an invocation reservation.
     let write_through = binding_destination.is_none_or(|destination| !destination.defines())
         && matches!(existing_state, Some(RuntimePlaceState::Alias { .. }));
     let access_definition = explicit_definition || (use_row.definition && !write_through);
     if access_definition {
-        for capability_id in state.capabilities.keys().copied() {
-            let overlapping = match state.capabilities.get(&capability_id) {
-                Some(capability) => !matches!(
+        for (&capability_id, capability) in &state.capabilities {
+            if capability.source.invocation().is_none()
+                && conflicts::selection_place(problem, capability).is_none()
+                && !conflicts::capture_subject_replaced(problem, capability, use_row.place, &target)
+                && !matches!(
                     conflicts::dynamic_targets_overlap(&target, &capability.target()),
                     conflicts::DynamicOverlap::Disjoint
-                ),
-                None => false,
-            };
-            if overlapping && !exercised.contains(&capability_id) {
+                )
+                && !exercised.contains(&capability_id)
+            {
                 exercised.push(capability_id);
             }
         }
@@ -1122,6 +1127,7 @@ pub(super) fn execute_access(
     // so any non-disjoint target genuinely applies to it. Without one the access is legal and
     // falls through.
     let shared_alias_witness = if !access_definition
+        && !reservation
         && access_kind == AccessKind::Exclusive
         && matches!(
             existing_state,
@@ -1152,7 +1158,9 @@ pub(super) fn execute_access(
             place: use_row.place,
             kind: access_kind,
             target: target.clone(),
+            ancestor_nodes: state.ancestor_nodes(target.node).into_iter().collect(),
             definition: access_definition,
+            reservation,
             exercised: exercised.into_boxed_slice(),
         },
     );
@@ -1244,8 +1252,8 @@ fn execute_loan_issue<'problem>(
             )));
         }
     }
-    // No producer emits a multi-holder loan row: HIR extraction publishes an empty explicit
-    // loan table, every derived loan is single-holder, the deterministic generator emits one
+    // No producer emits a multi-holder loan row: HIR selection loans and every derived loan
+    // are single-holder, the deterministic generator emits one
     // holder and the reducer remaps holders one for one. The static solver applies a row's uses
     // and kills capability-wide with no per-holder model, so there is no per-holder reference
     // semantics to mirror, and the first retirement here would end the whole capability while

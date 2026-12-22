@@ -1,8 +1,9 @@
-increment |value ~I32| -> I32:
+increment {value ~I32  -> I32:
     ~value = value + 1
     return value
-;
+}
 
 x ~= 10
 result = increment(value = ~x)
-~[:function_call_named_args_mutable_success result=[result] x=[x]]
+$runtime
+[:function_call_named_args_mutable_success result=[result] x=[x]]

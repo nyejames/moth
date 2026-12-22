@@ -6,15 +6,16 @@
     doc_level,
     doc_pager,
     sidebar,
-    init_docs_sidebar
+    sync_navigation,
+    sidebar_id
 
-[$in title:["Prelude policy"]]
-[$in description:["The small implicit surface available without explicit dependency clauses."]]
-[$in head:[language_theme_head]]
+[in title:["Prelude policy"]]
+[in description:["The small implicit surface available without explicit dependency clauses."]]
+[in head:[language_theme_head]]
 
-[navbar]
-[sidebar]
-init_docs_sidebar()!
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Prelude policy
 
@@ -26,9 +27,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_level:
-        [$in key:prelude-surface]
-        [$in title:Prelude surface]
-        [$in advanced:[prelude_advanced]]
+        [in key:prelude-surface]
+        [in title:Prelude surface]
+        [in advanced:[prelude_advanced]]
 
         [prelude_basic]
     ]
@@ -36,9 +37,9 @@ init_docs_sidebar()!
 
 [section:
     [doc_pager:
-        [$in previous_path:../css/]
-        [$in previous_title:@core/css]
-        [$in next_path:../io/]
-        [$in next_title:Core IO]
+        [in previous_path:../css/]
+        [in previous_title:@core/css]
+        [in next_path:../io/]
+        [in next_title:Core IO]
     ]
 ]

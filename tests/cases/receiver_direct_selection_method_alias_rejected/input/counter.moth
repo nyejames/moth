@@ -1,7 +1,7 @@
-Counter = |
+Counter = (
     count I32,
-|
+)
 
-tick |this Counter| -> I32:
+tick #{this Counter  -> I32:
     return this.count + 1
-;
+}

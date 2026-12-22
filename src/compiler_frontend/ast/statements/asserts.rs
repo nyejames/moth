@@ -34,12 +34,11 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionConstructionFailure, OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::pending_assertion_message_failure_facts;
+use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
 use crate::compiler_frontend::ast::generic_functions::GenericRequestRange;
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredCallArgument, NumericContinuation,
 };
-use crate::compiler_frontend::ast::statements::functions::ParameterContract;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -175,7 +174,7 @@ pub(crate) fn finish_assert_statement(
     )? {
         return Err(diagnostic.into());
     }
-    let pending = pending_assertion_message_failure_facts(
+    let pending = pending_authored_expression_failure_facts(
         expression_builder.view_owned(message)?,
         &context.template_ir_store.borrow(),
         &*expression_builder,
@@ -247,14 +246,12 @@ pub(crate) fn parse_assert_statement(
             expected_type: ExpectedParameterType::Known(bool_type_id),
             access_mode: ExpectedAccessMode::Shared,
             default_value: None,
-            contract: ParameterContract::Value,
         },
         ParameterExpectation {
             name: Some(message_name),
             expected_type: ExpectedParameterType::Known(message_type_id),
             access_mode: ExpectedAccessMode::Shared,
             default_value: Some(ParameterDefault::Folded(default_message)),
-            contract: ParameterContract::Value,
         },
     ];
 

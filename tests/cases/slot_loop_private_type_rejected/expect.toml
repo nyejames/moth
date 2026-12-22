@@ -1,0 +1,24 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0082", "MOTH-RULE-0082"]
+
+# A slot-loop source type belongs to the exported wrapper's caller contract. An open
+# source reports its collection type.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 3
+column = 33
+
+# A source bound by an earlier application stays in the published pattern and reports
+# the exported declaration.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 2
+path = "input/lib2/@mod.moth"
+line = 4
+column = 17

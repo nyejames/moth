@@ -1,15 +1,16 @@
-DISPLAY_TEXT must:
-    display |This| -> String
-;
+DISPLAY_TEXT = {
+    display {This -> String}
+}
 
-Plain = |
+Plain = (
     text String,
-|
+)
 
-Box type T is DISPLAY_TEXT = |
+Box type T is DISPLAY_TEXT = (
     value T,
-|
+)
 
 bad Box of Plain = Box(Plain("no evidence"))
 
-~[:unreachable [bad.value.text]]
+$runtime
+[:unreachable [bad.value.text]]

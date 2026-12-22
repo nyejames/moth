@@ -13,7 +13,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapEntry, HirVariantField,
 };
-use crate::compiler_frontend::hir::ids::{FieldId, HirValueId, RegionId};
+use crate::compiler_frontend::hir::ids::{ChoiceId, FieldId, HirValueId, RegionId};
 use crate::compiler_frontend::hir::places::HirPlace;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
@@ -77,9 +77,9 @@ macro_rules! define_hir_range {
 }
 
 define_hir_range!(HirValueRange, empty, len);
-define_hir_range!(HirStructFieldRange, len);
-define_hir_range!(HirVariantFieldRange, empty, len);
-define_hir_range!(HirMapEntryRange, len);
+define_hir_range!(HirStructFieldRange);
+define_hir_range!(HirVariantFieldRange, empty);
+define_hir_range!(HirMapEntryRange);
 define_hir_range!(HirStringPieceRange);
 define_hir_range!(HirProjectionRange, empty, len, is_empty);
 
@@ -87,6 +87,12 @@ define_hir_range!(HirProjectionRange, empty, len, is_empty);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HirProjection {
     Field(FieldId),
+    Payload {
+        choice: ChoiceId,
+        variant: usize,
+        field: usize,
+    },
+    OptionInner,
     Index(HirValueId),
 }
 
@@ -413,7 +419,7 @@ impl HirExpressionStore {
             } => ExpressionChildren::Pair([*left, *right].into_iter()),
             HirExpressionKind::UnaryOp { operand, .. } => ExpressionChildren::One(Some(*operand)),
             HirExpressionKind::Cast { source, .. }
-            | HirExpressionKind::VariantPayloadGet { source, .. } => {
+            | HirExpressionKind::OptionPayloadGet { source, .. } => {
                 ExpressionChildren::One(Some(*source))
             }
             HirExpressionKind::StructConstruct { fields, .. } => {
@@ -422,14 +428,38 @@ impl HirExpressionStore {
             HirExpressionKind::Collection(values) => {
                 ExpressionChildren::Values(self.values(*values).iter())
             }
-            HirExpressionKind::VariantConstruct { fields, .. }
-            | HirExpressionKind::RouteConstruct { fields, .. } => {
+            HirExpressionKind::VariantConstruct { fields, .. } => {
                 ExpressionChildren::VariantFields(self.variant_fields(*fields).iter())
             }
             HirExpressionKind::MapLiteral(entries) => ExpressionChildren::MapEntries {
                 entries: self.map_entries(*entries).iter(),
                 pending_value: None,
             },
+        }
+    }
+
+    /// Visit places whose value is carried by this expression, not inputs consumed to compute it.
+    pub(crate) fn try_visit_retained_places<E>(
+        &self,
+        value: HirValueId,
+        visit: &mut impl FnMut(&HirPlace, HirValueId) -> Result<(), E>,
+    ) -> Result<(), E> {
+        use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
+        use crate::compiler_frontend::hir::expressions::ValueKind;
+        let expression = self.expression(value);
+        match &expression.kind {
+            HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
+                visit(place, value)
+            }
+            HirExpressionKind::OptionPayloadGet { source, .. }
+            | HirExpressionKind::Cast {
+                source,
+                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+            } => self.try_visit_retained_places(*source, visit),
+            kind if kind.is_aggregate_construction() => self
+                .child_values(value)
+                .try_for_each(|child| self.try_visit_retained_places(child, visit)),
+            _ => Ok(()),
         }
     }
 
@@ -651,38 +681,6 @@ impl HirExpressionStore {
             building.accounting.growths[5] += 1;
         }
         building.string_pieces.extend_from_slice(pieces);
-        Ok(range)
-    }
-
-    pub(crate) fn append_projections(
-        &mut self,
-        projections: &[HirProjection],
-        span: Option<SourceSpan>,
-    ) -> Result<HirProjectionRange, HirConstructionFailure> {
-        let resource = HirCapacityResource::PlaceProjections;
-        let range = self.checked_side_range(
-            self.projection_slice().len(),
-            projections.len(),
-            resource,
-            span,
-            self.test_limit(resource),
-        )?;
-        let building = self.building_mut()?;
-        #[cfg(any(test, feature = "benchmark_counters"))]
-        let old_capacity = building.projections.capacity();
-        building
-            .projections
-            .try_reserve(projections.len())
-            .map_err(|error| {
-                Self::infrastructure_failure(format!(
-                    "could not reserve HIR place projections: {error}"
-                ))
-            })?;
-        #[cfg(any(test, feature = "benchmark_counters"))]
-        if building.projections.capacity() > old_capacity {
-            building.accounting.growths[6] += 1;
-        }
-        building.projections.extend_from_slice(projections);
         Ok(range)
     }
 
@@ -1246,7 +1244,9 @@ impl DoubleEndedIterator for PlaceIndexValues<'_> {
 fn index_value(projection: &HirProjection) -> Option<HirValueId> {
     match projection {
         HirProjection::Index(index) => Some(*index),
-        HirProjection::Field(_) => None,
+        HirProjection::Field(_) | HirProjection::Payload { .. } | HirProjection::OptionInner => {
+            None
+        }
     }
 }
 

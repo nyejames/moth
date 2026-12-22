@@ -1,14 +1,18 @@
-Label = |
+Label = (
     text String,
-|
+)
 
-to_string |this Label| -> String:
+to_string {this Label  -> String:
     return this.text
-;
+}
 
 Label must CASTABLE_TO_STRING
 
 label = Label(text = "hello")
-message String = cast label
+one #{-> I32: return 1}
+take {text String, n I32 -> String: return [:[text][n]]}
+message String = take(cast label, one())
 
-~[:user same-file string: [message]]
+matches = take(cast label, one()) is "hello1" and true
+$runtime
+[:user same-file string: [message]/[matches]]

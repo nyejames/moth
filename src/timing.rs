@@ -35,7 +35,7 @@
 //! It must not import or depend on frontend, analysis, IR, or backend modules.
 
 #[cfg(feature = "timers")]
-mod enabled;
+pub(crate) mod enabled;
 
 #[cfg(feature = "timers")]
 /// Re-exported for facade macros and timing tests; many names are unused in
@@ -104,7 +104,7 @@ pub(crate) use enabled::record_counter;
 #[cfg(feature = "benchmark_counters")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CounterOutputMode {
-    /// Collect counters but print no counter stdout.
+    /// No command collection or stdout; explicit raw sessions may still collect.
     Off,
     /// Stable counter lines plus a concise grouped summary.
     Summary,
@@ -177,6 +177,19 @@ pub(crate) fn emit_bench_counter_line(name: &'static str, value: f64, output_sup
     }
 }
 
+/// Probe the benchmark-counter channel before accumulating a counter.
+#[macro_export]
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+macro_rules! timing_counters_active {
+    () => {{ $crate::timing::enabled::runtime::counters_active() }};
+}
+
+#[macro_export]
+#[cfg(all(feature = "benchmark_counters", not(feature = "timers")))]
+macro_rules! timing_counters_active {
+    () => {{ $crate::timing::current_counter_output_mode().emits_bench_counter_lines() }};
+}
+
 /// Record one benchmark counter observation at a production call site.
 ///
 /// Counter storage requires both `timers` and `benchmark_counters`. In every
@@ -199,6 +212,10 @@ macro_rules! counter_observation {
 // ---------------------------------------------------------------------------
 //  Timing facade macros
 // ---------------------------------------------------------------------------
+
+/// Probe whether the current command collects a typed metric, without starting a clock.
+#[cfg(feature = "detailed_timers")]
+pub(crate) use enabled::runtime::metric_active as timing_metric_active;
 
 /// Time one expression and record a stable metric.
 ///

@@ -1,0 +1,141 @@
+@fixture.js install_key_fixture, make_handle, read_handle, start_cell_count, stop_cell_count, fail_with_message
+@provider preserve_text, id_generic, wrap_generic
+Pair = (left String, right String)
+observe {-> String, Error!:
+    install_key_fixture()
+    input ~= io.input.new()!
+    io.input.update(~input)
+    opt = io.input.last_key_pressed(input)
+    left = if opt is |first| then first else "missing"
+    right = if opt is |second| then second else "missing"
+    source = Pair(left, right)
+    changed ~= copy source
+    ~changed.left.push('!')
+    io.input.close(~input)
+    return [:[changed.left]/[changed.right]]
+}
+handle = make_handle()
+valid = read_handle(handle)
+result = observe() catch then "host error"
+$runtime
+[:[valid]|[result]]
+$runtime
+[:[preserve_text("linked")]]
+
+id {value String -> String:
+    return value
+}
+observe_pair {left String, right String -> String:
+    graph = Pair(left, right)
+    cloned ~= copy graph
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[left]]
+}
+spread_local {a String, b String -> String:
+    return observe_pair(id(a), id(b))
+}
+spread_linked {a [Char], b String -> String:
+    return observe_pair(id_generic(a), id_generic(b))
+}
+repeated {text String -> String:
+    return [:[spread_local(text, text)]|[spread_linked(text, text)]]
+}
+const_id #{value String -> String:
+    return value
+}
+const_spread #{a String, b String -> String:
+    left = const_id(a)
+    right = const_id(b)
+    graph = Pair(left, right)
+    cloned ~= copy graph
+    ~cloned.left.push('!')
+    return [:[cloned.left]/[cloned.right]/[left]]
+}
+const_repeated #{text String -> String:
+    return const_spread(text, text)
+}
+shared #String = const_repeated("Hi")
+distinct #String = const_spread("Hi", "Hi")
+$runtime
+[:[shared]|[repeated("Hi")]|[distinct]|[spread_local("Hi", "Hi")]|[spread_linked("Hi", "Hi")]]
+
+Cell = (text String)
+observed_length {text String -> I32:
+    box = Cell(text)
+    return box.text.length()
+}
+inspected_builder {iterations I32 -> String:
+    text ~= ""
+    loop 0 to iterations {
+        if observed_length(text) is text.length() {
+            ~text = [:x[text]]
+        }
+    }
+    return text
+}
+label {text String -> String, String:
+    return text, "fresh"
+}
+keep_only_fresh {text String -> Cell:
+    ignored, independent = label(text)
+    return Cell(independent)
+}
+alias_or_raise {text String, succeeds Bool -> String, String!:
+    if succeeds {
+        return text
+    }
+    return! "fresh"
+}
+retain_only_error {text String, succeeds Bool -> I32:
+    result = alias_or_raise(text, succeeds) catch |payload| {
+        retained = Cell(payload)
+        return retained.text.length()
+    }
+    return result.length()
+}
+start_cell_count()
+built = inspected_builder(3)
+builder_cells = stop_cell_count()
+start_cell_count()
+independent = keep_only_fresh("unretained")
+result_cells = stop_cell_count()
+$runtime
+[:[built]/[builder_cells]|[independent.text]/[result_cells]]
+start_cell_count()
+lane = retain_only_error("unretained", false)
+lane_cells = stop_cell_count()
+start_cell_count()
+other_lane = retain_only_error("unretained", true)
+other_lane_cells = stop_cell_count()
+$runtime
+[:[lane]/[lane_cells]|[other_lane]/[other_lane_cells]]
+
+linked_collection {seed String -> String:
+    text = [..seed]
+    list = wrap_generic(text)
+    first = list.get(0) catch then "none"
+    return observe_pair(text, first)
+}
+foreign_ingress {-> String:
+    result = fail_with_message() catch |failure| {
+        return observe_pair(failure.message, failure.message)
+    }
+    return result
+}
+$runtime
+[:[linked_collection("Hi")]|[foreign_ingress()]]
+
+compact_alias_builder {count I32 -> String:
+    text ~= ""
+    writer ~= text
+    loop 0 to count {
+        next ~= [:x[writer]]
+        ~writer = next
+    }
+    return writer
+}
+start_cell_count()
+alias_built = compact_alias_builder(3)
+alias_cells = stop_cell_count()
+$runtime
+[:[alias_built]/[alias_cells]]

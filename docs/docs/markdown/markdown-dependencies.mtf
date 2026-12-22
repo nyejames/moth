@@ -1,68 +1,26 @@
-Plain Markdown content is bound with the same extensionless source dependency clause syntax as Moth and moth template source assets.
-
-### Dependency syntax
+### Rendering, reading and downloading
 
 [codeblock, $code "moth":
-    @docs/intro
+    article #= @docs/intro.md::Content
+    source #= @docs/intro.md::Utf8
+    download #= @docs/intro.md
 
-    [: [intro.content] ]
+    [$html:<article>[article]</article>]
+    [$html:<a href="[download]">Download Markdown</a>]
 ]
 
-A bare namespace clause exposes `content` as a field. A direct selection binds it directly:
+Use `source` when you want the original Markdown text. Use `article` for
+HTML. Neither selection publishes the original bytes. The link does that.
 
-[codeblock, $code "moth":
-    @docs/intro content as intro_html
+File paths start at the module root. The extension distinguishes
+`intro.md` from `intro.mtf` or a helper called `intro.moth`. To share a
+rendered document across a module boundary, export a constant from a
+facade. An extensionless import can't select the document. See
+@../resources/#file-paths (File paths).
 
-    [: [intro_html] ]
-]
+### Links inside the document
 
-### Aliases
-
-Use `as` to give the bound content a local name. This is the standard form when multiple content files are depended on by the same page.
-
-### Insertion into templates and pages
-
-Insert the bound content into a template body. The caller decides where it appears. Bound content does not become a page fragment automatically.
-
-### Dependency paths and module visibility
-
-Content dependency clauses follow the same path resolution and module visibility rules as normal source dependency clauses. Both `@intro` and `@docs/intro` resolve from the declaring file's owning module root; the latter selects `docs/intro` below that root. `@./...` has no supported meaning. Cross-module consumers can bind the content only when the applicable facade re-exports it with `$export`.
-
-### No automatic page fragment
-
-Binding a `.md` file and inserting its content into a template does not create a page fragment. Only direct top-level templates in an entry-selected module root become page fragments.
-
-### Explicit extensions are rejected for source content
-
-[codeblock, $code "moth":
-    @docs/intro.md content
-]
-
-This is rejected with `MOTH-IMPORT-0024`. Use `@docs/intro` without the `.md` extension.
-
-### The same content as a file value
-
-The explicit-extension spelling that a clause rejects is valid in expression position, where it evaluates to the same rendered `content` string:
-
-[codeblock, $code "moth":
-    license #= @legal/license.md
-]
-
-Both forms name one compiled file and one `content` value, and plain Markdown links and images inside the file stay literal and untracked either way. See @../resources/#file-values (File values).
-
-### Dependency tracking
-
-Bound content participates in normal dependency tracking. The `.md` file is compiled before the declaring file uses its `content` constant.
-
-### Distinction from resource dependencies
-
-A `.md` content dependency clause is not a resource reference. It produces a compile-time
-`content #String` constant. Markdown links and images inside the file render literal `href` and
-`src` values: they are not resources, and they are not rewritten. Write a Moth file path when a
-file should become a resource-bearing `String` and take part in resource output.
-
-### Concepts related to Markdown dependencies
-
-- For the rendering contract see @#rendering-contract (Rendering contract).
-- For choosing between formats see @#choosing-a-content-format (Choosing a content format).
-- For dependency path resolution see @../packages/#dependency-paths (Dependency paths).
+The renderer keeps ordinary Markdown links and image targets as written.
+Moth doesn't follow them to find files or rewrite them for the output
+page. If you need tracked resources, use a @../moth-templates/
+(Moth template file) with explicit file expressions.

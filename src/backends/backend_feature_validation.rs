@@ -19,9 +19,7 @@ use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::UnsupportedBackendFeatureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, TypeDefinition,
-};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{BuiltinTypeKey, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -82,13 +80,25 @@ pub fn validate_hir_backend_feature_support(
 
     match input.target {
         BackendTarget::Wasm => {
-            // Route recipes have no Wasm representation and must be rejected before lowering.
-            validate_wasm_constructor_routes(
-                input.hir,
-                reachability.backend_selection().blocks(),
-                input.target,
-                string_table,
-            )?;
+            // Only compact String has native length and push. Vector creation for empty String
+            // collections does not support length or mutation, including vectors of fixed rows.
+            if let Some(call) = reachability
+                .reachable_external_calls
+                .iter()
+                .filter(|call| {
+                    call.generated_collection_call
+                        && support::classify_text_call(call.function_id, call.first_operand_type)
+                            .is_none()
+                })
+                .min_by_key(|call| call.span.is_none())
+            {
+                return Err(types_borrows_targets::unsupported_backend_feature(
+                    string_table.intern(input.target.as_str()),
+                    UnsupportedBackendFeatureReason::NonEmptyCollections,
+                    call.span,
+                ));
+            }
+
             // Keep the fixed-value type-shape check ahead of the remaining Wasm operation gates.
             validate_fixed_width_scalar_values(
                 input.hir,
@@ -412,28 +422,6 @@ fn validate_wasm_cross_module_calls(
     Err(diagnostic)
 }
 
-/// Rejects reachable route recipes before a target-specific lowerer sees them.
-fn validate_wasm_constructor_routes(
-    hir: &HirModule,
-    reachable_blocks: &FxHashSet<BlockId>,
-    target: BackendTarget,
-    string_table: &mut DiagnosticStringBuilder,
-) -> Result<(), DiagnosticDraft> {
-    let Some(occurrence) = first_reachable_constructor_route(hir, reachable_blocks) else {
-        return Ok(());
-    };
-    let backend_name = string_table.intern(match target {
-        BackendTarget::Wasm => "Wasm",
-        BackendTarget::Js => "JavaScript",
-    });
-    let diagnostic = types_borrows_targets::unsupported_backend_feature(
-        backend_name,
-        UnsupportedBackendFeatureReason::ConstructorRoutes,
-        occurrence.span,
-    );
-    Err(diagnostic)
-}
-
 /// Reports the first reachable unsupported hashmap operation for the Wasm target.
 ///
 /// WHAT: hashmap literals and operations are valid HIR, but Wasm lowering does not
@@ -513,7 +501,9 @@ fn wasm_supports_runtime_cast(runtime_cast: &ReachableRuntimeCastUse) -> bool {
                     )
                 )
         }
-        BuiltinCastPolicyId::ByteToU8 | BuiltinCastPolicyId::U8ToByte => true,
+        BuiltinCastPolicyId::ByteToU8
+        | BuiltinCastPolicyId::U8ToByte
+        | BuiltinCastPolicyId::FoldedCollectionCapacityErasure => true,
         _ => false,
     }
 }
@@ -1200,6 +1190,7 @@ struct UnsupportedShapeOccurrence {
 /// WHY: spanless HIR is legitimate (generated or synthetic), so it must still be rejected.
 #[derive(Default)]
 struct UnsupportedShapeSearch {
+    projected_text_edit: Option<UnsupportedShapeOccurrence>,
     authored: Option<UnsupportedShapeOccurrence>,
     spanless: Option<UnsupportedShapeOccurrence>,
 }
@@ -1215,7 +1206,7 @@ impl UnsupportedShapeSearch {
     }
 
     fn preferred(self) -> Option<UnsupportedShapeOccurrence> {
-        self.authored.or(self.spanless)
+        self.projected_text_edit.or(self.authored).or(self.spanless)
     }
 }
 
@@ -1239,7 +1230,20 @@ fn search_statement(
             }
             search_expression(hir, type_environment, *value, search);
         }
-        HirStatementKind::Call { args, .. } => {
+        HirStatementKind::Call { target, args, .. } => {
+            if let CallTarget::External(crate::compiler_frontend::external_packages::ExternalFunctionId::CollectionPushGrowable) = target
+                && let Some(receiver) = expressions.values(*args).first()
+                && let receiver = expressions.expression(*receiver)
+                && receiver.ty == type_environment.builtins().string
+                && matches!(receiver.kind, HirExpressionKind::Load(place) if !place.projections.is_empty())
+            {
+                // A text handle is rewritten through its receiver, so report the unsupported
+                // write-through site instead of an earlier construction of the enclosing value.
+                search.projected_text_edit.get_or_insert(UnsupportedShapeOccurrence {
+                    reason: UnsupportedBackendFeatureReason::ProjectedPlaces,
+                    span: statement.span.or(receiver.span),
+                });
+            }
             for value in expressions.values(*args) {
                 search_expression(hir, type_environment, *value, search);
             }
@@ -1266,7 +1270,7 @@ fn search_statement(
                 search_expression(hir, type_environment, *right, search);
             }
         },
-        HirStatementKind::LoopStepFailure { .. } => {}
+        HirStatementKind::LoopStepFailure { .. } | HirStatementKind::ReserveCallOperand { .. } => {}
         HirStatementKind::RangeCandidate {
             current, step, end, ..
         } => {
@@ -1395,14 +1399,25 @@ fn search_expression(
             }
             HirExpressionKind::StructConstruct { .. }
             | HirExpressionKind::Range { .. }
-            | HirExpressionKind::VariantPayloadGet { .. } => {
+            | HirExpressionKind::OptionPayloadGet { .. } => {
                 search.record(
                     UnsupportedBackendFeatureReason::StructRangeVariantPayloadExpressions,
                     expression.span,
                 );
             }
             HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) => {
-                if !expressions.projections(place.projections).is_empty() {
+                if matches!(expression.kind, HirExpressionKind::Copy(_))
+                    && expressions.projections(place.projections).is_empty()
+                    && is_custom_aggregate(expression.ty, type_environment)
+                {
+                    search.record(
+                        UnsupportedBackendFeatureReason::CustomTypeCopy,
+                        expression.span,
+                    );
+                }
+                if !expressions.projections(place.projections).is_empty()
+                    && super::wasm::support::text_scalar_projection(hir, *place).is_none()
+                {
                     search.record(
                         UnsupportedBackendFeatureReason::ProjectedPlaces,
                         expression.span,
@@ -1410,6 +1425,15 @@ fn search_expression(
                 }
             }
             HirExpressionKind::BinOp { left, op, right } => {
+                if matches!(op, HirBinOp::Eq | HirBinOp::Ne)
+                    && (is_custom_aggregate(expressions.expression(*left).ty, type_environment)
+                        || is_custom_aggregate(expressions.expression(*right).ty, type_environment))
+                {
+                    search.record(
+                        UnsupportedBackendFeatureReason::CustomTypeEquality,
+                        expression.span,
+                    );
+                }
                 if let HirBinOp::StringAppend = op {
                     for chunk_id in [*left, *right] {
                         let chunk = expressions.expression(chunk_id);
@@ -1429,16 +1453,26 @@ fn search_expression(
             | HirExpressionKind::StringLiteral(_)
             | HirExpressionKind::StructuralString { .. }
             | HirExpressionKind::Cast { .. }
-            | HirExpressionKind::MapLiteral(_)
-            | HirExpressionKind::RouteConstruct { .. } => {}
+            | HirExpressionKind::MapLiteral(_) => {}
         }
         next = expressions.push_child_values_in_source_order(current, &mut pending, |child| child);
     }
 }
 
+/// Wasm's handle operations cannot implement nominal value equality or graph copy.
+fn is_custom_aggregate(mut type_id: TypeId, type_environment: &TypeEnvironment) -> bool {
+    while let Some(inner) = type_environment.option_inner_type(type_id) {
+        type_id = inner;
+    }
+    matches!(
+        type_environment.get(type_id),
+        Some(TypeDefinition::Custom(_) | TypeDefinition::GenericInstance(_))
+    )
+}
+
 /// Whether a template chunk is a value that Wasm string lowering cannot render.
 ///
-/// WHAT: string literals and integer scalars render; other scalar, unit, and bool chunks do not.
+/// WHAT: text, characters and integer scalars render. Other scalar, unit and bool chunks do not.
 /// WHY: mirrors the chunk classes that `lower_string_concat_expression` rejects.
 fn is_unsupported_string_chunk(chunk: &HirExpression, type_environment: &TypeEnvironment) -> bool {
     if matches!(chunk.kind, HirExpressionKind::StringLiteral(_)) {
@@ -1454,7 +1488,7 @@ fn is_unsupported_string_chunk(chunk: &HirExpression, type_environment: &TypeEnv
     };
     matches!(
         class,
-        HirTypeClass::Unit | HirTypeClass::Bool | HirTypeClass::Char | HirTypeClass::FixedScalar(_)
+        HirTypeClass::Unit | HirTypeClass::Bool | HirTypeClass::FixedScalar(_)
     )
 }
 
@@ -1486,7 +1520,6 @@ impl ReachableTypeOccurrences {
 
 struct TypeOccurrenceSearch<'predicate, IsUnsupported> {
     is_unsupported: &'predicate mut IsUnsupported,
-    reject_constructor_routes: bool,
     spanless_fallback: Option<ReachableTypeOccurrence>,
     unsupported_count: usize,
 }
@@ -1495,10 +1528,9 @@ impl<'predicate, IsUnsupported> TypeOccurrenceSearch<'predicate, IsUnsupported>
 where
     IsUnsupported: FnMut(TypeId) -> bool,
 {
-    fn new(is_unsupported: &'predicate mut IsUnsupported, reject_constructor_routes: bool) -> Self {
+    fn new(is_unsupported: &'predicate mut IsUnsupported) -> Self {
         TypeOccurrenceSearch {
             is_unsupported,
-            reject_constructor_routes,
             spanless_fallback: None,
             unsupported_count: 0,
         }
@@ -1551,19 +1583,7 @@ fn first_unsupported_module_occurrence<IsUnsupported>(
 where
     IsUnsupported: FnMut(TypeId) -> bool,
 {
-    first_unsupported_module_occurrence_with_routes(module, reachable_blocks, is_unsupported, false)
-}
-
-fn first_unsupported_module_occurrence_with_routes<IsUnsupported>(
-    module: &HirModule,
-    reachable_blocks: &FxHashSet<BlockId>,
-    is_unsupported: &mut IsUnsupported,
-    reject_constructor_routes: bool,
-) -> ReachableTypeOccurrences
-where
-    IsUnsupported: FnMut(TypeId) -> bool,
-{
-    let mut search = TypeOccurrenceSearch::new(is_unsupported, reject_constructor_routes);
+    let mut search = TypeOccurrenceSearch::new(is_unsupported);
     let mut authored = None;
 
     'blocks: for block in &module.blocks {
@@ -1603,21 +1623,6 @@ where
     search.finish(authored)
 }
 
-/// Finds the first reachable route formation for Wasm's target-specific route gate.
-fn first_reachable_constructor_route(
-    module: &HirModule,
-    reachable_blocks: &FxHashSet<BlockId>,
-) -> Option<ReachableTypeOccurrence> {
-    let mut no_unsupported_types = |_| false;
-    first_unsupported_module_occurrence_with_routes(
-        module,
-        reachable_blocks,
-        &mut no_unsupported_types,
-        true,
-    )
-    .preferred()
-}
-
 /// Finds a reachable function whose return type a type-shape gate rejects.
 ///
 /// WHAT: scans reachable functions in module order after block occurrences.
@@ -1632,7 +1637,7 @@ fn first_unsupported_function_signature_occurrence<IsUnsupported>(
 where
     IsUnsupported: FnMut(TypeId) -> bool,
 {
-    let mut search = TypeOccurrenceSearch::new(is_unsupported, false);
+    let mut search = TypeOccurrenceSearch::new(is_unsupported);
     let mut authored = None;
 
     for function in &module.functions {
@@ -1686,6 +1691,7 @@ where
             .values(*args)
             .iter()
             .find_map(|arg| first_unsupported_expression_occurrence(*arg, module, search)),
+        HirStatementKind::ReserveCallOperand { .. } => None,
         HirStatementKind::Expr(value) | HirStatementKind::PushRuntimeFragment { value, .. } => {
             first_unsupported_expression_occurrence(*value, module, search)
         }
@@ -1864,13 +1870,7 @@ where
         HirTerminator::Match { scrutinee, arms } => {
             first_unsupported_expression_occurrence(*scrutinee, module, search).or_else(|| {
                 arms.iter().find_map(|arm| {
-                    first_unsupported_pattern_occurrence(&arm.pattern, module, search).or_else(
-                        || {
-                            arm.guard.and_then(|guard| {
-                                first_unsupported_expression_occurrence(guard, module, search)
-                            })
-                        },
-                    )
+                    first_unsupported_pattern_occurrence(&arm.pattern, module, search)
                 })
             })
         }
@@ -1893,7 +1893,7 @@ where
 /// Finds the first unsupported pattern value in a match arm.
 ///
 /// WHY: a pattern's literal, option payload or relational value is a lowered expression with its
-///      own semantic type, so it is scanned with the same predicate as an arm guard.
+///      own semantic type, so it is scanned like other expressions.
 fn first_unsupported_pattern_occurrence<IsUnsupported>(
     pattern: &HirPattern,
     module: &HirModule,
@@ -1940,15 +1940,6 @@ where
     let expressions = &module.expressions;
     while let Some(current) = next.take().or_else(|| pending.pop()) {
         let expression = expressions.expression(current);
-        if search.reject_constructor_routes
-            && matches!(expression.kind, HirExpressionKind::RouteConstruct { .. })
-        {
-            // Spanless routes yield no occurrence: skip their children, keep scanning siblings.
-            if let Some(occurrence) = search.record(expression.span) {
-                return Some(occurrence);
-            }
-            continue;
-        }
         if let Some(occurrence) = search.check(expression.ty, expression.span) {
             return Some(occurrence);
         }
@@ -2046,23 +2037,16 @@ impl<'environment> BackendTypeFacts<'environment> {
                     visit.contains_fixed_scalar = true
                 }
             }
-            TypeDefinition::Struct(struct_definition) => {
-                // The designated canonical Error classifies as an Error leaf: its runtime
-                // representation belongs to the specific Error-value gate, so its own field
-                // shapes (such as the `code` scalar) contribute no fixed-scalar or Number facts
-                // to outer aggregate classification.
+            TypeDefinition::Custom(definition) => {
+                // The canonical Error is a leaf for backend feature validation. Its runtime
+                // representation is checked by the separate Error-value gate.
                 if self.error_type_id != Some(type_id) {
-                    for field in struct_definition.fields.iter() {
-                        visit.merge(self.visit(field.type_id));
-                    }
-                }
-            }
-            TypeDefinition::Choice(choice_definition) => {
-                for variant in choice_definition.variants.iter() {
-                    let ChoiceVariantPayloadDefinition::Record { fields } = &variant.payload else {
-                        continue;
-                    };
-                    for field in fields.iter() {
+                    for field in definition.fields.iter().chain(
+                        definition
+                            .variants
+                            .iter()
+                            .flat_map(|variant| variant.payload.iter()),
+                    ) {
                         visit.merge(self.visit(field.type_id));
                     }
                 }
@@ -2093,9 +2077,7 @@ impl<'environment> BackendTypeFacts<'environment> {
                     visit.merge(self.visit(base_type_id));
                 }
             }
-            TypeDefinition::External(_)
-            | TypeDefinition::GenericParameter(_)
-            | TypeDefinition::AnonymousConstRecordMarker => {}
+            TypeDefinition::External(_) | TypeDefinition::GenericParameter(_) => {}
         }
 
         visit

@@ -24,25 +24,25 @@
 -- `pending` and `dependent_fallback` stay unannotated so both origins are
 -- genuinely pending until their I32 receivers resolve them.
 
-recover_fragment |value I32| -> I32, Error!:
+recover_fragment {value I32  -> I32, Error!:
     return! Error("whole fragment failed")
-;
+}
 
-succeed_fragment |value I32| -> I32, Error!:
+succeed_fragment {value I32  -> I32, Error!:
     return value + 1
-;
+}
 
-recover_u64_fragment |value I32| -> U64, Error!:
+recover_u64_fragment {value I32  -> U64, Error!:
     return! Error("u64 fragment failed")
-;
+}
 
-succeed_u64_fragment |value I32| -> U64, Error!:
+succeed_u64_fragment {value I32  -> U64, Error!:
     return 41
-;
+}
 
-receive_u64 |value U64| -> String:
+receive_u64 {value U64  -> String:
     return cast value
-;
+}
 
 pending = 1
 
@@ -61,12 +61,13 @@ u64_success = succeed_u64_fragment(pending) + 1 catch then 0
 -- their Some(I32) site and must still own the numeric-dependent produced value.
 dependent_fallback = 2
 fallback_inline = recover_fragment(dependent_fallback) + 10 catch then dependent_fallback
-fallback_block = recover_fragment(dependent_fallback) + 10 catch:
+fallback_block = recover_fragment(dependent_fallback) + 10 catch {
     then dependent_fallback
-;
+}
 known_inline = recover_fragment(dependent_fallback) catch then dependent_fallback
-known_block = recover_fragment(dependent_fallback) catch:
+known_block = recover_fragment(dependent_fallback) catch {
     then dependent_fallback
-;
+}
 
-~[:scalar fragment catch reversed=[reversed_failure]/[reversed_success] division=[division_failure]/[division_success] u64=[receive_u64(u64_failure)]/[receive_u64(u64_success)] fallback=[fallback_inline]/[fallback_block] known=[known_inline]/[known_block]]
+$runtime
+[:scalar fragment catch reversed=[reversed_failure]/[reversed_success] division=[division_failure]/[division_success] u64=[receive_u64(u64_failure)]/[receive_u64(u64_success)] fallback=[fallback_inline]/[fallback_block] known=[known_inline]/[known_block]]

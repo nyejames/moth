@@ -1,0 +1,112 @@
+@lib points
+@lib logos
+@lib empties
+@lib nothing
+@lib gate
+@lib numbers
+@lib pair
+@lib rows
+
+-- Completed imported values keep a slot default's private dependency, both resources and empty members.
+p #= [points:]
+l #= [logos:]
+e #= [empties, []:]
+g #[I32] = [gate:[in flag:]]
+
+-- Local twins for the imported typed collection wrappers.
+numbers_local #[I32] = [:[0][from 1 = [7]]]
+pair_local #[I32] = [:[from 1][from 2]]
+rows_local #[[I32]] = [:[[0]][from]]
+
+render_values {values [I32] -> String:
+    return [loop values |value|:<[value]>]
+}
+
+-- Runtime applications copy the published value before a later mutation.
+copy_filled {n I32 -> String:
+    imported_original = [numbers, n:]
+    imported_changed ~[I32] = [numbers, n:]
+    ~imported_changed.push(9)
+    imported_second = [numbers, n:]
+    local_original = [numbers_local, n:]
+    local_changed ~[I32] = [numbers_local, n:]
+    ~local_changed.push(9)
+    local_second = [numbers_local, n:]
+    return [:I[render_values(imported_original)]/[render_values(imported_changed)]/[render_values(imported_second)]|L[render_values(local_original)]/[render_values(local_changed)]/[render_values(local_second)]]
+}
+
+copy_default {-> String:
+    imported_original = [numbers:]
+    imported_changed ~[I32] = [numbers:]
+    ~imported_changed.push(9)
+    imported_second = [numbers:]
+    local_original = [numbers_local:]
+    local_changed ~[I32] = [numbers_local:]
+    ~local_changed.push(9)
+    local_second = [numbers_local:]
+    return [:I[render_values(imported_original)]/[render_values(imported_changed)]/[render_values(imported_second)]|L[render_values(local_original)]/[render_values(local_changed)]/[render_values(local_second)]]
+}
+
+-- A copy read keeps its value when a later child mutates the source.
+grow {items ~[I32] -> I32:
+    ~items.push(4)
+    return items.length()
+}
+copy_read {-> String:
+    imported_source ~[I32] = [3]
+    imported = [rows:[copy imported_source][[grow(~imported_source)]]]
+    local_source ~[I32] = [3]
+    local = [rows_local:[copy local_source][[grow(~local_source)]]]
+    return [:I[loop imported |row|:[render_values(row)]]/[render_values(imported_source)]|L[loop local |row|:[render_values(row)]]/[render_values(local_source)]]
+}
+
+-- An earlier fill effect stands when a later fill fails during construction.
+bump {count ~I32 -> I32:
+    ~count += 1
+    return count
+}
+
+fallible_fill {fail Bool -> I32, Error!:
+    if fail {
+        return! Error("fill failed", 1)
+    }
+    return 5
+}
+
+attempt_imported {fail Bool, target ~[I32], count ~I32 -> I32, Error!:
+    ~target = [pair, bump(~count), fallible_fill(fail)!:]
+    return target.length()
+}
+
+attempt_local {fail Bool, target ~[I32], count ~I32 -> I32, Error!:
+    ~target = [pair_local, bump(~count), fallible_fill(fail)!:]
+    return target.length()
+}
+
+construction_outcome {fail Bool -> String:
+    imported_count ~= 0
+    imported_target ~[I32] = [4]
+    local_count ~= 0
+    local_target ~[I32] = [4]
+    imported_outcome = attempt_imported(fail, ~imported_target, ~imported_count) catch then -1
+    local_outcome = attempt_local(fail, ~local_target, ~local_count) catch then -1
+    return [:I[imported_outcome]/[render_values(imported_target)]/[imported_count]|L[local_outcome]/[render_values(local_target)]/[local_count]]
+}
+
+kept #= [numbers:]
+spread = [..kept, ..kept]
+
+$runtime
+[:[p.length()][loop p |point|:[point.x]]|[l.length()][loop l |row|:[loop row |url|:<[url]>]]|[e.length()][loop e |row|:[row.length()]]|<[nothing:x]>|[g.length()]]
+$runtime
+[:[spread.length()]|[kept.length()]|[render_values(kept)]]
+$runtime
+[:[copy_filled(5)]]
+$runtime
+[:[copy_default()]]
+$runtime
+[:[construction_outcome(false)]]
+$runtime
+[:[construction_outcome(true)]]
+$runtime
+[:[copy_read()]]

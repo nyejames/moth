@@ -2,9 +2,9 @@
 -- Passing the same mutable place to two mutable parameters triggers
 -- MOTH-BORROW-0002: Multiple mutable borrows.
 
-touch |a ~I32, b ~I32|:
+touch {a ~I32, b ~I32 :
     io.line("ok")
-;
+}
 
 x ~= 1
 touch(~x, ~x)

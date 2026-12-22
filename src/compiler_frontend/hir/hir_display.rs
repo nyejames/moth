@@ -9,8 +9,7 @@
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::definitions::{
-    BuiltinTypeDefinition, ChoiceTypeDefinition, ConstructedTypeDefinition, FunctionTypeDefinition,
-    StructTypeDefinition, TypeDefinition,
+    BuiltinTypeDefinition, ConstructedTypeDefinition, FunctionTypeDefinition, TypeDefinition,
 };
 #[cfg(any(test, feature = "show_hir"))]
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -319,6 +318,12 @@ impl<'a> HirDisplayContext<'a> {
         expressions: &HirExpressionStore,
     ) -> String {
         match kind {
+            HirStatementKind::ReserveCallOperand { key, operand } => format!(
+                "reserve_call_operand {}:{} {}",
+                key.site.0,
+                key.abi_slot,
+                self.render_expression(expressions, *operand),
+            ),
             HirStatementKind::Write { target, value } => {
                 let target = match target {
                     HirWriteTarget::DefineLocal(local) => {
@@ -783,54 +788,10 @@ impl<'a> HirDisplayContext<'a> {
                 };
                 format!("variant_construct({carrier_label}, tag={variant_index}){fields_str}")
             }
-            HirExpressionKind::RouteConstruct {
-                choice_id,
-                variant_index,
-                fields,
-                future_input,
-            } => {
-                let carrier_label = self.variant_carrier_label(&HirVariantCarrier::Choice {
-                    choice_id: *choice_id,
-                });
-                let fields = expressions.variant_fields(*fields);
-                let fields_str = if fields.is_empty() {
-                    String::new()
-                } else {
-                    let rendered: Vec<String> = fields
-                        .iter()
-                        .map(|field| {
-                            let name_str = field
-                                .name
-                                .map(|name| self.string_table.resolve(name))
-                                .unwrap_or("?");
-                            format!(
-                                "{}: {}",
-                                name_str,
-                                self.render_expression(expressions, field.value)
-                            )
-                        })
-                        .collect();
-                    format!(", fields=[{}]", rendered.join(", "))
-                };
-                format!(
-                    "route_construct({carrier_label}, tag={variant_index}, future_input={future_input}){fields_str}"
-                )
-            }
-            HirExpressionKind::VariantPayloadGet {
-                carrier,
-                source,
-                variant_index,
-                field_index,
-            } => {
-                let carrier_label = self.variant_carrier_label(carrier);
-                format!(
-                    "variant_payload_get({}, tag={}, field={}) from {}",
-                    carrier_label,
-                    variant_index,
-                    field_index,
-                    self.render_expression(expressions, *source)
-                )
-            }
+            HirExpressionKind::OptionPayloadGet { source } => format!(
+                "option_payload_get from {}",
+                self.render_expression(expressions, *source)
+            ),
         }
     }
 
@@ -845,6 +806,14 @@ impl<'a> HirDisplayContext<'a> {
                 HirProjection::Field(field) => {
                     let _ = write!(out, ".{}", self.field_label(*field));
                 }
+                HirProjection::Payload {
+                    choice,
+                    variant,
+                    field,
+                } => {
+                    let _ = write!(out, ".payload({choice:?}, {variant}, {field})");
+                }
+                HirProjection::OptionInner => out.push_str(".some"),
                 HirProjection::Index(index) => {
                     let _ = write!(out, "[{}]", self.render_expression(expressions, *index));
                 }
@@ -910,10 +879,6 @@ impl<'a> HirDisplayContext<'a> {
         let mut out = String::new();
         out.push_str(&self.render_pattern(&arm.pattern, expressions));
 
-        if let Some(guard) = arm.guard {
-            let _ = write!(out, " if {}", self.render_expression(expressions, guard));
-        }
-
         let _ = write!(out, " => {}", self.block_label(arm.body));
         out
     }
@@ -971,6 +936,13 @@ impl<'a> HirDisplayContext<'a> {
             return format!("t{}", ty.0);
         }
 
+        if ty == type_environment.builtins().string {
+            return "String".to_owned();
+        }
+        if type_environment.is_const_site_type(ty) {
+            return "anonymous Custom Type".to_owned();
+        }
+
         let Some(definition) = type_environment.get(ty) else {
             return format!("t{}", ty.0);
         };
@@ -980,14 +952,17 @@ impl<'a> HirDisplayContext<'a> {
                 BuiltinTypeKey::Bool => "Bool".to_owned(),
                 BuiltinTypeKey::Number(scale) => scale.to_string(),
                 BuiltinTypeKey::Char => "Char".to_owned(),
-                BuiltinTypeKey::String => "String".to_owned(),
                 BuiltinTypeKey::Range => "Range".to_owned(),
                 BuiltinTypeKey::None => "()".to_owned(),
                 BuiltinTypeKey::FixedScalar(scalar) => scalar.name().to_owned(),
             },
-            TypeDefinition::Struct(StructTypeDefinition { path, .. }) => self.path_label(*path),
-            TypeDefinition::Choice(ChoiceTypeDefinition { path, .. }) => {
-                format!("Choice({})", self.path_label(*path))
+            TypeDefinition::Custom(definition) => {
+                let label = self.path_label(definition.path);
+                if definition.has_variants() {
+                    format!("Choice({label})")
+                } else {
+                    label
+                }
             }
             TypeDefinition::Function(FunctionTypeDefinition {
                 parameters,
@@ -1058,8 +1033,8 @@ impl<'a> HirDisplayContext<'a> {
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
                     match fixed_capacity {
-                        Some(capacity) => format!("{{{capacity} {element}}}"),
-                        None => format!("{{{element}}}"),
+                        Some(capacity) => format!("[{capacity} {element}]"),
+                        None => format!("[{element}]"),
                     }
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap) => {
@@ -1071,7 +1046,7 @@ impl<'a> HirDisplayContext<'a> {
                         || "?".to_owned(),
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
-                    format!("{{{key} = {value}}}")
+                    format!("[{key} = {value}]")
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Option) => {
                     let inner = arguments.first().map_or_else(
@@ -1104,10 +1079,6 @@ impl<'a> HirDisplayContext<'a> {
                     format!("{name}<{args}>")
                 }
             }
-
-            // The compile-time-only anonymous const-record marker never lowers; HIR debug
-            // rendering names it without implying a struct.
-            TypeDefinition::AnonymousConstRecordMarker => "anonymous const record".to_owned(),
         }
     }
 
@@ -1446,7 +1417,6 @@ impl Display for HirBinOp {
 impl Display for HirUnaryOp {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
-            HirUnaryOp::Neg => write!(f, "-"),
             HirUnaryOp::Not => write!(f, "!"),
         }
     }

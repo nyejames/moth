@@ -1,1 +1,1 @@
-Response :: Ready ||, Busy;
+Response = (: Ready = (), Busy)

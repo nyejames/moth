@@ -12,105 +12,105 @@ import {
 // helper for one static navigation tree.
 
 /**
- * @moth.sig url || -> String
+ * @moth.sig url {-> String}
  */
 export function url() {
     return window.location.href;
 }
 
 /**
- * @moth.sig path || -> String
+ * @moth.sig path {-> String}
  */
 export function path() {
     return window.location.pathname;
 }
 
 /**
- * @moth.sig origin || -> String
+ * @moth.sig origin {-> String}
  */
 export function origin() {
     return window.location.origin;
 }
 
 /**
- * @moth.sig query || -> String
+ * @moth.sig query {-> String}
  */
 export function query() {
     return window.location.search;
 }
 
 /**
- * @moth.sig fragment || -> String
+ * @moth.sig fragment {-> String}
  */
 export function fragment() {
     return window.location.hash;
 }
 
 /**
- * @moth.sig title || -> String
+ * @moth.sig title {-> String}
  */
 export function title() {
     return document.title;
 }
 
 /**
- * @moth.sig viewport_width || -> I32
+ * @moth.sig viewport_width {-> I32}
  */
 export function viewportWidth() {
     return window.innerWidth;
 }
 
 /**
- * @moth.sig viewport_height || -> I32
+ * @moth.sig viewport_height {-> I32}
  */
 export function viewportHeight() {
     return window.innerHeight;
 }
 
 /**
- * @moth.sig pixel_ratio || -> F64
+ * @moth.sig pixel_ratio {-> F64}
  */
 export function pixelRatio() {
     return window.devicePixelRatio;
 }
 
 /**
- * @moth.sig scroll_x || -> F64
+ * @moth.sig scroll_x {-> F64}
  */
 export function scrollX() {
     return window.scrollX;
 }
 
 /**
- * @moth.sig scroll_y || -> F64
+ * @moth.sig scroll_y {-> F64}
  */
 export function scrollY() {
     return window.scrollY;
 }
 
 /**
- * @moth.sig is_visible || -> Bool
+ * @moth.sig is_visible {-> Bool}
  */
 export function isVisible() {
     return document.visibilityState === "visible";
 }
 
 /**
- * @moth.sig has_focus || -> Bool
+ * @moth.sig has_focus {-> Bool}
  */
 export function hasFocus() {
     return document.hasFocus();
 }
 
 /**
- * @moth.sig prefers_dark || -> Bool
+ * @moth.sig prefers_dark {-> Bool}
  */
 export function prefersDark() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 /**
- * @moth.sig prefers_reduced_motion || -> Bool
+ * @moth.sig prefers_reduced_motion {-> Bool}
  */
 export function prefersReducedMotion() {
     return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -150,7 +150,7 @@ function isAncestorKey(ancestorKey, currentKey) {
 }
 
 /**
- * @moth.sig sync_navigation |root_id String| -> Bool, Error!
+ * @moth.sig sync_navigation {root_id String -> Bool, Error!}
  */
 export function syncNavigation(rootId) {
     if (rootId === "") {

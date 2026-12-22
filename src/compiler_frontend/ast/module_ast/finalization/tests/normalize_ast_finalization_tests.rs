@@ -1,3 +1,6 @@
+//! Checks how AST finalisation collects expression overrides and uses the
+//! effective TIR view to distinguish foldable templates from runtime work.
+
 use super::*;
 use crate::compiler_frontend::ast::const_eval::FoldServices;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -24,6 +27,7 @@ fn finalization_fold_composed_tir_root_folds_view_text() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },
@@ -104,6 +108,7 @@ fn finalization_normalizes_dynamic_expression_payloads_into_expression_overlay()
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -235,7 +240,6 @@ fn finalization_merges_expression_overrides_without_duplicate_sites() {
     let initial_context = TemplateViewContext {
         expression_overlay: Some(existing_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let mut template = template_with_reference(
         TemplateTirReference {
@@ -254,6 +258,7 @@ fn finalization_merges_expression_overrides_without_duplicate_sites() {
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -333,6 +338,7 @@ fn finalization_does_not_mark_parsed_expression_overlay_reference_finalized() {
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -412,7 +418,6 @@ fn finalization_uses_durable_phase_for_pre_finalized_descendant_overlay_collecti
             .expect("child expression overlay should allocate");
 
         let child_node = {
-            let occurrence_id = store.next_child_template_occurrence_id();
             store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::ChildTemplate {
                     reference: TemplateTirChildReference::new(
@@ -421,10 +426,8 @@ fn finalization_uses_durable_phase_for_pre_finalized_descendant_overlay_collecti
                         TemplateViewContext {
                             expression_overlay: Some(child_expression_overlay),
                             slot_resolution: None,
-                            wrapper_context: None,
                         },
                     ),
-                    occurrence_id,
                 },
                 None,
             ))
@@ -466,6 +469,7 @@ fn finalization_uses_durable_phase_for_pre_finalized_descendant_overlay_collecti
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -561,6 +565,7 @@ fn finalization_normalizes_conditional_selector_payloads_into_expression_overlay
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -663,6 +668,7 @@ fn finalization_normalizes_loop_header_payloads_into_expression_overlay() {
                 header_sites,
                 body: loop_body,
                 aggregate_wrapper: None,
+                slot_source: None,
             },
             None,
         ));
@@ -694,6 +700,7 @@ fn finalization_normalizes_loop_header_payloads_into_expression_overlay() {
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -771,7 +778,6 @@ fn finalization_fold_uses_finalized_expression_overlay_view() {
     let overlay_text = string_table.intern("finalized expression overlay");
 
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let empty_context = TemplateViewContext::default();
 
     let (template_id, dynamic_node) = {
         let structural = expressions
@@ -829,9 +835,8 @@ fn finalization_fold_uses_finalized_expression_overlay_view() {
     let expression_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
-    let context = empty_context.merge(expression_context);
+    let context = expression_context;
 
     let template = template_with_reference(
         TemplateTirReference {
@@ -853,6 +858,7 @@ fn finalization_fold_uses_finalized_expression_overlay_view() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },
@@ -889,7 +895,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 builtin_type_ids::STRING,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture reference should commit")
             .id();
@@ -901,7 +906,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture reference should commit")
             .id();
@@ -913,7 +917,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 builtin_type_ids::BOOL,
                 None,
                 ValueMode::ImmutableReference,
-                ConstRecordState::RuntimeValue,
             )
             .expect("fixture reference should commit")
             .id();
@@ -1052,7 +1055,6 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
     let root_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
 
     let template = template_with_reference(
@@ -1072,6 +1074,7 @@ fn finalization_classifies_root_expression_overlay_through_nested_children() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },
@@ -1196,7 +1199,6 @@ fn finalization_ignores_parsed_child_overlay_before_later_composed_descendant() 
     let root_context = TemplateViewContext {
         expression_overlay: Some(expression_overlay_id),
         slot_resolution: None,
-        wrapper_context: None,
     };
     let template = template_with_reference(
         TemplateTirReference {
@@ -1215,6 +1217,7 @@ fn finalization_ignores_parsed_child_overlay_before_later_composed_descendant() 
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },
@@ -1226,39 +1229,6 @@ fn finalization_ignores_parsed_child_overlay_before_later_composed_descendant() 
     assert_eq!(
         folded, override_text,
         "the finalized root expression overlay must reach the later composed descendant"
-    );
-}
-
-#[test]
-fn finalization_rejects_nested_runtime_wrapper_in_exact_wrapper_overlay() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut constants = ConstValueStore::default();
-    let (template, template_ir_store) = nested_wrapper_finalization_fixture(
-        &mut string_table,
-        &mut expressions,
-        &mut constants,
-        true,
-    );
-
-    let result = finalize_template_value(
-        &template,
-        TemplateValueFinalizationInputs {
-            string_table: &mut string_table,
-            template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
-            template_ir_store: &template_ir_store,
-            external_package_registry: None,
-            expression_builder: &mut expressions,
-            const_values: &mut constants,
-        },
-        TemplatePreparationMode::Value,
-    )
-    .expect("runtime nested wrapper should be a valid non-foldable shape");
-
-    assert!(
-        matches!(result, FinalizedTemplateValue::Runtime(_)),
-        "the production safety gate must not fold through a runtime nested wrapper hidden in the exact wrapper overlay"
     );
 }
 
@@ -1292,6 +1262,7 @@ fn finalization_keeps_valid_runtime_slot_plan_out_of_folded_string() {
             template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
             template_ir_store: &template_ir_store,
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             expression_builder: &mut expressions,
             const_values: &mut constants,
         },
@@ -1349,6 +1320,7 @@ fn finalization_replaces_renderable_runtime_slot_plan_with_owned_handoff() {
             string_table: &mut string_table,
             template_ir_store: Rc::clone(&template_ir_store),
             external_package_registry: None,
+            types: &TypeEnvironment::new(),
             module_resources: None,
             expression_pending: Vec::new(),
             expression_results: Vec::new(),
@@ -1403,7 +1375,7 @@ fn runtime_handoff_shape_uses_root_slot_plan_not_preparation_reason() {
             .expect("template should accept the committed slot plan");
     }
 
-    let prepared = {
+    let mut prepared = {
         let store = template_ir_store.borrow();
         let view = TirView::new(
             &store,
@@ -1425,14 +1397,18 @@ fn runtime_handoff_shape_uses_root_slot_plan_not_preparation_reason() {
         prepared.outcome,
         TemplatePreparationOutcome::Runtime(_)
     ));
+    // The actual root slot plan owns the handoff shape; a classification reason cannot select it.
+    prepared.outcome =
+        TemplatePreparationOutcome::Runtime(RuntimeTemplateReason::RuntimeExpression);
 
-    let mut normalization_context = TemplateNormalizationContext {
+    let normalization_context = TemplateNormalizationContext {
         template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         expression_builder: &mut expressions,
         const_values: &mut constants,
         string_table: &mut string_table,
         template_ir_store: Rc::clone(&template_ir_store),
         external_package_registry: None,
+        types: &TypeEnvironment::new(),
         module_resources: None,
         expression_pending: Vec::new(),
         expression_results: Vec::new(),
@@ -1440,14 +1416,14 @@ fn runtime_handoff_shape_uses_root_slot_plan_not_preparation_reason() {
 
     let normalized = super::materialize_runtime_template_handoff_for_hir(
         &template,
-        &mut normalization_context,
+        &normalization_context,
         &prepared,
     )
     .expect("prepared runtime handoff should materialize");
     assert!(
         matches!(
             normalized,
-            NormalizedTemplateExpression::RuntimeSlotApplication(..)
+            PreparedRuntimeHandoff::RuntimeSlotApplication(..)
         ),
         "the actual root slot plan must select the specialized runtime-slot handoff shape"
     );
@@ -1519,42 +1495,6 @@ fn module_constant_normalization_rejects_runtime_slot_plan_with_structured_diagn
     assert_eq!(
         facts.reason,
         InvalidTemplateStructureCode::NonFoldableConstTemplate
-    );
-}
-
-#[test]
-fn finalization_accepts_supported_nested_wrapper_exact_view() {
-    let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let mut constants = ConstValueStore::default();
-    let (template, template_ir_store) = nested_wrapper_finalization_fixture(
-        &mut string_table,
-        &mut expressions,
-        &mut constants,
-        false,
-    );
-
-    let folded = finalized_folded(
-        finalize_template_value(
-            &template,
-            TemplateValueFinalizationInputs {
-                string_table: &mut string_table,
-                template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
-                template_ir_store: &template_ir_store,
-                external_package_registry: None,
-                expression_builder: &mut expressions,
-                const_values: &mut constants,
-            },
-            TemplatePreparationMode::Value,
-        )
-        .expect("supported nested wrapper should fold through the exact views"),
-    );
-
-    assert_eq!(
-        string_table.resolve(folded),
-        "outer-structuralinner-beforenestedinner-afterparentouter-after",
-        "supported exact-view wrapper traversal must preserve structural expression authority and wrapper order"
     );
 }
 
@@ -1632,7 +1572,6 @@ fn finalization_fold_uses_resolved_slot_view_context() {
         let context = TemplateViewContext {
             expression_overlay: None,
             slot_resolution: Some(slot_overlay_id),
-            wrapper_context: None,
         };
         assert!(
             context.slot_resolution.is_some(),
@@ -1656,6 +1595,7 @@ fn finalization_fold_uses_resolved_slot_view_context() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },
@@ -1680,10 +1620,8 @@ fn finalization_fold_composed_root_with_unfilled_slot_emits_no_slot_output() {
     let text_id = string_table.intern("text before unfilled slot");
 
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let context = TemplateViewContext::default();
 
-    // An unfilled slot contributes no output. Finalization folds that rule
-    // directly from the composed TIR root.
+    // A settled slot without a contribution emits no output in the composed view.
     let reference = {
         let location = None;
         let mut store = template_ir_store.borrow_mut();
@@ -1703,11 +1641,24 @@ fn finalization_fold_composed_root_with_unfilled_slot_emits_no_slot_output() {
             TemplateIrSummary::default(),
             location,
         );
+        let TemplateIrNodeKind::Slot { placeholder } = &store.get_node(slot_node).unwrap().kind
+        else {
+            panic!("expected slot node");
+        };
+        let occurrence = placeholder.occurrence_id;
+        let slot_resolution = store
+            .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+                resolutions: vec![(occurrence, TirSlotResolution::missing(SlotKey::Default))],
+            })
+            .expect("test overlay allocation");
 
         TemplateTirReference {
             root: template_id,
             phase: TemplateTirPhase::Composed,
-            context,
+            context: TemplateViewContext {
+                slot_resolution: Some(slot_resolution),
+                ..TemplateViewContext::default()
+            },
         }
     };
 
@@ -1721,6 +1672,7 @@ fn finalization_fold_composed_root_with_unfilled_slot_emits_no_slot_output() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },
@@ -1747,7 +1699,6 @@ fn finalization_fold_formatted_root_with_unfilled_slot_emits_no_slot_output() {
     let text_id = string_table.intern("formatted text before unfilled slot");
 
     let template_ir_store = Rc::new(RefCell::new(TemplateIrStore::new()));
-    let context = TemplateViewContext::default();
 
     let reference = {
         let location = None;
@@ -1768,11 +1719,24 @@ fn finalization_fold_formatted_root_with_unfilled_slot_emits_no_slot_output() {
             TemplateIrSummary::default(),
             location,
         );
+        let TemplateIrNodeKind::Slot { placeholder } = &store.get_node(slot_node).unwrap().kind
+        else {
+            panic!("expected slot node");
+        };
+        let occurrence = placeholder.occurrence_id;
+        let slot_resolution = store
+            .allocate_slot_resolution_overlay(TirSlotResolutionOverlay {
+                resolutions: vec![(occurrence, TirSlotResolution::missing(SlotKey::Default))],
+            })
+            .expect("test overlay allocation");
 
         TemplateTirReference {
             root: template_id,
             phase: TemplateTirPhase::Formatted,
-            context,
+            context: TemplateViewContext {
+                slot_resolution: Some(slot_resolution),
+                ..TemplateViewContext::default()
+            },
         }
     };
 
@@ -1789,6 +1753,7 @@ fn finalization_fold_formatted_root_with_unfilled_slot_emits_no_slot_output() {
                 template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
                 template_ir_store: &template_ir_store,
                 external_package_registry: None,
+                types: &TypeEnvironment::new(),
                 expression_builder: &mut expressions,
                 const_values: &mut constants,
             },

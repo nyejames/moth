@@ -1,12 +1,15 @@
 //! Template fold-binding identity, provenance and exact nested-template invariants.
 
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, LoopBindings};
-use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueField, ConstValueMetadata, ConstValuePayload, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState;
-use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
+use crate::compiler_frontend::ast::statements::match_patterns::{
+    CaptureSelector, CustomCapture, MatchPattern,
+};
 use crate::compiler_frontend::ast::templates::template::{
     SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
@@ -15,7 +18,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     TirFoldContext, resolve_fold_bindings_in_expression,
-    selected_option_capture_payload_with_provenance,
+    selected_option_capture_payload_with_provenance, selected_pattern_captures_with_provenance,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrBuilder, TemplateIrStore, TemplateIrSummary, TemplateTirPhase, TemplateTirReference,
@@ -32,7 +35,6 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
-use rustc_hash::FxHashMap;
 
 fn context<'a>(
     strings: &'a mut StringTable,
@@ -46,12 +48,14 @@ fn context<'a>(
         const_values: constants,
         template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
         template_output_limits: None,
+        binding_charge: None,
         template_work: None,
         source_scope: None,
         external_package_registry: None,
-        prepared_wrapper_slot_routing: FxHashMap::default(),
         bindings,
         required_call_rewriter: None,
+        open_slot_loops: 0,
+        eager_ordered_types: None,
     }
 }
 
@@ -67,13 +71,7 @@ fn reference(
     type_id: crate::compiler_frontend::datatypes::ids::TypeId,
 ) -> ExprId {
     expressions
-        .reference_with_type_id(
-            path,
-            type_id,
-            None,
-            ValueMode::ImmutableOwned,
-            ConstRecordState::RuntimeValue,
-        )
+        .reference_with_type_id(path, type_id, None, ValueMode::ImmutableOwned)
         .expect("valid reference")
         .id()
 }
@@ -132,7 +130,7 @@ fn bool_condition_binding_substitution_reuses_binding() {
         &mut constants,
         vec![TemplateFoldBinding {
             path: binding_path,
-            value,
+            value: value.into(),
         }],
     );
     assert_eq!(
@@ -173,7 +171,7 @@ fn option_present_capture_substitution_preserves_wrapper() {
         &mut constants,
         vec![TemplateFoldBinding {
             path: binding_path,
-            value,
+            value: value.into(),
         }],
     );
     assert_eq!(
@@ -184,11 +182,110 @@ fn option_present_capture_substitution_preserves_wrapper() {
     );
 }
 
-fn capture_pattern(strings: &mut StringTable, capture_path: PathId) -> MatchPattern {
+#[test]
+fn custom_selector_keeps_subject_and_selected_field_provenance() {
+    let mut strings = StringTable::new();
+    let owner = path(&mut strings, "Status");
+    let field = path(&mut strings, "Status/common");
+    let capture_path = path(&mut strings, "captured");
+    let subject_member = SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "subject",
+    );
+    let field_member = SyntheticInterfaceMemberIdentity::new(
+        SyntheticInterfaceClass::ProjectContext,
+        "project",
+        "field",
+    );
+    let mut constants = ConstValueStore::default();
+    let mut field_metadata =
+        ConstValueMetadata::resolved(builtin_type_ids::BOOL, None, ValueMode::ImmutableOwned);
+    field_metadata.synthetic_interface_provenance =
+        SyntheticInterfaceProvenance::single(field_member.clone());
+    let field_value = constants
+        .insert_value(field_metadata, ConstValuePayload::Bool(true))
+        .expect("field");
+    let mut subject_metadata =
+        ConstValueMetadata::resolved(builtin_type_ids::BOOL, None, ValueMode::ImmutableOwned);
+    subject_metadata.synthetic_interface_provenance =
+        SyntheticInterfaceProvenance::single(subject_member.clone());
+    let subject = constants
+        .insert_value(
+            subject_metadata,
+            ConstValuePayload::Choice {
+                nominal_path: owner,
+                tag: 1,
+                fields: vec![ConstValueField {
+                    name: field,
+                    value: field_value,
+                }],
+            },
+        )
+        .expect("subject");
+    let mut expressions = AstExpressionBuilder::new().unwrap();
+    let expression = expressions
+        .constant(
+            subject,
+            builtin_type_ids::BOOL,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .expect("expression")
+        .id();
+    let pattern = |tag| MatchPattern::Custom {
+        tag: Some(tag),
+        captures: vec![CustomCapture {
+            selector: CaptureSelector::Common(0),
+            mutable: false,
+            type_id: builtin_type_ids::BOOL,
+            binding_path: capture_path,
+            span: None,
+            binding_span: None,
+        }],
+        span: None,
+    };
+    let mut context = context(&mut strings, &mut expressions, &mut constants, vec![]);
+    let (captures, provenance) = selected_pattern_captures_with_provenance(
+        expression,
+        &pattern(1),
+        &TemplateIrStore::new(),
+        &mut context,
+    )
+    .expect("selected pattern");
+    assert!(provenance.members().contains(&subject_member));
+    assert!(provenance.members().contains(&field_member));
+    let binding = &captures.expect("matching tag")[0];
+    let capture = context
+        .expression_builder
+        .view(binding.value.folded().expect("folded capture"))
+        .expect("view");
+    assert!(
+        capture
+            .occurrence_facts()
+            .expect("field provenance")
+            .provenance
+            .members()
+            .contains(&field_member)
+    );
+
+    let (captures, provenance) = selected_pattern_captures_with_provenance(
+        expression,
+        &pattern(0),
+        &TemplateIrStore::new(),
+        &mut context,
+    )
+    .expect("nonmatching pattern");
+    assert!(captures.is_none());
+    assert!(provenance.members().contains(&subject_member));
+    assert!(!provenance.members().contains(&field_member));
+}
+
+fn capture_pattern(capture_path: PathId) -> MatchPattern {
     MatchPattern::OptionPresentCapture {
-        name: strings.intern("payload"),
         binding_path: capture_path,
         inner_type_id: builtin_type_ids::STRING,
+        mutable: false,
         span: None,
         binding_span: None,
     }
@@ -204,7 +301,7 @@ fn option_capture_scalar_payload_uses_ordinary_const_rules() {
     let capture_path = paths
         .try_intern_portable_path("payload", &mut strings)
         .expect("path");
-    let pattern = capture_pattern(&mut strings, capture_path);
+    let pattern = capture_pattern(capture_path);
     let text = strings.intern("payload");
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut constants = ConstValueStore::default();
@@ -223,7 +320,7 @@ fn option_capture_scalar_payload_uses_ordinary_const_rules() {
         &mut constants,
         vec![TemplateFoldBinding {
             path: binding_path,
-            value,
+            value: value.into(),
         }],
     );
     let capture = selected_option_capture_payload_with_provenance(
@@ -236,7 +333,7 @@ fn option_capture_scalar_payload_uses_ordinary_const_rules() {
     .0
     .expect("present");
     assert_eq!(capture.path, capture_path);
-    assert_eq!(capture.value, inner);
+    assert_eq!(capture.value.folded(), Some(inner));
 }
 
 #[test]
@@ -249,7 +346,7 @@ fn option_capture_classifies_same_store_payload_under_active_fold_borrow() {
     let capture_path = paths
         .try_intern_portable_path("payload", &mut strings)
         .expect("path");
-    let pattern = capture_pattern(&mut strings, capture_path);
+    let pattern = capture_pattern(capture_path);
     let store = std::cell::RefCell::new(TemplateIrStore::new());
     let template_root = {
         let mut owner = store.borrow_mut();
@@ -290,7 +387,7 @@ fn option_capture_classifies_same_store_payload_under_active_fold_borrow() {
         &mut constants,
         vec![TemplateFoldBinding {
             path: binding_path,
-            value,
+            value: value.into(),
         }],
     );
     let active_fold_borrow = store.borrow();
@@ -304,7 +401,7 @@ fn option_capture_classifies_same_store_payload_under_active_fold_borrow() {
     .0
     .expect("present");
     assert_eq!(capture.path, capture_path);
-    assert_eq!(capture.value, inner);
+    assert_eq!(capture.value.folded(), Some(inner));
 }
 
 #[test]
@@ -469,7 +566,7 @@ fn numeric_operation_with_bound_reference_folds_replacement() {
         &mut constants,
         vec![TemplateFoldBinding {
             path: binding_path,
-            value,
+            value: value.into(),
         }],
     );
     let folded = resolve_fold_bindings_in_expression(root, &mut context).expect("resolution");
@@ -526,7 +623,7 @@ fn const_loop_iteration_bindings_preserve_source_provenance() {
         .id();
     let collection = build_collection_iteration_bindings(
         &bindings,
-        item,
+        Some(item.into()),
         0,
         &provenance,
         &mut expressions,
@@ -545,7 +642,7 @@ fn const_loop_iteration_bindings_preserve_source_provenance() {
     for binding in collection.iter().chain(&range) {
         assert_eq!(
             expressions
-                .view(binding.value)
+                .view(binding.value.folded().expect("folded binding"))
                 .expect("binding")
                 .occurrence_facts()
                 .expect("provenance")

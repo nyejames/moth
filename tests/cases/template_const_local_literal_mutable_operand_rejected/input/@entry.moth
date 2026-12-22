@@ -1,0 +1,12 @@
+probe #{-> I32:
+    row ~[I32] = [4]
+    writer ~= row
+    ~writer.push(9)
+    pairs #[[I32]] = [row, row]
+    first = pairs.get(0) catch then []
+    return first.length()
+}
+
+result #= probe()
+$runtime
+[:[result]]

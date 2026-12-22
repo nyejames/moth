@@ -1,0 +1,7 @@
+@project name
+
+module_insert #= [in title:[name]]
+imported_pattern #= (title = [in title:imported record])
+pair #[String] = [in cell:["<a>"]["<b>"]]
+loop_pair #[String] = [in cell:[:[loop 0 to 2:["a"]["b"]]]]
+guarded #[String] = [in cell:[if from live:["<X>"]]]

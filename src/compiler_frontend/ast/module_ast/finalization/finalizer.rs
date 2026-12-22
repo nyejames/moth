@@ -9,26 +9,27 @@
 
 use super::super::build_context::AstPhaseContext;
 use super::super::emission::AstEmission;
-use super::super::environment::AstModuleEnvironment;
-use super::super::scope_context::{ContextKind, ScopeContext};
-use super::normalize_ast::{TemplateNormalizationError, discard_inactive_assertion_messages};
+use super::super::environment::{AstModuleEnvironment, AstModuleLookups, ResolvedPublicTraitRoot};
+use super::normalize_ast::{TemplateNormalizationError, discard_nonexecutable_template_artifacts};
 use super::static_if_specialization::{StaticIfCandidate, StaticIfSpecialization};
-use crate::compiler_frontend::FrontendBuildProfile;
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, NodeKind};
-use crate::compiler_frontend::ast::const_values::const_execution::rewrite_release_calls;
+use crate::compiler_frontend::ast::authored_failure_validation::{
+    AuthoredFailureCallee, AuthoredFailureValidation,
+};
+use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStoreError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionFreezeRoots, PlaceId,
 };
-use crate::compiler_frontend::ast::expressions::failure_classification::AstBuiltinFailureSummaries;
-use crate::compiler_frontend::ast::expressions::failure_facts::ImplicitFailureSource;
+use crate::compiler_frontend::ast::expressions::failure_classification::{
+    AstBuiltinFailureSummaries, selected_function_failure_facts,
+};
 use crate::compiler_frontend::ast::generic_functions::{
     GenericRequestSlot, ModuleMaterialisationEnvironmentInput,
     ModuleMaterialisationPreparationBuilder,
 };
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
     ControlFlowExitSummary, analyze_control_flow_exits_with_never_targets,
-    collect_pre_fold_bool_conditions,
 };
 use crate::compiler_frontend::ast::statements::terminality::{
     NeverProofNode, never_proof_cycle, terminality_policy_for_signature,
@@ -53,7 +54,10 @@ use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, DiagnosticDraft,
     InvalidFallibleHandlingReason, InvalidTraitConformanceReason, PreparedFailure,
 };
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
+use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -61,6 +65,7 @@ use crate::compiler_frontend::traits::environment::CoreTraitKind;
 use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract;
 use crate::timing_scope_attributed_opt;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -92,18 +97,11 @@ pub(in crate::compiler_frontend::ast) enum MaterialisationContextRetention {
     ForDeferredRequests,
 }
 
-/// Pre-fold facts one builtin-failure boundary pass reads.
-///
-/// WHAT: dormant generic template bodies, completed concrete nodes, the infallible cast contracts
-///       the pass must discharge, and whether assertion-validation requests exist.
-/// WHY: grouping the two differently-sourced node groups keeps them named at the call site. The
-///      pass reads summaries that finalization computed once and also retains for HIR, so release
-///      folding cannot change either verdict.
-struct BuiltinFailureBoundaryInput<'a> {
-    generic_template_bodies: &'a [AstNode],
-    concrete_nodes: &'a [AstNode],
-    infallible_cast_evidence: &'a FxHashMap<PathId, InfallibleCastEvidenceContract>,
-    has_assertion_validation_candidates: bool,
+/// Transient owners needed to detach the generated leaves of a typed equation.
+pub(crate) struct AuthoredFailureRequesterCapture {
+    pub(crate) builder: ModuleMaterialisationPreparationBuilder,
+    pub(crate) constants: ConstValueStore,
+    pub(crate) resources: Rc<RefCell<ModuleResourceTable>>,
 }
 
 impl ExpressionFreezeRoots for Vec<AstNode> {
@@ -129,48 +127,6 @@ impl ExpressionFreezeRoots for Vec<AstNode> {
         for node in self {
             node.visit_place_ids_mut(visitor);
         }
-    }
-}
-
-/// Freeze roots that keep the pre-fold condition table's expression ids remapped with the AST.
-///
-/// WHAT: forwards the AST's root visits and rewrites every table key when its condition root is
-///       remapped.
-/// WHY: freezing compacts the expression store and remaps every durable expression id outside it.
-///      The pre-fold condition table is another owner of condition roots, and a pre-freeze id or a
-///      span match would disagree with the ids HIR later queries.
-struct PreFoldConditionRoots<'a> {
-    nodes: &'a mut Vec<AstNode>,
-    conditions: &'a mut FxHashMap<ExprId, bool>,
-}
-
-impl ExpressionFreezeRoots for PreFoldConditionRoots<'_> {
-    fn visit_expression_ids(&self, visitor: &mut dyn FnMut(ExprId)) {
-        self.nodes.visit_expression_ids(visitor);
-    }
-
-    fn visit_expression_ids_mut(&mut self, visitor: &mut dyn FnMut(&mut ExprId)) {
-        self.nodes.visit_expression_ids_mut(visitor);
-        // The condition table is the other durable owner of these roots. Freezing assigns every
-        // selected dense index before this visit, including value-block bodies, so the same
-        // remapping visitor rewrites these keys too. Keys cannot be mutated in place, so the
-        // table takes its known size in one allocation.
-        let previous = std::mem::take(self.conditions);
-        let mut remapped = FxHashMap::default();
-        remapped.reserve(previous.len());
-        for (mut id, value) in previous {
-            visitor(&mut id);
-            remapped.insert(id, value);
-        }
-        *self.conditions = remapped;
-    }
-
-    fn visit_place_ids(&self, visitor: &mut dyn FnMut(PlaceId)) {
-        self.nodes.visit_place_ids(visitor);
-    }
-
-    fn visit_place_ids_mut(&mut self, visitor: &mut dyn FnMut(&mut PlaceId)) {
-        self.nodes.visit_place_ids_mut(visitor);
     }
 }
 
@@ -229,63 +185,36 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             self.context.timing_metric_family.module_constant(),
             self.context.timing_context
         );
-        let default_const_templates =
-            self.project_default_const_templates(string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
-        // Content has been owned by the phase since declaration/default construction. Module
-        // rows bind header-resolved values into that same owner, never a second graph.
-        let mut const_values = std::mem::take(&mut self.context.const_values);
-        const_values
-            .populate_from_declaration_table(
-                &self.environment.lookups.declaration_table,
-                &self.environment.lookups.resolved_module_constants,
-            )
-            .map_err(|error| {
-                self.const_value_store_error_messages(error, &mut emitted.warnings, string_table)
-            })?;
-        self.context.const_values = const_values;
+        self.prepare_emitted_constants(&mut emitted, string_table)?;
 
-        // ----------------------------
-        //  Prepare static-control-flow candidate
-        // ----------------------------
-        // Selection runs transactionally on a projection. When it finds a known Bool, the
-        // authored AST remains the validation authority and the candidate becomes durable only
-        // after every authored template and type boundary has passed below.
-        let mut static_candidate = StaticIfCandidate::prepare(
-            &emitted.ast,
-            &mut self.context.const_values,
-            &mut self.context.expression_builder,
-            Rc::clone(&self.context.template_ir_store),
-            string_table,
-            &self.environment.type_environment,
-            Some(self.context.external_package_registry.as_ref()),
-        )
-        .map_err(|error| {
-            self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
-        })?;
-
+        let mut static_candidate =
+            self.prepare_authored_static_if_candidate(&mut emitted, string_table)?;
+        let authored_failure_validation = {
+            let generic_demand = emitted.deferred_generic_requests.iter().any(|slot| {
+                matches!(
+                    slot,
+                    GenericRequestSlot::Concrete(_) | GenericRequestSlot::AssertionValidation(_)
+                )
+            });
+            // A generated body can participate through an ordinary bound method without
+            // containing choices or requests of its own.
+            let generated_body = matches!(
+                materialisation_retention,
+                MaterialisationContextRetention::ForDeferredRequests
+            );
+            if generated_body || !static_candidate.selections().is_empty() || generic_demand {
+                Some(self.project_authored_failure(
+                    &mut emitted,
+                    &static_candidate,
+                    string_table,
+                )?)
+            } else {
+                None
+            }
+        };
         if static_candidate.has_selections() {
-            // Normalize and validate the untouched authored tree first. This copy is never
-            // published, but must still satisfy the ordinary AST-to-HIR boundary.
-            self.normalize_ast_templates_for_hir(&mut emitted.ast, string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
-            self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
-                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
-
-            // The candidate owns its exact annotated TIR contexts. Normalize those active views,
-            // validate the completed HIR-boundary shape and publish the candidate atomically.
+            // The selected projection owns its exact annotated TIR contexts. Normalize and
+            // validate those active views before publishing it.
             self.normalize_ast_templates_for_hir(static_candidate.ast_mut(), string_table)
                 .map_err(|error| {
                     self.template_normalization_error_messages(
@@ -299,19 +228,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &self.context.const_values,
             )
             .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
-        } else {
-            // The common runtime-only path retains the existing single normalization owner. The
-            // unchanged projection is discarded without allocating normalization overlays.
-            self.normalize_ast_templates_for_hir(&mut emitted.ast, string_table)
-                .map_err(|error| {
-                    self.template_normalization_error_messages(
-                        error,
-                        &mut emitted.warnings,
-                        string_table,
-                    )
-                })?;
-            self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
-                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
         }
 
         // Const bodies never reach the runtime-template materialization pass, so promote their
@@ -337,13 +253,14 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         let mut specialization = static_candidate.publish(&mut emitted.ast);
         let static_if_function_provenance = specialization.function_provenance().clone();
 
-        // The authored assertion message must remain available to the authoritative AST
-        // type/TIR boundary validation above. Only after that validation succeeds may AST
-        // finalization discard compile-time-inactive executable message state.
-        discard_inactive_assertion_messages(
+        // Authored assertion messages and stored insert declarations remain available to the
+        // type/TIR boundary validation above. Discard their executable roots only after it succeeds.
+        discard_nonexecutable_template_artifacts(
             &mut emitted.ast,
             &mut self.context.expression_builder,
             &mut self.context.const_values,
+            self.path_fork,
+            string_table,
         )
         .map_err(|error| {
             self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
@@ -422,56 +339,47 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .deferred_generic_requests
             .iter()
             .any(|slot| matches!(slot, GenericRequestSlot::AssertionValidation(_)));
-        // HIR classifies `assert`, `if`, conditional-loop and value-`if` conditions by this
-        // pre-fold view. Release folding can replace an ordinary call with its constant result
-        // before HIR, and omission must follow the selection fact both build profiles share.
-        let mut pre_fold_bool_conditions = FxHashMap::default();
-        collect_pre_fold_bool_conditions(
-            &emitted.ast,
-            self.context.expression_builder.store(),
-            &self.context.const_values,
-            &mut pre_fold_bool_conditions,
-        );
         // This is the ledger's single normalization point: resolution records one push per
         // selected operation, and duplicates or unordered rows are resolved once after every
         // emitter has contributed.
         normalize_fast_operation_witnesses(&mut fast_operation_witnesses);
-        // Semantic failure facts are fixed before release folding, which can erase a call or a
-        // whole tail. The classifier decides authored reachability per statement occurrence, so
-        // HIR projects the same contributors in both build profiles.
-        let builtin_failure_summaries = {
-            // Completed AST contains owned runtime handoffs, never unresolved TIR references.
-            let template_ir_store = self.context.template_ir_store.borrow();
-            AstBuiltinFailureSummaries::compute(
-                &[&emitted.validated_generic_template_bodies, &emitted.ast],
-                &template_ir_store,
+        let (function_failure_facts, assertion_validation_paths) = {
+            let templates = self.context.template_ir_store.borrow();
+            // Only selected concrete bodies contribute executable failure facts. Dormant generic
+            // templates receive source checks separately and never supply HIR contributors.
+            let facts = selected_function_failure_facts(
+                &emitted.ast,
+                &templates,
                 &self.context.const_values,
                 &self.context.expression_builder,
             )
-            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?
+            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+            if !emitted.validated_generic_template_bodies.is_empty() {
+                let summaries = AstBuiltinFailureSummaries::compute(
+                    &[&emitted.validated_generic_template_bodies, &emitted.ast],
+                    &templates,
+                    &self.context.const_values,
+                    &self.context.expression_builder,
+                )
+                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+                self.validate_generic_builtin_failure_boundaries(
+                    &summaries,
+                    &emitted.validated_generic_template_bodies,
+                    &infallible_cast_evidence,
+                    &mut emitted.warnings,
+                    string_table,
+                )?;
+            }
+            let assertion_paths = if has_assertion_validation_candidates {
+                facts
+                    .values()
+                    .flat_map(|function| function.assertion_validation_paths())
+                    .collect::<FxHashSet<_>>()
+            } else {
+                FxHashSet::default()
+            };
+            (facts, assertion_paths)
         };
-        let assertion_validation_paths = self.validate_generic_builtin_failure_boundaries(
-            &builtin_failure_summaries,
-            BuiltinFailureBoundaryInput {
-                generic_template_bodies: &emitted.validated_generic_template_bodies,
-                concrete_nodes: &emitted.ast,
-                infallible_cast_evidence: &infallible_cast_evidence,
-                has_assertion_validation_candidates,
-            },
-            &mut emitted.warnings,
-            string_table,
-        )?;
-        // Contributor facts are fixed pre-fold and projected by HIR later. Retaining them here is
-        // what keeps release erasure from adding, removing or reordering a failure fact. Dormant
-        // generic template identities have no HIR function and are never read again, so only the
-        // concrete functions in the emitted AST keep their facts.
-        let concrete_identities = emitted
-            .ast
-            .iter()
-            .filter_map(AstNode::function_identity)
-            .collect::<FxHashSet<_>>();
-        let mut pre_fold_failure_facts = builtin_failure_summaries.into_function_facts();
-        pre_fold_failure_facts.retain(|identity, _| concrete_identities.contains(identity));
         let committed_generic_requests = specialization
             .commit_generic_requests(
                 std::mem::take(&mut emitted.deferred_generic_requests),
@@ -538,86 +446,23 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 MaterialisationContextRetention::ForDeferredRequests => {
                     !committed_generic_requests.executable.is_empty()
                         || !committed_generic_requests.assertion_validation.is_empty()
+                        || authored_failure_validation
+                            .as_ref()
+                            .is_some_and(Self::failure_validation_needs_requester)
                 }
             };
         let materialisation_context = if retain_materialisation_context {
-            let mut materialisation_public_trait_roots = resolved_public_trait_roots.clone();
-            if let Some(support_trait_roots) = support_public_trait_roots.as_ref() {
-                materialisation_public_trait_roots.extend(support_trait_roots.iter().cloned());
-            }
-            let context = ModuleMaterialisationPreparationBuilder::from_environment(
-                ModuleMaterialisationEnvironmentInput {
-                    lookups: &owned_lookups,
-                    type_environment: &type_environment,
-                    public_trait_roots: &materialisation_public_trait_roots,
-                    default_const_templates_by_path: default_const_templates,
-                    module_origin: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .and_then(|services| services.module_origin.clone()),
-                    public_source_trait_origins: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .map(|services| {
-                            std::sync::Arc::clone(&services.public_source_trait_origins)
-                        })
-                        .unwrap_or_default(),
-                    stage0_resolution_facts: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .and_then(|services| services.stage0_resolution_facts.clone()),
-                    frozen_identity_handle: self
-                        .context
-                        .file_value_resolution
-                        .as_ref()
-                        .map(|services| services.frozen_identity_handle.clone())
-                        .unwrap_or_else(FrozenIdentityHandle::new),
-                    string_table,
-                    template_const_loop_iteration_limit: self
-                        .context
-                        .template_const_loop_iteration_limit,
-                },
-            );
-            Some(context)
+            Some(Self::capture_materialisation_context(
+                &self.context,
+                &owned_lookups,
+                &type_environment,
+                resolved_public_trait_roots.clone(),
+                support_public_trait_roots.as_deref(),
+                string_table,
+            ))
         } else {
             None
         };
-
-        // ----------------------------
-        //  Fold release-only ordinary calls
-        // ----------------------------
-        // Speculation runs on the final normalised AST, after static selection and every
-        // validation that establishes runtime semantics, and before expression freezing. A
-        // refused candidate is left byte-for-byte as the runtime call. Folded call sites leave an
-        // AST ledger row because HIR constraint evidence must still see them.
-        let mut release_erased_call_sites = Vec::new();
-        if self.context.build_profile == FrontendBuildProfile::Release {
-            let scope = ScopeContext::new(
-                ContextKind::Module,
-                PathId::ROOT,
-                Rc::clone(&owned_lookups.declaration_table),
-                Arc::clone(&self.context.external_package_registry),
-                0,
-                Rc::clone(&self.context.template_ir_store),
-            )
-            .with_style_directives(self.context.style_directives)
-            .with_build_profile(self.context.build_profile);
-            let (notes, erased_call_sites) = rewrite_release_calls(
-                &mut emitted.ast,
-                &mut self.context.expression_builder,
-                &mut self.context.const_values,
-                &scope,
-                string_table,
-                &type_environment,
-                self.path_fork,
-            )
-            .map_err(PreparedFailure::Infrastructure)?;
-            emitted.warnings.extend(notes);
-            release_erased_call_sites = erased_call_sites;
-        }
 
         // ----------------------------
         //  Merge builtin AST nodes
@@ -650,6 +495,18 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &self.context.expression_builder,
             );
         }
+        // Collect transitive synthetic-interface provenance for const and generic bodies before
+        // their validation-only AST roots are released.
+        let callable_body_provenance = collect_callable_body_provenance(
+            &self.context,
+            &owned_lookups.binding_environment,
+            &owned_lookups.receiver_methods,
+            &emitted.ast,
+            &emitted.validated_generic_template_bodies,
+            &emitted.const_function_bodies,
+            &static_if_function_provenance,
+        )
+        .map_err(|error| PreparedFailure::Infrastructure(error.into()))?;
         // Validation-only roots stay available through every TIR, failure and debug reader.
         // Only completed executable roots enter the consuming freeze after this barrier.
         emitted.validated_generic_template_bodies.clear();
@@ -675,15 +532,9 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             )
         })?;
         drop(template_ir_store);
-        let expressions = {
-            let mut roots = PreFoldConditionRoots {
-                nodes: &mut emitted.ast,
-                conditions: &mut pre_fold_bool_conditions,
-            };
-            expression_builder
-                .freeze(&mut roots)
-                .map_err(|error| PreparedFailure::Infrastructure(error.into()))?
-        };
+        let expressions = expression_builder
+            .freeze(&mut emitted.ast)
+            .map_err(|error| PreparedFailure::Infrastructure(error.into()))?;
 
         let support_trait_environment = support_public_type_roots
             .as_ref()
@@ -691,11 +542,15 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         let support_trait_evidence_environment = support_public_type_roots
             .as_ref()
             .map(|_| Rc::clone(&owned_lookups.trait_evidence_environment));
+        let support_callable_body_provenance = support_public_type_roots
+            .as_ref()
+            .map(|_| callable_body_provenance.clone());
         let public_interface_projection_input = AstPublicInterfaceProjectionInput {
             root_table: resolved_public_type_roots,
             trait_roots: resolved_public_trait_roots,
             trait_environment: Some(owned_lookups.trait_environment),
             trait_evidence_environment: Some(owned_lookups.trait_evidence_environment),
+            callable_body_provenance,
         };
         let support_public_interface_projection_input =
             match (support_public_type_roots, support_public_trait_roots) {
@@ -704,6 +559,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     trait_roots,
                     trait_environment: support_trait_environment,
                     trait_evidence_environment: support_trait_evidence_environment,
+                    callable_body_provenance: support_callable_body_provenance.unwrap_or_default(),
                 }),
                 _ => None,
             };
@@ -711,6 +567,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .as_ref()
             .map(|services| Rc::clone(&services.module_resources));
         Ok(AstBuildResult {
+            authored_failure_validation,
             ast: Ast {
                 nodes: emitted.ast,
                 expressions,
@@ -718,9 +575,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 doc_fragments,
                 constraint_boundaries,
                 fast_operation_witnesses,
-                release_erased_call_sites,
-                pre_fold_failure_facts,
-                pre_fold_bool_conditions,
+                function_failure_facts,
                 constraint_pruned_regions,
                 synthesizes_entry_start,
                 const_top_level_fragments,
@@ -740,6 +595,181 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             assertion_validation_generic_requests: committed_generic_requests.assertion_validation,
             exact_never_proofs,
         })
+    }
+
+    /// Finish only the typed authored input needed to answer a generated failure query.
+    pub(in crate::compiler_frontend::ast) fn finalize_for_failure_validation(
+        mut self,
+        mut emitted: AstEmission,
+        string_table: &mut StringTable,
+    ) -> Result<
+        (
+            AuthoredFailureValidation,
+            Option<AuthoredFailureRequesterCapture>,
+        ),
+        PreparedFailure,
+    > {
+        self.prepare_emitted_constants(&mut emitted, string_table)?;
+        let candidate = self.prepare_authored_static_if_candidate(&mut emitted, string_table)?;
+        let mut validation =
+            self.project_authored_failure(&mut emitted, &candidate, string_table)?;
+        // Demand dependencies contribute equations. Inactive source obligations belong to
+        // their actual compilation roots and can refer to that root's diagnostic type arena.
+        let mut demands = FxHashSet::default();
+        for equation in validation.equations.values_mut() {
+            equation.inactive_catches.clear();
+            equation.inactive_assertions.clear();
+            demands.extend(equation.demanded_paths());
+        }
+        validation.callees.retain(|path, _| demands.contains(path));
+        let requester = if Self::failure_validation_needs_requester(&validation) {
+            let resources = self
+                .context
+                .file_value_resolution
+                .as_ref()
+                .map(|services| Rc::clone(&services.module_resources))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Generated failure validation has no sidecar-local resource table",
+                    )
+                })?;
+            Some(AuthoredFailureRequesterCapture {
+                builder: Self::capture_materialisation_context(
+                    &self.context,
+                    &self.environment.lookups,
+                    &self.environment.type_environment,
+                    self.environment.resolved_public_trait_roots,
+                    self.environment.support_public_trait_roots.as_deref(),
+                    string_table,
+                ),
+                constants: self.context.const_values,
+                resources,
+            })
+        } else {
+            None
+        };
+        Ok((validation, requester))
+    }
+
+    fn failure_validation_needs_requester(validation: &AuthoredFailureValidation) -> bool {
+        validation
+            .callees
+            .values()
+            .any(|callee| matches!(callee, AuthoredFailureCallee::Generated(_)))
+    }
+
+    fn prepare_emitted_constants(
+        &mut self,
+        emitted: &mut AstEmission,
+        string_table: &mut StringTable,
+    ) -> Result<(), PreparedFailure> {
+        // Content has been owned by the phase since declaration/default construction. Module
+        // rows bind header-resolved values into that same owner, never a second graph.
+        let mut const_values = std::mem::take(&mut self.context.const_values);
+        const_values
+            .populate_from_declaration_table(
+                &self.environment.lookups.declaration_table,
+                &self.environment.lookups.resolved_module_constants,
+            )
+            .map_err(|error| {
+                self.const_value_store_error_messages(error, &mut emitted.warnings, string_table)
+            })?;
+        self.context.const_values = const_values;
+        Ok(())
+    }
+
+    fn project_authored_failure(
+        &self,
+        emitted: &mut AstEmission,
+        candidate: &StaticIfCandidate,
+        string_table: &StringTable,
+    ) -> Result<AuthoredFailureValidation, PreparedFailure> {
+        let templates = self.context.template_ir_store.borrow();
+        AuthoredFailureValidation::project(
+            &emitted.ast,
+            &templates,
+            &self.context.const_values,
+            &self.context.expression_builder,
+            candidate.selections(),
+            &self.environment.lookups.imported_functions_by_local_path,
+            &emitted.deferred_generic_requests,
+        )
+        .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))
+    }
+
+    fn capture_materialisation_context(
+        services: &AstPhaseContext<'_>,
+        lookups: &AstModuleLookups,
+        type_environment: &TypeEnvironment,
+        mut public_trait_roots: Vec<ResolvedPublicTraitRoot>,
+        support_trait_roots: Option<&[ResolvedPublicTraitRoot]>,
+        string_table: &StringTable,
+    ) -> ModuleMaterialisationPreparationBuilder {
+        if let Some(support_trait_roots) = support_trait_roots {
+            public_trait_roots.extend_from_slice(support_trait_roots);
+        }
+        ModuleMaterialisationPreparationBuilder::from_environment(
+            ModuleMaterialisationEnvironmentInput {
+                lookups,
+                type_environment,
+                public_trait_roots: &public_trait_roots,
+                module_origin: services
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| services.module_origin.clone()),
+                public_source_trait_origins: services
+                    .file_value_resolution
+                    .as_ref()
+                    .map(|services| Arc::clone(&services.public_source_trait_origins))
+                    .unwrap_or_default(),
+                stage0_resolution_facts: services
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| services.stage0_resolution_facts.clone()),
+                frozen_identity_handle: services
+                    .file_value_resolution
+                    .as_ref()
+                    .map(|services| services.frozen_identity_handle.clone())
+                    .unwrap_or_else(FrozenIdentityHandle::new),
+                string_table,
+                template_const_loop_iteration_limit: services.template_const_loop_iteration_limit,
+            },
+        )
+    }
+
+    /// Record static choices and validate the authored tree while both arms are still present.
+    fn prepare_authored_static_if_candidate(
+        &mut self,
+        emitted: &mut AstEmission,
+        string_table: &mut StringTable,
+    ) -> Result<StaticIfCandidate, PreparedFailure> {
+        // Selection edits its projection. Validate the original arms while the authored
+        // tree and its deferred request ledger are still intact.
+        let candidate = StaticIfCandidate::prepare(
+            &emitted.ast,
+            &mut self.context.const_values,
+            &mut self.context.expression_builder,
+            Rc::clone(&self.context.template_ir_store),
+            string_table,
+            &self.environment.type_environment,
+            Some(self.context.external_package_registry.as_ref()),
+        )
+        .map_err(|error| {
+            self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
+        })?;
+
+        self.normalize_ast_templates_for_hir(&mut emitted.ast, string_table)
+            .map_err(|error| {
+                self.template_normalization_error_messages(
+                    error,
+                    &mut emitted.warnings,
+                    string_table,
+                )
+            })?;
+        self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
+            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+        Ok(candidate)
     }
 
     fn diagnostic_failure(
@@ -924,20 +954,11 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
     fn validate_generic_builtin_failure_boundaries(
         &self,
         summaries: &AstBuiltinFailureSummaries,
-        input: BuiltinFailureBoundaryInput<'_>,
+        generic_template_bodies: &[AstNode],
+        infallible_cast_evidence: &FxHashMap<PathId, InfallibleCastEvidenceContract>,
         warnings: &mut Vec<DiagnosticDraft>,
         string_table: &mut StringTable,
-    ) -> Result<FxHashSet<PathId>, PreparedFailure> {
-        let BuiltinFailureBoundaryInput {
-            generic_template_bodies,
-            concrete_nodes,
-            infallible_cast_evidence,
-            has_assertion_validation_candidates,
-        } = input;
-        if generic_template_bodies.is_empty() && !has_assertion_validation_candidates {
-            return Ok(FxHashSet::default());
-        }
-
+    ) -> Result<(), PreparedFailure> {
         let builtin_error_type = self
             .environment
             .type_environment
@@ -1084,25 +1105,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             let diagnostic = Self::append_builtin_failure_witness_labels(diagnostic, &witness);
             return Err(self.diagnostic_failure(diagnostic, warnings, string_table));
         }
-        // Only witnesses on completed concrete roots can demand inactive generic validation.
-        // Dormant template checks above and eliminated static branches own no such demand.
-        let mut assertion_validation_paths = FxHashSet::default();
-        if has_assertion_validation_candidates {
-            for node in concrete_nodes {
-                let Some(identity) = node.function_identity() else {
-                    continue;
-                };
-                let Some(pending) = summaries.function_facts(identity) else {
-                    continue;
-                };
-                for contributor in &pending.assertion_message_calls {
-                    if let ImplicitFailureSource::PrivateCall(path) = contributor.source {
-                        assertion_validation_paths.insert(path);
-                    }
-                }
-            }
-        }
-        Ok(assertion_validation_paths)
+        Ok(())
     }
 
     /// Rejects a circular divergence proof in this module's declaring template graph before
@@ -1245,25 +1248,214 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
     fn collect_choice_definitions(&self) -> Vec<AstChoiceDefinition> {
         let mut choice_definitions = vec![];
         for entry in self.environment.lookups.declaration_table.iter() {
-            let type_id = entry.type_id;
-            let Some(choice_def) = self
-                .environment
-                .type_environment
-                .choice_definition_for(type_id)
+            let Some(TypeDefinition::Custom(definition)) =
+                self.environment.type_environment.get(entry.type_id)
             else {
                 continue;
             };
 
-            // Skip generic choice declarations (they have type parameters).
-            if choice_def.generic_parameters.is_some() {
+            if !definition.has_variants() || definition.generic_parameters.is_some() {
                 continue;
             }
 
             choice_definitions.push(AstChoiceDefinition {
-                nominal_path: choice_def.path.to_owned(),
+                nominal_path: definition.path,
             });
         }
 
         choice_definitions
     }
+}
+
+/// Collect transitive synthetic-interface provenance for callable bodies that may not appear
+/// in HIR link-fact reachability (const functions and generic templates).
+fn collect_callable_body_provenance(
+    context: &AstPhaseContext<'_>,
+    binding_environment: &crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment,
+    receiver_methods: &crate::compiler_frontend::ast::receiver_methods::ReceiverMethodCatalog,
+    runtime_nodes: &[AstNode],
+    generic_nodes: &[AstNode],
+    const_nodes: &[AstNode],
+    static_if_function_provenance: &FxHashMap<
+        crate::compiler_frontend::ast::ast_nodes::AstFunctionIdentity,
+        crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+    >,
+) -> Result<
+    FxHashMap<
+        PathId,
+        crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+    >,
+    InfrastructureFailure,
+> {
+    use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, NodeKind};
+    use crate::compiler_frontend::ast::expressions::expression_store::{
+        ExpressionOperationView, ResolvedCallableTarget,
+    };
+    use crate::compiler_frontend::ast::templates::tir::{
+        TirView, walk_tir_view_expression_payloads,
+    };
+    use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
+    use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+
+    let expressions = context.expression_builder.store();
+    let const_values = &context.const_values;
+    let templates = context.template_ir_store.borrow();
+
+    let mut provenance_by_path: FxHashMap<PathId, SyntheticInterfaceProvenance> =
+        FxHashMap::default();
+    let mut call_edges: Vec<(PathId, PathId)> = Vec::new();
+
+    for (identity, provenance) in static_if_function_provenance {
+        if let AstFunctionIdentity::Authored(path) = identity
+            && !provenance.is_empty()
+        {
+            provenance_by_path
+                .entry(*path)
+                .or_default()
+                .merge(provenance);
+        }
+    }
+
+    let imported_provenance = |callee: PathId| -> Option<&SyntheticInterfaceProvenance> {
+        let origin = receiver_methods
+            .by_function_path
+            .get(&callee)
+            .and_then(|method| method.imported_origin.as_ref())
+            .cloned()
+            .map(OriginDeclarationId::Function)
+            .or_else(|| {
+                binding_environment
+                    .imported_declarations_by_local_path
+                    .get(&callee)
+                    .cloned()
+            })?;
+        binding_environment
+            .imported_declarations_by_origin
+            .get(&origin)
+            .map(|record| &record.synthetic_interface_provenance)
+    };
+
+    for nodes in [runtime_nodes, generic_nodes, const_nodes] {
+        for node in nodes {
+            let NodeKind::Function(path, _, body) = &node.kind else {
+                continue;
+            };
+            let mut direct = provenance_by_path.remove(path).unwrap_or_default();
+            let mut pending = Vec::new();
+            for stmt in body {
+                stmt.visit_expression_ids(&mut |expr| pending.push(expr));
+            }
+            let mut visited = FxHashSet::default();
+            while let Some(expr_id) = pending.pop() {
+                if !visited.insert(expr_id) {
+                    continue;
+                }
+                let view = expressions.view(expr_id).map_err(|error| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "Callable provenance walk could not read expression {expr_id:?}: {error:?}"
+                        ),
+                    )
+                })?;
+                if let Some(facts) = view.occurrence_facts()
+                    && !facts.provenance.is_empty()
+                {
+                    direct.merge(&facts.provenance);
+                }
+                match view.operation() {
+                    ExpressionOperationView::Constant(value_id) => {
+                        if let Some(metadata) = const_values.metadata(value_id)
+                            && !metadata.synthetic_interface_provenance.is_empty()
+                        {
+                            direct.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    ExpressionOperationView::Reference(ref_path)
+                    | ExpressionOperationView::PendingDefault(ref_path) => {
+                        if let Some(value_id) = const_values.value_for_path(&ref_path)
+                            && let Some(metadata) = const_values.metadata(value_id)
+                            && !metadata.synthetic_interface_provenance.is_empty()
+                        {
+                            direct.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    ExpressionOperationView::Copy(place) => {
+                        let ref_path = place.metadata().root;
+                        if let Some(value_id) = const_values.value_for_path(&ref_path)
+                            && let Some(metadata) = const_values.metadata(value_id)
+                            && !metadata.synthetic_interface_provenance.is_empty()
+                        {
+                            direct.merge(&metadata.synthetic_interface_provenance);
+                        }
+                    }
+                    ExpressionOperationView::Call(call)
+                    | ExpressionOperationView::MethodCall { call, .. } => {
+                        if let ResolvedCallableTarget::Function(callee) = call.metadata().target {
+                            call_edges.push((*path, callee));
+                            if let Some(imported) = imported_provenance(callee)
+                                && !imported.is_empty()
+                            {
+                                direct.merge(imported);
+                            }
+                        }
+                    }
+                    ExpressionOperationView::Template(template) => {
+                        let reference = template.tir_reference;
+                        let tir_view = TirView::new(
+                            &templates,
+                            reference.root,
+                            reference.phase,
+                            reference.context,
+                        )
+                        .map_err(|error| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                format!(
+                                    "Callable provenance walk could not open TIR view for {:?}: {error:?}",
+                                    reference.root
+                                ),
+                            )
+                        })?;
+                        walk_tir_view_expression_payloads(
+                            &tir_view,
+                            &context.expression_builder,
+                            &mut |payload| {
+                                pending.push(payload.id());
+                                Ok(())
+                            },
+                        )?;
+                    }
+                    _ => {}
+                }
+                view.visit_children(|child| pending.push(child.id()));
+            }
+            if !direct.is_empty() {
+                provenance_by_path.insert(*path, direct);
+            }
+        }
+    }
+
+    // Fixed-point propagation across local call edges (const -> const, generic -> helper, etc.).
+    loop {
+        let mut changed = false;
+        for &(caller, callee) in &call_edges {
+            let Some(callee_prov) = provenance_by_path.get(&callee).cloned() else {
+                continue;
+            };
+            if callee_prov.is_empty() {
+                continue;
+            }
+            let entry = provenance_by_path.entry(caller).or_default();
+            if !callee_prov.is_subset_of(entry) {
+                entry.merge(&callee_prov);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    Ok(provenance_by_path)
 }

@@ -1,0 +1,10 @@
+-- A compile-time template constant is a RenderableTemplate String, not a literal.
+-- Both plain-text and structural payloads must compose explicitly unchanged.
+plain_prefix #= [:<strong>]
+structural_prefix #= [:<img src="[@assets/mark.svg]" data-site="[@/]" alt="mark">]
+
+plain_rows #String = [:[plain_prefix][from][$html:</strong>]]
+structural_rows #String = [:[structural_prefix][from]]
+
+$runtime
+[:[plain_rows:[:text]][structural_rows:[:structural]]]

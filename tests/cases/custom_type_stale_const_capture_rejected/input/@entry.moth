@@ -1,0 +1,12 @@
+Event = (: Open = (id I32), Closed)
+read_stale #{ -> I32:
+    event ~= Event::Open(4)
+    if event is Open |id| {
+        ~event = Event::Closed
+        return id
+    }
+    return 0
+}
+answer #= read_stale()
+$runtime
+[:[answer]]

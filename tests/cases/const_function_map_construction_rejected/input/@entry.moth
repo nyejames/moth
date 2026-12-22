@@ -1,0 +1,11 @@
+-- Const execution never builds or operates on a map, including through a
+-- body-local constant or record field that folds before its body is checked.
+@direct direct
+@measured measured
+@filled filled
+@empty empty
+@nested nested
+@grouped grouped
+
+$runtime
+[:unused]

@@ -5,7 +5,8 @@
 //! WHY: last-use-aware transfer refinement belongs in one focused helper instead of being duplicated across transfer code.
 
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    FunctionLayout, FutureUseKind, RootSet,
+    layout::{FunctionLayout, FutureUseKind},
+    roots::RootSet,
 };
 use crate::compiler_frontend::hir::ids::BlockId;
 

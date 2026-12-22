@@ -7,10 +7,8 @@
 
 pub(in crate::compiler_frontend::ast) mod builder;
 pub(in crate::compiler_frontend::ast) mod config_resolution;
+mod const_declaration_schedule;
 pub(in crate::compiler_frontend::ast) mod constant_resolution;
-mod declaration_semantics;
-#[cfg(test)]
-mod declaration_semantics_tests;
 pub(in crate::compiler_frontend::ast) mod declaration_table;
 mod function_signatures;
 mod input;
@@ -30,15 +28,14 @@ pub(in crate::compiler_frontend::ast) use crate::compiler_frontend::headers::mod
 pub(in crate::compiler_frontend::ast) use builder::AstModuleEnvironmentBuilder;
 #[cfg(test)]
 pub(crate) use builder::DeclarationPassLanes;
-pub(crate) use declaration_semantics::{
-    DeclarationSemanticInputs, DeclarationSemanticKind, DeclarationSemanticTable,
-};
 pub(in crate::compiler_frontend::ast) use declaration_table::ResolvedConstantSet;
 pub(crate) use declaration_table::TopLevelDeclarationTable;
 #[cfg(test)]
 pub(in crate::compiler_frontend::ast) use function_signatures::validate_visible_receiver_methods;
 pub(in crate::compiler_frontend::ast) use input::AstEnvironmentInput;
-pub(in crate::compiler_frontend::ast) use lookups::{AstModuleEnvironment, AstModuleLookups};
+pub(in crate::compiler_frontend::ast) use lookups::{
+    AstModuleEnvironment, AstModuleLookups, PreparedConstFunctionBodies,
+};
 pub(crate) use resolved_public_trait_roots::{
     AstPublicInterfaceProjectionInput, ResolvedPublicTraitRoot, ResolvedTraitRequirementFact,
     TraitReceiverAccessKind, build_resolved_public_trait_roots,

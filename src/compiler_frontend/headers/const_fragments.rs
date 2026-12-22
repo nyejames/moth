@@ -5,9 +5,7 @@
 //! indices, so this logic must stay in the header stage.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    templates, token_lexical,
-};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
     CapacityResource, CompilerStage, SourceSpanCapacityResource,
 };
@@ -25,7 +23,8 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
 use crate::compiler_frontend::utilities::token_scan::{
-    InitializerReference, NestingDepth, TokenFactView, collect_scanned_symbol_references,
+    InitializerReference, TokenFactView, collect_bar_bindings, collect_scanned_symbol_references,
+    innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
 };
 use crate::projects::settings::TOP_LEVEL_CONST_TEMPLATE_NAME;
 use std::collections::HashSet;
@@ -89,10 +88,10 @@ pub(super) fn create_top_level_const_template(
         cursor,
         opening,
         |_token| {},
-        |span, innermost_opening| {
-            HeaderParseFailure::Diagnostic(templates::missing_closing_bracket(
-                Some(span),
-                Some(innermost_opening),
+        |eof| {
+            let unclosed = innermost_unclosed_delimiter(canonical, opening.index(), eof.index());
+            HeaderParseFailure::Diagnostic(unclosed_delimiter_eof_diagnostic(
+                unclosed, Some(eof.source_span()), Some("]"), context.string_table,
             ))
         },
         HeaderParseFailure::Infrastructure,
@@ -145,8 +144,8 @@ pub(super) fn create_top_level_const_template(
             ))
         })?
         .source_span();
-    let condition_references =
-        collect_template_if_condition_references(template_facts, file_id, context.string_table);
+    let control_references =
+        collect_template_control_references(template_facts, file_id, context.string_table);
 
     let full_name = context
         .path_fork
@@ -249,9 +248,7 @@ pub(super) fn create_top_level_const_template(
         })?;
 
     Ok(Header {
-        kind: HeaderKind::ConstTemplate {
-            condition_references,
-        },
+        kind: HeaderKind::ConstTemplate { control_references },
         file_role: context.file_role,
         export_mode: HeaderExportMode::Private,
         local_ordering_hints,
@@ -265,69 +262,66 @@ pub(super) fn create_top_level_const_template(
     })
 }
 
-fn collect_template_if_condition_references(
+/// Source ordering applies to authored controls even inside an inactive branch.
+fn collect_template_control_references(
     tokens: TokenFactView<'_>,
     source_id: SourceId,
     string_table: &StringTable,
 ) -> Vec<InitializerReference> {
     let mut references = Vec::new();
+    let mut captures = Vec::new();
+    let mut depth = 0usize;
+    let mut operand = None;
     let mut index = 0;
 
-    while index < tokens.len() {
-        let Some(token) = tokens.get(index) else {
-            break;
-        };
-        if token.tag == TokenTag::IF {
-            let Some(condition_start) = index.checked_add(1) else {
-                break;
-            };
-            let condition_end = find_template_if_condition_end(tokens, condition_start);
-            if let Some(condition) = tokens.subrange(condition_start, condition_end) {
-                references.extend(collect_scanned_symbol_references(
-                    condition,
-                    source_id,
-                    string_table,
-                ));
+    while let Some(token) = tokens.get(index) {
+        let current = index;
+        index += 1;
+        match token.tag {
+            TokenTag::TEMPLATE_HEAD => depth += 1,
+            TokenTag::IF | TokenTag::LOOP => {
+                // A nested template used as a source is part of the outer
+                // operand, including its body. Scan each range only once.
+                operand.get_or_insert((depth, index));
             }
-            index = condition_end;
-            continue;
+            TokenTag::TYPE_PARAMETER_BRACKET
+            | TokenTag::START_TEMPLATE_BODY
+            | TokenTag::TEMPLATE_CLOSE => {
+                let closing = token.tag == TokenTag::TEMPLATE_CLOSE;
+                let binding = token.tag == TokenTag::TYPE_PARAMETER_BRACKET;
+                let leaves_scope =
+                    closing && captures.last().is_some_and(|&(owner, _)| owner == depth);
+                if let Some((owner, start)) = operand
+                    && (owner == depth || binding || leaves_scope)
+                {
+                    // Split the operand wherever the visible captures change.
+                    // Never submit a binder itself as a declaration reference.
+                    if let Some(range) = tokens.subrange(start, current) {
+                        references.extend(
+                            collect_scanned_symbol_references(range, source_id, string_table)
+                                .into_iter()
+                                .filter(|reference| {
+                                    !captures.iter().any(|&(_, name)| name == reference.name)
+                                }),
+                        );
+                    }
+                    if binding {
+                        index = collect_bar_bindings(tokens, current, |name| {
+                            captures.push((depth, name))
+                        });
+                    }
+                    operand = (owner != depth).then_some((owner, index));
+                }
+                if closing {
+                    while captures.last().is_some_and(|&(owner, _)| owner == depth) {
+                        captures.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            _ => {}
         }
-
-        index = index.saturating_add(1);
     }
 
     references
-}
-
-fn find_template_if_condition_end(tokens: TokenFactView<'_>, start: usize) -> usize {
-    let mut nesting_depth = NestingDepth::default();
-    let mut index = start;
-
-    while index < tokens.len() {
-        let Some(token) = tokens.get(index) else {
-            return index;
-        };
-
-        if nesting_depth.is_top_level() {
-            match token.tag {
-                // Template suffix bodies use StartTemplateBody. Colon is included for
-                // defensive parity with other header scanners and tests.
-                TokenTag::START_TEMPLATE_BODY
-                | TokenTag::COLON
-                | TokenTag::TEMPLATE_CLOSE
-                | TokenTag::EOF => return index,
-
-                // Option-present template `if` conditions only depend on the scrutinee
-                // before `is`; capture names are branch-local, not header deps.
-                TokenTag::IS => return index,
-
-                _ => {}
-            }
-        }
-
-        nesting_depth.step_tag(token.tag);
-        index = index.saturating_add(1);
-    }
-
-    index
 }

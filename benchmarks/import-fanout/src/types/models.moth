@@ -1,42 +1,42 @@
 @types/enums Status, Priority, PermissionLevel
 
-User = |
+User = (
     username String,
     email String,
     status Status,
-|
+)
 
-UserProfile = |
+UserProfile = (
     display_name String,
     role String,
     priority Priority,
-|
+)
 
-Session = |
+Session = (
     token String,
     expires_at I32,
     permission PermissionLevel,
-|
+)
 
-Settings = |
+Settings = (
     theme String,
     notifications Bool,
     language String,
-|
+)
 
-Product = |
+Product = (
     name String,
     price F64,
     category String,
-|
+)
 
-ProductCategory = |
+ProductCategory = (
     label String,
     sort_order I32,
-|
+)
 
-InventoryItem = |
+InventoryItem = (
     sku String,
     quantity I32,
     warehouse String,
-|
+)

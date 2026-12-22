@@ -1,15 +1,16 @@
-Entry = |
+Entry = (
     name String,
     count I32,
-|
+)
 
-render_multiline_collection || -> String:
-    entries = {
+render_multiline_collection {  -> String:
+    entries = [
         Entry("alpha", 1),
         Entry("beta", 2),
-    }
+    ]
 
     return [:collection_multiline_inferred_constructor count=[entries.length()]]
-;
+}
 
-~[:[render_multiline_collection()]]
+$runtime
+[:[render_multiline_collection()]]

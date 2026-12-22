@@ -1,6 +1,6 @@
 -- Text that parses but exceeds the fixed target range is a compile-time
 -- diagnostic under catch.
 
-recovered #U8 = cast "300" catch:
+recovered #U8 = cast "300" catch {
     then 7
-;
+}

@@ -71,6 +71,10 @@ use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableProviderResourceOwnerId, StableResourceOriginId,
     StableResourceOwnerId,
 };
+use crate::compiler_frontend::public_call_summary::typed::{
+    TypedCallAllocationFacts,
+    lane::{Lane, Product},
+};
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallSummary,
 };
@@ -647,6 +651,7 @@ fn empty_test_interface_for_origin(
         declarations: Vec::new(),
         reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
     }
 }
 
@@ -2000,7 +2005,10 @@ fn generated_test_identity(name: &str) -> GeneratedFunctionIdentity {
 fn generated_test_summary() -> PublicCallSummary {
     PublicCallSummary {
         parameters: Vec::new(),
-        return_alias: FunctionReturnAliasSummary::Fresh,
+        return_alias: FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
+            success: Lane::Returning(Product::default()),
+            ..Default::default()
+        })),
         escapes_builtin_failure: false,
         uses_fast_semantics: false,
         may_trap: false,

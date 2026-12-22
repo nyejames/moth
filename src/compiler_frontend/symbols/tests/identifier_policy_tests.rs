@@ -1,30 +1,34 @@
-use crate::compiler_frontend::symbols::identifier_policy::*;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, validate_identifier_naming,
+};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 #[test]
-fn type_and_value_style_helpers_follow_policy() {
-    assert!(is_camel_case_type_name("User"));
-    assert!(is_camel_case_type_name("Http2Client"));
-    assert!(!is_camel_case_type_name("user"));
-    assert!(!is_camel_case_type_name("User_Name"));
-
-    assert!(is_lowercase_with_underscores_name("user_name"));
-    assert!(is_lowercase_with_underscores_name("_user_name"));
-    assert!(is_lowercase_with_underscores_name("value2"));
-    assert!(!is_lowercase_with_underscores_name("VALUE"));
-    assert!(!is_lowercase_with_underscores_name("__"));
-
-    assert!(is_uppercase_constant_name("SITE_NAME"));
-    assert!(is_uppercase_constant_name("HTTP2_PORT"));
-    assert!(!is_uppercase_constant_name("Site_Name"));
-    assert!(!is_uppercase_constant_name("___"));
-}
-
-#[test]
-fn unicode_identifier_style_helpers_follow_policy() {
-    assert!(is_lowercase_with_underscores_name("café"));
-    assert!(is_lowercase_with_underscores_name("naïve_value"));
-    assert!(!is_lowercase_with_underscores_name("Café"));
-
-    assert!(is_camel_case_type_name("Éclair"));
-    assert!(is_uppercase_constant_name("É_CONST"));
+fn naming_categories_accept_uncased_letters_and_reject_wrong_case() {
+    let mut strings = StringTable::new();
+    for (name, kind, valid) in [
+        ("User", IdentifierNamingKind::TypeLike, true),
+        ("漢Éclair2", IdentifierNamingKind::TypeLike, true),
+        ("漢字", IdentifierNamingKind::TypeLike, true),
+        ("漢éclair", IdentifierNamingKind::TypeLike, false),
+        ("ǅungla", IdentifierNamingKind::TypeLike, false),
+        ("User_Name", IdentifierNamingKind::TypeLike, false),
+        ("café_٢", IdentifierNamingKind::ValueLike, true),
+        ("漢字_٢", IdentifierNamingKind::ValueLike, true),
+        ("Café", IdentifierNamingKind::ValueLike, false),
+        ("ǅ", IdentifierNamingKind::ValueLike, false),
+        ("__", IdentifierNamingKind::ValueLike, false),
+        ("É_CONST_٢", IdentifierNamingKind::Trait, true),
+        ("漢字", IdentifierNamingKind::Trait, true),
+        ("É_Const", IdentifierNamingKind::Trait, false),
+        ("ǅ", IdentifierNamingKind::Trait, false),
+        ("_٢", IdentifierNamingKind::Trait, false),
+    ] {
+        let id = strings.intern(name);
+        assert_eq!(
+            validate_identifier_naming(id, None, kind, &strings).is_ok(),
+            valid,
+            "{name:?} in {kind:?}"
+        );
+    }
 }

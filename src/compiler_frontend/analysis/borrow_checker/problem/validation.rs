@@ -129,6 +129,16 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
     validate_dense_ids(uses, "use", |use_row| use_row.id.raw())?;
     validate_dense_ids(calls, "call", |call| call.id.raw())?;
     validate_dense_ids(events, "event", |event| event.id.raw())?;
+    for binding in bindings {
+        if let Some(subject) = binding.pattern_capture_subject {
+            require_index(
+                || subject.index(),
+                places.len(),
+                "capture subject place",
+                subject.raw(),
+            )?;
+        }
+    }
 
     let entry = require_index(
         || flow.entry.index(),
@@ -488,7 +498,10 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
             "loan place",
             loan.place.raw(),
         )?;
-        validate_origin_set(&loan.origins, origins.len(), "loan origins")?;
+        // An empty set requests origin recovery from the loan place at its issue event.
+        if !loan.origins.is_empty() {
+            validate_origin_set(&loan.origins, origins.len(), "loan origins")?;
+        }
         if loan.holders.is_empty() {
             return Err(internal_failure(format!(
                 "loan {:?} must have at least one holder",
@@ -566,7 +579,6 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
                 call
             )));
         };
-        arguments.sort_by_key(|(_, _, event_id)| event_locations[event_id]);
         if arguments.len() != effect_arguments.len() {
             return Err(internal_failure(format!(
                 "granular argument events for call {:?} do not exactly match its CallEffect",
@@ -582,12 +594,10 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
                 call
             )));
         };
-        for (expected_index, (index, argument, event_id)) in arguments.iter().enumerate() {
-            let expected_index = u32::try_from(expected_index)
-                .map_err(|_| internal_failure("granular call argument index exceeds u32::MAX"))?;
-            if *index != expected_index
-                || effect_arguments.get(expected_index as usize) != Some(argument)
-            {
+        // Sort validation rows, not events: authored evaluation order can differ from ABI order.
+        arguments.sort_unstable_by_key(|(index, _, _)| *index);
+        for (slot, (index, argument, event_id)) in arguments.iter().enumerate() {
+            if *index as usize != slot || effect_arguments.get(slot) != Some(argument) {
                 return Err(internal_failure(format!(
                     "granular argument events for call {:?} do not exactly match its CallEffect",
                     call
@@ -717,6 +727,12 @@ pub(super) fn validate(problem: &BorrowProblem) -> Result<(), InfrastructureFail
                         "call argument use {:?} has an access kind inconsistent with its event",
                         argument.use_id
                     )));
+                }
+                if argument.reserve_then_activate && argument.access != super::AccessKind::Exclusive
+                {
+                    return Err(internal_failure(
+                        "only an exclusive call argument can reserve before activation",
+                    ));
                 }
                 if use_row.point != event.point || use_row.place != argument.place {
                     return Err(internal_failure(format!(

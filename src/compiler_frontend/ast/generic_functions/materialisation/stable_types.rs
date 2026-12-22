@@ -10,14 +10,7 @@ use super::nominal_blueprints::{
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::semantic_closure::{StableLocalAlias, StableLocalConstant};
 use super::visibility::StableFileVisibility;
-use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstValueField, ConstValueId, ConstValueMetadata,
-    ConstValuePayload, ConstValueStore, ConstValueStoreError,
-};
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::expression_types::{
-    ConstRecordState, ConstValueKind,
-};
+use crate::compiler_frontend::ast::const_values::store::{ConstValueStore, ConstValueStoreError};
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::FoldedValueMaterialiser;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     FileValueResolutionServices, Stage0ResolutionFacts,
@@ -27,20 +20,12 @@ use crate::compiler_frontend::canonical_type_identity::{
     GenericDeclarationOrigin, NominalOriginResolver,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CapacityResource;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
-use crate::compiler_frontend::datatypes::definitions::{
-    ChoiceVariantPayloadDefinition, FieldDefinition,
-};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplateKind,
-    PublicFoldedField, PublicFoldedValue,
-};
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
@@ -90,6 +75,8 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) visibility: StableFileVisibility,
     pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) local_declarations: Box<[PathId]>,
+    /// Template-local call paths paired with dense const rows in the same declaring context.
+    pub(super) const_callable_rows: Box<[(PathId, usize)]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
@@ -109,15 +96,17 @@ pub(crate) struct ConstFunctionArtefact {
     pub(crate) origin: Option<OriginFunctionId>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
+    /// Donor body preparation order, independent of the path-sorted publication index.
+    pub(super) preparation_order: usize,
+    /// Whether parameter zero supplies the nominal receiver when this signature is materialised.
+    pub(super) has_receiver: bool,
     pub(super) body: StableBodySyntax,
     pub(super) signature: StableFunctionSignature,
     pub(super) visibility: StableFileVisibility,
-    pub(super) declarations: Box<[StableDeclarationBinding]>,
     pub(super) constants: Box<[StableLocalConstant]>,
     pub(super) aliases: Box<[StableLocalAlias]>,
-    /// Provider-local const function bodies this body can call.
-    pub(super) closure: Box<[PathId]>,
-    pub(super) callables: Box<[StableCallableBinding]>,
+    /// Direct resolved calls, with a stable origin when the callee belongs to another provider.
+    pub(super) callees: Box<[(PathId, Option<OriginFunctionId>)]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
@@ -128,20 +117,14 @@ impl ConstFunctionArtefact {
         self.function_path = remap.get(self.function_path);
         self.body.remap_path_ids(remap);
         self.visibility.remap_path_ids(remap);
-        for declaration in &mut self.declarations {
-            declaration.remap_path_ids(remap);
-        }
         for constant in &mut self.constants {
             constant.local_path = remap.get(constant.local_path);
         }
         for alias in &mut self.aliases {
             alias.local_path = remap.get(alias.local_path);
         }
-        for path in &mut self.closure {
+        for (path, _) in &mut self.callees {
             *path = remap.get(*path);
-        }
-        for callable in &mut self.callables {
-            callable.remap_path_ids(remap);
         }
         for nominal in &mut self.nominals {
             nominal.remap_path_ids(remap);
@@ -173,6 +156,9 @@ impl GenericTemplateArtefact {
         self.visibility.remap_path_ids(remap);
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
+        }
+        for (path, _) in &mut self.const_callable_rows {
+            *path = remap.get(*path);
         }
         for path in &mut self.local_declarations {
             *path = remap.get(*path);
@@ -231,48 +217,12 @@ pub(super) struct StableReturns {
 }
 
 #[derive(Clone)]
-pub(super) enum StableParameterContract {
-    Value,
-    Wire,
-    Route {
-        input: Option<MaterialisationTypeBlueprint>,
-    },
-}
-
-#[derive(Clone)]
 pub(super) struct StableFunctionParameter {
     pub(super) name: String,
     pub(super) value_mode: ValueMode,
     pub(super) folded_default: Option<PublicFoldedValue>,
     pub(super) parameter_type: MaterialisationTypeBlueprint,
-    pub(super) contract: StableParameterContract,
     pub(super) span: Option<SourceSpan>,
-}
-
-impl StableParameterContract {
-    /// Blueprint this contract contributes beyond the parameter's own type.
-    ///
-    /// WHAT: returns the blueprint for a `Route` input, or `None` for every other contract.
-    /// WHY: one owner keeps the sidecar's nominal closure from skipping the Route input.
-    pub(super) fn input_blueprint(&self) -> Option<&MaterialisationTypeBlueprint> {
-        match self {
-            StableParameterContract::Route { input } => input.as_ref(),
-            StableParameterContract::Value | StableParameterContract::Wire => None,
-        }
-    }
-}
-
-impl StableFunctionParameter {
-    /// Every blueprint this parameter's contract touches.
-    ///
-    /// WHAT: yields the parameter's own blueprint, then any contract-owned blueprint.
-    /// WHY: the sidecar nominal closure must retain a blueprint for every type the accepted
-    ///      signature names, including a Route input.
-    pub(super) fn semantic_type_blueprints(
-        &self,
-    ) -> impl Iterator<Item = &MaterialisationTypeBlueprint> {
-        std::iter::once(&self.parameter_type).chain(self.contract.input_blueprint())
-    }
 }
 
 #[derive(Clone)]
@@ -312,7 +262,7 @@ impl StableNominalBinding {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum StableFunctionTarget {
     Imported(OriginFunctionId),
     Generated(GeneratedFunctionIdentity),
@@ -321,15 +271,13 @@ pub(crate) enum StableFunctionTarget {
 
 #[derive(Clone)]
 pub(super) enum StableReceiverKey {
-    Struct(PathId),
-    Choice(PathId),
+    Custom(PathId),
 }
 
 impl StableReceiverKey {
     pub(super) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
-        match self {
-            Self::Struct(path) | Self::Choice(path) => *path = remap.get(*path),
-        }
+        let Self::Custom(path) = self;
+        *path = remap.get(*path);
     }
 
     pub(super) fn capture(
@@ -337,8 +285,7 @@ impl StableReceiverKey {
         _string_table: &StringTable,
     ) -> Result<Self, InfrastructureFailure> {
         match receiver {
-            ReceiverKey::Struct(path) => Ok(Self::Struct(*path)),
-            ReceiverKey::Choice(path) => Ok(Self::Choice(*path)),
+            ReceiverKey::Custom(path) => Ok(Self::Custom(*path)),
             ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => {
                 Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
@@ -349,10 +296,8 @@ impl StableReceiverKey {
     }
 
     pub(super) fn materialise(&self, _string_table: &mut StringTable) -> ReceiverKey {
-        match self {
-            Self::Struct(path) => ReceiverKey::Struct(*path),
-            Self::Choice(path) => ReceiverKey::Choice(*path),
-        }
+        let Self::Custom(path) = self;
+        ReceiverKey::Custom(*path)
     }
 }
 pub(super) trait MaterialisationNominalSource {
@@ -469,10 +414,6 @@ where
     }
 }
 
-pub(super) struct MaterialisationNominalOriginResolver<'a> {
-    pub(super) type_environment: &'a TypeEnvironment,
-}
-
 pub(super) struct GeneratedFoldedValueMaterialiser<'a, 'b, N: MaterialisationNominalSource> {
     pub(super) type_environment: &'a mut TypeEnvironment,
     pub(super) external_registry: &'b ExternalPackageRegistry,
@@ -484,6 +425,8 @@ pub(super) struct GeneratedFoldedValueMaterialiser<'a, 'b, N: MaterialisationNom
 impl<N: MaterialisationNominalSource> FoldedValueMaterialiser
     for GeneratedFoldedValueMaterialiser<'_, '_, N>
 {
+    const IMPORT_STAGE: CompilerStage = CompilerStage::GenericMaterialisation;
+
     fn intern_resource_origin(
         &mut self,
         origin: &crate::compiler_frontend::paths::resource_identity::StableResourceOriginId,
@@ -533,307 +476,9 @@ pub(super) struct GeneratedValueMaterialisationServices<'a> {
     pub(super) template_ir_store:
         &'a Rc<RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>>,
     pub(super) module_resources: Rc<RefCell<ModuleResourceTable>>,
-    pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
-}
-
-/// Project one detached folded value into owned constant content in the active generated store.
-///
-/// WHAT: converts every stable variant into the same ordinary `ConstValueStore` payload the
-///       declaring phase owns, then stages children before their aggregate.
-/// WHY: generated bodies import defaults through their declaring folded-value owner; constant
-///      defaults and executable occurrences retain separate owners.
-pub(super) fn import_canonical_folded_value(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    folded: &PublicFoldedValue,
-    expected_type_id: TypeId,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    match folded {
-        PublicFoldedValue::Number(value) => {
-            if materialiser.type_environment.number_scale(expected_type_id) != Some(value.scale()) {
-                return Err(InfrastructureFailure::internal(CompilerStage::GenericMaterialisation, format!(
-                    "Imported folded Dec value at scale {} disagrees with its consumer-local canonical type",
-                    value.scale()
-                ))
-                .into());
-            }
-            insert_literal(
-                const_values,
-                expected_type_id,
-                span,
-                ConstValuePayload::Number(value.clone()),
-            )
-        }
-        PublicFoldedValue::FixedScalar(value) => insert_literal(
-            const_values,
-            expected_type_id,
-            span,
-            ConstValuePayload::FixedScalar(*value),
-        ),
-        PublicFoldedValue::Bool(value) => insert_literal(
-            const_values,
-            expected_type_id,
-            span,
-            ConstValuePayload::Bool(*value),
-        ),
-        PublicFoldedValue::Char(value) => insert_literal(
-            const_values,
-            expected_type_id,
-            span,
-            ConstValuePayload::Char(*value),
-        ),
-        PublicFoldedValue::String(value) => {
-            let value = import_folded_string(materialiser, value, string_table, span);
-            insert_literal(
-                const_values,
-                expected_type_id,
-                span,
-                ConstValuePayload::String(value),
-            )
-        }
-        PublicFoldedValue::ConstTemplate { template, folded } => {
-            let folded = folded
-                .as_ref()
-                .map(|value| import_folded_string(materialiser, value, string_table, span));
-            import_const_template(template, folded, expected_type_id, const_values, span)
-        }
-        PublicFoldedValue::Collection(values) => {
-            let element_type_id = materialiser
-                .type_environment
-                .collection_shape(expected_type_id)
-                .map(|shape| shape.element_type)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded collection value has a non-collection canonical type",
-                    )
-                })?;
-            let mut items = Vec::with_capacity(values.len());
-            for value in values {
-                items.push(import_canonical_folded_value(
-                    materialiser,
-                    value,
-                    element_type_id,
-                    const_values,
-                    string_table,
-                    span,
-                )?);
-            }
-            const_values.insert_value(
-                ConstValueMetadata {
-                    type_id: expected_type_id,
-                    value_mode: ValueMode::ImmutableReference,
-                    span,
-                    const_record_state: crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-                    contains_regular_division: false,
-                    synthetic_interface_provenance: Default::default(),
-                    value_kind: ConstValueKind::Composite,
-                },
-                ConstValuePayload::Collection(items),
-            )
-        }
-        PublicFoldedValue::Record(fields) => {
-            if expected_type_id == materialiser.type_environment.anonymous_const_record_type() {
-                return import_anonymous_record(
-                    materialiser,
-                    fields,
-                    expected_type_id,
-                    const_values,
-                    string_table,
-                    span,
-                );
-            }
-            let definitions = materialiser
-                .type_environment
-                .fields_for(expected_type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded record value has a canonical type without fields",
-                    )
-                })?
-                .to_vec();
-            import_record_fields(
-                materialiser,
-                fields,
-                &definitions,
-                expected_type_id,
-                false,
-                const_values,
-                string_table,
-                span,
-            )
-        }
-        PublicFoldedValue::Choice {
-            type_identity,
-            variant_name,
-            fields,
-        } => {
-            let choice_type_id = materialiser.intern_canonical_type(type_identity, string_table)?;
-            if choice_type_id != expected_type_id {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Imported folded choice value disagrees with its declared canonical type",
-                )
-                .into());
-            }
-            let variant = materialiser
-                .type_environment
-                .variants_for(choice_type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded choice value has a non-choice canonical type",
-                    )
-                })?
-                .iter()
-                .find(|variant| string_table.resolve(variant.name) == variant_name)
-                .cloned()
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        format!(
-                            "Imported folded choice value names unknown variant '{variant_name}'"
-                        ),
-                    )
-                })?;
-            let definitions = match &variant.payload {
-                ChoiceVariantPayloadDefinition::Unit => Vec::new(),
-                ChoiceVariantPayloadDefinition::Record { fields } => fields.to_vec(),
-            };
-            let nominal_path = materialiser
-                .type_environment
-                .nominal_path(choice_type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded choice type has no consumer-local nominal path",
-                    )
-                })?
-                .to_owned();
-            let fields = import_named_fields(
-                materialiser,
-                fields,
-                &definitions,
-                const_values,
-                string_table,
-                span,
-            )?;
-            const_values.insert_value(
-                ConstValueMetadata {
-                    type_id: expected_type_id,
-                    value_mode: ValueMode::ImmutableReference,
-                    span,
-                    const_record_state: crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-                    contains_regular_division: false,
-                    synthetic_interface_provenance: Default::default(),
-                    value_kind: ConstValueKind::Composite,
-                },
-                ConstValuePayload::Choice { nominal_path, tag: variant.tag, fields },
-            )
-        }
-        PublicFoldedValue::Range { start, end } => {
-            let start_id = import_canonical_folded_value(
-                materialiser,
-                start,
-                start_type_for_folded_range(
-                    start,
-                    expected_type_id,
-                    materialiser.type_environment,
-                )?,
-                const_values,
-                string_table,
-                span,
-            )?;
-            let end_id = import_canonical_folded_value(
-                materialiser,
-                end,
-                end_type_for_folded_range(end, expected_type_id, materialiser.type_environment)?,
-                const_values,
-                string_table,
-                span,
-            )?;
-            const_values.insert_value(
-                ConstValueMetadata {
-                    type_id: expected_type_id,
-                    value_mode: ValueMode::ImmutableReference,
-                    span,
-                    const_record_state: crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-                    contains_regular_division: false,
-                    synthetic_interface_provenance: Default::default(),
-                    value_kind: ConstValueKind::Composite,
-                },
-                ConstValuePayload::Range { start: start_id, end: end_id },
-            )
-        }
-        PublicFoldedValue::OptionSome(value) => {
-            let inner_type_id = materialiser
-                .type_environment
-                .option_inner_type(expected_type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded option value has a non-option canonical type",
-                    )
-                })?;
-            let inner = import_canonical_folded_value(
-                materialiser,
-                value,
-                inner_type_id,
-                const_values,
-                string_table,
-                span,
-            )?;
-            const_values.insert_value(
-                ConstValueMetadata {
-                    type_id: expected_type_id,
-                    value_mode: ValueMode::ImmutableReference,
-                    span,
-                    const_record_state: crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-                    contains_regular_division: false,
-                    synthetic_interface_provenance: Default::default(),
-                    value_kind: ConstValueKind::Composite,
-                },
-                ConstValuePayload::OptionSome(inner),
-            )
-        }
-        PublicFoldedValue::OptionNone => {
-            let inner_type_id = materialiser
-                .type_environment
-                .option_inner_type(expected_type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded option value has a non-option canonical type",
-                    )
-                })?;
-            let inner_type = materialiser
-                .type_environment
-                .get(inner_type_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Imported folded option value has an unknown inner canonical type",
-                    )
-                })?;
-            let _ = inner_type;
-            const_values.insert_value(
-                ConstValueMetadata {
-                    type_id: expected_type_id,
-                    value_mode: ValueMode::ImmutableReference,
-                    span,
-                    const_record_state: crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue,
-                    contains_regular_division: false,
-                    synthetic_interface_provenance: Default::default(),
-                    value_kind: ConstValueKind::Literal,
-                },
-                ConstValuePayload::OptionNone,
-            )
-        }
-    }
+    pub(super) budget_span: Option<SourceSpan>,
+    pub(super) budget_owner: Option<FrozenIdentityHandle>,
 }
 
 pub(super) fn const_store_error_into_prepared_failure(
@@ -850,223 +495,6 @@ pub(super) fn const_store_error_into_prepared_failure(
             None,
         ),
     }
-}
-fn insert_literal(
-    const_values: &mut ConstValueStore,
-    type_id: TypeId,
-    span: Option<SourceSpan>,
-    payload: ConstValuePayload,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    const_values.insert_value(
-        ConstValueMetadata {
-            type_id,
-            value_mode: ValueMode::ImmutableReference,
-            span,
-            const_record_state: ConstRecordState::RuntimeValue,
-            contains_regular_division: false,
-            synthetic_interface_provenance: Default::default(),
-            value_kind: ConstValueKind::Literal,
-        },
-        payload,
-    )
-}
-fn import_folded_string(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    value: &OwnedFoldedString,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> ConstStringValue {
-    match value {
-        OwnedFoldedString::Text(text) => ConstStringValue::Text(string_table.intern(text)),
-        OwnedFoldedString::Pieces(pieces) => {
-            let mut projected = Vec::with_capacity(pieces.len());
-            for piece in pieces {
-                projected.push(match piece {
-                    OwnedFoldedStringPiece::Text(text) => {
-                        ConstStringPiece::Text(string_table.intern(text))
-                    }
-                    OwnedFoldedStringPiece::Resource(origin) => ConstStringPiece::Resource(
-                        materialiser
-                            .module_resources
-                            .borrow_mut()
-                            .intern_origin(origin.clone(), span),
-                    ),
-                    OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
-                });
-            }
-            ConstStringValue::Pieces(projected)
-        }
-    }
-}
-fn import_const_template(
-    template: &PublicConstTemplate,
-    folded: Option<ConstStringValue>,
-    expected_type_id: TypeId,
-    const_values: &mut ConstValueStore,
-    span: Option<SourceSpan>,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    let kind = match template.kind {
-        PublicConstTemplateKind::Wrapper => ConstValueKind::TemplateWrapper,
-        PublicConstTemplateKind::SlotInsert(_) => ConstValueKind::SlotInsertTemplate,
-    };
-    const_values.insert_value(
-        ConstValueMetadata {
-            type_id: expected_type_id,
-            value_mode: ValueMode::ImmutableReference,
-            span,
-            const_record_state: ConstRecordState::RuntimeValue,
-            contains_regular_division: false,
-            synthetic_interface_provenance: Default::default(),
-            value_kind: kind,
-        },
-        ConstValuePayload::Template {
-            template: template.clone(),
-            folded,
-        },
-    )
-}
-fn import_anonymous_record(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    fields: &[PublicFoldedField],
-    expected_type_id: TypeId,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    let mut projected = Vec::with_capacity(fields.len());
-    for field in fields {
-        let field_type_id =
-            materialiser.intern_canonical_type(&field.type_identity, string_table)?;
-        let field_path = materialiser
-            .path_fork
-            .try_intern_child(PathId::ROOT, string_table.intern(&field.name))
-            .ok_or_else(|| {
-                token_lexical::compiler_capacity_exceeded(CapacityResource::PathNodes, span)
-            })?;
-        let value = import_canonical_folded_value(
-            materialiser,
-            &field.value,
-            field_type_id,
-            const_values,
-            string_table,
-            span,
-        )?;
-        projected.push(ConstValueField {
-            name: field_path,
-            value,
-        });
-    }
-    let mut metadata =
-        ConstValueMetadata::resolved(expected_type_id, span, ValueMode::ImmutableReference);
-    metadata.const_record_state = ConstRecordState::ConstRecord;
-    metadata.value_kind = ConstValueKind::Composite;
-    const_values.insert_value(metadata, ConstValuePayload::Record(projected))
-}
-#[allow(
-    clippy::too_many_arguments,
-    reason = "record import keeps the materialiser, field lists, type, const flag and mutable state separate"
-)]
-fn import_record_fields(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    fields: &[PublicFoldedField],
-    definitions: &[FieldDefinition],
-    expected_type_id: TypeId,
-    const_record: bool,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> Result<ConstValueId, ConstValueStoreError> {
-    let fields = import_named_fields(
-        materialiser,
-        fields,
-        definitions,
-        const_values,
-        string_table,
-        span,
-    )?;
-    let mut metadata =
-        ConstValueMetadata::resolved(expected_type_id, span, ValueMode::ImmutableReference);
-    if const_record {
-        metadata.const_record_state = ConstRecordState::ConstRecord;
-    }
-    metadata.value_kind = ConstValueKind::Composite;
-    const_values.insert_value(metadata, ConstValuePayload::Record(fields))
-}
-fn import_named_fields(
-    materialiser: &mut GeneratedFoldedValueMaterialiser<'_, '_, impl MaterialisationNominalSource>,
-    fields: &[PublicFoldedField],
-    definitions: &[FieldDefinition],
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    span: Option<SourceSpan>,
-) -> Result<Vec<ConstValueField>, ConstValueStoreError> {
-    if fields.len() != definitions.len() {
-        return Err(InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-            "Imported folded aggregate value has a field count inconsistent with its canonical type",
-        )
-        .into());
-    }
-    let mut projected = Vec::with_capacity(fields.len());
-    for (field, definition) in fields.iter().zip(definitions) {
-        let definition_name = materialiser
-            .path_fork
-            .component(definition.name)
-            .map(|name| string_table.resolve(name))
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Imported field path has no name",
-                )
-            })?;
-        if definition_name != field.name {
-            return Err(InfrastructureFailure::internal(CompilerStage::GenericMaterialisation, format!(
-                "Imported folded aggregate field '{}' does not match canonical field '{definition_name}'",
-                field.name
-            ))
-            .into());
-        }
-        let value = import_canonical_folded_value(
-            materialiser,
-            &field.value,
-            definition.type_id,
-            const_values,
-            string_table,
-            span,
-        )?;
-        projected.push(ConstValueField {
-            name: definition.name,
-            value,
-        });
-    }
-    Ok(projected)
-}
-fn start_type_for_folded_range(
-    start: &PublicFoldedValue,
-    expected_type_id: TypeId,
-    type_environment: &TypeEnvironment,
-) -> Result<TypeId, ConstValueStoreError> {
-    match start {
-        PublicFoldedValue::FixedScalar(value) => Ok(
-            crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
-                value.scalar(),
-            ),
-        ),
-        _ => {
-            let _ = (expected_type_id, type_environment);
-            Err(InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                "Imported folded range endpoints must be fixed scalar values",
-            )
-            .into())
-        }
-    }
-}
-fn end_type_for_folded_range(
-    end: &PublicFoldedValue,
-    expected_type_id: TypeId,
-    type_environment: &TypeEnvironment,
-) -> Result<TypeId, ConstValueStoreError> {
-    start_type_for_folded_range(end, expected_type_id, type_environment)
 }
 
 pub(super) fn generated_file_value_resolution_services(
@@ -1086,29 +514,24 @@ pub(super) fn generated_file_value_resolution_services(
         module_resources,
         qualified_reference_targets,
         module_origin,
+        literal_domain: None,
         public_source_trait_origins: Arc::default(),
         frozen_identity_handle,
     })
 }
 
-impl NominalOriginResolver for MaterialisationNominalOriginResolver<'_> {
+impl NominalOriginResolver for TypeEnvironment {
     fn resolve_nominal_origin(
         &self,
         nominal_id: NominalTypeId,
     ) -> Result<OriginTypeId, InfrastructureFailure> {
-        let type_id = self
-            .type_environment
-            .type_id_for_nominal_id(nominal_id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Materialisation folded-value projection has an unknown nominal type",
-                )
-            })?;
-        match self
-            .type_environment
-            .canonical_identity_for_type_id(type_id)
-        {
+        let type_id = self.type_id_for_nominal_id(nominal_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Materialisation folded-value projection has an unknown nominal type",
+            )
+        })?;
+        match self.canonical_identity_for_type_id(type_id) {
             Some(CanonicalTypeIdentity::SourceNominal(origin)) => Ok(origin.clone()),
             _ => Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,

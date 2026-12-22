@@ -1,3 +1,3 @@
-widget_status || -> String:
+widget_status {  -> String:
     return "widget loaded"
-;
+}

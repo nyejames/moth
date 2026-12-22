@@ -3,8 +3,10 @@
 //! WHAT: verifies how call return aliases and host-call access summaries affect borrow facts.
 //! WHY: call boundaries are where alias metadata is easiest to get wrong and hardest to debug.
 
-use crate::compiler_frontend::analysis::borrow_checker::problem::{
-    CallResultProvenance, CallResultUnknownReason, OriginKind, from_hir,
+use super::borrow_checker_fact_tests::check_place_access_source;
+use crate::compiler_frontend::analysis::borrow_checker::problem::{EventKind, from_hir};
+use crate::compiler_frontend::analysis::borrow_checker::{
+    BorrowCheckError, check_borrows, seed_call_summaries, stabilize_call_metadata,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{LocalMode, OptionalTransferStatus};
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
@@ -23,11 +25,12 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    MultipleMutableBorrowsView, SharedMutableConflictView,
+    InvalidMutableAccessView, MultipleMutableBorrowsView, ReadOnlyAccess, SharedMutableConflictView,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::{
-    BorrowAccessKind, DiagnosticBag, InvalidMutableAccessReason,
+    BorrowAccessKind, DiagnosticBag, DiagnosticPlace, InvalidMutableAccessReason,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -40,8 +43,7 @@ use crate::compiler_frontend::external_packages::test_support::{
 };
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAbiType as RegistryAbiType, ExternalFunctionDef, ExternalFunctionId,
-    ExternalFunctionLowerings, ExternalHirReturnAlias, ExternalNumericContract, ExternalReturnSlot,
-    ExternalSignatureType,
+    ExternalFunctionLowerings, ExternalNumericContract, ExternalReturnSlot, ExternalSignatureType,
 };
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::ids::LocalId;
@@ -60,13 +62,14 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     make_test_variable, node, param_with_type_id, symbol, test_source_location,
 };
 use crate::compiler_frontend::tests::borrow_fixture_support::{
-    assert_infrastructure_error_contains, assert_invalid_mutable_access_reason, run_borrow_checker,
-    run_borrow_checker_with_types,
+    assert_borrow_error_view, assert_infrastructure_error_contains,
+    assert_invalid_mutable_access_reason, run_borrow_checker, run_borrow_checker_with_types,
+    run_prepared_borrow_checker, summarize_prepared_call_allocations,
 };
 use crate::compiler_frontend::tests::external_package_support::{
     default_external_package_registry, register_external_function,
 };
-use crate::compiler_frontend::tests::hir_fixture_support::lower_hir;
+use crate::compiler_frontend::tests::hir_fixture_support::{PreparedHirFixture, lower_hir};
 use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     build_ast_with_registered_types, lower_ast,
@@ -76,10 +79,540 @@ use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use crate::compiler_frontend::value_mode::ValueMode;
 use std::sync::Arc;
 
+use crate::compiler_frontend::public_call_summary::typed::{
+    EntryPort, ObjectRef, ScalarSource, TypedCallAllocationFacts, ValueSource, lane::Lane,
+};
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
-    PublicCallTransferEffect,
 };
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
+};
+
+#[test]
+fn forwarded_slot_capture_remains_live_during_wrapper_body_call() {
+    use super::borrow_checker_transfer_tests::check_source;
+
+    let source = r#"
+masked #[I32] = [:[if from show:[from 1]]]
+count {value ~I32 -> I32:
+    ~value += 1
+    return value
+}
+run {-> [[I32]]:
+    value ~I32 = 0
+    output [[I32]] = [[:[[count(~value)]][masked:[in show:][from x]]]:[in x:[VALUE]]]
+    return output
+}
+"#;
+    let shared = source.replace("VALUE", "value");
+    let error = check_source(&shared)
+        .expect_err("the captured slot alias is needed after the mutable call");
+    assert_invalid_mutable_access_reason(
+        error,
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+
+    let copied = source.replace("VALUE", "copy value");
+    check_source(&copied).expect("an independent slot capture permits the mutable call");
+}
+
+#[test]
+fn callee_selection_loans_follow_actual_storage_and_its_prefixes() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+    use crate::compiler_frontend::compiler_messages::InvalidMutableAccessReason;
+
+    let source = |replacement: &str, observed: &str| {
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event, other Cell)
+capture {{event Event -> Box:
+    result = if event {{
+        case Open |saved|: then Box(saved, Cell(7))
+        case Closed: then Box(Cell(0), Cell(1))
+    }}
+    return result
+}}
+forward {{event Event -> Box: return capture(event)}}
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)), Cell(9))
+    held = forward(holder.event)
+    {replacement}
+    return held.{observed}.n
+}}
+"#
+        )
+    };
+
+    for replacement in [
+        "~holder.event = Event::Closed",
+        "~holder = Holder(Event::Closed, Cell(3))",
+    ] {
+        check_rejection(
+            &source(replacement, "saved"),
+            replacement,
+            InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+        );
+    }
+    check_source(&source("~holder.event = Event::Closed", "other"))
+        .expect("a disjoint returned field does not retain the selection");
+}
+
+#[test]
+fn callee_selection_through_projected_alias_retains_prefix_after_scope() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+
+    let source = |snapshot: bool| {
+        let before = if snapshot {
+            "seen = copy held.saved.n"
+        } else {
+            ""
+        };
+        let after = if snapshot {
+            "return seen"
+        } else {
+            "return held.saved.n"
+        };
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event)
+capture {{event Event -> Box:
+    result = if event {{
+        case Open |saved|: then Box(saved)
+        case Closed: then Box(Cell(1))
+    }}
+    return result
+}}
+forward {{event Event -> Box: return capture(event)}}
+probe {{ -> I32:
+    holder ~= Holder(Event::Open(Cell(4)))
+    held ~= Box(Cell(0))
+    {{
+        view = holder.event
+        ~held = forward(view)
+    }}
+    {before}
+    ~holder = Holder(Event::Closed)
+    {after}
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source(false),
+        "~holder = Holder(Event::Closed)",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source(true)).expect("a copied snapshot ends the selection's last use");
+}
+
+#[test]
+fn callee_selection_on_fresh_retained_holder_survives_return() {
+    use super::borrow_checker_transfer_tests::{check_rejection, check_source};
+
+    let source = |observed: &str| {
+        format!(
+            r#"
+Cell = (n I32)
+Box = (saved Cell, other Cell)
+Event = (: Open = (saved Cell), Closed)
+Holder = (event Event, payload Box)
+make {{ -> Holder:
+    holder ~= Holder(Event::Open(Cell(4)), Box(Cell(1), Cell(2)))
+    captured = if holder.event {{
+        case Open |saved|: then Box(saved, Cell(7))
+        case Closed: then Box(Cell(0), Cell(1))
+    }}
+    ~holder.payload = captured
+    return holder
+}}
+probe {{ -> I32:
+    result ~= make()
+    ~result.event = Event::Closed
+    return result.payload.{observed}.n
+}}
+"#
+        )
+    };
+    check_rejection(
+        &source("saved"),
+        "~result.event = Event::Closed",
+        InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess,
+    );
+    check_source(&source("other")).expect("an independent sibling does not retain the selection");
+}
+
+fn assert_retained_call_permission(
+    error: BorrowCheckError,
+    source: &str,
+    actual: &str,
+) -> InvalidMutableAccessView {
+    let draft = error
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-BORROW-0007");
+    let view = diagnostic
+        .family_view::<InvalidMutableAccessView>()
+        .expect("invalid mutable access");
+    assert_eq!(view.reason, InvalidMutableAccessReason::ImmutablePlace);
+    assert_eq!(
+        view.read_only_access,
+        Some(ReadOnlyAccess::RetainedReference)
+    );
+    assert!(view.related_place.is_some(), "the retained source is known");
+    let start = source
+        .rfind(actual)
+        .expect("the fixture contains the actual");
+    let expected = start..start + actual.len();
+    assert!(
+        matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span.local().inline_range()
+                .is_some_and(|site| expected.contains(&(site.start() as usize)))
+        ),
+        "expected rejection at {actual}, got {:?}",
+        diagnostic.primary_site()
+    );
+    view
+}
+
+#[test]
+fn replacement_does_not_require_old_referent_permission() {
+    check_place_access_source(
+        r#"Box = (items [I32])
+replace {right ~Box :
+    ~right.items = [5]
+}
+forward {right ~Box :
+    replace(~right)
+}
+items = [0]
+box ~= Box(items)
+forward(~box)
+io.line([:[items.length()]])
+"#,
+    )
+    .expect("replacing the edge does not mutate its old referent");
+}
+
+#[test]
+fn mutating_a_retained_referent_requires_actual_authority() {
+    let source = r#"Box = (items [I32])
+push {right ~Box :
+    ~right.items.push(5)
+}
+items = [0]
+box ~= Box(items)
+push(~box)
+io.line([:[items.length()]])
+"#;
+    let error = check_place_access_source(source).expect_err("the retained child is read-only");
+    assert_retained_call_permission(error, source, "~box");
+    check_place_access_source(&source.replace("Box(items)", "Box(copy items)"))
+        .expect("a copied child supplies independent writable storage");
+}
+
+#[test]
+fn retained_call_permission_does_not_name_a_fresh_actual_temporary() {
+    let source = r#"Box = (items [I32])
+push {right ~Box :
+    ~right.items.push(5)
+}
+original = [0]
+box ~= Box(original)
+push(Box(original))
+io.line([:[original.length()]])
+"#;
+    let fixture = PreparedHirFixture::new(source);
+    let error = run_prepared_borrow_checker(&fixture).expect_err("the retained child is read-only");
+    let view = assert_retained_call_permission(error, source, "Box(original)");
+    assert_eq!(view.place.diagnostic_place(), DiagnosticPlace::Unknown);
+    assert!(matches!(
+        view.related_place.map(|place| place.diagnostic_place()),
+        Some(DiagnosticPlace::Local(name)) if fixture.strings.resolve(name) == "original"
+    ));
+}
+
+#[test]
+fn replace_then_mutate_does_not_require_entry_payload() {
+    check_place_access_source(
+        r#"Box = (items [I32])
+replace_then_push {right ~Box :
+    ~right.items = [9]
+    ~right.items.push(1)
+}
+items = [0]
+box ~= Box(items)
+replace_then_push(~box)
+io.line([:[items.length()]])
+"#,
+    )
+    .expect("the push only needs the fresh replacement");
+}
+
+#[test]
+fn may_preserve_requires_entry_payload() {
+    let source = r#"Box = (items [I32])
+maybe_replace_then_push {replace Bool, right ~Box :
+    if replace {
+        ~right.items = [9]
+    }
+    ~right.items.push(1)
+}
+probe {replace Bool :
+    items = [0]
+    box ~= Box(items)
+    maybe_replace_then_push(replace, ~box)
+    io.line([:[items.length()]])
+}
+"#;
+    let error = check_place_access_source(source).expect_err("one path keeps the read-only child");
+    assert_retained_call_permission(error, source, "~box");
+}
+
+#[test]
+fn joined_actual_requires_authority_for_every_retained_referent() {
+    let source = r#"Box = (items [I32])
+push {right ~Box :
+    ~right.items.push(5)
+}
+probe {replace Bool :
+    items = [0]
+    box ~= Box(items)
+    if replace {
+        ~box.items = [9]
+    }
+    push(~box)
+    io.line([:[items.length()]])
+}
+"#;
+    let error = check_place_access_source(source).expect_err("one actual arm is read-only");
+    assert_retained_call_permission(error, source, "~box");
+}
+
+#[test]
+fn permission_check_ignores_retained_paths_excluded_by_the_identity_guard() {
+    let source = r#"Inner = (items [I32])
+Pair = (left Inner, right Inner)
+update {pair ~Pair :
+    ~pair.left.items = [2]
+    ~pair.right.items.push(3)
+}
+probe {separate Bool :
+    original = [0]
+    holder ~= Inner(original)
+    pair ~= Pair(holder, holder)
+    if separate {
+        ~pair.right = Inner([4])
+    }
+    update(~pair)
+    io.line([:[original.length()]])
+}
+probe(false)
+probe(true)
+"#;
+    check_place_access_source(source).expect(
+        "the equal arm replaces the child before mutation; the distinct arm has a fresh child",
+    );
+    let retained = source.replace("Inner([4])", "Inner(original)");
+    let error = check_place_access_source(&retained)
+        .expect_err("a distinct holder that retains the read-only child still needs authority");
+    assert_retained_call_permission(error, &retained, "~pair");
+}
+
+#[test]
+fn equal_entry_holders_keep_the_authority_of_each_written_route() {
+    let read_only = "io.line([:[pair.readonly.items.length()]])";
+    for (write, control) in [
+        ("~pair.readonly.items = [3]", read_only),
+        ("replace(~pair.readonly)", read_only),
+        (
+            "~pair.readonly.items.push(3)",
+            "~pair.writable.items.push(3)",
+        ),
+    ] {
+        let source = format!(
+            r#"Inner = (items [I32])
+Pair = (writable Inner, readonly Inner)
+replace {{choice ~Inner :
+    ~choice.items = [3]
+}}
+mutate {{pair ~Pair :
+    ~pair.writable.items = [2]
+    {write}
+}}
+inner ~= Inner([1])
+shared = inner
+pair ~= Pair(inner, shared)
+mutate(~pair)
+"#
+        );
+        let error = check_place_access_source(&source)
+            .expect_err("equal holders do not make the retained route writable");
+        let view = assert_borrow_error_view::<InvalidMutableAccessView>(error);
+        assert_eq!(view.reason, InvalidMutableAccessReason::ImmutablePlace);
+        assert_eq!(
+            view.read_only_access,
+            Some(ReadOnlyAccess::RetainedReference)
+        );
+
+        check_place_access_source(&source.replace(write, control)).expect(
+            "the unmodified read-only route does not veto a write through its writable peer",
+        );
+    }
+}
+
+#[test]
+fn terminal_write_requires_authority_on_forwarding() {
+    let source = r#"Box = (items [I32])
+push_forever {right ~Box  -> !:
+    ~right.items.push(5)
+    loop true {
+        io.line("busy")
+    }
+}
+forward_forever {right ~Box  -> !:
+    push_forever(~right)
+}
+probe {items [I32]  -> !:
+    box ~= Box(items)
+    forward_forever(~box)
+}
+"#;
+    let error = check_place_access_source(source).expect_err("the write precedes nonreturn");
+    assert_retained_call_permission(error, source, "~box");
+    check_place_access_source(&source.replace("Box(items)", "Box(copy items)"))
+        .expect("the terminal write can use an independent child");
+}
+
+#[test]
+fn imported_call_keeps_retained_path_authority() {
+    let source = r#"Box = (items [I32])
+push {right ~Box :
+    ~right.items.push(5)
+}
+forward {right ~Box :
+    push(~right)
+}
+items = [0]
+box ~= Box(items)
+forward(~box)
+io.line([:[items.length()]])
+"#;
+    let mut fixture = PreparedHirFixture::new(source);
+    let mut provider =
+        summarize_prepared_call_allocations(&fixture).expect("the provider summary should settle");
+    let push = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| {
+            fixture.hir.side_table.resolve_function_name(
+                function.id,
+                &fixture.paths,
+                &fixture.strings,
+            ) == Some("push")
+        })
+        .expect("the fixture declares its provider")
+        .id;
+    let foreign = OriginFunctionId::new_free(
+        StableModuleOriginIdentity::from_portable_path(
+            StablePackageIdentity::project_local("entry-permissions"),
+            "provider".to_owned(),
+            ModuleRootRole::Normal,
+        ),
+        "push".to_owned(),
+    );
+    let target = fixture
+        .hir
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.statements)
+        .find_map(|statement| match &mut statement.kind {
+            HirStatementKind::Call { target, .. }
+                if matches!(&*target, CallTarget::Local(id) if *id == push) =>
+            {
+                Some(target)
+            }
+            _ => None,
+        })
+        .expect("the forwarding call targets the fixture provider");
+    *target = CallTarget::CrossModule(foreign.clone());
+    let mut contract = provider
+        .analysis
+        .public_call_summaries
+        .remove(&push)
+        .expect("the provider has a settled public summary");
+    // A coarse NoWrite bit cannot suppress the imported executed requirement.
+    contract.parameters[0].mutation = PublicCallMutationEffect::NoWrite;
+    fixture
+        .hir
+        .imported_call_summaries
+        .insert(foreign, contract);
+    let error =
+        run_prepared_borrow_checker(&fixture).expect_err("the forwarded requirement still applies");
+    assert_retained_call_permission(error, source, "~box");
+}
+
+fn allocation_facts(summary: &FunctionReturnAliasSummary) -> &TypedCallAllocationFacts {
+    let FunctionReturnAliasSummary::Known(facts) = summary else {
+        panic!("expected completed call allocation facts, got {summary:?}");
+    };
+    facts
+}
+
+pub(super) fn result_sources(lane: &Lane, slot: usize) -> Vec<ValueSource> {
+    let mut sources = Vec::new();
+    lane.visit_compatible(
+        crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::empty(),
+        |_| Ok::<_, std::convert::Infallible>(None),
+        |_, product| {
+            sources.extend(
+                product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                    .flat_map(|post| &post.results)
+                    .filter(|(index, _)| *index == slot)
+                    .map(|(_, value)| value.source.clone()),
+            );
+            Ok(())
+        },
+    )
+    .unwrap();
+    sources.sort_unstable();
+    sources.dedup();
+    sources
+}
+
+fn root_source_arguments(facts: &TypedCallAllocationFacts) -> Vec<usize> {
+    let mut arguments = Vec::new();
+    for slot in 0..facts.success.result_extent() {
+        for source in result_sources(&facts.success, slot) {
+            let port = match source {
+                ValueSource::Allocation(ObjectRef::Entry(port))
+                | ValueSource::Scalar(ScalarSource::EntryValue(port)) => port,
+                _ => continue,
+            };
+            if let EntryPort::Value { parameter, path } = &facts.ports[port.0 as usize]
+                && path.is_empty()
+            {
+                arguments.push(*parameter);
+            }
+        }
+    }
+    arguments.sort_unstable();
+    arguments.dedup();
+    arguments
+}
 
 fn i32_expression(
     builder: &mut AstExpressionBuilder,
@@ -252,10 +785,6 @@ fn public_call_summaries_cover_zero_parameter_and_parameter_effects() {
         target_summary.parameters[0].mutation,
         PublicCallMutationEffect::NoWrite
     );
-    assert_eq!(
-        target_summary.parameters[0].transfer_effect,
-        PublicCallTransferEffect::MayConsume
-    );
 
     assert_eq!(
         target_summary.parameters[1].access,
@@ -264,10 +793,6 @@ fn public_call_summaries_cover_zero_parameter_and_parameter_effects() {
     assert_eq!(
         target_summary.parameters[1].mutation,
         PublicCallMutationEffect::Writes
-    );
-    assert_eq!(
-        target_summary.parameters[1].transfer_effect,
-        PublicCallTransferEffect::MayConsume
     );
 
     assert_eq!(
@@ -288,10 +813,9 @@ fn public_call_summaries_cover_zero_parameter_and_parameter_effects() {
         .get(&start_id)
         .expect("the zero-parameter start function should have a summary");
     assert!(start_summary.parameters.is_empty());
-    assert_eq!(
-        start_summary.return_alias,
-        FunctionReturnAliasSummary::Fresh
-    );
+    let start_facts = allocation_facts(&start_summary.return_alias);
+    assert!(start_facts.success.can_return());
+    assert_eq!(start_facts.success.result_extent(), 0);
 
     let rendered = format!("{target_summary:?}");
     assert!(!rendered.contains("LocalId"));
@@ -454,12 +978,12 @@ fn public_call_summary_keeps_mutable_but_unwritten_call_path_read_only() {
 
 #[test]
 fn public_call_summary_tracks_mixed_argument_access_by_position() {
-    let source = r#"mutator |shared I32, mutable ~I32|:
-;
+    let source = r#"mutator {shared I32, mutable ~I32 :
+}
 
-wrapper |shared I32, mutable ~I32|:
+wrapper {shared I32, mutable ~I32 :
 mutator(shared, ~mutable)
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -508,10 +1032,10 @@ fn parameter_alias_definition_does_not_publish_a_parameter_write() {
     // Issuing a mutation-capable alias records an exclusive access on the source parameter.
     // A definition cannot write the parameter, so the summary must stay read-only even when the
     // parameter is mutable and the alias is the only thing that touches it.
-    let source = r#"reader |divisor ~I32| -> I32:
+    let source = r#"reader {divisor ~I32  -> I32:
     n ~I32 = divisor
     return n
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -553,31 +1077,27 @@ fn parameter_alias_definition_does_not_publish_a_parameter_write() {
         summary.parameters[0].mutation,
         PublicCallMutationEffect::NoWrite
     );
-    assert_eq!(
-        summary.parameters[0].transfer_effect,
-        PublicCallTransferEffect::MayConsume
-    );
 }
 
 #[test]
 fn mutable_alias_acquisition_rejects_read_only_source_places() {
     for source in [
-        r#"reader |divisor I32| -> I32:
+        r#"reader {divisor I32  -> I32:
     n ~I32 = divisor
     return n
-;"#,
-        r#"reader |divisor ~I32| -> I32:
+}"#,
+        r#"reader {divisor ~I32  -> I32:
     shared = divisor
     n ~= shared
     return n
-;"#,
-        r#"reader || -> I32:
+}"#,
+        r#"reader {  -> I32:
     total ~= 0
-    loop 1 to 3 |value, ordinal|:
+    loop 1 to 3 |value, ordinal| {
         ~total = ordinal
-    ;
+    }
     return total
-;"#,
+}"#,
     ] {
         let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
         let external_package_registry = default_external_package_registry(&mut string_table);
@@ -595,32 +1115,32 @@ fn mutable_alias_acquisition_rejects_read_only_source_places() {
 
 #[test]
 fn mutable_scalar_reborrow_distinguishes_overlap_from_immutable_provenance() {
-    let source = r#"identity |value I32| -> I32:
+    let source = r#"identity {value I32  -> I32:
     return value
-;
+}
 
-read_join |condition Bool| -> I32:
+read_join {condition Bool  -> I32:
     original = 5
     slot ~= 0
     candidate ~= 0
     ~candidate = identity(original)
-    if condition:
+    if condition {
         ~candidate = slot
-    ;
+    }
     writer ~= candidate
     return writer
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
     run_borrow_checker(&hir, &registry, &path_fork, &string_table)
         .expect("both reaching source cells are mutable");
 
-    let source = r#"identity |value I32| -> I32:
+    let source = r#"identity {value I32  -> I32:
     return value
-;
+}
 
-read_view || -> I32:
+read_view {  -> I32:
     original = 5
     slot ~= 0
     ~slot = identity(original)
@@ -628,7 +1148,7 @@ read_view || -> I32:
     writer ~= slot
     snapshot = copy writer
     return snapshot + view
-;"#;
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
     let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
@@ -696,8 +1216,8 @@ fn local_call_mutation_summary_in_order(
     callee_body: &str,
     callee_declared_first: bool,
 ) -> (PublicCallMutationEffect, PublicCallMutationEffect) {
-    let callee = format!("mutator |input ~I32|:\n{callee_body}\n;\n");
-    let wrapper = "wrapper |value ~I32|:\n    mutator(~value)\n;\n";
+    let callee = format!("mutator {{input ~I32 :\n{callee_body}\n}}\n");
+    let wrapper = "wrapper {value ~I32 :\n    mutator(~value)\n}\n";
     let source = if callee_declared_first {
         format!("{callee}\n{wrapper}")
     } else {
@@ -751,30 +1271,30 @@ fn slot_rebind_of_mutable_parameter_publishes_no_write() {
 //      parameter mutation from summary propagation.
 #[test]
 fn projected_alias_write_at_join_publishes_parameter_mutation() {
-    let source = r#"Pair = | first I32, second I32 |
+    let source = r#"Pair = ( first I32, second I32 )
 
-shape |flag Bool, pair ~Pair|:
+shape {flag Bool, pair ~Pair :
     cell ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         ~writer = cell
-    else
+    else:
         ~writer = pair.first
-    ;
+    }
     ~writer = 6
-;
+}
 
-control |flag Bool, pair ~Pair| -> I32:
+control {flag Bool, pair ~Pair  -> I32:
     cell ~= 0
     writer ~= 0
-    if flag:
+    if flag {
         ~writer = cell
-    else
+    else:
         ~writer = cell
-    ;
+    }
     ~writer = 6
     return pair.first
-;"#;
+}"#;
     let mutations = named_function_parameter_mutations(source, &["shape", "control"]);
     let (shape, control) = (mutations[0].as_slice(), mutations[1].as_slice());
 
@@ -803,26 +1323,26 @@ control |flag Bool, pair ~Pair| -> I32:
 //      must stay NoWrite: it does not mutate the value it replaces.
 #[test]
 fn projected_write_through_call_returned_holder_publishes_parameter_mutation() {
-    let source = r#"Pair = | first {I32}, second {I32} |
+    let source = r#"Pair = ( first [I32], second [I32] )
 
-identity |value Pair| -> Pair:
+identity {value Pair  -> Pair:
     return value
-;
+}
 
-mutator |input ~Pair|:
+mutator {input ~Pair :
     holder ~= identity(input)
     writer ~= holder.first
-    ~writer = {2, 3}
-;
+    ~writer = [2, 3]
+}
 
-rebind |input ~Pair|:
+rebind {input ~Pair :
     holder ~= identity(input)
-    ~holder = Pair({2}, {3})
-;
+    ~holder = Pair([2], [3])
+}
 
-wrapper |value ~Pair|:
+wrapper {value ~Pair :
     mutator(~value)
-;"#;
+}"#;
     let mutations = named_function_parameter_mutations(source, &["mutator", "rebind", "wrapper"]);
 
     assert_eq!(mutations[0], [PublicCallMutationEffect::Writes]);
@@ -832,10 +1352,10 @@ wrapper |value ~Pair|:
 
 #[test]
 fn public_call_summary_map_set_only_writes_receiver_parameter() {
-    let source = r#"mutate |scores ~{String = String}, key String, value String|:
-~scores.set(key, value) catch:
-;
-;"#;
+    let source = r#"mutate {scores ~[String = String], key String, value String :
+~scores.set(key, value) catch {
+}
+}"#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -979,18 +1499,18 @@ fn immutable_shared_parameter_optional_transfer_remains_legal() {
 
 #[test]
 fn path_dependent_optional_call_records_transfer_or_borrow_without_invalidating_source() {
-    let source = r#"inspect |value String|:
-;
+    let source = r#"inspect {value String :
+}
 
-optional_transfer |flag Bool, op_name String|:
-if flag:
+optional_transfer {flag Bool, op_name String :
+if flag {
     inspect(op_name)
-else
+else:
     inspect(op_name)
     retained = op_name
-;
+}
 sentinel = 0
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1069,13 +1589,13 @@ sentinel = 0
 #[test]
 fn unused_alias_before_final_shared_call_falls_back_to_borrow() {
     let source = r#"
-inspect |value String|:
-;
+inspect {value String :
+}
 
-check |source String|:
+check {source String :
 alias = source
 inspect(source)
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1263,13 +1783,13 @@ fn user_function_returning_param_alias_allows_caller_rebinding() {
 
 #[test]
 fn slot_backed_alias_result_rebinding_to_another_alias_detaches_old_root() {
-    let source = r#"Point = |
+    let source = r#"Point = (
 x I32,
-|
+)
 
-identity |value Point| -> Point:
+identity {value Point  -> Point:
 return value
-;
+}
 
 original ~= Point(1)
 returned ~= identity(original)
@@ -1429,15 +1949,9 @@ fn fallible_alias_return_propagation_validates_success_alias_metadata() {
     let report = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
         .expect("fallible alias forwarding should validate declared success alias metadata");
 
-    for (function_name, expected_alias) in [
-        (
-            &source_fn_name_for_lookup,
-            FunctionReturnAliasSummary::AliasParams(vec![1]),
-        ),
-        (
-            &forward_fn_name_for_lookup,
-            FunctionReturnAliasSummary::AliasParams(vec![0]),
-        ),
+    for (function_name, argument) in [
+        (&source_fn_name_for_lookup, 1),
+        (&forward_fn_name_for_lookup, 0),
     ] {
         let function_id = hir
             .functions
@@ -1454,7 +1968,10 @@ fn fallible_alias_return_propagation_validates_success_alias_metadata() {
             .public_call_summaries
             .get(&function_id)
             .expect("fallible alias function should have a retained call summary");
-        assert_eq!(summary.return_alias, expected_alias);
+        let facts = allocation_facts(&summary.return_alias);
+        assert_eq!(root_source_arguments(facts), [argument]);
+        assert_eq!(result_sources(&facts.success, 0).len(), 1);
+        assert_eq!(facts.error, Lane::Bottom);
     }
 }
 
@@ -1603,14 +2120,15 @@ fn fresh_user_return_does_not_alias_caller_roots() {
         .public_call_summaries
         .get(&fresh_function_id)
         .expect("fresh function should have a retained call summary");
+    let facts = allocation_facts(&fresh_summary.return_alias);
     assert_eq!(
-        fresh_summary.return_alias,
-        FunctionReturnAliasSummary::Fresh
+        result_sources(&facts.success, 0),
+        [ValueSource::Scalar(ScalarSource::Independent)]
     );
 }
 
 #[test]
-fn multi_return_fallible_external_retains_unknown_alias_summary() {
+fn multi_return_fallible_external_preserves_ordered_contract() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let const_values = ConstValueStore::default();
     let types = TypeEnvironment::new();
@@ -1635,13 +2153,10 @@ fn multi_return_fallible_external_retains_unknown_alias_summary() {
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("fallible external fixture registration should succeed");
-    assert_eq!(
-        external_package_registry
-            .get_function_by_id(external_id)
-            .expect("registered external definition")
-            .hir_return_alias(),
-        ExternalHirReturnAlias::Unknown,
-    );
+    let external = external_package_registry
+        .get_function_by_id(external_id)
+        .expect("registered external definition");
+    assert_eq!(external.hir_return_sources().len(), 2);
 
     let imprecise_return_name = symbol("imprecise_return", &mut path_fork, &mut string_table);
     let fallible_external_call = {
@@ -1768,7 +2283,12 @@ fn multi_return_fallible_external_retains_unknown_alias_summary() {
                 .public_call_summaries
                 .get(&function_id)
                 .expect("forwarded imprecise function should have a retained call summary");
-            assert_eq!(summary.return_alias, FunctionReturnAliasSummary::Unknown);
+            assert_eq!(
+                summary, &report.analysis.public_call_summaries[&function_id],
+                "declaration order must not affect the forwarded native contract"
+            );
+            let facts = allocation_facts(&summary.return_alias);
+            assert!(facts.success.can_return() && facts.error.can_return());
             let function = hir
                 .functions
                 .iter()
@@ -1779,20 +2299,23 @@ fn multi_return_fallible_external_retains_unknown_alias_summary() {
                 function,
                 Some(&analysis.public_call_summaries),
                 Some(&external_package_registry),
+                None,
             )
             .expect("external and wrapper provenance should normalize");
-            let expected_reason = if *function_name == imprecise_return_name {
-                CallResultUnknownReason::OpaqueExternal
-            } else {
-                CallResultUnknownReason::SummaryUnknown
-            };
-            assert!(problem.origins().iter().any(|origin| matches!(
-                &origin.kind,
-                OriginKind::CallResult {
-                    provenance: CallResultProvenance::Unknown(reason),
-                    ..
-                } if *reason == expected_reason
-            )));
+            let native_results = problem
+                .events()
+                .iter()
+                .find_map(|event| {
+                    let EventKind::CallEffect(effect) = &event.kind else {
+                        return None;
+                    };
+                    (effect.results.len() == 2).then_some(&effect.results)
+                })
+                .expect("the normalized success edge has both native destinations");
+            assert_eq!(
+                native_results[0].origin, native_results[1].origin,
+                "the Boracle adapter must not invent distinct origins from ABI slot positions"
+            );
         }
     }
 }
@@ -1800,9 +2323,9 @@ fn multi_return_fallible_external_retains_unknown_alias_summary() {
 #[test]
 fn checked_numeric_return_local_retains_fresh_alias_summary() {
     let source = r#"
-increment |input I32| -> I32, Error!:
+increment {input I32  -> I32, Error!:
 return input + 1
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -1837,15 +2360,19 @@ return input + 1
         .get(&function_id)
         .expect("numeric return function should have a call summary");
 
-    assert_eq!(summary.return_alias, FunctionReturnAliasSummary::Fresh);
+    let facts = allocation_facts(&summary.return_alias);
+    assert_eq!(
+        result_sources(&facts.success, 0),
+        [ValueSource::Scalar(ScalarSource::Independent)]
+    );
 }
 
 #[test]
 fn map_remove_return_local_retains_fresh_alias_summary() {
     let source = r#"
-remove_value |scores ~{String = String}| -> String, Error!:
+remove_value {scores ~[String = String]  -> String, Error!:
 return ~scores.remove("key")!
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
@@ -1880,37 +2407,196 @@ return ~scores.remove("key")!
         .get(&function_id)
         .expect("map return function should have a call summary");
 
-    assert_eq!(summary.return_alias, FunctionReturnAliasSummary::Fresh);
+    let facts = allocation_facts(&summary.return_alias);
+    assert!(facts.success.can_return() && facts.error.can_return());
+    assert_eq!(facts.success.result_extent(), 1);
+    assert_eq!(facts.error.result_extent(), 1);
 }
 
 #[test]
-fn multi_return_alias_summary_conservatively_unions_returned_elements() {
+fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
+    use crate::compiler_frontend::analysis::borrow_checker::engine::BorrowChecker;
+    use crate::compiler_frontend::canonical_type_identity::{
+        CanonicalBuiltinType, CanonicalTypeIdentity,
+    };
+    use crate::compiler_frontend::public_call_summary::typed::{
+        Coverage, OpaqueClause, OpaqueDestination, PortId, Post, ReachBound, ReachKind, SupportId,
+        lane::{Component, Product},
+    };
+
+    for (name, setup, remove, can_succeed) in [
+        (
+            "empty map",
+            "boxes ~[String = Pair] = [=]",
+            r#"~boxes.remove("k")!"#,
+            false,
+        ),
+        (
+            "cleared map",
+            "boxes ~[String = Pair] = [\"k\" = Pair([false])]\n~boxes.clear()",
+            r#"~boxes.remove("k")!"#,
+            false,
+        ),
+        (
+            "map after sole removal",
+            "boxes ~[String = Pair] = [\"k\" = Pair([false])]\nfirst = ~boxes.remove(\"k\")!",
+            r#"~boxes.remove("k")!"#,
+            false,
+        ),
+        (
+            "empty collection",
+            "boxes ~[Pair] = []",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "collection after sole removal",
+            "boxes ~= [Pair([false])]\nfirst = ~boxes.remove(0)!",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "empty fixed collection",
+            "boxes ~[2 Pair] = []",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "fixed collection after sole removal",
+            "boxes ~[2 Pair] = [Pair([false])]\nfirst = ~boxes.remove(0)!",
+            "~boxes.remove(0)!",
+            false,
+        ),
+        (
+            "populated collection",
+            "boxes ~= [Pair([false])]",
+            "~boxes.remove(0)!",
+            true,
+        ),
+        (
+            "possibly populated map",
+            r#"boxes ~[String = Pair] = [=]
+if populate {
+    ~boxes.set("k", Pair([false]))!
+}"#,
+            r#"~boxes.remove("k")!"#,
+            true,
+        ),
+    ] {
+        let fixture = PreparedHirFixture::new(&format!(
+            r#"Pair = (flags [Bool])
+edit {{item ~Pair :
+    ~item.flags = [true]
+}}
+probe {{populate Bool  -> Pair, Error!:
+    {setup}
+    item ~= {remove}
+    edit(~item)
+    return item
+}}
+"#
+        ));
+        let function_id = |name| {
+            fixture
+                .hir
+                .functions
+                .iter()
+                .find(|function| {
+                    fixture.hir.side_table.resolve_function_name(
+                        function.id,
+                        &fixture.paths,
+                        &fixture.strings,
+                    ) == Some(name)
+                })
+                .expect("fixture function lowers to HIR")
+                .id
+        };
+        let mut summaries = summarize_prepared_call_allocations(&fixture)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"))
+            .analysis
+            .public_call_summaries;
+        let facts = allocation_facts(&summaries[&function_id("probe")].return_alias);
+        assert_eq!(
+            facts.success.can_return(),
+            can_succeed,
+            "{name}: success lane"
+        );
+        assert!(facts.error.can_return(), "{name}: error lane");
+
+        // Source export doesn't currently produce descendant writable bounds. Supply
+        // the callee's field write as a referent bound to exercise live substitution.
+        let FunctionReturnAliasSummary::Known(edit) = &mut summaries
+            .get_mut(&function_id("edit"))
+            .unwrap()
+            .return_alias
+        else {
+            panic!("edit has no typed summary");
+        };
+        let reach = ReachBound {
+            roots: vec![PortId(0)],
+            region: ReachKind::Referent,
+            types: vec![CanonicalTypeIdentity::Collection {
+                element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool)),
+                fixed_capacity: None,
+            }],
+        };
+        **edit = TypedCallAllocationFacts {
+            ports: vec![EntryPort::Value {
+                parameter: 0,
+                path: Box::new([]),
+            }],
+            support_count: 1,
+            success: Lane::Returning(
+                Product::new(vec![Component {
+                    support: SupportId(0),
+                    alternatives: vec![Post {
+                        coverage: Coverage::Unresolved(vec![OpaqueClause {
+                            access: Default::default(),
+                            destination: OpaqueDestination::WritableReach(reach),
+                            sources: Default::default(),
+                        }]),
+                        ..Default::default()
+                    }],
+                }])
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        BorrowChecker::new(
+            &fixture.hir,
+            &fixture.hir.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+        )
+        .with_type_projection(&fixture.type_projection())
+        .run(summaries)
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+}
+
+#[test]
+fn multi_return_summary_retains_slot_sources_and_sharing_separately() {
     let source = r#"
-Point = |
+Point = (
 x I32,
-|
+)
 
-pair |left Point, right Point| -> Point, Point:
+pair {left Point, right Point  -> Point, Point:
 return left, right
-;
+}
 
-duplicate |value Point| -> Point, Point:
+duplicate {value Point  -> Point, Point:
 return value, value
-;
+}
 
-copy_one |value Point| -> Point, Point:
+copy_one {value Point  -> Point, Point:
 return value, copy value
-;
+}
 "#;
-    let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
-    let external_package_registry = default_external_package_registry(&mut string_table);
-    let hir = lower_hir(
-        ast,
-        &mut string_table,
-        &mut path_fork,
-        &external_package_registry,
-    );
-    let report = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
+    let fixture = PreparedHirFixture::new(source);
+    let hir = &fixture.hir;
+    let report = run_prepared_borrow_checker(&fixture)
         .expect("multi-return alias summaries should validate");
 
     let summary_for = |name: &str| {
@@ -1921,9 +2607,10 @@ return value, copy value
                 hir.side_table
                     .function_name_path(function.id)
                     .is_some_and(|path| {
-                        path_fork
+                        fixture
+                            .paths
                             .component(path)
-                            .is_some_and(|component| string_table.resolve(component) == name)
+                            .is_some_and(|component| fixture.strings.resolve(component) == name)
                     })
             })
             .expect("multi-return function should lower to HIR");
@@ -1936,26 +2623,38 @@ return value, copy value
             .clone()
     };
 
-    assert_eq!(
-        summary_for("pair"),
-        FunctionReturnAliasSummary::AliasParams(vec![0, 1])
-    );
-    assert_eq!(
-        summary_for("duplicate"),
-        FunctionReturnAliasSummary::AliasParams(vec![0])
-    );
-    assert_eq!(
-        summary_for("copy_one"),
-        FunctionReturnAliasSummary::AliasParams(vec![0])
-    );
+    for (name, first, second) in [
+        ("pair", 0, Some(1)),
+        ("duplicate", 0, Some(0)),
+        ("copy_one", 0, None),
+    ] {
+        let summary = summary_for(name);
+        let facts = allocation_facts(&summary);
+        for (slot, parameter) in [Some(first), second].into_iter().enumerate() {
+            match (result_sources(&facts.success, slot).as_slice(), parameter) {
+                ([ValueSource::Allocation(ObjectRef::Entry(port))], Some(parameter)) => {
+                    assert_eq!(
+                        facts.ports[port.0 as usize],
+                        EntryPort::Value {
+                            parameter,
+                            path: Box::new([])
+                        },
+                        "{name}, slot {slot}",
+                    );
+                }
+                ([ValueSource::Allocation(ObjectRef::Exact(_))], None) => {}
+                (sources, _) => panic!("{name}, slot {slot}: {sources:?}"),
+            }
+        }
+    }
 }
 
 #[test]
-fn recursive_return_summary_stays_unknown() {
+fn nonreturning_recursive_cycle_does_not_create_a_fresh_result() {
     let source = r#"
-recursive |value I32| -> I32:
+recursive {value I32  -> I32:
 return recursive(value)
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let external_package_registry = default_external_package_registry(&mut string_table);
@@ -1982,15 +2681,9 @@ return recursive(value)
         .expect("recursive function should lower to HIR")
         .id;
 
-    assert_eq!(
-        report
-            .analysis
-            .public_call_summaries
-            .get(&recursive_id)
-            .expect("recursive function should have a call summary")
-            .return_alias,
-        FunctionReturnAliasSummary::Unknown
-    );
+    let summary = &report.analysis.public_call_summaries[&recursive_id];
+    let facts = allocation_facts(&summary.return_alias);
+    assert_eq!(facts.success, Lane::Bottom);
 }
 
 #[test]
@@ -2239,13 +2932,13 @@ fn mutable_user_argument_is_accepted_without_false_shared_conflict() {
 #[test]
 fn mutable_call_uses_rvalue_backed_binding_as_its_access_actor() {
     let source = r#"
-make_values || -> {I32}:
-return {1}
-;
+make_values {  -> [I32]:
+return [1]
+}
 
-mutate |values ~{I32}|:
+mutate {values ~[I32] :
 ~values.push(2)
-;
+}
 
 items ~= make_values()
 mutate(~items)
@@ -2266,13 +2959,13 @@ mutate(~items)
 #[test]
 fn checked_decimal_result_can_initialize_a_fresh_mutable_argument() {
     let source = r#"
-produce |divisor Dec2| -> Dec2:
+produce {divisor Dec2  -> Dec2:
 return 1.00 / divisor
-;
+}
 
-replace |value ~Dec2|:
+replace {value ~Dec2 :
 ~value = 4.00
-;
+}
 
 replace(produce(2.00))
 "#;
@@ -2286,6 +2979,134 @@ replace(produce(2.00))
     );
     run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
         .expect("a checked Decimal result is a value-backed fresh mutable argument");
+}
+
+pub(super) fn assert_borrow_code_at(
+    error: BorrowCheckError,
+    source: &str,
+    access: &str,
+    code: &str,
+) {
+    let draft = error
+        .into_draft_or_infrastructure()
+        .expect("borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    assert_eq!(diagnostic.descriptor().code, code, "{access}");
+    let start = source.find(access).expect("authored access") as u32;
+    let range = start..start + access.len() as u32;
+    assert!(
+        matches!(
+            diagnostic.primary_site(),
+            SiteRef::Local(span) if span.local().inline_range().is_some_and(|site| range.contains(&site.start()))
+        ),
+        "diagnostic should point inside {access}",
+    );
+}
+
+#[test]
+fn call_reservations_distinguish_projected_cells_and_fresh_values() {
+    for (call, expected_code) in [
+        ("update(~pair.left, ~pair.right)", None),
+        ("update(~pair.left, ~pair.left)", Some("MOTH-BORROW-0002")),
+        ("update_holder(~pair.left, ~pair)", Some("MOTH-BORROW-0002")),
+        ("update(~pair.left, 8)", None),
+        ("update(copy pair.left, ~pair.left)", None),
+        ("update_and_read(~pair.left, pair.right)", None),
+        (
+            "update_and_read(~pair.left, pair.left)",
+            Some("MOTH-BORROW-0003"),
+        ),
+    ] {
+        let source = format!(
+            "Pair = (left I32, right I32)\n\
+             update {{first ~I32, second ~I32 :\n\
+             ~first = 3\n\
+             ~second = 4\n\
+             }}\n\
+             update_holder {{field ~I32, holder ~Pair :\n\
+             ~field = 3\n\
+             ~holder = Pair(4, 5)\n\
+             }}\n\
+             update_and_read {{target ~I32, observed I32 :\n\
+             ~target = copy observed\n\
+             }}\n\
+             probe {{  -> I32:\n\
+             pair ~= Pair(1, 2)\n\
+             {call}\n\
+             return pair.left\n\
+             }}"
+        );
+        let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
+        let registry = default_external_package_registry(&mut string_table);
+        let (mut hir, mut types) = lower_ast(ast, &mut string_table, &mut path_fork, &registry)
+            .expect("the reservation fixture should lower");
+        let mut summaries = seed_call_summaries(&hir, &path_fork, &string_table)
+            .expect("the fixture's declarations should seed call summaries");
+        infer_builtin_failure_summaries(&hir, &mut summaries);
+        let receipt = install_private_failure_lanes(&mut hir, &summaries, &mut types, &registry)
+            .expect("the fixture's private call lanes should be finalized");
+        summaries.metadata.apply_block_remap(&receipt.block_remap);
+        let result =
+            crate::compiler_frontend::ast::generic_functions::with_registered_type_projection(
+                &types,
+                &registry,
+                |projection| {
+                    stabilize_call_metadata(
+                        &hir,
+                        &types,
+                        &registry,
+                        &path_fork,
+                        &string_table,
+                        projection,
+                        &mut summaries,
+                        None,
+                    )
+                    .expect("call allocation summaries should converge before validation");
+                    check_borrows(
+                        &hir,
+                        &types,
+                        &registry,
+                        &path_fork,
+                        &string_table,
+                        (summaries.analysis.public_call_summaries, projection),
+                    )
+                },
+            );
+        if let Some(code) = expected_code {
+            let error = result.expect_err("overlapping call operands must conflict");
+            assert_borrow_code_at(error, &source, call, code);
+        } else {
+            result.unwrap_or_else(|error| panic!("{call} should be legal: {error:?}"));
+        }
+    }
+}
+
+#[test]
+fn builtin_receiver_edit_checks_a_live_lookup_on_a_sibling_receiver() {
+    let edit = "~pair.right.push(7)";
+    for (right, shared) in [("[2]", false), ("items", true)] {
+        let source = format!(
+            "Pair = (left [I32], right [I32])\n\
+             probe {{  -> I32, Error!:\n\
+             items ~= [1]\n\
+             pair ~= Pair(items, {right})\n\
+             observed = pair.left.get(0)!\n\
+             {edit}\n\
+             return observed\n\
+             }}"
+        );
+        let (ast, mut path_fork, mut string_table) = parse_single_file_ast(&source);
+        let registry = default_external_package_registry(&mut string_table);
+        let hir = lower_hir(ast, &mut string_table, &mut path_fork, &registry);
+        let result = run_borrow_checker(&hir, &registry, &path_fork, &string_table);
+        if shared {
+            let error = result.expect_err("the edit invalidates the shared receiver's live lookup");
+            assert_borrow_code_at(error, &source, edit, "MOTH-BORROW-0007");
+        } else {
+            result.expect("editing a distinct receiver does not invalidate the lookup");
+        }
+    }
 }
 
 #[test]
@@ -3713,8 +4534,24 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
                     ),
                     value: {
                         let items = vec![
-                            ExpressionRpnItem::Operand(expression_builder.reference_with_type_id(param_calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(2), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()),
-                            ExpressionRpnItem::Operand(i32_expression(&mut expression_builder, &mut const_values, 1, test_source_location(2), ValueMode::ImmutableOwned)),
+                            ExpressionRpnItem::Operand(
+                                expression_builder
+                                    .reference_with_type_id(
+                                        param_calls,
+                                        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                                        test_source_location(2),
+                                        ValueMode::MutableOwned,
+                                    )
+                                    .expect("valid expression fixture")
+                                    .id(),
+                            ),
+                            ExpressionRpnItem::Operand(i32_expression(
+                                &mut expression_builder,
+                                &mut const_values,
+                                1,
+                                test_source_location(2),
+                                ValueMode::ImmutableOwned,
+                            )),
                             ExpressionRpnItem::Operator {
                                 operator: Operator::Add,
                                 span: None,
@@ -3754,14 +4591,55 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
 
     let short_circuit_value = {
         let items = vec![
-        ExpressionRpnItem::Operand(expression_builder.reference_with_type_id(lhs, builtin_type_ids::BOOL, test_source_location(11), ValueMode::ImmutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()),
-        ExpressionRpnItem::Operand({ let arguments: Vec<_> = vec![expression_builder.reference_with_type_id(calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(11), ValueMode::MutableOwned, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id()].into_iter().map(|value| CallArgument::positional(expression_builder.own(value), CallAccessMode::Shared, None)).collect(); expression_builder.function_call_with_typed_arguments(rhs_name, arguments, vec![builtin_type_ids::BOOL], test_source_location(11)) }.expect("valid call fixture").id()),
-        ExpressionRpnItem::Operator {
-            operator: Operator::And,
-            span: None,
-            preceded_by_operand: true,
-        },
-    ];
+            ExpressionRpnItem::Operand(
+                expression_builder
+                    .reference_with_type_id(
+                        lhs,
+                        builtin_type_ids::BOOL,
+                        test_source_location(11),
+                        ValueMode::ImmutableOwned,
+                    )
+                    .expect("valid expression fixture")
+                    .id(),
+            ),
+            ExpressionRpnItem::Operand(
+                {
+                    let arguments: Vec<_> = vec![
+                        expression_builder
+                            .reference_with_type_id(
+                                calls,
+                                builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                                test_source_location(11),
+                                ValueMode::MutableOwned,
+                            )
+                            .expect("valid expression fixture")
+                            .id(),
+                    ]
+                    .into_iter()
+                    .map(|value| {
+                        CallArgument::positional(
+                            expression_builder.own(value),
+                            CallAccessMode::Shared,
+                            None,
+                        )
+                    })
+                    .collect();
+                    expression_builder.function_call_with_typed_arguments(
+                        rhs_name,
+                        arguments,
+                        vec![builtin_type_ids::BOOL],
+                        test_source_location(11),
+                    )
+                }
+                .expect("valid call fixture")
+                .id(),
+            ),
+            ExpressionRpnItem::Operator {
+                operator: Operator::And,
+                span: None,
+                preceded_by_operand: true,
+            },
+        ];
         crate::compiler_frontend::tests::type_id_fixture_support::runtime_expr(
             &mut expression_builder,
             &mut const_values,
@@ -3773,24 +4651,71 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
         )
     };
 
-    let start_function = entry_start_node(FunctionSignature { parameters: vec![], return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots([], None)),  }, vec![
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(lhs, expression_builder.bool(&mut const_values, false, test_source_location(10), ValueMode::ImmutableOwned).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(calls, i32_expression(&mut expression_builder, &mut const_values, 0, test_source_location(10), ValueMode::MutableOwned), &expression_builder)),
-            test_source_location(10),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(value, short_circuit_value, &expression_builder)),
-            test_source_location(11),
-        ),
-        node(
-            NodeKind::VariableDeclaration(make_test_variable(sink, expression_builder.reference_with_type_id(calls, builtin_type_ids::fixed_scalar(FixedScalar::I32), test_source_location(12), ValueMode::ImmutableReference, crate::compiler_frontend::ast::expressions::expression_types::ConstRecordState::RuntimeValue).expect("valid expression fixture").id(), &expression_builder)),
-            test_source_location(12),
-        ),
-    ]);
+    let start_function = entry_start_node(
+        FunctionSignature {
+            parameters: vec![],
+            return_contract: FunctionReturnContract::Returns(CallableReturnShape::from_slots(
+                [],
+                None,
+            )),
+        },
+        vec![
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    lhs,
+                    expression_builder
+                        .bool(
+                            &mut const_values,
+                            false,
+                            test_source_location(10),
+                            ValueMode::ImmutableOwned,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    calls,
+                    i32_expression(
+                        &mut expression_builder,
+                        &mut const_values,
+                        0,
+                        test_source_location(10),
+                        ValueMode::MutableOwned,
+                    ),
+                    &expression_builder,
+                )),
+                test_source_location(10),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    value,
+                    short_circuit_value,
+                    &expression_builder,
+                )),
+                test_source_location(11),
+            ),
+            node(
+                NodeKind::VariableDeclaration(make_test_variable(
+                    sink,
+                    expression_builder
+                        .reference_with_type_id(
+                            calls,
+                            builtin_type_ids::fixed_scalar(FixedScalar::I32),
+                            test_source_location(12),
+                            ValueMode::ImmutableReference,
+                        )
+                        .expect("valid expression fixture")
+                        .id(),
+                    &expression_builder,
+                )),
+                test_source_location(12),
+            ),
+        ],
+    );
 
     let hir = lower_hir(
         build_ast_with_registered_types(
@@ -3809,13 +4734,13 @@ fn short_circuit_rhs_mutable_call_with_later_merge_use_borrows_instead_of_moving
 
 #[test]
 fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler() {
-    let source = "load |value String, trigger I32| -> String:\n\
+    let source = "load {value String, trigger I32  -> String:\n\
                   numeric_result = trigger + 2147483647\n\
-                  return value\n;\n\
-                  recover |fallback String, success String, trigger I32| -> String:\n\
-                  return load(success, trigger) catch:\n\
+                  return value\n}\n\
+                  recover {fallback String, success String, trigger I32  -> String:\n\
+                  return load(success, trigger) catch {\n\
                       return fallback\n\
-                  ;\n;\n";
+                  }\n}\n";
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let entry_path = path_fork
         .try_intern_portable_path("@entry.moth", &mut string_table)
@@ -3853,12 +4778,8 @@ fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler(
         .find(|function| hir.side_table.function_name_path(function.id) == Some(recover_name))
         .expect("the recovering function must exist");
     let summary = &report.analysis.public_call_summaries[&recover.id];
-    // Unknown is the compact classifier's permitted conservative join. Either summary
-    // must retain the parameter-derived result instead of incorrectly advertising Fresh.
-    assert_ne!(summary.return_alias, FunctionReturnAliasSummary::Fresh);
-    if let FunctionReturnAliasSummary::AliasParams(indices) = &summary.return_alias {
-        assert_eq!(indices, &[0, 1]);
-    }
+    let facts = allocation_facts(&summary.return_alias);
+    assert_eq!(root_source_arguments(facts), [0, 1]);
 
     let return_facts = hir
         .blocks
@@ -3883,24 +4804,24 @@ fn catch_private_call_return_alias_unions_success_and_parameter_derived_handler(
 #[test]
 fn catch_join_preserves_fresh_scalar_results_and_reference_parameter_union() {
     let source = r#"
-fresh_numeric |value ~I32| -> I32:
+fresh_numeric {value ~I32  -> I32:
     return value + 1 catch then 0
-;
+}
 
-fresh_cast |value ~I32| -> U8:
+fresh_cast {value ~I32  -> U8:
     return cast value catch then 0
-;
+}
 
-maybe_reference |value String, trigger I32| -> String, Error!:
-    if trigger is 0:
+maybe_reference {value String, trigger I32  -> String, Error!:
+    if trigger is 0 {
         return! Error("missing")
-    ;
+    }
     return value
-;
+}
 
-retained_reference |value ~String, fallback String, trigger I32| -> String:
+retained_reference {value ~String, fallback String, trigger I32  -> String:
     return maybe_reference(value, trigger) catch then fallback
-;
+}
 "#;
     let (ast, mut path_fork, mut string_table) = parse_single_file_ast(source);
     let registry = default_external_package_registry(&mut string_table);
@@ -3908,13 +4829,10 @@ retained_reference |value ~String, fallback String, trigger I32| -> String:
     let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
         .expect("catch joins must preserve native success provenance");
 
-    for (name, expected_alias) in [
-        ("fresh_numeric", FunctionReturnAliasSummary::Fresh),
-        ("fresh_cast", FunctionReturnAliasSummary::Fresh),
-        (
-            "retained_reference",
-            FunctionReturnAliasSummary::AliasParams(vec![0, 1]),
-        ),
+    for (name, expected_arguments) in [
+        ("fresh_numeric", &[][..]),
+        ("fresh_cast", &[][..]),
+        ("retained_reference", &[0, 1][..]),
     ] {
         let function = hir
             .functions
@@ -3927,7 +4845,9 @@ retained_reference |value ~String, fallback String, trigger I32| -> String:
             })
             .expect("each catch fixture must lower to a function");
         let summary = &report.analysis.public_call_summaries[&function.id];
-        assert_eq!(summary.return_alias, expected_alias, "{name}");
+        let facts = allocation_facts(&summary.return_alias);
+        assert!(facts.success.can_return(), "{name}");
+        assert_eq!(root_source_arguments(facts), expected_arguments, "{name}");
         assert_eq!(
             summary.parameters[0].access,
             PublicCallParameterAccess::Mutable,
@@ -3948,5 +4868,941 @@ retained_reference |value ~String, fallback String, trigger I32| -> String:
                 PublicCallMutationEffect::NoWrite
             );
         }
+    }
+}
+
+#[test]
+fn call_clear_effect_live() {
+    let source = r#"
+Scores as [String = I32]
+
+edit {scores ~Scores :
+    ~scores.clear()
+}
+
+scores ~Scores = ["k" = 7]
+score = scores.get("k")!
+edit(~scores)
+$runtime
+[:[score]]
+"#;
+    super::borrow_checker_fact_tests::assert_lookup_conflict(source, "edit(~scores)");
+}
+
+#[test]
+fn call_mutable_actual_observes() {
+    let source = r#"
+show {value ~I32 :
+    io.line([:[value]])
+}
+
+scores ~[String = I32] = ["k" = 7]
+score ~= scores.get("k")!
+~scores.clear()
+show(~score)
+"#;
+    super::borrow_checker_fact_tests::assert_lookup_conflict(source, "~scores.clear()");
+}
+
+#[test]
+fn lookup_via_writer_preserves_directional_derivation() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+
+    let fixture = |operation| {
+        format!(
+            "items ~= [1, 2]\nwriter ~= items\nvalue = writer.get(0)!\n\
+         {operation}\n$runtime\n[:[value],[length],[writer.length()]]\n"
+        )
+    };
+    check_place_access_source(&fixture("length = writer.length()"))
+        .expect("the lookup derives from the writer");
+
+    let parent = fixture("length = items.length()");
+    let draft = check_place_access_source(&parent)
+        .expect_err("the parent bypasses the active writer")
+        .into_draft_or_infrastructure()
+        .expect("typed borrow diagnostic");
+    let bag = compact_bag_for_test(DiagnosticBag::from(draft), None);
+    let diagnostic = bag.first().expect("borrow diagnostic");
+    assert!(
+        diagnostic
+            .family_view::<SharedMutableConflictView>()
+            .is_some()
+    );
+    let start = parent.find("length = items.length()").unwrap();
+    let end = start + "length = items.length()".len();
+    assert!(matches!(
+        diagnostic.primary_site(),
+        SiteRef::Local(span) if span.local().inline_range()
+            .is_some_and(|range| (start..end).contains(&(range.start() as usize)))
+    ));
+
+    assert_lookup_conflict(
+        &fixture("~writer.push(3)\nlength = writer.length()"),
+        "~writer.push",
+    );
+}
+
+#[test]
+fn identity_call_transports_both_scalar_and_heap_lookup_values() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    for (ty, payload, read) in [
+        ("I32", "7", "forwarded + 0"),
+        ("[I32]", "[7]", "forwarded.length()"),
+    ] {
+        let fixture = |before, after| {
+            format!(
+                r#"
+identity {{value {ty}  -> {ty}:
+    return value
+}}
+scores ~[String = {ty}] = ["k" = {payload}]
+score = scores.get("k")!
+forwarded = identity(score)
+{before}
+seen = {read}
+{after}
+$runtime
+[:[seen]]
+"#
+            )
+        };
+        assert_lookup_conflict(&fixture("~scores.clear()", ""), "~scores.clear()");
+        check_place_access_source(&fixture("", "~scores.clear()"))
+            .expect("the forwarded value was already observed");
+    }
+}
+
+#[test]
+fn summary_scalar_descriptors_limit_dependencies_to_selected_source() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    use crate::compiler_frontend::public_call_summary::{CallField, typed::CellPost};
+
+    let clear = "~scores.clear()";
+    let cases = [
+        (
+            include_str!("../../../../../tests/cases/borrow_call_scalar_field/input/@entry.moth"),
+            "pack",
+            Some(0),
+            Some(0),
+            &[][..],
+            true,
+        ),
+        (
+            include_str!("../../../../../tests/cases/borrow_call_scalar_store/input/@entry.moth"),
+            "store",
+            Some(0),
+            Some(1),
+            &[][..],
+            true,
+        ),
+        (
+            include_str!("../../../../../tests/cases/borrow_pack_then_extract/input/@entry.moth"),
+            "item_of",
+            None,
+            Some(0),
+            &[CallField::Field(0)][..],
+            true,
+        ),
+        (
+            r#"fresh {value I32  -> I32:
+    return 3
+}
+scores ~[String = I32] = ["k" = 7]
+score = scores.get("k") catch then 0
+forwarded = fresh(score)
+~scores.clear()
+$runtime
+[:[forwarded]]"#,
+            "fresh",
+            None,
+            None,
+            &[][..],
+            false,
+        ),
+        (
+            r#"count_of {value I32  -> I32:
+    return 0
+}
+scores ~[String = I32] = ["k" = 7]
+score = scores.get("k") catch then 0
+n = count_of(score)
+~scores.clear()
+$runtime
+[:[n]]"#,
+            "count_of",
+            None,
+            None,
+            &[][..],
+            false,
+        ),
+        (
+            r#"Saved = (item I32, count I32)
+pack {item I32  -> Saved:
+    return Saved(item, 3)
+}
+scores ~[String = I32] = ["k" = 7]
+score = scores.get("k")!
+saved = pack(score)
+~scores.clear()
+$runtime
+[:[saved.count]]"#,
+            "pack",
+            Some(1),
+            None,
+            &[][..],
+            false,
+        ),
+        (
+            r#"Saved = (item I32, count I32)
+pack {item I32, count I32  -> Saved:
+    return Saved(item, count)
+}
+scores ~[String = I32] = ["k" = 7]
+score = scores.get("k") catch then 0
+saved = pack(score, 3)
+~scores.clear()
+$runtime
+[:[saved.count]]"#,
+            "pack",
+            Some(1),
+            Some(1),
+            &[][..],
+            false,
+        ),
+    ];
+    for (source, name, field, parameter, entry_path, conflict) in cases {
+        let fixture = PreparedHirFixture::new(source);
+        let facts = summarize_prepared_call_allocations(&fixture)
+            .expect("the typed producer must describe the selected scalar");
+        let callee = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| {
+                fixture
+                    .hir
+                    .side_table
+                    .function_name_path(function.id)
+                    .and_then(|path| fixture.paths.component(path))
+                    .is_some_and(|component| fixture.strings.resolve(component) == name)
+            })
+            .unwrap();
+        let facts =
+            allocation_facts(&facts.analysis.public_call_summaries[&callee.id].return_alias);
+        let mut sources = Vec::new();
+        if let Some(field) = field {
+            facts
+                .success
+                .visit_compatible(
+                    &crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence::new(&facts.ports),
+                    |_| Ok::<_, std::convert::Infallible>(None),
+                    |_, product| {
+                        use crate::compiler_frontend::public_call_summary::typed::{
+                            CellPort, ExportPort,
+                        };
+                        for post in product
+                            .components()
+                            .iter()
+                            .flat_map(|component| &component.alternatives)
+                        {
+                            for (cell, edit) in &post.cells {
+                                let CellPort::Edge(holder, CallField::Field(ordinal)) = cell else {
+                                    continue;
+                                };
+                                let selected_holder = match holder {
+                                    ObjectRef::Entry(port) => {
+                                        matches!(&facts.ports[port.0 as usize],
+                                    EntryPort::Value { parameter: 0, path } if path.is_empty())
+                                    }
+                                    ObjectRef::Exact(ExportPort::Result(path)) => {
+                                        path.slot == 0 && path.path.is_empty()
+                                    }
+                                    _ => false,
+                                };
+                                if selected_holder && *ordinal == field {
+                                    let (CellPost::Replace(values) | CellPost::WeakJoin(values)) =
+                                        edit;
+                                    sources.extend(
+                                        values.iter().flatten().map(|value| value.source.clone()),
+                                    );
+                                }
+                            }
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            sources.sort_unstable();
+            sources.dedup();
+        } else {
+            sources = result_sources(&facts.success, 0);
+        }
+        match (sources.as_slice(), parameter) {
+            ([ValueSource::Scalar(ScalarSource::EntryValue(port))], Some(parameter)) => {
+                assert_eq!(
+                    facts.ports[port.0 as usize],
+                    EntryPort::Value {
+                        parameter,
+                        path: entry_path.into(),
+                    },
+                    "{source}"
+                );
+            }
+            ([ValueSource::Scalar(ScalarSource::Independent)], None) => {}
+            _ => panic!("{source}: unexpected scalar sources {sources:?}"),
+        }
+        if conflict {
+            assert_lookup_conflict(source, clear);
+        } else {
+            check_place_access_source(source).expect("the other scalar has no receiver dependency");
+        }
+        let (before, last_use) = source.split_once("~scores.clear()\n").unwrap();
+        check_place_access_source(&format!("{before}{last_use}\n{clear}\n"))
+            .expect("the same value was last used before the clear");
+
+        let (declarations, body) = source.split_once("scores ~").unwrap();
+        let (initial, rest) = body.split_once('\n').unwrap();
+        let (_, continuation) = rest.split_once('\n').unwrap();
+        let (commands, observation) = continuation.trim_end().rsplit_once("\n$runtime\n").unwrap();
+        let commands = commands
+            .replace("(score", "(fallback")
+            .replace(", score", ", fallback")
+            .replace('\n', "\n        ");
+        let observation = observation
+            .strip_prefix("[:[")
+            .unwrap()
+            .strip_suffix("]]")
+            .unwrap();
+        let selected_error = format!(
+            r#"{declarations}
+probe {{  -> I32:
+    scores ~{initial}
+    score = scores.get("k") catch {{
+        fallback = 0
+        {commands}
+        return {observation}
+    }}
+    return score
+}}
+"#
+        );
+        check_place_access_source(&selected_error)
+            .expect("the selected lookup error loaned no receiver, even with a live observation");
+    }
+
+    let replacement = |write| {
+        format!(
+            r#"
+Saved = (item I32)
+store {{dst ~Saved, item I32 :
+    ~dst.item = item
+}}
+probe {{replace Bool  -> I32:
+    scores ~[String = I32] = ["k" = 7]
+    score = scores.get("k") catch then 0
+    saved ~= Saved(3)
+    store(~saved, score)
+    {write}
+    ~scores.clear()
+    return saved.item
+}}
+"#
+        )
+    };
+    check_place_access_source(&replacement("store(~saved, 0)"))
+        .expect("a definite replacement kills the old scalar carrier");
+    assert_lookup_conflict(
+        &replacement("if replace {\n        store(~saved, 0)\n    }"),
+        clear,
+    );
+}
+
+#[test]
+fn resultless_relay_through_constructed_call_alias_preserves_descendant_source() {
+    use crate::compiler_frontend::public_call_summary::CallField;
+
+    for (callees, write, parameter, first_field) in [
+        // Writing below `link` mutates the holder captured from `dst`.
+        ("", "~forwarded.link.item = src.inner", 1, 1),
+        (
+            r#"put {dst ~Holder, src Source :
+    ~dst.item = src.inner
+}
+
+"#,
+            "put(~forwarded.link, src)",
+            1,
+            1,
+        ),
+        // Replacing `link` itself mutates only the constructor-owned cell.
+        ("", "~forwarded.link = Holder(src.inner)", 0, 0),
+        (
+            r#"replace {dst ~Holder, src Source :
+    ~dst = Holder(src.inner)
+}
+
+"#,
+            "replace(~forwarded.link, src)",
+            0,
+            0,
+        ),
+    ] {
+        let fixture = PreparedHirFixture::new(&format!(
+            r#"Leaf = (value I32)
+Holder = (item Leaf)
+Outer = (link Holder)
+Source = (tag Bool, inner Leaf)
+
+borrow_outer {{input ~Outer  -> Outer:
+    return input
+}}
+
+{callees}relay {{dst ~Holder, src Source :
+    outer ~= Outer(dst)
+    forwarded ~= borrow_outer(~outer)
+    {write}
+    return
+}}
+
+top {{dst ~Holder, src Source  -> I32:
+    relay(~dst, src)
+    return dst.item.value
+}}
+"#
+        ));
+        let report = summarize_prepared_call_allocations(&fixture)
+            .expect("the resultless relay must have settled allocation facts");
+        let top = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| {
+                fixture
+                    .hir
+                    .side_table
+                    .function_name_path(function.id)
+                    .and_then(|path| fixture.paths.component(path))
+                    .is_some_and(|component| fixture.strings.resolve(component) == "top")
+            })
+            .expect("fixture defines top");
+        let facts = allocation_facts(&report.analysis.public_call_summaries[&top.id].return_alias);
+        let sources = result_sources(&facts.success, 0);
+        let [ValueSource::Scalar(ScalarSource::EntryValue(port))] = sources.as_slice() else {
+            panic!("{write}: expected exactly one entry scalar, got {sources:?}");
+        };
+        assert_eq!(
+            facts.ports[port.0 as usize],
+            EntryPort::Value {
+                parameter,
+                path: [CallField::Field(first_field), CallField::Field(0)].into(),
+            },
+            "{write}"
+        );
+    }
+}
+
+#[test]
+fn exported_fresh_receiver_loans_do_not_depend_on_field_order() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+
+    for (fields, values) in [
+        ("item I32, box [I32]", "score, box"),
+        ("box [I32], item I32", "box, score"),
+    ] {
+        let fixture = |score| {
+            format!(
+                r#"
+Saved = ({fields})
+pack {{seed [I32]  -> Saved:
+    box ~= copy seed
+    score = {score}
+    return Saved({values})
+}}
+seed ~= [7]
+saved ~= pack(seed)
+seen = saved.item
+~saved.box.push(1)
+$runtime
+[:[seen]]
+"#
+            )
+        };
+        assert_lookup_conflict(&fixture("box.get(0) catch then 0"), "~saved.box.push(1)");
+        check_place_access_source(&fixture("7"))
+            .expect("an independent scalar does not borrow the fresh receiver");
+    }
+}
+
+#[test]
+fn summary_lookup_dependencies_survive_scalar_forwarding_and_catch() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    let fixture = |success_before, success_after| {
+        format!(
+            r#"
+lookup {{scores [String = I32]  -> I32, Error!:
+    return scores.get("k")!
+}}
+forward {{scores [String = I32]  -> I32, Error!:
+    return lookup(scores)!
+}}
+probe {{scores ~[String = I32]  -> I32:
+    value = forward(scores) catch {{
+        ~scores.clear()
+        return 0
+    }}
+    {success_before}
+    seen = value
+    io.line([:[seen]])
+    {success_after}
+    return 1
+}}
+"#
+        )
+    };
+    assert_lookup_conflict(&fixture("~scores.clear()", ""), "~scores.clear()\n    seen");
+    check_place_access_source(&fixture("", "~scores.clear()"))
+        .expect("the error has no loan and the successful value was last used before clear");
+}
+
+#[test]
+fn summary_import_only_scalar_lookup_activates_observation() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    let source = r#"
+Scores as [String = I32]
+lookup {scores Scores  -> I32:
+    return scores.get("k") catch then 0
+}
+scores ~Scores = ["k" = 7]
+score = lookup(scores)
+~scores.clear()
+$runtime
+[:[score]]
+"#;
+    assert_lookup_conflict(source, "~scores.clear()");
+    let (before, use_score) = source.split_once("~scores.clear()\n").unwrap();
+    check_place_access_source(&format!("{before}{use_score}~scores.clear()\n"))
+        .expect("the imported observation ends at the last use");
+}
+
+#[test]
+fn call_missing_scalar_paths_do_not_taint_explicit_parameter_subtree() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    let fixture = |field| {
+        format!(
+            r#"
+Saved = (item I32)
+Wrapped = (plain Saved, dependent I32)
+pack {{plain Saved, value I32  -> Wrapped:
+    return Wrapped(plain, value)
+}}
+scores ~[String = I32] = ["k" = 7]
+score = scores.get("k")!
+plain = Saved(3)
+wrapped = pack(plain, score)
+~scores.clear()
+$runtime
+[:[wrapped.{field}]]
+"#
+        )
+    };
+    assert_lookup_conflict(&fixture("dependent"), "~scores.clear()");
+    check_place_access_source(&fixture("plain.item"))
+        .expect("the known parameter subtree keeps its own independent contents");
+}
+
+#[test]
+fn summary_transport_keeps_raw_permission_but_restricts_new_shared_edge() {
+    use super::borrow_checker_fact_tests::check_place_access_source;
+    let declarations = r#"
+Link = (items [I32])
+raw {items [I32]  -> [I32]:
+    return items
+}
+wrap {items [I32]  -> Link:
+    return Link(items)
+}
+"#;
+    let raw = format!("{declarations}\nitems ~= [1]\nwriter ~= raw(items)\n~writer.push(2)\n");
+    check_place_access_source(&raw)
+        .expect("a raw return preserves its actual's writable permission");
+
+    let wrapped =
+        format!("{declarations}\nitems ~= [1]\nholder ~= wrap(items)\n~holder.items.push(2)\n");
+    let error = check_place_access_source(&wrapped)
+        .expect_err("the new field may not acquire a writable edge through a shared formal");
+    assert_invalid_mutable_access_reason(error, InvalidMutableAccessReason::ImmutablePlace);
+
+    let copied = wrapped.replace("return Link(items)", "return Link(copy items)");
+    check_place_access_source(&copied).expect("the callee can create a writable field by copying");
+}
+
+#[test]
+fn summary_clear_refill_transports_new_members_and_kills_old_members() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    for inline in [false, true] {
+        for retained in [false, true] {
+            let initial = if retained { "0" } else { "score" };
+            let incoming = if retained { "score" } else { "0" };
+            let operation = if inline {
+                format!("~dst.clear()\n~dst.set(\"k\", {incoming})!")
+            } else {
+                format!("refill(~dst, {incoming})!")
+            };
+            let source = format!(
+                r#"
+Scores as [String = I32]
+refill {{dst ~Scores, value I32  -> Error!:
+    ~dst.clear()
+    ~dst.set("k", value)!
+}}
+src ~Scores = ["k" = 7]
+score = src.get("k")!
+dst ~Scores = ["old" = {initial}]
+{operation}
+~src.clear()
+removed = ~dst.remove("k")!
+$runtime
+[:[removed]]
+"#
+            );
+            if retained {
+                assert_lookup_conflict(&source, "~src.clear()");
+            } else {
+                check_place_access_source(&source)
+                    .expect("refill with an independent value kills the old member's loan");
+            }
+        }
+    }
+}
+
+#[test]
+fn summary_refill_preserves_duplicate_child_occurrences() {
+    use super::borrow_checker_fact_tests::check_place_access_source;
+    for duplicate in [false, true] {
+        let second = if duplicate {
+            "~dst.set(\"second\", child)!"
+        } else {
+            ""
+        };
+        let observe = if duplicate {
+            "remaining = entries.get(\"second\") catch then [0]\n    return remaining.length()"
+        } else {
+            "return entries.length"
+        };
+        let source = format!(
+            r#"
+refill {{dst ~[String = [I32]]  -> Error!:
+    ~dst.clear()
+    child ~= [1]
+    ~dst.set("first", child)!
+    {second}
+}}
+probe {{  -> I32, Error!:
+    entries ~[String = [I32]] = ["old" = [0]]
+    refill(~entries)!
+    detached ~= ~entries.remove("first") catch then [0]
+    ~detached.push(2)
+    {observe}
+}}
+"#
+        );
+        if duplicate {
+            let error = check_place_access_source(&source)
+                .expect_err("removing one occurrence cannot detach another occurrence");
+            assert_borrow_code_at(error, &source, "detached.push", "MOTH-BORROW-0007");
+        } else {
+            check_place_access_source(&source).expect("the single inserted child detaches");
+        }
+    }
+}
+
+#[test]
+fn a_refill_failure_erases_old_members_without_importing_success_members() {
+    use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+    let fixture = |body, success_clear| {
+        format!(
+            r#"
+Scores as [String = I32]
+refill {{dst ~Scores, item I32, ready Bool  -> I32, Error!:
+    ~dst.clear()
+    {body}
+}}
+probe {{ready Bool  -> I32:
+    src ~Scores = ["k" = 7]
+    score = src.get("k") catch then 0
+    dst ~Scores = ["old" = score]
+    status = refill(~dst, score, ready) catch {{
+        ~src.clear()
+        return dst.get("old") catch then 0
+    }}
+    {success_clear}
+    return dst.get("k") catch then status
+}}
+"#
+        )
+    };
+    for body in [
+        "if ready {\n        ~dst.set(\"k\", item)!\n        return 1\n    }\n    return! Error(\"skipped refill\")",
+        "if ready is false {\n        return! Error(\"skipped refill\")\n    }\n    ~dst.set(\"k\", item)!\n    return 1",
+    ] {
+        assert_lookup_conflict(
+            &fixture(body, "~src.clear()"),
+            "~src.clear()\n    return dst",
+        );
+        check_place_access_source(&fixture(body, ""))
+            .expect("the clear-only error outcome cannot carry either old or new score");
+    }
+}
+
+#[test]
+fn cold_and_refresh_scope_receipts_match_for_each_outcome() {
+    use crate::compiler_frontend::analysis::borrow_checker::{
+        engine::BorrowChecker,
+        state::{
+            BorrowState,
+            allocation_layer::identity::{CellId, WrapperId},
+        },
+        transfer::{
+            OperationView, SparseBlockView, facts::ValueFactBuffer, transfer_block,
+            transfer_sparse_block,
+        },
+        types::BorrowCheckReport,
+    };
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandCallee, CallOperandDispatch, CallOperandEdge, CallOperandStageKind,
+        CallOperandSuccessor,
+    };
+    use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
+    use crate::compiler_frontend::hir::validate_hir_module;
+
+    for (body, expected) in [
+        ("    return n\n", [true, false]),
+        ("    return! Error(\"no\")\n", [false, true]),
+        (
+            "    if n is 0 {\n        return! Error(\"no\")\n    }\n    return n\n",
+            [true, true],
+        ),
+        ("    return later(n)!\n", [false, false]),
+    ] {
+        let source = format!(
+            r#"observe {{target ~I32, amount I32  -> I32:
+    return target + amount
+}}
+later {{n I32  -> I32, Error!:
+{body}}}
+probe {{slot ~I32, n I32  -> I32:
+    result = observe(~slot, later(n)) catch {{
+        ~slot = 3
+        then 0
+    }}
+    ~slot = 4
+    return result
+}}
+"#
+        );
+        let fixture = PreparedHirFixture::new(&source);
+        let module = &fixture.hir;
+        validate_hir_module(module, &module.type_environment, &fixture.packages).unwrap();
+        let function_index = |name| {
+            module
+                .functions
+                .iter()
+                .position(|function| {
+                    module.side_table.resolve_function_name(
+                        function.id,
+                        &fixture.paths,
+                        &fixture.strings,
+                    ) == Some(name)
+                })
+                .expect("authored function")
+        };
+        let probe_index = function_index("probe");
+        let probe = &module.functions[probe_index];
+        let later = module.functions[function_index("later")].id;
+        let observe = module.functions[function_index("observe")].id;
+        let projection = fixture.type_projection();
+        let make_checker = || {
+            BorrowChecker::new(
+                module,
+                &module.type_environment,
+                &fixture.packages,
+                &fixture.paths,
+                &fixture.strings,
+            )
+            .with_type_projection(&projection)
+        };
+        let mut cold = make_checker();
+        let mut refreshed = make_checker();
+        cold.build_public_call_summaries().unwrap();
+        let mut metadata = seed_call_summaries(module, &fixture.paths, &fixture.strings).unwrap();
+        let pending = expected == [false, false];
+        if pending {
+            // The all-recursive body stabilizes to Known(bottom). Use its declaration seed
+            // at this call so the test exercises the distinct, genuinely unresolved case.
+            assert_eq!(
+                metadata.analysis.public_call_summaries[&later].return_alias,
+                FunctionReturnAliasSummary::Pending
+            );
+        }
+        stabilize_call_metadata(
+            module,
+            &module.type_environment,
+            &fixture.packages,
+            &fixture.paths,
+            &fixture.strings,
+            &projection,
+            &mut metadata,
+            None,
+        )
+        .unwrap();
+        refreshed.public_call_summaries = metadata.analysis.public_call_summaries;
+        if pending {
+            cold.public_call_summaries
+                .get_mut(&later)
+                .unwrap()
+                .return_alias = FunctionReturnAliasSummary::Pending;
+            refreshed
+                .public_call_summaries
+                .get_mut(&later)
+                .unwrap()
+                .return_alias = FunctionReturnAliasSummary::Pending;
+        }
+
+        let schedule = module.side_table.call_operands();
+        let (producer, success, failure) = module
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call { target, .. },
+                    success,
+                    failure,
+                    ..
+                } if *target == CallTarget::Local(later) && block.id == probe.entry => {
+                    Some((block, *success, *failure))
+                }
+                _ => None,
+            })
+            .expect("nested invoke in probe");
+        let [site_id] = schedule.exits(CallOperandEdge {
+            source: failure,
+            successor: CallOperandSuccessor::Jump,
+        }) else {
+            panic!("failure adapter must leave the outer call scope");
+        };
+        let site = schedule.site(*site_id).unwrap();
+        assert_eq!(
+            site.callee,
+            CallOperandCallee::Callable(CallTarget::Local(observe))
+        );
+        let stage = site.stages().next().expect("staged whole operand");
+        assert_eq!(stage.kind, CallOperandStageKind::Whole);
+        let Some(CallOperandDispatch::Statement(dispatch)) = site.dispatch else {
+            panic!("expected the outer call's statement dispatch");
+        };
+        let reachable = cold.collect_reachable_blocks(probe).unwrap();
+        let layout = cold.build_function_layout(probe, &reachable).unwrap();
+        let slot = layout.index_of(probe.params[0]).unwrap();
+        let mut entry = BorrowState::new_uninitialized(layout.local_count());
+        for parameter in &probe.params {
+            entry.initialize_parameter(layout.index_of(*parameter).unwrap());
+        }
+        let mut receipts = Vec::new();
+        for checker in [&mut cold, &mut refreshed] {
+            let mut state = entry.independent_test_state();
+            let context = checker.transfer_context(probe.id);
+            let transfer = transfer_block(
+                &context,
+                &layout,
+                producer,
+                &mut state,
+                &mut ValueFactBuffer::new(layout.local_count()),
+                true,
+            );
+            let held = state
+                .held_call_operand(stage.key)
+                .expect("scope survives nested invoke");
+            assert_eq!(held.actor, Some(slot));
+            assert_eq!(
+                held.access.as_ref().unwrap().address.definite(),
+                Some(CellId::Slot(WrapperId::current(slot))),
+                "{body}"
+            );
+            if pending {
+                assert_infrastructure_error_contains(
+                    &transfer.unwrap_err(),
+                    InfrastructureFailureKind::Internal,
+                    &["Unsolved typed call reached mandatory borrow validation"],
+                );
+                let orders: Vec<_> = producer
+                    .statements
+                    .iter()
+                    .map(|statement| layout.statement_order_or_unknown(statement.id))
+                    .collect();
+                let positions: Vec<_> = (0..orders.len()).collect();
+                let exits = transfer_sparse_block::<()>(
+                    &context,
+                    SparseBlockView {
+                        operations: OperationView::from_layout(&layout),
+                        statement_orders: &orders,
+                        statement_positions: &positions,
+                        scheduled_positions: &[],
+                        terminator_order: layout.terminator_order_or_unknown(producer.id),
+                        transfer_terminator: true,
+                        scheduled_terminator: false,
+                        structural_calls: &[],
+                        structural_terminator: false,
+                        call_components: None,
+                        replay: None,
+                    },
+                    producer,
+                    std::rc::Rc::new(entry.independent_test_state()).into(),
+                    &mut Default::default(),
+                    (),
+                    None,
+                    &mut Default::default(),
+                    None,
+                )
+                .unwrap();
+                assert!(
+                    exits.is_empty(),
+                    "a pending invoke has no settled successor"
+                );
+                receipts.push((held.clone(), None));
+                continue;
+            }
+            let stats = transfer.unwrap();
+            assert_eq!(
+                [
+                    !stats.invoke.success.unreachable,
+                    !stats.invoke.error.unreachable
+                ],
+                expected,
+                "{body}"
+            );
+            assert!(!stats.deferred, "{body}");
+            let mut report = BorrowCheckReport::default();
+            checker
+                .analyze_function(probe_index, &mut report)
+                .expect("writes after abandonment and after dispatch are both legal");
+            let facts = report.analysis;
+            assert!(facts.statement_facts.contains_key(&stage.statement));
+            assert_eq!(
+                facts.statement_facts.contains_key(&dispatch),
+                expected[0],
+                "{body}"
+            );
+            assert_eq!(
+                [success, failure].map(|block| facts.block_entry_states.contains_key(&block)),
+                expected,
+                "{body}"
+            );
+            receipts.push((
+                held.clone(),
+                Some((stats.statement_facts, stats.terminator_fact)),
+            ));
+        }
+        assert_eq!(receipts[0], receipts[1], "{body}");
     }
 }

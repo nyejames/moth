@@ -26,6 +26,7 @@ use crate::compiler_frontend::tests::type_id_fixture_support::{
     build_ast_with_registered_types, lower_ast,
 };
 
+mod authored_capture_tests;
 mod checked_numeric_lowering_tests;
 mod constraint_evidence_tests;
 mod constraint_facts_tests;
