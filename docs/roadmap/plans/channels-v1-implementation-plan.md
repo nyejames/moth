@@ -31,6 +31,16 @@ Use the [Channels reference](../../docs/async/channels.mtf) for the grammar.
 
 ## Before activation
 
+- [ ] Review the spelling of child dispatch with the language owner. This is
+  an open question, not an approved change. Compare `>> produce(writer)` and
+  `spawn produce(writer)` beside `message >> writer` and `value = << reader`.
+  Include a receiver-method call, a missing send operand and an ordinary
+  identifier named `spawn`. Does making task creation explicit justify another
+  keyword? The accepted reference uses prefix `>>`. Retain it unless the
+  language owner approves a replacement. If it changes, settle identifier and
+  MON policy and update the grammar, references, tooling, fixtures and Phase 1
+  examples together. Keep one spelling. Infix send, prefix receive, `when`
+  arms, direct-call restrictions and invocation-owned joins stay fixed.
 - [ ] Record the actual checkout and focused baseline in the working notes.
   Follow the repository reading routes. Verify profile-independent const
   classification, the single migrated grammar and retired Wiring contracts,
