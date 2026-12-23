@@ -1,11 +1,6 @@
-(function_definition
-  signature: [
-    (function_signature name: (identifier) @name)
-    (method_signature name: (identifier) @name)
-  ]) @item
-
-(struct_declaration name: (identifier) @name) @item
-(choice_declaration name: (identifier) @name) @item
+(function_definition name: (identifier) @name) @item
+(custom_type_declaration name: (identifier) @name) @item
+(generic_declaration name: (identifier) @name) @item
 (choice_variant name: (identifier) @name) @item
 (trait_declaration name: (identifier) @name) @item
 (trait_requirement name: (identifier) @name) @item

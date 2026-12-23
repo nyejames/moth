@@ -3,6 +3,7 @@
   (binary_expression left: (identifier) @variable)
   (binary_expression . left: _ . (comment)* . operator: _ . (comment)* . right: (identifier) @variable)
   (unary_expression operator: _ . (comment)* . operand: (identifier) @variable)
+  (receive_expression operator: _ . (comment)* . operand: (identifier) @variable)
   (cast_expression "cast" . (comment)* . operand: (identifier) @variable)
   (copy_expression "copy" . (comment)* . operand: (identifier) @variable)
   (exclusive_access operator: _ . (comment)* . operand: (identifier) @variable)
@@ -32,6 +33,7 @@
 (binary_expression operator: [(symbolic_operator) "is" "and" "or"] @operator)
 (comparison_operator ["is" "not"] @operator)
 (unary_expression operator: _ @operator)
+(receive_expression operator: _ @operator)
 (exclusive_access operator: _ @operator)
 [(option_propagation "?" @operator) (error_propagation "!" @operator)]
 ["copy" "cast"] @keyword

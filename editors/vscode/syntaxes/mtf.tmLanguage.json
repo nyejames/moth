@@ -14,9 +14,9 @@
     }
   ],
   "injections": {
-    "L:meta.template.body.moth - (meta.template.code | meta.template.comment.note | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
+    "L:meta.template.body.moth - (meta.template.code | meta.template.comment.head | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
       "patterns": [
-        { "include": "source.moth#template-note" },
+        { "include": "source.moth#template-head-comment" },
         { "include": "source.moth#template-slot" },
         { "include": "#mtf-template" }
       ]

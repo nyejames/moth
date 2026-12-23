@@ -187,7 +187,7 @@ after_embedded_parent = 4
   (ERROR (UNEXPECTED '/')
     (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
   (binding name: (identifier) value: (number))
-  (ERROR (UNEXPECTED '/')
+  (ERROR (dependency_clause provider: (provider_path)) (UNEXPECTED '/') (UNEXPECTED '/')
     (binding_target name: (identifier) type: (type_annotation (type_name (identifier)))))
   (binding name: (identifier) value: (number)))
 

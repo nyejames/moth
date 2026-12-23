@@ -116,7 +116,7 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         for (const [context, rootLanguage, source] of [
             ["implicit file", "mtf", body],
             ["explicit formatter", "moth", `page = [$md:${ending}${body}]${ending}`],
-            ["plain documentation", "moth", `$doc [:${ending}${body}]${ending}page = true${ending}`],
+            ["plain documentation", "moth", `--[:${ending}${body}]${ending}page = true${ending}`],
         ]) {
             await t.test(`${context}, ${JSON.stringify(ending)} line endings`, () => {
                 createCase(source, parsers[rootLanguage], queries[rootLanguage], assets, (markup, host, root) => {
@@ -155,13 +155,12 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
     });
 
     await t.test("documentation overrides beat the editor default and nested explicit bodies remain independent", () => {
-        const source = '$doc [$raw:**ignored**]\na = true\n$doc "*string*"\nb = true\n' +
-            'c = [: **ordinary Moth text** [$md:*nested*]]\n$doc [$md:*explicit*]\nd = true\n' +
-            '$doc (([:*grouped*]))\ne = true\n$doc (compose([:*not a plain operand*]))\nf = true\n' +
-            '$doc [:**pré 🦋**] +\r\nnormal = 1\r\n';
+        const source = '--[:*standalone*]\n\n--[$raw:**ignored**]\na = true\n' +
+            'c = [: **ordinary Moth text** [$md:*nested*]]\n--[$md:*explicit*]\nd = true\n' +
+            '--[:**pré 🦋**]\r\nnormal = 1\r\n';
         createCase(source, parsers.moth, queries.moth, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, {
-                "markup.italic": ["*nested*", "*explicit*", "*grouped*"],
+                "markup.italic": ["*standalone*", "*nested*", "*explicit*"],
                 "markup.strong": ["**pré 🦋**"],
             }));
         });

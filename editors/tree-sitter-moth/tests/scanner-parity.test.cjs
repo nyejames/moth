@@ -35,7 +35,7 @@ test("Moth code boundaries agree across native and Wasm after edits", (t) => {
     const original = Buffer.from(
         'snapshot #= 1\u2000+\u20002\r\nvalue = @child/forms\tbutton("🦋")\r' +
         'loop items by -2 |item| { show(item) }\r\nlast = [:keep]\r\n' +
-        '$doc\u00a0("Hello")\r\ndocumented = true\r\nfallback = source +\r\namount',
+        'listed = [$code\u00a0("moth"): x]\r\nfallback = source +\r\namount',
     );
     const afterPlus = original.indexOf("+") + 1;
     const selection = original.indexOf("\t");
@@ -57,8 +57,8 @@ test("Moth code boundaries agree across native and Wasm after edits", (t) => {
 });
 
 test("declaration delimiter and trait receiver boundaries survive native and Wasm edits", (t) => {
-    const original = Buffer.from("arrêt |value I32 , step I32| -> String , I32 {}\r\n" +
-        "COMPARE must {\r\n    reset |~This|\r\n    mirror |This| -> This\r\n}\r\nhealthy = true");
+    const original = Buffer.from("arrêt { value I32 , step I32 -> String , I32 : }\r\n" +
+        "COMPARE = {\r\n    reset {~This},\r\n    mirror {This -> This},\r\n}\r\nhealthy = true");
     const parameterGap = original.indexOf(" ,");
     const returnGap = original.indexOf(" ,", parameterGap + 1);
     const receiver = original.indexOf("~This") + 1;
@@ -74,7 +74,7 @@ test("declaration delimiter and trait receiver boundaries survive native and Was
 });
 
 test("compound writes and line-leading comparisons replay across runtimes", (t) => {
-    const original = Buffer.from("ajuster |compte ~I32, actif Bool| -> Bool {\r\n" +
+    const original = Buffer.from("ajuster { compte ~I32, actif Bool -> Bool :\r\n" +
         "    ~compte //=\u00a02\r\n    return actif\r\n\r\n    -- compare the result\r\n" +
         "        is true\r\n}\r\nindependent = [:keep 🦋]");
     const beforeOperator = original.indexOf(" //=");
@@ -93,8 +93,8 @@ test("compound writes and line-leading comparisons replay across runtimes", (t) 
 });
 
 test("line-leading additive edits preserve the next binding and case arm across runtimes", (t) => {
-    const original = Buffer.from("value = 1\r\n + 2\r\nhealthy = true\r\nrun || {\r\n" +
-        "    if value is {\r\n        case 1: total = 1\r\n            + 2\r\n" +
+    const original = Buffer.from("value = 1\r\n + 2\r\nhealthy = true\r\nrun {:\r\n" +
+        "    if value {\r\n        case 1: total = 1\r\n            + 2\r\n" +
         "        case 2: done()\r\n    }\r\n}\r\nindependent = [:keep]");
     const operator = original.indexOf("+");
     const gap = operator + 1;
@@ -107,7 +107,7 @@ test("line-leading additive edits preserve the next binding and case arm across 
         [operator, 1, "*", 1],
         [operator, 1, "+", 0],
         [armOperator, 1, "-", 0, /operator: \(symbolic_operator \[6, 12\] - \[6, 13\]\)/],
-    ], /\n  \(binding \[2, 0\][^]*\n        arm: \(match_arm \[7, 8\][^]*\n  \(binding \[10, 0\]/);
+    ], /\n  \(binding \[2, 0\][^]*\n      arm: \(match_arm \[7, 8\][^]*\n  \(binding \[10, 0\]/);
 });
 
 test("editing the final byte of rejected additive spacing reparses the statement break", (t) => {
@@ -121,9 +121,9 @@ test("editing the final byte of rejected additive spacing reparses the statement
 });
 
 test("match arm recovery preserves the next guard and root sibling across runtimes", (t) => {
-    const original = Buffer.from("describe |event Event| -> String {\r\n" +
-        "    return if event is {\r\n        case Event::Opened: then \"open\"\r\n" +
-        "        case Received(message as text) if text is [:🦋: [title]]: then text\r\n" +
+    const original = Buffer.from("describe { event Event -> String :\r\n" +
+        "    return if event {\r\n        case Event::Opened: then \"open\"\r\n" +
+        "        case Received |message as text| if text is [:🦋: [title]]: then text\r\n" +
         "        else: then \"other\"\r\n    }\r\n}\r\nindependent = [:keep]");
     const variant = original.indexOf("Opened:");
     const armColon = variant + Buffer.byteLength("Opened");
@@ -140,7 +140,7 @@ test("match arm recovery preserves the next guard and root sibling across runtim
 });
 
 test("annotation stacks replay across comment, blank and horizontal boundaries", (t) => {
-    const original = Buffer.from("$doc [:pré 🦋] $export @forms\r\n-- keep this comment\r\n" +
+    const original = Buffer.from("$fast_math $export @forms\r\n-- keep this comment\r\n" +
         'headline #= "OK"\r\nindependent = [:keep]');
     const comment = original.indexOf("-- keep");
     const target = original.indexOf("headline");
@@ -156,37 +156,37 @@ test("annotation stacks replay across comment, blank and horizontal boundaries",
     ], /\n  \(binding\b[^]*\(template_text\b/);
 });
 
-test("unfinished source operands cannot adopt the next branch during an edit", (t) => {
-    const complete = " enabled\r\n    work()";
-    const original = Buffer.from("run || {\r\n  if ready {\r\n    $todo true and not not" + complete +
-        "\r\n  else\r\n    fallback()\r\n  }\r\n}\r\nindependent = true");
-    const operand = original.indexOf(complete);
+test("dangling source directives cannot adopt the next branch during an edit", (t) => {
+    const complete = "\r\n    work()";
+    const original = Buffer.from("run {:\r\n  if ready {\r\n    $fast_math" + complete +
+        "\r\n  else:\r\n    fallback()\r\n  }\r\n}\r\nindependent = true");
+    const target = original.indexOf(complete);
     assertReplay(parserFixture(t, "moth"), original, [
-        [operand, Buffer.byteLength(complete), "", 0,
+        [target, Buffer.byteLength(complete), "", 0,
             /\(invalid_source_annotations \[2, 4\][^]*alternative: \(else_clause \[3, 2\]/],
-        [operand, 0, complete, 0],
+        [target, 0, complete, 0],
     ], /alternative: \(else_clause\b[^]*\n  \(binding\b/);
 });
 
 test("source-structure directive attachment survives native and Wasm edits", (t) => {
     const source = readFileSync(join(__dirname, "../../tests/fixtures/source-structure.moth"), "utf8");
     const original = Buffer.from(source.replaceAll("\n", "\r\n"));
-    const blank = original.indexOf("\r\n        return caption") + 2;
+    const blank = original.indexOf("\r\nshow_card {") + 2;
     assert.ok(blank > 1);
     assertReplay(parserFixture(t, "moth"), original, [
-        [blank, 0, "\r\n", 0, /\(invalid_source_annotations\b[^]*\(return_statement\b[^]*alternative: \(else_clause\b/],
-        [blank, 2, "", 0, /\(todo_directive\b[^]*target: \(return_statement\b[^]*alternative: \(else_clause\b/],
+        [blank, 0, "\r\n", 0, /\(invalid_source_annotations\b[^]*\(function_definition\b/],
+        [blank, 2, "", 0, /\(export_directive\b[^]*target: \(function_definition\b/],
     ], /\n  \(binding \[[^\n]+\n    name: \(identifier [^\n]+\n    value: \(boolean [^\n]+\)\)\)$/);
 });
 
-test("an unfinished directive retains its marker at EOF across runtimes", (t) => {
-    const complete = " 2\r\nvalue = true";
-    const original = Buffer.from("independent = true\r\n$todo 1 +" + complete);
-    const operand = original.indexOf(complete);
+test("a dangling directive retains its marker at EOF across runtimes", (t) => {
+    const complete = "\r\nvalue = true";
+    const original = Buffer.from("independent = true\r\n$fast_math" + complete);
+    const target = original.indexOf(complete);
     assertReplay(parserFixture(t, "moth"), original, [
-        [operand, complete.length, "", 0,
-            /\(invalid_source_annotations \[1, 0\][^]*\(todo_directive \[1, 0\][^]*\(symbolic_operator \[1, 8\]/],
-        [operand, 0, complete, 0],
+        [target, complete.length, "", 0,
+            /\(invalid_source_annotations \[1, 0\][^]*\(fast_math_directive \[1, 0\]/],
+        [target, 0, complete, 0],
     ], /\n  \(binding \[0, 0\]/);
 });
 
@@ -209,7 +209,7 @@ test("dependency lookahead cannot steal a following binding across a CRLF", (t) 
 
 test("MTF formatter mode edits agree with fresh native and Wasm trees", (t) => {
     const original = Buffer.from(
-        'café [banner, $code: [$note: [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +
+        'café [banner, $code: [-- [old 🦋]]] \r\n[$html:<b>[title]</b>]\r\n' +
         '[in\r\ntrue_name:ok][in trueé:ok][from="Fallback"]',
     );
     const formatter = original.indexOf("$code") + 1;

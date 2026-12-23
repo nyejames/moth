@@ -15,6 +15,13 @@
     ]
   },
   {
+    "name": "head-comment-keeps-default-markdown", "language": "mtf", "source": "[-- a\nif from title:**Bold**]\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[0,1],[29,30]],"content":[[29,30]]},
+      {"language":"moth-markdown","included":[[20,28]],"content":[[20,28]]}
+    ]
+  },
+  {
     "name": "guard-with-formatter", "language": "mtf", "source": "[$html, if from summary:<b>Guard</b> [:**Opaque**]]\n", "error": false,
     "units": [
       {"language":"moth-markdown","included":[[0,1],[51,52]],"content":[[51,52]]},
@@ -78,9 +85,9 @@
     ]
   },
   {
-    "name": "listing-and-note", "language": "mtf", "source": "[$code \"html\":<b title=\"[literal]\">Listed</b>] [$note:[$md:**Discarded**]]\n", "error": false,
+    "name": "listing-and-head-comment", "language": "mtf", "source": "[$code \"html\":<b title=\"[literal]\">Listed</b>] [-- [$md:**Discarded**]]\n", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[0,1],[46,47],[47,48],[74,75]],"content":[[46,47],[74,75]]},
+      {"language":"moth-markdown","included":[[0,1],[46,47],[47,48],[71,72]],"content":[[46,47],[71,72]]},
       {"language":"html","included":[[14,45]],"content":[[14,45]]}
     ]
   },
@@ -94,13 +101,13 @@
     ]
   },
   {
-    "name": "grouped-documentation-operand", "language": "moth", "source": "$doc ((([:`a [([(\"Priya\")])] b [show([:arg])] c [name]`])))\nhealthy = true\n", "error": false,
+    "name": "documentation-comment", "language": "moth", "source": "--[:`a [([(\"Priya\")])] b [show([:arg])] c [name]`]\nhealthy = true\n", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[10,13],[13,14],[27,28],[28,31],[31,32],[44,45],[45,48],[48,49],[53,54],[54,55]],"content":[[10,13],[28,31],[45,48],[54,55]]}
+      {"language":"moth-markdown","included":[[4,7],[7,8],[21,22],[22,25],[25,26],[38,39],[39,42],[42,43],[47,48],[48,49]],"content":[[4,7],[22,25],[39,42],[48,49]]}
     ]
   },
   {
-    "name": "not-a-documentation-operand", "language": "moth", "source": "$doc wrap((([:**Nested call**])))\nplain = ((([:**Not documentation**])))\nhealthy = true\n", "error": false,
+    "name": "not-a-documentation-operand", "language": "moth", "source": "plain = ((([:**Not documentation**])))\nhealthy = true\n", "error": false,
     "units": [
 
     ]
@@ -152,16 +159,16 @@
   {
     "name": "mixed-templates-fixture", "language": "mtf", "file": "mixed-templates.mtf", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[0,28],[28,29],[181,182],[182,183],[237,238],[238,239],[311,312],[312,313],[387,388],[388,389],[515,516],[516,517],[527,528],[535,536],[536,537],[567,568]],"content":[[0,28],[181,182],[237,238],[311,312],[387,388],[515,516],[535,536],[567,568]]},
+      {"language":"moth-markdown","included":[[0,28],[28,29],[181,182],[182,183],[237,238],[238,239],[311,312],[312,313],[387,388],[388,389],[503,504],[504,505],[515,516],[523,524],[524,525],[555,556]],"content":[[0,28],[181,182],[237,238],[311,312],[387,388],[503,504],[523,524],[555,556]]},
       {"language":"html","included":[[35,51],[63,81],[88,97],[104,109],[170,180]],"content":[[35,51],[63,81],[88,97],[104,109],[170,180]]},
       {"language":"moth-markdown","included":[[114,169]],"content":[[114,169]]},
       {"language":"html","included":[[189,236]],"content":[[189,236]]},
       {"language":"css","included":[[244,260],[268,280],[287,310]],"content":[[244,260],[268,280],[287,310]]},
       {"language":"css","included":[[327,335],[343,372],[379,386]],"content":[[327,335],[343,372],[379,386]]},
-      {"language":"html","included":[[395,404],[504,514]],"content":[[395,404],[504,514]]},
-      {"language":"html","included":[[468,503]],"content":[[468,503]]},
-      {"language":"html","included":[[523,526]],"content":[[523,526]]},
-      {"language":"html","included":[[543,551],[557,566]],"content":[[543,551],[557,566]]}
+      {"language":"html","included":[[395,404],[492,502]],"content":[[395,404],[492,502]]},
+      {"language":"html","included":[[456,491]],"content":[[456,491]]},
+      {"language":"html","included":[[511,514]],"content":[[511,514]]},
+      {"language":"html","included":[[531,539],[545,554]],"content":[[531,539],[545,554]]}
     ]
   },
   {
@@ -180,9 +187,9 @@
   {
     "name": "source-structure-fixture", "language": "moth", "file": "source-structure.moth", "error": false,
     "units": [
-      {"language":"moth-markdown","included":[[597,606]],"content":[[597,606]]},
-      {"language":"html","included":[[772,792],[798,809],[815,817],[832,836],[886,896]],"content":[[772,792],[798,809],[815,817],[832,836],[886,896]]},
-      {"language":"moth-markdown","included":[[841,852]],"content":[[841,852]]}
+      {"language":"moth-markdown","included":[[538,547]],"content":[[538,547]]},
+      {"language":"html","included":[[756,776],[782,793],[799,801],[816,820],[870,880]],"content":[[756,776],[782,793],[799,801],[816,820],[870,880]]},
+      {"language":"moth-markdown","included":[[825,836]],"content":[[825,836]]}
     ]
   }
 ]

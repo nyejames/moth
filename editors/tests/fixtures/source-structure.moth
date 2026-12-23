@@ -2,34 +2,42 @@
 @project as project_values
 DISPLAY_LIMIT #= 8
 
-DISPLAY_TEXT must {
-    display |This, fallback String| -> String
+DISPLAY_TEXT = {
+    display {This, fallback String -> String},
 }
-Label = | title String? = none |
-Card type Content = | payload Content, heading String = "Café 🦋" |
+Label = (title String? = none)
+Item = {}
+Card of Item = (payload Item, heading String = "Café 🦋")
 
-display |this Label, fallback String| -> String {
+display {
+    this Label, fallback String -> String
+:
     if this.title is |caption| {
-        $todo "Localise café 🦋"
+        -- TODO: Localise café 🦋
         return caption
-    else
+    else:
         return fallback
     }
 }
-Label must DISPLAY_TEXT
 
-render type Item is DISPLAY_TEXT |item Item| -> String {
+render {
+    item DISPLAY_TEXT -> String
+:
     return item.display(fallback = "Café 🦋")
 }
 
-$export @cards/demo $doc [$md:**Cards**]
-show_card |label Label, ready Bool| -> String?, Error! {
+--[$md:**Cards**]
+$export @cards/demo
+show_card {
+    must NOT_FAIL,
+    label Label, ready Bool -> String?, Error!
+:
     assert(ready)
     if ready {
         icon = @vendor/drawing.js
         home = @/
         return [$html:<article data-icon="[icon]"><a href="[home]">[render(label)]</a>[$md:**Details**][$raw:-- return fake_call() 🦋]</article>]
-    else
+    else:
         return none
     }
 }

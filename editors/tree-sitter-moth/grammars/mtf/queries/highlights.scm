@@ -19,6 +19,7 @@
   (binary_expression left: (identifier) @variable)
   (binary_expression . left: _ . (comment)* . operator: _ . (comment)* . right: (identifier) @variable)
   (unary_expression operator: _ . (comment)* . operand: (identifier) @variable)
+  (receive_expression operator: _ . (comment)* . operand: (identifier) @variable)
   (cast_expression "cast" . (comment)* . operand: (identifier) @variable)
   (copy_expression "copy" . (comment)* . operand: (identifier) @variable)
   (exclusive_access operator: _ . (comment)* . operand: (identifier) @variable)
@@ -48,6 +49,7 @@
 (binary_expression operator: [(symbolic_operator) "is" "and" "or"] @operator)
 (comparison_operator ["is" "not"] @operator)
 (unary_expression operator: _ @operator)
+(receive_expression operator: _ @operator)
 (exclusive_access operator: _ @operator)
 [(option_propagation "?" @operator) (error_propagation "!" @operator)]
 ["copy" "cast"] @keyword
@@ -73,17 +75,17 @@
 ; Include comment trivia without letting recovery stand in for the opening bracket.
 (construction
   open: "[" . (comment)* .
-  head: (construction_head . (comment)* . (identifier) @variable) . (comment)* .
+  head: (construction_head . [(comment) (head_comment)]* . (identifier) @variable) . (comment)* .
   [separator: ":" close: "]"])
 (construction
   open: "[" . (comment)* .
-  head: (construction_head "," @_head_separator . (comment)* . (identifier) @variable) . (comment)* .
+  head: (construction_head "," @_head_separator . [(comment) (head_comment)]* . (identifier) @variable) . (comment)* .
   [separator: ":" close: "]"])
-(construction body: (note_body) @comment)
-(ERROR (note_body) @comment)
+(head_comment) @comment
+(spread_expression ".." @operator)
+(spread_expression operand: (identifier) @variable)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
 (code_directive "$code" @keyword.directive)
-(note_directive) @keyword.directive
 [
   (formatter_directive operand: (identifier) @variable)
   (code_directive operand: (identifier) @variable)
@@ -111,6 +113,5 @@
 (option_condition "is" @operator name: (identifier) @variable.parameter)
 (loop_bindings [(identifier) @variable.parameter])
 (if_header "if" @keyword.conditional)
-(loop_header ["loop" "to" "by"] @keyword.repeat)
-(loop_header inclusive: "&" @operator)
+(loop_header ["loop" "to" "through" "by"] @keyword.repeat)
 "|" @punctuation.bracket

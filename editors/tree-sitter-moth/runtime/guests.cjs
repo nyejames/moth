@@ -48,7 +48,7 @@ function expressionClose(construction, open) {
 
         let hasExpression = false;
         for (const child of head.namedChildren) {
-            if (child.isExtra) continue;
+            if (child.isExtra || child.type === "head_comment") continue;
             const type = child.type;
             if (type.endsWith("_directive") || type.startsWith("slot_") || type === "if_header" || type === "loop_header") return null;
 
@@ -67,6 +67,16 @@ function expressionClose(construction, open) {
 
 function bodyLanguage(body, implicitMarkdown) {
     const construction = body.parent;
+    if (construction?.type === "documentation_comment" && construction.childForFieldName("body")?.equals(body)) {
+        const formatter = construction.childForFieldName("head")?.childForFieldName("formatter");
+        if (!formatter) return "moth-markdown";
+        switch (formatter.firstChild?.type) {
+            case "$html": return "html";
+            case "$css": return "css";
+            case "$md": return "moth-markdown";
+            default: return;
+        }
+    }
     if (construction?.type !== "construction" || !construction.childForFieldName("body")?.equals(body)) return;
     const open = construction.childForFieldName("open");
     const separator = construction.childForFieldName("separator");
@@ -93,14 +103,6 @@ function bodyLanguage(body, implicitMarkdown) {
     // A presence guard changes composition, not formatting. An insert does not inherit the default.
     if (head?.namedChildren.some(child => child.type.endsWith("_directive") || child.type === "slot_insert")) return;
     if (implicitMarkdown) return "moth-markdown";
-
-    let operand = construction;
-    let owner = operand.parent;
-    while (owner?.type === "grouped_expression" && owner.childForFieldName("value")?.equals(operand)) {
-        operand = owner;
-        owner = operand.parent;
-    }
-    if (owner?.type === "documentation" && owner.childForFieldName("operand")?.equals(operand)) return "moth-markdown";
 }
 
 // Project only the original delimiters: [] for a dynamic expression anchor,
@@ -141,7 +143,6 @@ function* guestUnits(root) {
     while (pending.length) {
         const node = pending.pop();
         const type = node.type;
-        if (type === "note_body") continue;
         if (type === "listing_body") {
             const language = bodyLanguage(node, implicitMarkdown);
             if (language && node.startIndex < node.endIndex) {

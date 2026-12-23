@@ -54,7 +54,14 @@ test("retired source scopes and grammar roles are removed", () => {
     assert.ok(!JSON.stringify(grammar.repository.keywords).includes("async|checked|yield"));
     assert.equal(grammar.repository.punctuation.patterns.find(rule => rule.match === ";").name,
         "invalid.illegal.semicolon.moth");
-    assert.ok(grammar.repository.keywords.patterns.some(rule => rule.match?.includes("|case|")));
+    assert.ok(grammar.repository.keywords.patterns.some(rule => rule.match?.includes("|case|when|")));
+    assert.ok(grammar.repository.keywords.patterns.some(rule => rule.match?.includes("through")));
+    assert.ok(!JSON.stringify(grammar.repository.types).includes("type|of"));
+    assert.ok(!JSON.stringify(grammar.repository.operators).includes("=>"));
+    assert.ok(manifest.files.includes("snippets/*.json"));
+    const snippets = readJson("snippets/moth.json");
+    assert.ok(snippets.Function && snippets["Custom Type"] && snippets["Structured doc comment"]);
+    assert.deepEqual(manifest.contributes.snippets.map(entry => entry.language).sort(), ["moth", "mtf"]);
 });
 
 test("literal listing aliases and embedded editing languages agree with the guest inventory", () => {

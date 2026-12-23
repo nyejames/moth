@@ -5,25 +5,38 @@ const { typeComma } = require("../../common/types");
 
 const blockOpen = $ => alias($._block_open, "{");
 
-function ifBlock($, requireElse) {
+// A producing `if` needs an `else:`, but the compiler reports a missing one.
+// Accepting it here keeps the code after an unfinished producer structured.
+function ifBlock($) {
     const line = $._body_statement;
     const separator = $._statement_break;
     const alternative = field("alternative", $.else_clause);
     const tail = seq(separator, repeat(choice(separator, seq(line, separator))));
-    // A bare else can start only after a physical line break.
-    return seq(blockOpen($), optional(line), requireElse
-        ? seq(tail, alternative)
-        : optional(seq(tail, optional(choice(line, alternative)))), "}");
+    // An else can start only after a physical line break.
+    return seq(blockOpen($), optional(line),
+        optional(seq(tail, optional(choice(line, alternative)))), "}");
 }
 
 function match($, producing) {
     const next = repeat1($._statement_break);
     const alternative = producing ? alias($._producing_match_else, $.match_else_arm) : $.match_else_arm;
     return seq(
-        "if", ...(producing ? [$._inline_gap] : []),
-        field("subject", $._ordinary_expression), alias($._match_is, "is"), blockOpen($),
+        "if",
+        ...(producing ? [$._inline_gap] : []),
+        optional(field("subject", $._ordinary_expression)),
+        blockOpen($),
         repeat1(seq(next, field("arm", $.match_arm))),
         optional(seq(next, field("alternative", alternative))),
+        repeat($._statement_break), "}",
+    );
+}
+
+function readinessSelect($) {
+    const next = repeat1($._statement_break);
+    return seq(
+        "if", blockOpen($),
+        repeat1(seq(next, field("arm", $.when_arm))),
+        optional(seq(next, field("alternative", $.match_else_arm))),
         repeat($._statement_break), "}",
     );
 }
@@ -41,11 +54,10 @@ const branchingRules = {
         field("value", $._operator_expression), "is", field("pattern", $.variant_pattern),
     ))),
     if_statement: $ => seq(field("header", $.if_header), field("body", alias($._if_block, $.statement_block))),
-    _if_block: $ => ifBlock($, false),
-    _producing_if_block: $ => ifBlock($, true),
-    else_clause: $ => seq("else", optional(seq($._statement_break, statementLines($, $._body_statement)))),
+    _if_block: $ => ifBlock($),
+    else_clause: $ => seq("else", ":", optional(statementLines($, $._body_statement))),
     if_expression: $ => seq(field("header", alias($._producer_header, $.if_header)), choice(
-        field("body", alias($._producing_if_block, $.statement_block)),
+        field("body", alias($._if_block, $.statement_block)),
         seq(
             $._inline_branch_gap, field("consequence", alias($._inline_then, $.then_statement)),
             $._inline_branch_gap, field("alternative", $.inline_else_clause),
@@ -57,6 +69,19 @@ const branchingRules = {
 
     match_expression: $ => match($, false),
     _producing_match: $ => match($, true),
+    select_statement: $ => readinessSelect($),
+    when_arm: $ => seq(
+        "when",
+        choice(
+            seq(optional(seq(field("binding", $.identifier), alias($.field_separator, "="))), field("operation", $.receive_expression)),
+            field("operation", $.send_expression),
+        ),
+        optional(seq($._inline_branch_gap, "if", field("guard", $._ordinary_expression))),
+        alias($._required_arm_colon, ":"),
+        field("body", $.match_arm_body),
+    ),
+    send_expression: $ => seq(field("value", $._ordinary_expression), ">>", field("channel", $._ordinary_expression)),
+
     match_arm: $ => seq("case", $._case_pattern_start, field("pattern", $._match_pattern),
         optional(seq($._inline_branch_gap, "if", field("guard", $._ordinary_expression))),
         alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
@@ -81,7 +106,7 @@ const branchingRules = {
         seq(...qualifiedVariant($), optional(field("payload", $.pattern_payload))),
         seq(field("variant", $.identifier), field("payload", $.pattern_payload)),
     ),
-    pattern_payload: $ => seq(alias($._payload_open, "("), commaList($.payload_capture), ")"),
+    pattern_payload: $ => seq(alias($._capture_open, "|"), commaList($.payload_capture), "|"),
     payload_capture: $ => seq(field("field", $.identifier), optional(seq("as", field("name", $.identifier)))),
 };
 

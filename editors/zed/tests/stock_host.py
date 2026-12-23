@@ -12,13 +12,13 @@ import time
 import tomllib
 from urllib.parse import urlsplit
 
-VERSION = "1.30.2"
-REVISION = "610ea4b8de1c6e887f03563f067278002f41256e"
+VERSION = "1.33.0"
+REVISION = "3b41dc26161f439597e42a189131869c46775d8c"
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 
 FIXTURE_CASES = {
     "source-structure.moth": ("Moth", ("html", "moth-markdown"), {
-        24: ("Cards", "Decks"), 30: ("Details", "Summary"),
+        28: ("Cards", "Decks"), 38: ("Details", "Summary"),
     }),
     "mixed-templates.mtf": ("Moth Template", ("html", "css", "moth-markdown"), {
         0: ("plain", "clear"), 1: ("Details", "Summary"), 2: ("Sibling", "Another"),
@@ -40,7 +40,7 @@ FIXTURE_CASES = {
 }
 
 COMPLETION_EDITS = {
-    "source-structure.moth": {35: ("true", "false")},
+    "source-structure.moth": {43: ("true", "false")},
     "mixed-templates.mtf": {7: ("keep", "hold")},
     "code-listings.mtf": {12: ("block", "piece")},
     "moth-markdown.mtf": {9: ("second", "latter")},
@@ -60,7 +60,7 @@ INCLUDED_RANGE_WITNESSES = {
         "included_ranges:[(0, 0)..(0, 8), (0, 16)..(0, 45), (0, 52)..(0, 59)]",
         "Markdown child in the article": "language:Moth Guest moth-markdown, range:(1, 86)..(1, 141), "
         "included_ranges:[(0, 0)..(0, 55)]",
-        "literal HTML brackets": "language:Moth Guest html, range:(5, 80)..(5, 115), included_ranges:[(0, 0)..(0, 35)]",
+        "literal HTML brackets": "language:Moth Guest html, range:(5, 68)..(5, 103), included_ranges:[(0, 0)..(0, 35)]",
     },
     "moth-markdown.mtf": {
         "both implicit Markdown expression markers": "language:Moth Guest moth-markdown, range:(0, 0)..(59, 0), "
@@ -97,7 +97,7 @@ def compile_grammars(extension, grammars, clang, smoke):
         name, grammar = item
         source = checkout / grammar["path"] / "src"
         scanner = source / "scanner.c"
-        subprocess.run([clang, "-fPIC", "-shared", "-Os", f"-Wl,--export=tree_sitter_{name}",
+        subprocess.run([*clang, "-fPIC", "-shared", "-Os", f"-Wl,--export=tree_sitter_{name}",
                         "-Wl,--max-memory=4294967296", "-o", output / f"{name}.wasm", "-I", source,
                         source / "parser.c", *([scanner] if scanner.is_file() else [])], check=True)
 
@@ -161,10 +161,17 @@ def main(projection, app):
     if info["CFBundleShortVersionString"] != VERSION:
         raise ValueError(f"Expected stock Zed {VERSION}")
     binary = contents / "MacOS" / info["CFBundleExecutable"]
-    sdk = Path(os.environ["WASI_SDK_PATH"])
-    if (sdk / "VERSION").read_text(encoding="utf-8").splitlines()[0] != "34.0":
-        raise ValueError("Expected WASI SDK 34.0, the pinned Zed builder toolchain")
-    clang = sdk / "bin" / "clang"
+    if "WASI_SDK_PATH" in os.environ:
+        sdk = Path(os.environ["WASI_SDK_PATH"])
+        if (sdk / "VERSION").read_text(encoding="utf-8").splitlines()[0] != "34.0":
+            raise ValueError("Expected WASI SDK 34.0, the pinned Zed builder toolchain")
+        clang = [sdk / "bin" / "clang"]
+    else:
+        brew_clang = Path("/opt/homebrew/opt/llvm/bin/clang")
+        sysroot = Path("/opt/homebrew/share/wasi-sysroot")
+        if not brew_clang.is_file() or not sysroot.is_dir():
+            raise ValueError("Set WASI_SDK_PATH or install Homebrew llvm, wasi-libc and wasi-runtimes")
+        clang = [brew_clang, "--target=wasm32-wasip1", f"--sysroot={sysroot}"]
     extension = projection / "extension"
     manifest = tomllib.loads((extension / "extension.toml").read_text(encoding="utf-8"))
 

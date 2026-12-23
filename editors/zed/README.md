@@ -4,7 +4,7 @@ Local, unpublished development extension for `.moth`, `.mtf` and `.mon`. It uses
 
 ## Prepare and install
 
-Use Node.js `24.21.0`, Git, `tar`, [Zed 1.30.2](https://github.com/zed-industries/zed/releases/tag/v1.30.2) and WASI SDK `34.0`. The tested platform is macOS arm64. From the root of a checkout of `editor-support`, record its full revision and pick a new output directory:
+Use Node.js `24.21.0`, Git, `tar`, [Zed 1.33.0](https://github.com/zed-industries/zed/releases/tag/v1.33.0) and either WASI SDK `34.0` (`WASI_SDK_PATH`) or Homebrew `llvm`, `wasi-libc`, `wasi-runtimes` and `wasm-ld`. The tested platform is macOS arm64. From the root of a checkout of `editor-support`, record its full revision and pick a new output directory:
 
 ```sh
 grammar=$(git rev-parse HEAD)
@@ -27,6 +27,8 @@ To run the automated macOS smoke check instead, use a fresh projection and Pytho
 export WASI_SDK_PATH=/absolute/path/to/wasi-sdk-34.0
 python3 editors/zed/tests/stock_host.py "$out" /absolute/path/to/Zed.app
 ```
+
+If `WASI_SDK_PATH` is unset on macOS arm64, `stock_host.py` falls back to `/opt/homebrew/opt/llvm/bin/clang --target=wasm32-wasip1 --sysroot=/opt/homebrew/share/wasi-sysroot` (with `wasm-ld` on `PATH`).
 
 The test fetches the committed local projection, builds with the pinned stock WASI flags and links the result into an isolated profile with HTML extension auto-install disabled. It opens actual fixtures and checks native languages, included ranges and tree retention after a saved edit. It doesn't drive the graphical install command or inspect rendered colours.
 

@@ -7,7 +7,7 @@ loop active {}
 loop scanner.next_token() is |token| {}
 loop items by -2 |item, index| {}
 loop 10 to 0 by -2 |value| {}
-loop to & 10 {}
+loop through 10 {}
 ---
 
 (source_file
@@ -61,13 +61,13 @@ next = 3
 ==================
 Zero-result calls can propagate as statements inside a block
 ==================
-run || { reader.flush()! }
+run {: reader.flush()! }
 ---
 
 (source_file
   (function_definition
-    (function_signature (identifier) (parameters))
-    (statement_block (error_propagation (call (member (identifier) (identifier)) (arguments))))))
+    name: (identifier)
+    body: (error_propagation operand: (call callee: (member receiver: (identifier) name: (identifier)) arguments: (arguments)))))
 
 ==================
 Explicit constant cast can use an ordinary recovery handler

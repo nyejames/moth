@@ -1,0 +1,57 @@
+# GitHub Pages deployment for documentation. Decoupled from validation gates.
+name: Deploy docs
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Manual dispatches from feature branches are no-ops; only `main` publishes Pages.
+    if: github.ref == 'refs/heads/main'
+    name: Build and deploy docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - uses: ./.github/actions/setup-moth
+
+      - name: Build documentation release
+        timeout-minutes: 20
+        run: cargo run --quiet --locked -p moth-cli --bin moth -- build docs --release
+
+      - name: Verify release entry artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f docs/_release/index.html
+          test ! -e docs/release/index.html
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v4
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: './docs/_release'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

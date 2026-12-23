@@ -149,10 +149,10 @@ test("Zed's projected injections select the shared formatter policy bodies", asy
             if (name === "malformed-root-prefix") {
                 expected[0].included = [...expected[0].included, [99, 100], [100, 101], [124, 125], [125, 126], [157, 158]];
             }
+            // Matching a leading head comment too would exhaust stock Zed's query cursor.
+            if (name === "head-comment-keeps-default-markdown") expected.length = 1;
             // The policy keeps a marker for a lone '[', which has no matching host in the projection.
             if (name === "unterminated-open-bracket") expected.length = 0;
-            // The projection cannot unwrap arbitrary groups around a documentation operand.
-            if (name === "grouped-documentation-operand") expected.length = 0;
             assert.deepEqual(actual, expected, name);
         }
     }

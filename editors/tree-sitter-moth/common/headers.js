@@ -8,7 +8,7 @@ const headerRules = {
         field("condition", $.option_condition),
         seq(
             optional(field("start", $._ordinary_expression)),
-            "to", optional(field("inclusive", "&")),
+            choice("to", field("inclusive", "through")),
             field("end", $._ordinary_expression),
             step($), optional(field("bindings", $.loop_bindings)),
         ),

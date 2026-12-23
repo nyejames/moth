@@ -1,9 +1,8 @@
-const { statementLines } = require("../../common/moth");
 const { commaList } = require("../../common/records");
 const { ordinaryReturnType, returnContract, returnSlot, typeComma, typeList, typeWord } = require("../../common/types");
 
 // ABI 14 has no reserved-word sets. Keep exact structural words out of
-// ordinary source names so a stray branch marker cannot open a named region.
+// ordinary source names so a stray branch marker cannot open a construct.
 const identifierTail = String.raw`_\p{Alphabetic}\p{N}`;
 function exceptWord(initial, suffix) {
     return [
@@ -16,21 +15,20 @@ function exceptWord(initial, suffix) {
 function identifierWithoutReceiver(initial) {
     return new RegExp([
         String.raw`_[${identifierTail}]+`,
-        String.raw`[\p{Alphabetic}--[${initial}cei]][${identifierTail}]*`,
+        String.raw`[\p{Alphabetic}--[${initial}ceimw]][${identifierTail}]*`,
         ...exceptWord(initial, "his"),
         ...exceptWord("e", "lse"),
         ...exceptWord("c", "ase"),
         ...exceptWord("i", "nto"),
+        ...exceptWord("m", "ust"),
+        ...exceptWord("w", "hen"),
     ].join("|"), "v");
 }
 const sourceIdentifier = identifierWithoutReceiver("T");
 const nonreceiverIdentifier = identifierWithoutReceiver("Tt");
 
-const pipeOpen = $ => alias($._capture_open, "|");
-const memberGap = $ => choice($._binding_type_gap, $._statement_break);
 const assign = $ => field("operator", alias($.field_separator, "="));
-// A closed pipe list can resume a type on a later line. An ordinary binding
-// cannot use that continuation because the next line could start a sibling.
+const memberGap = $ => choice($._binding_type_gap, $._statement_break);
 const memberType = ($, type) => seq(
     choice(
         memberGap($),
@@ -41,96 +39,163 @@ const memberType = ($, type) => seq(
 );
 const defaultValue = $ => optional(seq(assign($), $._inline_gap,
     field("default", choice($._value, alias($._constant_cast_catch, $.catch_expression)))));
-// Parameters and struct fields share type qualifiers and defaults but keep distinct syntax nodes.
-const parameterOrStructField = $ => seq(
-    field("name", $._nonreceiver_name), memberType($, $._type), defaultValue($),
-);
 
-function memberTail($, member) {
+function memberTail($, item) {
     const lineBreaks = repeat($._statement_break);
     const comma = seq(lineBreaks, typeComma($));
     return seq(
-        repeat(seq(comma, lineBreaks, member)),
-        choice(seq(lineBreaks, "|"), seq(comma, repeat1($._statement_break), "|")),
+        repeat(seq(comma, lineBreaks, item)),
+        optional(comma),
+        lineBreaks,
     );
 }
 
-function receiverParameters($, receiver, parameter) {
-    return seq(pipeOpen($), field("receiver", receiver), memberTail($, parameter));
+const parameterOrStructField = $ => seq(
+    field("name", $._nonreceiver_name),
+    choice(
+        seq(memberType($, $._type), defaultValue($)),
+        seq(memberGap($), field("callback", $.callback_signature)),
+    ),
+);
+
+function constraintPrefix($) {
+    const lineBreaks = repeat($._statement_break);
+    return seq(field("constraint", $.constraint_clause), lineBreaks, typeComma($), lineBreaks);
 }
 
-function callable($, parameters) {
-    return seq(
-        field("name", $.identifier),
-        optional(seq($._binding_type_gap, field("generics", $.generic_parameters))),
-        // The const marker is attached to the opening pipe. The same scanner
-        // token that guards a const type annotation enforces that attachment.
-        optional(field("qualifier", alias($._const_type_marker, "#"))),
-        field("parameters", parameters),
-        optional(field("returns", $.return_contract)),
+function callableTail($, first, param) {
+    const lineBreaks = repeat($._statement_break);
+    return choice(
+        seq(
+            repeat1(constraintPrefix($)),
+            optional(seq(first, memberTail($, param))),
+            optional(field("returns", $.return_contract)),
+        ),
+        seq(
+            first,
+            memberTail($, param),
+            optional(field("returns", $.return_contract)),
+        ),
+        field("returns", $.return_contract),
     );
 }
 
 const declarationRules = {
-    function_signature: $ => callable($, $.parameters),
-    method_signature: $ => callable($, alias($._method_parameters, $.parameters)),
-    parameters: $ => choice(
-        seq(pipeOpen($), $._immediate_pipe),
-        seq(pipeOpen($), $.parameter, memberTail($, $.parameter)),
+    constraint_clause: $ => prec(1, seq("must", $._binding_type_gap, field("name", $.identifier))),
+
+    // Braced callable head: `[must C, ...] [this [~]T | param, ...] [-> returns]`
+    callable_head: $ => prec.right(seq(
+        repeat($._statement_break),
+        callableTail($, choice($.receiver_parameter, $.parameter), $.parameter),
+    )),
+
+    // Head-only braced callback signature, with optional `into <owner>` retention annotation.
+    callback_signature: $ => seq(
+        alias($._block_open, "{"),
+        optional(alias($._callback_head, $.callable_head)),
+        "}",
+        optional(seq($._binding_type_gap, "into", $._binding_type_gap, field("retention", choice($.identifier, alias("return", $.identifier), alias("this", $.identifier))))),
     ),
-    _immediate_pipe: _ => token.immediate("|"),
-    _method_parameters: $ => receiverParameters($, $.receiver_parameter, $.parameter),
+    _callback_head: $ => prec.right(seq(
+        repeat($._statement_break),
+        callableTail($, $.parameter, $.parameter),
+    )),
+
     parameter: parameterOrStructField,
     _nonreceiver_name: $ => alias($._nonreceiver_identifier, $.identifier),
     _nonreceiver_identifier: _ => typeWord(nonreceiverIdentifier),
     receiver_parameter: $ => seq(field("name", typeWord("this")), memberType($, $._type)),
 
-    struct_declaration: $ => seq(
+    // Unified Custom Type declaration: `Name [of T, ...] = (fields [: variants])`.
+    custom_type_declaration: $ => prec.dynamic(2, seq(
         field("name", $.identifier),
         optional(seq($._binding_type_gap, field("generics", $.generic_parameters))),
-        assign($), field("fields", choice($.field_list, alias($._empty_fields, $.field_list))),
-    ),
-    _empty_fields: $ => seq(pipeOpen($), "|"),
-    field_list: $ => seq(pipeOpen($), $.field_declaration, memberTail($, $.field_declaration)),
-    field_declaration: parameterOrStructField,
-    choice_declaration: $ => seq(
+        assign($),
+        field("definition", $.type_body),
+    )),
+    type_body: $ => prec.dynamic(2, seq(
+        "(",
+        repeat($._statement_break),
+        optional(choice(
+            seq(
+                field("fields", $.field_list),
+                optional(seq(":", field("variants", $.variant_list))),
+            ),
+            seq(":", field("variants", $.variant_list)),
+        )),
+        ")",
+    )),
+    field_list: $ => prec.right(seq($.field_declaration, memberTail($, $.field_declaration))),
+    field_declaration: $ => seq(
         field("name", $.identifier),
-        optional(seq($._binding_type_gap, field("generics", $.generic_parameters))),
-        assign($), alias($._block_open, "{"), commaList(field("variant", $.choice_variant)), "}",
+        choice(
+            seq(memberType($, $._type), defaultValue($)),
+            seq(memberGap($), field("callback", $.callback_signature)),
+            seq(assign($), field("inline", $.type_body)),
+        ),
     ),
-    choice_variant: $ => seq(field("name", $.identifier), optional(field("fields", alias($._payload_fields, $.field_list)))),
-    _payload_fields: $ => {
-        const fieldDeclaration = alias($._payload_field, $.field_declaration);
-        return seq(pipeOpen($), fieldDeclaration, memberTail($, fieldDeclaration));
-    },
-    _payload_field: $ => seq(
-        field("name", $._nonreceiver_name), memberGap($), field("type", $._type), defaultValue($),
+    variant_list: $ => prec.right(seq(
+        repeat($._statement_break),
+        $.choice_variant,
+        memberTail($, $.choice_variant),
+    )),
+    choice_variant: $ => seq(
+        field("name", $.identifier),
+        optional(seq(assign($), field("payload", $.type_body))),
     ),
-    type_alias: $ => seq(field("name", $.identifier), $._binding_type_gap, typeWord("as"), $._inline_gap, field("type", $._binding_type)),
-    generic_parameters: $ => seq(typeWord("type"), $._inline_gap, typeList($, $.generic_parameter)),
-    generic_parameter: $ => seq(field("name", $._nonreceiver_name), optional(seq(
-        $._binding_type_gap, "is", $._inline_gap, field("bound", $.trait_reference),
-        repeat(seq($._binding_type_gap, "and", $._inline_gap, field("bound", $.trait_reference))),
-    ))),
 
-    trait_declaration: $ => seq(
-        field("name", $.identifier), $._binding_type_gap, typeWord("must"), alias($._block_open, "{"),
-        statementLines($, field("requirement", $.trait_requirement)), "}",
+    type_alias: $ => seq(field("name", $.identifier), $._binding_type_gap, typeWord("as"), $._inline_gap, field("type", $._binding_type)),
+    generic_parameters: $ => seq(typeWord("of"), $._inline_gap, typeList($, $.generic_parameter)),
+    generic_parameter: $ => field("name", $._nonreceiver_name),
+
+    // Unrestricted reusable generic: `Item = {}`.
+    generic_declaration: $ => seq(
+        field("name", $.identifier),
+        assign($),
+        alias($._block_open, "{"),
+        repeat($._statement_break),
+        "}",
     ),
-    trait_conformance: $ => seq(
-        field("type", alias($.identifier, $.type_name)), $._binding_type_gap, typeWord("must"), $._inline_gap,
-        field("trait", $.trait_reference),
-        repeat(seq(typeComma($), optional($._statement_break), field("trait", $.trait_reference))),
+
+    // Structural trait: `DISPLAY_TEXT = { [must C, ...] requirement, ... }`.
+    trait_declaration: $ => seq(
+        field("name", $.identifier),
+        assign($),
+        alias($._block_open, "{"),
+        repeat($._statement_break),
+        repeat(constraintPrefix($)),
+        field("requirement", $.trait_requirement),
+        memberTail($, field("requirement", $.trait_requirement)),
+        "}",
     ),
     trait_reference: $ => $.identifier,
     trait_requirement: $ => seq(
-        field("name", $.identifier), field("parameters", alias($._trait_parameters, $.parameters)),
-        optional(field("returns", alias($._trait_return_contract, $.return_contract))),
+        field("name", $.identifier),
+        choice(
+            seq(
+                alias($._block_open, "{"),
+                optional(alias($._trait_method_head, $.callable_head)),
+                "}",
+            ),
+            seq(memberGap($), field("type", $._type)),
+        ),
     ),
-    _trait_parameters: $ => seq(
-        alias($._trait_receiver_open, "|"), field("receiver", $.trait_receiver),
-        memberTail($, alias($._trait_parameter, $.parameter)),
-    ),
+    _trait_method_head: $ => prec.right(seq(
+        repeat($._statement_break),
+        choice(
+            seq(
+                repeat1(constraintPrefix($)),
+                optional(seq(choice($.trait_receiver, alias($._trait_parameter, $.parameter)), memberTail($, alias($._trait_parameter, $.parameter)))),
+                optional(field("returns", alias($._trait_return_contract, $.return_contract))),
+            ),
+            seq(
+                choice($.trait_receiver, alias($._trait_parameter, $.parameter)),
+                memberTail($, alias($._trait_parameter, $.parameter)),
+                optional(field("returns", alias($._trait_return_contract, $.return_contract))),
+            ),
+            field("returns", alias($._trait_return_contract, $.return_contract)),
+        ),
+    )),
     trait_receiver: $ => seq(optional(field("qualifier", alias($._exclusive, "~"))), field("type", $.trait_self_type)),
     trait_self_type: _ => typeWord("This"),
     _trait_parameter: $ => seq(

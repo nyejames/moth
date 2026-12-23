@@ -27,6 +27,7 @@ const mothExternals = $ => [
     $._selection_gap, $._capture_open, $._inline_gap, $._path_member_dot,
     $._directive_operand_start, $._slot_key_start, $._slot_key_unicode_start,
     $._source_variant_start, $._source_variant_unicode_start,
+    $.head_comment,
 ];
 const stringEscape = /\\["\\nrt]/;
 const charEscape = /\\['\\nrt]/;

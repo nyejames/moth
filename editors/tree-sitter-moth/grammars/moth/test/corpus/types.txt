@@ -74,36 +74,36 @@ maybe Box of I32? = none
 ==================
 Return contracts distinguish success, a final error, and Never
 ==================
-load || -> String?, I32, Error! {}
-read || -> [Pair of String, I32], Error! {}
-flush || -> Error! {}
-abort || -> ! {}
+load { -> String?, I32, Error! : }
+read { -> [Pair of String, I32], Error! : }
+flush { -> Error! : }
+abort { -> ! : }
 ---
 
 (source_file
   (function_definition
-    signature: (function_signature name: (identifier) parameters: (parameters)
+    name: (identifier)
+    signature: (callable_head
       returns: (return_contract
         success: (optional_type type: (type_name (builtin_type)))
         success: (type_name (builtin_type))
-        error: (error_return_slot type: (type_name (builtin_type)))))
-    body: (statement_block))
+        error: (error_return_slot type: (type_name (builtin_type))))))
   (function_definition
-    signature: (function_signature name: (identifier) parameters: (parameters)
+    name: (identifier)
+    signature: (callable_head
       returns: (return_contract
         success: (collection_type
           element: (generic_type constructor: (type_name (identifier))
             argument: (type_name (builtin_type)) argument: (type_name (builtin_type))))
-        error: (error_return_slot type: (type_name (builtin_type)))))
-    body: (statement_block))
+        error: (error_return_slot type: (type_name (builtin_type))))))
   (function_definition
-    signature: (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
-    body: (statement_block))
+    name: (identifier)
+    signature: (callable_head
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type))))))
   (function_definition
-    signature: (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract never: (never_return)))
-    body: (statement_block)))
+    name: (identifier)
+    signature: (callable_head
+      returns: (return_contract never: (never_return)))))
 
 ==================
 Fixed capacities reject nonpositive numbers, exponents and expressions
@@ -148,34 +148,37 @@ next = true
 ==================
 Error must be last and Never cannot be combined with other slots
 ==================
-first || -> Error!, I32 {}
-second || -> !, I32 {}
+first { -> Error!, I32 : }
+second { -> !, I32 : }
 next = true
 ---
 
 (source_file
-  (ERROR
-    (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type))))))
-  (region_statement name: (identifier) body: (statement_block))
-  (ERROR
-    (function_signature name: (identifier) parameters: (parameters)
-      returns: (return_contract never: (never_return))))
-  (region_statement name: (identifier) body: (statement_block))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      returns: (return_contract error: (error_return_slot type: (type_name (builtin_type)))))
+    (ERROR (identifier)))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      returns: (return_contract never: (never_return)))
+    (ERROR (identifier)))
   (binding name: (identifier) value: (boolean)))
 
 ==================
 Binding qualifiers must be attached and do not belong on return slots
 ==================
 detached # I32 = 1
-bad || -> #I32 {}
+bad { -> #I32 : }
 next = true
 ---
 
 (source_file
   (binding name: (identifier) (ERROR (UNEXPECTED '#') (identifier)) value: (number))
-  (ERROR (identifier) (parameters) (UNEXPECTED '#'))
-  (region_statement name: (identifier) body: (statement_block))
+  (function_definition
+    name: (identifier)
+    (ERROR (UNEXPECTED '#') (identifier)))
   (binding name: (identifier) value: (boolean)))
 
 ==================

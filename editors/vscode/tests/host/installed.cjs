@@ -52,21 +52,21 @@ function rangePair(range) {
 }
 
 async function testStructure(open) {
-    const source = await open("structure.moth", ["DISPLAY_TEXT must {", "    display |This| -> String", "}",
-        "run || {", "    region {", "        message = [:-- {brace};", "            [name]", "        ]", "    }", "}", ""].join("\n"));
+    const source = await open("structure.moth", ["DISPLAY_TEXT = {", "    display {This -> String}", "}",
+        "run {:", "    $region region", "    {", "        message = [:-- {brace};", "            [name]", "        ]", "    }", "}", ""].join("\n"));
     const mtf = await open("structure.mtf", "😀 [$md:\r\n  [from item] [name]\r\n]\r\n");
     const objects = await open("structure.mon", "first = (\n  x = 1,\n), second = (\n  y = 2,\n)\n");
     const broken = await open("broken.mon", "bad = (\n    item = [\n        1,\n    ],\n");
     const fold = async document => (await commands.executeCommand("vscode.executeFoldingRangeProvider", document.uri))
         .map(({ start, end }) => [start, end]);
-    assert.deepEqual(await fold(source), [[0, 1], [3, 8], [4, 7], [5, 6]]);
+    assert.deepEqual(await fold(source), [[0, 1], [3, 9], [5, 8], [6, 7]]);
     assert.deepEqual(await fold(mtf), [[0, 1]]);
     assert.deepEqual(await fold(objects), [[0, 1], [2, 3]]);
     assert.deepEqual(await fold(broken), [[1, 2]]);
     const symbols = async document => commands.executeCommand("vscode.executeDocumentSymbolProvider", document.uri);
     const summarize = values => values.map(({ name, children }) => [name, summarize(children)]);
     assert.deepEqual(summarize(await symbols(source)), [["DISPLAY_TEXT", [["display", []]]],
-        ["run", [["region", [["message", []]]]]]]);
+        ["run", [["message", []]]]]);
     assert.deepEqual(summarize(await symbols(objects)), [["first", [["x", []]]], ["second", [["y", []]]]]);
     const [template] = await symbols(mtf);
     assert.equal(template.name, "$md");
@@ -110,7 +110,7 @@ async function testInspection(document, source, mon, raw, guestList, probes, ins
         await workbench.update("colorTheme", theme, vscode.ConfigurationTarget.Global);
         await semanticSetting.update("enabled", setting, vscode.ConfigurationTarget.Global);
         const sourceEditor = await vscode.window.showTextDocument(source, { preview: false });
-        await inspect(sourceEditor, "assert", "Error! {\n    ", enabled ? "function" : undefined, "support.function.builtin.moth", "moth");
+        await inspect(sourceEditor, "assert", "Error!\n:\n    ", enabled ? "function" : undefined, "support.function.builtin.moth", "moth");
         const monEditor = await vscode.window.showTextDocument(mon, { preview: false });
         await inspect(monEditor, "true", "\n    ready", enabled ? "keyword" : undefined, "constant.language.boolean.mon", "mon");
         const editor = await vscode.window.showTextDocument(document, { preview: false });
@@ -154,16 +154,16 @@ async function testInspection(document, source, mon, raw, guestList, probes, ins
 }
 
 async function testSourceEditing() {
-    const text = "run || {}";
+    const text = "if ready {}";
     const document = await vscode.workspace.openTextDocument({ language: "moth", content: text });
     const editor = await vscode.window.showTextDocument(document);
     editor.options = { insertSpaces: true, tabSize: 4 };
-    editor.selection = new vscode.Selection(0, 7, 0, 7);
+    editor.selection = new vscode.Selection(0, 9, 0, 9);
     await commands.executeCommand("editor.action.jumpToBracket");
-    assert.equal(editor.selection.active.character, 8, "authored source braces match");
-    editor.selection = new vscode.Selection(0, 8, 0, 8);
+    assert.equal(editor.selection.active.character, 10, "authored source braces match");
+    editor.selection = new vscode.Selection(0, 10, 0, 10);
     await commands.executeCommand("type", { text: "\n" });
-    assert.equal(document.getText(), "run || {\n    \n}", "native Enter indents between authored source braces");
+    assert.equal(document.getText(), "if ready {\n    \n}", "native Enter indents between authored source braces");
     await commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
 }
 
@@ -212,7 +212,7 @@ async function run() {
         };
         const mixed = await openMixed();
         const guestList = await open("listings.mtf", fixture("code-listings.mtf"));
-        const raw = await open("raw.moth", "run || {\n    line = [$raw:\n-- ordinary { [text] }\n]\n}\n");
+        const raw = await open("raw.moth", "run {:\n    line = [$raw:\n-- ordinary { [text] }\n]\n}\n");
         const probes = [
             [await open("css-final-value.moth", 'body = [$css "inline": color: red]\nhealthy = true\n'),
                 "red", "color: ", "property", "support.constant.color.w3c-standard-color-name.css", "css", "red"],
@@ -226,7 +226,7 @@ async function run() {
         assert.deepEqual([source.languageId, mixed.languageId, mon.languageId], ["moth", "mtf", "mon"]);
         const sourceTokens = await semantic(source);
         expectToken(source, sourceTokens, "DISPLAY_TEXT", "interface");
-        expectToken(source, sourceTokens, "assert", "function", "Error! {\n    ", ["defaultLibrary"]);
+        expectToken(source, sourceTokens, "assert", "function", "Error!\n:\n    ", ["defaultLibrary"]);
         const mixedBefore = await semantic(mixed);
         expectToken(mixed, mixedBefore, "article", "type", "[$html:<");
         expectToken(mixed, mixedBefore, "pré", "string", 'data-theme="');

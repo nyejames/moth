@@ -1,0 +1,59 @@
+name: Setup Moth toolchain
+description: Install pinned Rust toolchain, optional target/Node/just, and Cargo registry cache.
+
+inputs:
+  rust-target:
+    description: Optional rustup target triple to install
+    required: false
+    default: ""
+  with-node:
+    description: Install pinned Node runtime from .node-version
+    required: false
+    default: "false"
+  with-just:
+    description: Install pinned just binary
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # rust-toolchain.toml owns the exact Rust release and components.
+    - name: Install repository Rust toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        if [[ -n "${{ inputs.rust-target }}" ]]; then
+          rustup target add "${{ inputs.rust-target }}"
+        fi
+        rustc -vV
+
+    - name: Install repository Node runtime
+      if: inputs.with-node == 'true'
+      uses: actions/setup-node@v6
+      with:
+        node-version-file: .node-version
+
+    - name: Report Node runtime
+      if: inputs.with-node == 'true'
+      shell: bash
+      run: node -p 'process.execPath + " " + process.version + " " + typeof Math.f16round'
+
+    - name: Cache Cargo registry
+      uses: actions/cache@v5
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-
+
+    # A pinned release binary avoids compiling just and its dependencies in CI.
+    - name: Install just
+      if: inputs.with-just == 'true'
+      uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      with:
+        just-version: '1.56.0'

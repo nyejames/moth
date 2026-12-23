@@ -408,7 +408,7 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
 
     await t.test("source-structure captures match native byte ranges through a detached directive edit", (t) => {
         const original = readFileSync(path.join(fixtures, "source-structure.moth"), "utf8").replaceAll("\n", "\r\n");
-        const annotation = '$todo "Localise café 🦋"\r\n';
+        const annotation = "$export @cards/demo\r\n";
         const moth = assets.get("moth");
         const fixture = parserFixture(t, "moth");
         const queryPath = path.join(build, "queries/moth.scm");
@@ -452,37 +452,34 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 }
 
                 roles("DISPLAY_LIMIT #=", "DISPLAY_LIMIT", "constant");
-                roles("DISPLAY_TEXT must {", "DISPLAY_TEXT", "type.trait");
-                roles("Label must DISPLAY_TEXT", "DISPLAY_TEXT", "type.trait");
-                roles("Item is DISPLAY_TEXT", "DISPLAY_TEXT", "type.trait");
-                roles("display |This,", "display", "function.method");
-                roles("display |this Label,", "display", "function.method");
+                roles("DISPLAY_TEXT = {", "DISPLAY_TEXT", "type.trait");
+                roles("display {This,", "display", "function.method");
+                roles("display {\r\n    this Label,", "display", "function", "function.method");
                 roles("this.title", "this", "variable", "variable.builtin");
-                roles("display |this Label,", "this", "variable.builtin");
+                roles("this Label,", "this", "variable.builtin");
                 roles("item.display(", "display", "function.method.call", "variable.member");
-                roles("render type Item", "render", "function");
+                roles("render {\r\n", "render", "function");
                 roles("[render(label)]", "render", "function.call");
                 roles("assert(ready)", "assert", "function.builtin", "function.call");
-                roles("fallback String| -> String {", "fallback", "variable.parameter");
+                roles("fallback String -> String\r\n", "fallback", "variable.parameter");
                 roles("|caption|", "caption", "variable.parameter");
                 roles("fallback = \"Café 🦋\"", "fallback", "property");
                 roles("title String?", "title", "property");
-                roles("Card type Content", "Card", "type.definition");
-                roles("Card type Content", "Content", "type.parameter");
+                roles("Card of Item", "Card", "type.definition");
+                roles("Card of Item", "Item", "type.parameter");
                 roles("@vendor/drawing.js as drawing", "@vendor/drawing.js", "module");
                 roles("@project as project_values", "@project", "module.builtin");
                 roles("as drawing", "drawing", "module");
                 roles("icon = @vendor/drawing.js", "@vendor/drawing.js", "string.special.path");
                 roles("home = @/", "@/", "string.special.path");
                 roles("$export @cards/demo", "@cards/demo", "string.special.path");
-                roles("$export @cards/demo", "$export", "keyword.directive");
-                roles("$doc [$md:", "$doc", "keyword.directive");
-                roles(annotation, "$todo", "comment.todo", ...(detached ? ["error"] : []), "keyword.directive");
-                const [todoStart, todoEnd] = span(annotation, "$todo");
+                roles("$export @cards/demo", "$export", ...(detached ? ["error"] : []), "keyword.directive");
+                roles("must NOT_FAIL", "must", "keyword");
+                const [exportStart, exportEnd] = span("$export @cards/demo", "$export");
                 assert.deepEqual(captures.filter(({ name }) => name === "error"),
-                    detached ? [{ name: "error", start: todoStart, end: todoEnd }] : []);
+                    detached ? [{ name: "error", start: exportStart, end: exportEnd }] : []);
                 roles("title String?", "?", "operator");
-                roles("Error! {", "!", "operator");
+                roles("Error!\r\n", "!", "operator");
                 roles("healthy = true", "healthy", "variable");
                 roles("healthy = true", "true", "boolean");
                 const raw = "-- return fake_call() 🦋";

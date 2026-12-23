@@ -19,6 +19,7 @@
   (binary_expression left: (identifier) @variable)
   (binary_expression . left: _ . (comment)* . operator: _ . (comment)* . right: (identifier) @variable)
   (unary_expression operator: _ . (comment)* . operand: (identifier) @variable)
+  (receive_expression operator: _ . (comment)* . operand: (identifier) @variable)
   (cast_expression "cast" . (comment)* . operand: (identifier) @variable)
   (copy_expression "copy" . (comment)* . operand: (identifier) @variable)
   (exclusive_access operator: _ . (comment)* . operand: (identifier) @variable)
@@ -48,6 +49,7 @@
 (binary_expression operator: [(symbolic_operator) "is" "and" "or"] @operator)
 (comparison_operator ["is" "not"] @operator)
 (unary_expression operator: _ @operator)
+(receive_expression operator: _ @operator)
 (exclusive_access operator: _ @operator)
 [(option_propagation "?" @operator) (error_propagation "!" @operator)]
 ["copy" "cast"] @keyword
@@ -73,17 +75,17 @@
 ; Include comment trivia without letting recovery stand in for the opening bracket.
 (construction
   open: "[" . (comment)* .
-  head: (construction_head . (comment)* . (identifier) @variable) . (comment)* .
+  head: (construction_head . [(comment) (head_comment)]* . (identifier) @variable) . (comment)* .
   [separator: ":" close: "]"])
 (construction
   open: "[" . (comment)* .
-  head: (construction_head "," @_head_separator . (comment)* . (identifier) @variable) . (comment)* .
+  head: (construction_head "," @_head_separator . [(comment) (head_comment)]* . (identifier) @variable) . (comment)* .
   [separator: ":" close: "]"])
-(construction body: (note_body) @comment)
-(ERROR (note_body) @comment)
+(head_comment) @comment
+(spread_expression ".." @operator)
+(spread_expression operand: (identifier) @variable)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
 (code_directive "$code" @keyword.directive)
-(note_directive) @keyword.directive
 [
   (formatter_directive operand: (identifier) @variable)
   (code_directive operand: (identifier) @variable)
@@ -111,8 +113,7 @@
 (option_condition "is" @operator name: (identifier) @variable.parameter)
 (loop_bindings [(identifier) @variable.parameter])
 (if_header "if" @keyword.conditional)
-(loop_header ["loop" "to" "by"] @keyword.repeat)
-(loop_header inclusive: "&" @operator)
+(loop_header ["loop" "to" "through" "by"] @keyword.repeat)
 "|" @punctuation.bracket
 [
   (binding value: (identifier) @variable)
@@ -128,6 +129,11 @@
   (choice_condition value: (identifier) @variable)
   (match_expression subject: (identifier) @variable)
   (match_arm guard: (identifier) @variable)
+  (when_arm guard: (identifier) @variable)
+  (send_statement value: (identifier) @variable)
+  (send_statement channel: (identifier) @variable)
+  (send_expression value: (identifier) @variable)
+  (send_expression channel: (identifier) @variable)
 ]
 
 ; A compile-time binding has one name role, whether # is attached to a type or =.
@@ -142,33 +148,32 @@
 (type_annotation qualifier: ["#" "~"] @operator)
 
 [
-  (struct_declaration name: (identifier) @type.definition)
-  (choice_declaration name: (identifier) @type.definition)
+  (custom_type_declaration name: (identifier) @type.definition)
+  (generic_declaration name: (identifier) @type.definition)
   (type_alias name: (identifier) @type.definition "as" @keyword.type)
 ]
 (choice_variant name: (identifier) @constant.enum)
 (field_declaration name: (identifier) @property)
-(field_declaration qualifier: "~" @operator)
-(generic_parameters "type" @keyword.type)
+(generic_parameters "of" @keyword.type)
 (generic_parameter name: (identifier) @type.parameter)
-(generic_parameter ["is" "and"] @keyword.type)
-(trait_declaration name: (identifier) @type.trait "must" @keyword.type)
-(trait_conformance type: (type_name) @type "must" @keyword.type)
-(trait_reference) @type.trait
+(trait_declaration name: (identifier) @type.trait)
+(trait_requirement name: (identifier) @function.method (callable_head))
+(trait_requirement name: (identifier) @property type: (_))
 (trait_self_type) @type.builtin
 (trait_receiver qualifier: "~" @operator)
 
-(function_signature name: (identifier) @function)
-[
-  (method_signature name: (identifier) @function.method)
-  (trait_requirement name: (identifier) @function.method)
-]
-[
-  (function_signature qualifier: "#" @operator)
-  (method_signature qualifier: "#" @operator)
-]
+(constraint_clause "must" @keyword name: (identifier) @constant)
+
+(function_definition name: (identifier) @function)
+(function_definition name: (identifier) @function.method
+  signature: (callable_head (receiver_parameter)))
+(function_definition qualifier: "#" @operator)
+(function_definition separator: ":" @punctuation.delimiter)
+(closure_expression separator: ":" @punctuation.delimiter)
 (parameter name: (identifier) @variable.parameter)
 (parameter qualifier: "~" @operator)
+(closure_head parameter: (identifier) @variable.parameter)
+(callback_signature "into" @keyword retention: (identifier) @label)
 (receiver_parameter name: "this" @variable.builtin)
 ((identifier) @variable.builtin
  (#eq? @variable.builtin "this"))
@@ -179,10 +184,13 @@
 
 (catch_expression ["catch" "then"] @keyword.exception)
 (catch_expression binding: (identifier) @variable.parameter)
+(send_statement "catch" @keyword.exception)
+(send_statement binding: (identifier) @variable.parameter)
 
 ; Only direct source statement shapes can be the compiler's assert intrinsic.
 ([
   (source_file (call callee: (identifier) @function.builtin))
+  (function_definition body: (call callee: (identifier) @function.builtin))
   (statement_block (call callee: (identifier) @function.builtin))
   (catch_body (call callee: (identifier) @function.builtin))
   (else_clause (call callee: (identifier) @function.builtin))
@@ -193,12 +201,16 @@
  (#eq? @function.builtin "assert"))
 
 ["{" "}"] @punctuation.bracket
-(match_expression "if" @keyword.conditional "is" @operator)
+(match_expression "if" @keyword.conditional)
+(select_statement "if" @keyword.conditional)
 (match_arm ["case" "if"] @keyword.conditional)
 (match_arm ":" @punctuation.special)
+(when_arm ["when" "if"] @keyword.conditional)
+(when_arm binding: (identifier) @variable.parameter)
+(when_arm ":" @punctuation.special)
 (match_else_arm "else" @keyword.conditional ":" @punctuation.special)
 [
-  (else_clause "else" @keyword.conditional)
+  (else_clause "else" @keyword.conditional ":" @punctuation.special)
   (inline_else_clause "else" @keyword.conditional)
   (then_statement "then" @keyword.conditional)
 ]
@@ -212,8 +224,10 @@
 (payload_capture field: (identifier) @property "as" @keyword name: (identifier) @variable.parameter)
 [(break_statement) (continue_statement)] @keyword.repeat
 (return_statement ["return" "return!"] @keyword.return)
-(region_statement name: (identifier) @label)
 (binding "into" @keyword region: (identifier) @label)
+(spawn_statement ">>" @operator)
+(send_statement ">>" @operator)
+(send_expression ">>" @operator)
 
 (dependency_clause alias: (identifier) @module)
 (dependency_selection name: (identifier) @variable)
@@ -224,42 +238,36 @@
 ]
 [(invalid_dependency_name) (invalid_configuration_name)] @error
 
+(documentation_comment "--[" @comment.documentation close: "]" @comment.documentation)
+(documentation_comment separator: ":" @punctuation.delimiter)
+
 [
-  (documentation "$doc" @keyword.directive)
-  (todo_directive "$todo" @keyword.directive @comment.todo)
   (export_directive "$export" @keyword.directive)
   (configuration_directive) @keyword.directive
   (fast_math_directive) @keyword.directive
-  (safe_math_directive) @keyword.directive
-  (infallible_directive) @keyword.directive
+  (runtime_directive) @keyword.directive
+  (region_directive "$region" @keyword.directive)
+  (test_directive) @keyword.directive
   (unknown_source_directive) @keyword.directive
 ]
+(region_directive name: (identifier) @label)
 (export_route) @string.special.path
 ; The marker is invalid, not its authored operand or a sibling declaration.
 (invalid_source_annotations [
-  (documentation "$doc" @error)
-  (todo_directive "$todo" @error)
   (export_directive "$export" @error)
   (configuration_directive) @error
   (fast_math_directive) @error
-  (safe_math_directive) @error
-  (infallible_directive) @error
+  (runtime_directive) @error
+  (region_directive "$region" @error)
+  (test_directive) @error
   (unknown_source_directive) @error
 ])
 (ERROR [
-  (documentation "$doc" @error)
-  (todo_directive "$todo" @error)
   (export_directive "$export" @error)
   (configuration_directive) @error
   (fast_math_directive) @error
-  (safe_math_directive) @error
-  (infallible_directive) @error
+  (runtime_directive) @error
+  (region_directive "$region" @error)
+  (test_directive) @error
   (unknown_source_directive) @error
 ])
-; Recovery can retain a target while rejecting part of the annotation operand.
-[
-  (annotated_declaration (documentation "$doc" @error (ERROR)))
-  (annotated_declaration (todo_directive "$todo" @error (ERROR)))
-  (annotated_statement (documentation "$doc" @error (ERROR)))
-  (annotated_statement (todo_directive "$todo" @error (ERROR)))
-]

@@ -8,16 +8,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   BIN_NAME: moth
   PACKAGE_NAME: moth
 
 jobs:
-  validate:
-    # Merge-readiness checks run alongside the package-scoped release feature matrix.
-    name: Validate before release
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  preflight:
+    # Verify tag/VERSION identity before spinning up cross-OS runners.
+    name: Validate pinned release identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -26,43 +30,27 @@ jobs:
           # Release progression is checked against the complete tag inventory.
           fetch-depth: 0
 
-      # rust-toolchain.toml owns the exact Rust release; installing the active toolchain consumes
-      # that pin without advancing it.
-      - name: Install repository Rust toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install --no-self-update
-          rustc -vV
-          cargo clippy -V
-          cargo fmt --version
-
-      # validate-full executes rendered JavaScript, so it uses the Node release pinned by .node-version.
-      - name: Install repository Node runtime
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: .node-version
-
-      - name: Report Node runtime
-        shell: bash
-        run: node -p 'process.execPath + " " + process.version + " " + typeof Math.f16round'
-
-      - name: Cache Rust dependencies
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Install just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          just-version: '1.56.0'
+      - uses: ./.github/actions/setup-moth
 
       - name: Validate pinned release identity
         shell: bash
         run: cargo run --quiet --locked -p xtask -- release-check --tag "$GITHUB_REF_NAME"
+
+  validate:
+    # Merge-readiness checks run alongside the package-scoped release feature matrix.
+    name: Validate before release
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - uses: ./.github/actions/setup-moth
+        with:
+          with-node: "true"
+          with-just: "true"
 
       - name: Run validation
         timeout-minutes: 30
@@ -71,47 +59,27 @@ jobs:
   feature-matrix:
     # Workspace tests unify Cargo features; these package-scoped lanes are release blockers.
     name: Validate release features (${{ matrix.os }})
+    needs: preflight
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    continue-on-error: ${{ matrix.os == 'windows-2025' }}
 
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os:
+          - ubuntu-24.04
+          - macos-15
+          - windows-2025
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install repository Rust toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install --no-self-update
-          rustc -vV
-
-      - name: Install repository Node runtime
-        uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-moth
         with:
-          node-version-file: .node-version
-
-      - name: Report Node runtime
-        shell: bash
-        run: node -p 'process.execPath + " " + process.version + " " + typeof Math.f16round'
-
-      - name: Cache Rust dependencies
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Install just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          just-version: '1.56.0'
+          with-node: "true"
+          with-just: "true"
 
       - name: Run feature matrix
         timeout-minutes: 60
@@ -125,6 +93,7 @@ jobs:
           path: |
             target/test-reports/feature_lane_coverage.json
             target/test-reports/feature_matrix_results.json
+          retention-days: 14
           if-no-files-found: warn
 
   build:
@@ -137,7 +106,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
             binary: moth
@@ -152,7 +121,7 @@ jobs:
             archive: tar.gz
             binary: moth
 
-          - os: windows-latest
+          - os: windows-2025
             target: x86_64-pc-windows-msvc
             archive: zip
             binary: moth.exe
@@ -161,20 +130,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install repository Rust toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install --no-self-update
-          rustup target add "${{ matrix.target }}"
-
-      - name: Cache Rust dependencies
-        uses: actions/cache@v5
+      - uses: ./.github/actions/setup-moth
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          rust-target: ${{ matrix.target }}
 
       - name: Print build environment
         shell: bash
@@ -227,7 +185,15 @@ jobs:
           ARCHIVE_NAME="${BIN_NAME}-${GITHUB_REF_NAME}-${{ matrix.target }}"
           tar -czf "${ARCHIVE_NAME}.tar.gz" -C package "${ARCHIVE_NAME}"
 
-      # Hide the checkout's packages so the packaged binary must read its own `packages/`.
+      - name: Create zip package
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ArchiveName = "${env:BIN_NAME}-${env:GITHUB_REF_NAME}-${{ matrix.target }}"
+          Compress-Archive -Path "package/${ArchiveName}" -DestinationPath "${ArchiveName}.zip"
+
+      # Extract the actual packaged archive on every OS and hide the checkout's packages so the
+      # shipped binary must resolve its own adjacent `packages/`.
       - name: Smoke test packaged layout
         shell: bash
         run: |
@@ -235,23 +201,34 @@ jobs:
 
           TARGET="${{ matrix.target }}"
           ARCHIVE_NAME="${BIN_NAME}-${GITHUB_REF_NAME}-${TARGET}"
+          EXTRACT_DIR="$RUNNER_TEMP/smoke-extract"
+          rm -rf "$EXTRACT_DIR"
+          mkdir -p "$EXTRACT_DIR"
 
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            tar -xzf "${ARCHIVE_NAME}.tar.gz" -C "$RUNNER_TEMP"
-            MOTH="$RUNNER_TEMP/${ARCHIVE_NAME}/${{ matrix.binary }}"
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q "${ARCHIVE_NAME}.zip" -d "$EXTRACT_DIR"
+            else
+              pwsh -NoProfile -Command "Expand-Archive -LiteralPath '${ARCHIVE_NAME}.zip' -DestinationPath '$(cygpath -w "$EXTRACT_DIR")' -Force"
+            fi
           else
-            MOTH="$PWD/package/${ARCHIVE_NAME}/${{ matrix.binary }}"
+            tar -xzf "${ARCHIVE_NAME}.tar.gz" -C "$EXTRACT_DIR"
           fi
 
-          mv packages "$RUNNER_TEMP/checkout-packages"
-          trap 'mv "$RUNNER_TEMP/checkout-packages" packages' EXIT
+          MOTH="$EXTRACT_DIR/${ARCHIVE_NAME}/${{ matrix.binary }}"
+
+          mv packages packages.__hidden__
+          trap 'mv packages.__hidden__ packages' EXIT
+
           actual_version="$("$MOTH" --version)"
           expected_version="moth ${GITHUB_REF_NAME#v}"
           if [[ "${actual_version%$'\r'}" != "$expected_version" ]]; then
             echo "Expected '$expected_version', got '$actual_version'" >&2
             exit 1
           fi
+
           SITE="$RUNNER_TEMP/smoke-site"
+          rm -rf "$SITE"
           mkdir -p "$SITE"
           printf '[in project_name:smoke]\n' > "$SITE/@config.moth"
           cat > "$SITE/@entry.moth" <<'EOF'
@@ -282,15 +259,9 @@ jobs:
           grep -q "text-align: center;" "$SITE/_dev/index.html"
           grep -q "text-align: right;" "$SITE/_dev/index.html"
           test -s "$SITE/_dev/_moth/js/canvas.js"
-          mv "$RUNNER_TEMP/checkout-packages" packages
-          trap - EXIT
 
-      - name: Create zip package
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        run: |
-          $ArchiveName = "${env:BIN_NAME}-${env:GITHUB_REF_NAME}-${{ matrix.target }}"
-          Compress-Archive -Path "package/${ArchiveName}" -DestinationPath "${ArchiveName}.zip"
+          mv packages.__hidden__ packages
+          trap - EXIT
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v7
@@ -299,23 +270,19 @@ jobs:
           path: |
             *.tar.gz
             *.zip
+          retention-days: 7
           if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     permissions:
       contents: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
       - name: Download packages
         uses: actions/download-artifact@v7
         with:
@@ -328,15 +295,15 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-
           cd dist
-          sha256sum * > SHA256SUMS
+          sha256sum *.tar.gz *.zip > SHA256SUMS
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${{ github.repository }}" \
             --verify-tag \
             --prerelease \
             --generate-notes \

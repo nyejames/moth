@@ -660,56 +660,44 @@ value = [codeblock, $code "rust", $md:[literal]]
 ---
 
 ==================
-Construction note is opaque but does not consume later live children
+Construction head comments stay separate from live children
 ==================
-value = [:Run [$note: [old_command]] tests [name]]
+value = [:Run [-- old_command] tests [name]]
 ---
 
 (source_file
   (binding name: (identifier)
     value: (construction body: (template_body
       (template_text)
-      (construction head: (construction_head (note_directive))
-        body: (note_body (note_text) (note_brackets (note_body (note_text)))))
+      (construction head: (construction_head (head_comment)))
       (template_text)
       (construction head: (construction_head (identifier)))))))
 
 ==================
-Construction note cannot take an operand
+Construction retired note directive has no production
 :error
 ==================
-value = [:Run [$note "title": [old_command]] tests]
+value = [:Run [$note: [old_command]] tests]
 ---
 
 ==================
-Construction note cannot occupy an argument position
-:error
+Construction documentation comments preserve implicit and explicit styles
 ==================
-value = render([$note: [old_command]])
----
-
-==================
-Construction documentation operands preserve implicit and explicit styles and quoted text
-==================
-$doc [: **Greeting** [name]]
+--[: **Greeting** [name]]
 greeting #= "hi"
-$doc [$html:<em>Other</em>]
+--[$html:<em>Other</em>]
 other #= "bye"
-$doc "[literal]"
-literal #= "text"
 ---
 
 (source_file
   (annotated_declaration
-    (documentation operand: (construction body: (template_body (template_text)
-      (construction head: (construction_head (identifier))))))
+    (documentation_comment body: (template_body (template_text)
+      (construction head: (construction_head (identifier)))))
     target: (binding name: (identifier) value: (string)))
   (annotated_declaration
-    (documentation operand: (construction head: (construction_head formatter: (formatter_directive))
-      body: (template_body (template_text))))
-    target: (binding name: (identifier) value: (string)))
-  (annotated_declaration
-    (documentation operand: (string))
+    (documentation_comment
+      head: (construction_head formatter: (formatter_directive))
+      body: (template_body (template_text)))
     target: (binding name: (identifier) value: (string))))
 
 ==================
@@ -879,8 +867,7 @@ body = [rows:[in cells, "a", "b":x][in cells, "a":x][in cells, if ready:x]]
       head: (construction_head
         (identifier)
         (construction
-          head: (construction_head (slot_insert target: (identifier)) value: (string))
-          (comment)))))
+          head: (construction_head (slot_insert target: (identifier)) value: (string) (head_comment))))))
   (binding
     name: (identifier)
     value: (construction

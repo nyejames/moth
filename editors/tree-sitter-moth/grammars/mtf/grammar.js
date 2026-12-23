@@ -16,12 +16,11 @@ module.exports = grammar({
     rules: {
         template_file: $ => repeat($._body_item),
         ...mothRules,
-        ...typeExpressionRules(false),
+        ...typeExpressionRules(),
         // Template files use the ordinary type syntax without Moth's
         // declaration scanner. Ordinary type gaps are inline whitespace here.
         _nonreceiver_name: $ => alias($._type_identifier, $.identifier),
         _type_identifier: _ => typeWord(identifier),
-        _binding_type_gap: _ => token.immediate(/\p{White_Space}+/u),
         _type_comma: _ => ",",
     },
 });

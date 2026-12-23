@@ -4,10 +4,10 @@
   "scopeName": "source.moth",
   "patterns": [
     {
-      "include": "#comments"
+      "include": "#documentation-template"
     },
     {
-      "include": "#documentation-template"
+      "include": "#comments"
     },
     {
       "include": "#source-directives"
@@ -59,7 +59,7 @@
     }
   ],
   "injections": {
-    "L:(meta.embedded.block.html.moth | meta.embedded.block.css.moth) - (meta.template.code | meta.template.comment.note | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
+    "L:(meta.embedded.block.html.moth | meta.embedded.block.css.moth) - (meta.template.code | meta.template.comment.head | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
       "comment": "An enclosing head can contain a guest template. Inhibit interpolation only inside opaque literals, not the enclosing head.",
       "patterns": [{ "include": "#template-nested" }]
     }
@@ -81,11 +81,11 @@
         },
         {
           "name": "keyword.control.directive.source.moth",
-          "match": "\\$(?:export|config|doc|todo|fast_math|safe_math|infallible)\\b"
+          "match": "\\$(?:export|config|fast_math|runtime|region|test)\\b"
         },
         {
           "name": "invalid.illegal.directive.template-in-source.moth",
-          "match": "\\$(?:note|raw|md|html|css|escape_html|code)\\b"
+          "match": "\\$(?:raw|md|html|css|escape_html|code)\\b"
         },
         {
           "name": "invalid.illegal.directive.unknown.moth",
@@ -242,7 +242,7 @@
     "template-nested": {
       "patterns": [
         {
-          "include": "#template-note"
+          "include": "#template-head-comment"
         },
         {
           "include": "#template-slot"
@@ -400,6 +400,59 @@
           }
         },
         {
+          "comment": "Typed default slot read: [from, Type] or [from, Type = default].",
+          "match": "(?<![\\p{L}\\p{N}_])(from)(,)([ \\t]+)([\\p{L}_][\\p{L}\\p{N}_.? ]*?)(?=[ \\t]*(?:=|\\]))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.template.slot.moth"
+            },
+            "2": {
+              "name": "punctuation.separator.comma.moth"
+            },
+            "4": {
+              "patterns": [
+                {
+                  "include": "#types"
+                },
+                {
+                  "include": "#type-identifiers"
+                },
+                {
+                  "include": "#punctuation"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "comment": "Typed named or positional slot read: [from key Type].",
+          "match": "(?<![\\p{L}\\p{N}_])(from)([ \\t]+)(?:([1-9][0-9]*)|([\\p{L}_][\\p{L}\\p{N}_]*))([ \\t]+)([\\p{L}_][\\p{L}\\p{N}_.? ]*?)(?=[ \\t]*(?:=|\\]))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.template.slot.moth"
+            },
+            "3": {
+              "name": "constant.numeric.positional-slot.moth"
+            },
+            "4": {
+              "name": "variable.parameter.template.slot.moth"
+            },
+            "6": {
+              "patterns": [
+                {
+                  "include": "#types"
+                },
+                {
+                  "include": "#type-identifiers"
+                },
+                {
+                  "include": "#punctuation"
+                }
+              ]
+            }
+          }
+        },
+        {
           "match": "(?<![\\p{L}\\p{N}_])(from)(?![\\p{L}\\p{N}_])(?:([ \\t]+)(?:([1-9][0-9]*)|([\\p{L}_][\\p{L}\\p{N}_]*)))?",
           "captures": {
             "1": {
@@ -456,11 +509,11 @@
         },
         {
           "name": "invalid.illegal.directive.source-in-template.moth",
-          "match": "\\$(?:export|config|doc|todo|fast_math|safe_math|infallible|test)\\b"
+          "match": "\\$(?:export|config|fast_math|runtime|region|test)\\b"
         },
         {
           "name": "keyword.control.directive.template.moth",
-          "match": "\\$(?:note|raw|md|html|css|escape_html|code)\\b"
+          "match": "\\$(?:raw|md|html|css|escape_html|code)\\b"
         },
         {
           "name": "invalid.illegal.directive.unknown.moth",
@@ -553,11 +606,11 @@
         }
       ]
     },
-    "template-note": {
+    "template-head-comment": {
       "patterns": [
         {
-          "name": "meta.template.moth meta.template.comment.note.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$note\\b)",
+          "name": "meta.template.moth meta.template.comment.head.moth",
+          "begin": "\\[(?=--)",
           "beginCaptures": {
             "0": {
               "name": "punctuation.section.template.begin.moth"
@@ -571,44 +624,10 @@
           },
           "patterns": [
             {
-              "include": "#template-head"
-            },
-            {
-              "name": "meta.template.body.moth",
-              "begin": ":",
-              "beginCaptures": {
-                "0": {
-                  "name": "punctuation.separator.template.head-body.moth"
-                }
-              },
-              "end": "(?=\\])",
-              "contentName": "meta.embedded.block.raw.moth comment.block.template.comment.moth",
-              "patterns": [
-                {
-                  "include": "#note-body"
-                }
-              ]
+              "name": "comment.line.double-dash.template-head.moth",
+              "match": "--(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*)"
             }
           ]
-        }
-      ]
-    },
-    "note-body": {
-      "patterns": [
-        {
-          "begin": "\\[",
-          "end": "\\]",
-          "patterns": [
-            {
-              "include": "#note-body"
-            },
-            {
-              "match": "[^\\[\\]]+"
-            }
-          ]
-        },
-        {
-          "match": "[^\\[\\]]+"
         }
       ]
     },
@@ -1816,15 +1835,15 @@
         },
         {
           "name": "keyword.control.flow.moth",
-          "match": "\\b(?:if|else|case|return|loop|break|continue|catch|then)\\b"
+          "match": "\\b(?:if|else|case|when|return|loop|break|continue|catch|then)\\b"
         },
         {
           "name": "keyword.control.loop.range.moth",
-          "match": "\\b(?:to|by)\\b|&"
+          "match": "\\b(?:to|through|by)\\b"
         },
         {
           "name": "keyword.other.moth",
-          "match": "\\b(?:as|copy|must|cast|into)\\b"
+          "match": "\\b(?:as|copy|must|cast|into|from|in)\\b"
         },
         {
           "name": "keyword.control.logical.moth",
@@ -1872,16 +1891,12 @@
         },
         {
           "name": "variable.language.generics.moth",
-          "match": "\\b(?:type|of)\\b"
+          "match": "\\bof\\b"
         }
       ]
     },
     "operators": {
       "patterns": [
-        {
-          "name": "keyword.operator.closure.moth",
-          "match": "=>"
-        },
         {
           "name": "keyword.operator.assignment.mutable.moth",
           "match": "~="
@@ -1895,12 +1910,12 @@
           "match": "\\+=|-=|\\*=|//=|/=|%=|\\^="
         },
         {
-          "name": "keyword.operator.channel.future.moth",
+          "name": "keyword.operator.channel.moth",
           "match": "<<|>>"
         },
         {
-          "name": "keyword.operator.runtime-fragment.moth",
-          "match": "~(?=\\[)"
+          "name": "keyword.operator.spread.moth",
+          "match": "\\.\\."
         },
         {
           "name": "keyword.operator.mutable.moth",
@@ -2002,6 +2017,10 @@
     },
     "template-head-patterns": {
       "patterns": [
+        {
+          "name": "comment.line.double-dash.template-head.moth",
+          "match": "--(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*)"
+        },
         {
           "include": "#template-head-directive-targets"
         },
@@ -2492,8 +2511,15 @@
     "trait-roles": {
       "patterns": [
         {
-          "name": "entity.name.type.trait.moth",
-          "match": "\\b[A-Z][A-Z0-9_]*(?=[ \\t]+must[ \\t]*\\{)"
+          "match": "\\b(must)([ \\t]+)(NOT_FAIL|NOT_USE_FAST_MATH|NOT_SUSPEND)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.moth"
+            },
+            "3": {
+              "name": "constant.language.constraint.moth"
+            }
+          }
         },
         {
           "match": "\\b(must)([ \\t]+)([A-Z][A-Z0-9_]*)\\b",
@@ -2502,7 +2528,7 @@
               "name": "keyword.other.moth"
             },
             "3": {
-              "name": "entity.name.type.trait.moth"
+              "name": "constant.other.caps.moth"
             }
           }
         }
@@ -2512,19 +2538,16 @@
       "patterns": [
         {
           "name": "meta.documentation.moth",
-          "begin": "(\\$doc)([ \\t]+)(\\[)",
+          "begin": "^[ \\t]*(--\\[)",
           "beginCaptures": {
             "1": {
-              "name": "keyword.control.directive.source.moth"
-            },
-            "3": {
-              "name": "punctuation.section.template.begin.moth"
+              "name": "comment.block.documentation.begin.moth"
             }
           },
           "end": "\\]",
           "endCaptures": {
             "0": {
-              "name": "punctuation.section.template.end.moth"
+              "name": "comment.block.documentation.end.moth"
             }
           },
           "patterns": [

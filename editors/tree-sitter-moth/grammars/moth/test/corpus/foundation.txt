@@ -80,49 +80,47 @@ listing = [$code "moth": [1, 2]]
         (listing_brackets (listing_body (listing_text)))))))
 
 ==================
-Documentation operand
+Documentation comment
 ==================
-$doc[: **Greeting**]
+--[: **Greeting**]
 message #= "hi"
-$doc ("Other message")
+--[$md: **Formatted**]
 other = "bye"
-$doc "Nonbreaking space"
-space = true
 ---
 
 (source_file
   (annotated_declaration
-    (documentation operand: (construction body: (template_body (template_text))))
+    (documentation_comment body: (template_body (template_text)))
     target: (binding name: (identifier) value: (string)))
   (annotated_declaration
-    (documentation operand: (grouped_expression value: (string)))
-    target: (binding name: (identifier) value: (string)))
-  (annotated_declaration
-    (documentation operand: (string))
-    target: (binding name: (identifier) value: (boolean))))
+    (documentation_comment
+      head: (construction_head formatter: (formatter_directive))
+      body: (template_body (template_text)))
+    target: (binding name: (identifier) value: (string))))
 
 ==================
-Documentation cannot start an operand on the next line
+Standalone documentation comment ends at a blank line
 ==================
-$doc
+--[:Module overview.]
+
 next = true
-$doc [:Line one
+--[:Line one
 Line two]
 present = true
 ---
 
 (source_file
-  (annotated_declaration (invalid_source_annotations (documentation)))
+  (documentation_comment body: (template_body (template_text)))
   (binding name: (identifier) value: (boolean))
   (annotated_declaration
-    (documentation operand: (construction body: (template_body (template_text))))
+    (documentation_comment body: (template_body (template_text)))
     target: (binding name: (identifier) value: (boolean))))
 
 ==================
 Source directives do not take attached argument lists
 :error
 ==================
-$doc("Description")
+$fast_math("Description")
 next = true
 ---
 

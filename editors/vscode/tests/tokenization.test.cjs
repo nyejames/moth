@@ -88,13 +88,15 @@ function assertToken(tokens, start, text, leaf, parent) {
     return token;
 }
 
-test("braces, case and new arm separator have code scopes", async () => {
-    const [header, arm, end] = await tokenize("source.moth", [
-        "if status is {", "    case Ready: then 1", "}",
+test("braces, case, when and new arm separator have code scopes", async () => {
+    const [header, arm, whenArm, end] = await tokenize("source.moth", [
+        "if status {", "    case Ready: then 1", "    when incoming = << reader: handle(incoming)", "}",
     ]);
     assert.ok(hasScope(header, "{", "punctuation.section.block.moth"));
     assert.ok(hasScope(arm, "case", "keyword.control.flow.moth"));
     assert.ok(hasScope(arm, ":", "punctuation.separator.colon.moth"));
+    assert.ok(hasScope(whenArm, "when", "keyword.control.flow.moth"));
+    assert.ok(hasScope(whenArm, "<<", "keyword.operator.channel.moth"));
     assert.ok(hasScope(end, "}", "punctuation.section.block.moth"));
 });
 
@@ -111,27 +113,61 @@ test("ordinary code and template body comment markers differ", async () => {
 });
 
 test("source retains documentation, guest and raw-body boundaries", async () => {
-    const [doc, raw] = await tokenize("source.moth", ["$doc [: **important**]", "$doc [$raw: **literal**]"]);
-    assertToken(doc, 10, "important", "markup.bold.markdown", "meta.embedded.block.markdown.moth");
-    assertToken(raw, 11, " **literal**", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
+    const [doc, raw] = await tokenize("source.moth", ["--[: **important**]", "--[$raw: **literal**]"]);
+    assertToken(doc, 7, "important", "markup.bold.markdown", "meta.embedded.block.markdown.moth");
+    assertToken(raw, 8, " **literal**", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
     assert.ok(!raw.some(token => token.scopes.includes("meta.embedded.block.markdown.moth")));
 
     const source = await tokenize("source.moth", fixture("source-structure.moth"));
-    assertToken(source[24], 32, "Cards", "markup.bold.markdown", "meta.documentation.moth");
-    assertToken(source[30], 31, "data-icon", "entity.other.attribute-name.html");
-    assertToken(source[30], 43, "icon", "variable.other.moth", "meta.embedded.inline.moth");
-    const literal = assertToken(source[30], 109, "-- return fake_call() 🦋", "string.unquoted.template.body.moth",
+    assertToken(source[28], 9, "Cards", "markup.bold.markdown", "meta.documentation.moth");
+    assertToken(source[38], 31, "data-icon", "entity.other.attribute-name.html");
+    assertToken(source[38], 43, "icon", "variable.other.moth", "meta.embedded.inline.moth");
+    const literal = assertToken(source[38], 109, "-- return fake_call() 🦋", "string.unquoted.template.body.moth",
         "meta.embedded.block.raw.moth");
     assert.ok(!literal.scopes.includes("comment.line.double-dash.moth"));
-    assertToken(source[35], 10, "true", "constant.language.boolean.moth");
+    assertToken(source[43], 10, "true", "constant.language.boolean.moth");
 });
 
-test("traits are distinguished in declaration and conformance positions", async () => {
-    const [declaration, conformance] = await tokenize("source.moth", [
-        "DISPLAY_TEXT must {", "Label must DISPLAY_TEXT",
+test("constraint contracts, directives, typed slots and head comments follow final design", async () => {
+    const [constraint, directives, slots, comment] = await tokenize("source.moth", [
+        "    must NOT_FAIL",
+        "$runtime $region scratch $test",
+        "[from count I32][from, U32][in name, 42]",
+        "[:Ready[-- Old [name] text.]!]",
     ]);
-    assert.ok(hasScope(declaration, "DISPLAY_TEXT", "entity.name.type.trait.moth"));
-    assert.ok(hasScope(conformance, "DISPLAY_TEXT", "entity.name.type.trait.moth"));
+    assert.ok(hasScope(constraint, "must", "keyword.other.moth"));
+    assert.ok(hasScope(constraint, "NOT_FAIL", "constant.language.constraint.moth"));
+    for (const directive of ["$runtime", "$region", "$test"]) {
+        assert.ok(hasScope(directives, directive, "keyword.control.directive.source.moth"), directive);
+    }
+    assertToken(slots, 1, "from", "keyword.other.template.slot.moth");
+    assertToken(slots, 6, "count", "variable.parameter.template.slot.moth");
+    assertToken(slots, 12, "I32", "support.type.primitive.moth");
+    assertToken(slots, 17, "from", "keyword.other.template.slot.moth");
+    assertToken(slots, 23, "U32", "support.type.primitive.moth");
+    assertToken(slots, 28, "in", "keyword.other.template.slot.fill.moth");
+    assertToken(slots, 31, "name", "variable.parameter.template.slot.target.moth");
+    assert.ok(comment.some(token => token.scopes.includes("comment.line.double-dash.template-head.moth")));
+    assertToken(comment, 28, "!", "string.unquoted.template.body.moth");
+});
+
+test("a bracketed slot type leaves the read and its parent template balanced", async () => {
+    const reads = ["[from title [I32]]", "[from, [I32]]", "[from 2 [I32?] = [1]]"];
+    const lines = await tokenize("source.moth", reads.map(read => `[:${read} tail]`));
+    for (const [index, line] of lines.entries()) {
+        assertToken(line, reads[index].length + 2, " tail", "string.unquoted.template.body.moth");
+    }
+});
+
+test("traits are declared with = and braces, and retired directives stay unknown", async () => {
+    const [declaration, retired] = await tokenize("source.moth", [
+        "DISPLAY_TEXT = {",
+        "$doc $todo $safe_math $infallible $note",
+    ]);
+    assert.ok(hasScope(declaration, "DISPLAY_TEXT", "constant.other.caps.moth"));
+    for (const token of ["$doc", "$todo", "$safe_math", "$infallible", "$note"]) {
+        assert.ok(hasScope(retired, token, "invalid.illegal.directive.unknown.moth"), token);
+    }
 });
 
 test("MON uses literal string escapes, not template interpolation", async () => {
@@ -166,9 +202,9 @@ test("native HTML and CSS retain their exact scopes around Moth children and sib
 
     assertToken(nested, 22, "<b>", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
     assertToken(nested, 26, "live_name", "variable.other.moth", "meta.embedded.inline.moth");
-    const note = assertToken(nested, 52, "not_live", "comment.block.template.comment.moth");
+    const note = assertToken(nested, 42, "-- not_live", "comment.line.double-dash.template-head.moth");
     assert.ok(!note.scopes.includes("meta.embedded.inline.moth"));
-    const literal = assertToken(nested, 92, "[literal]", "string.quoted.double.html", "meta.embedded.block.code.html.moth");
+    const literal = assertToken(nested, 80, "[literal]", "string.quoted.double.html", "meta.embedded.block.code.html.moth");
     assert.ok(!literal.scopes.includes("meta.embedded.inline.moth"));
     assertToken(empty, 10, "]", "punctuation.section.template.end.moth");
     assertToken(empty, 18, "]", "punctuation.section.template.end.moth");

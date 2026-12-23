@@ -640,8 +640,8 @@ The per-main-commit requirement is independent of how frequently CI is triggered
 A push containing several main commits does not establish full evidence for each
 one merely because CI tested its final revision.
 
-CI reports each validation family as its own job, so one failure never stops
-another from reporting:
+CI runs each validation family as its own step and lists every outcome in the job
+summary, so one failure never stops another from reporting:
 
 [table:
     [th:
@@ -705,16 +705,17 @@ another from reporting:
     ]
 ]
 
-Each gate runs on Linux, macOS and Windows. Every gate consumes the Rust release pinned by
-`rust-toolchain.toml`. The `unit-tests` and `integration` gates execute rendered
-JavaScript and also install the Node release pinned by `.node-version`. Every gate job
-installs the same pinned `just` release binary rather than compiling the runner
-and its dependencies through Cargo. Superseded gate jobs for the same branch,
-OS and gate are cancelled while Pages deployment retains its own non-cancelling
-concurrency policy. The workflow result is still failed when any blocking gate
-fails. The `integration`, `first-party-deps` and `honesty-audit` gates
-upload `target/test-reports/` whether they passed or failed, because a failed run's report is the
-evidence a reviewer needs most.
+The `clippy`, `unit-tests`, `integration`, `docs` and `timers-erasure` gates run on Linux, macOS
+and Windows, in order within one job for each OS. The formatting, audit, benchmark and scaling
+gates run once on Linux, with `just feature-lane-check` beside the audits. Every job consumes the
+Rust release pinned by `rust-toolchain.toml`. The `unit-tests` and `integration` gates execute
+rendered JavaScript and also use the Node release pinned by `.node-version`. Every job installs
+the same pinned `just` release binary rather than compiling the runner and its dependencies
+through Cargo. A newer push to the same branch cancels an unfinished validation run. Pages
+deployment is a separate workflow which doesn't wait for validation and isn't cancelled. The
+validation result is still failed when any blocking gate fails. The audit job and each OS job
+upload `target/test-reports/` whether their gates passed or failed, because a failed run's report
+is the evidence a reviewer needs most.
 
 `unit-tests` runs the workspace-unified command a developer runs locally.
 It cannot execute default and isolated feature configurations because Cargo
@@ -732,15 +733,15 @@ workflow, and no CI result may be claimed without an actual completed run.
 ### Platform policy
 
 Linux and macOS gates are blocking. Windows gates are non-blocking: a Windows failure is reported
-but does not fail the workflow or hold back deployment.
+but does not fail the workflow.
 
 Windows becomes blocking when both hold:
 
-- every routine gate has passed on `windows-latest` in one run of the default branch,
+- every gate in the Windows job has passed on `windows-2025` in one run of the default branch,
   and the feature matrix has passed on Windows in a tagged-release run
 - no Windows-only failure is open in the exposed-failure ledger
 
-The change is then removing `continue-on-error` from both the routine gate
+The change is then removing `continue-on-error` from both the per-OS validation
 job and the tagged-release feature-matrix job. Until that happens, a Windows
 result is evidence to act on, not a gate that can be ignored. A Windows-only
 failure belongs in the ledger like any other.

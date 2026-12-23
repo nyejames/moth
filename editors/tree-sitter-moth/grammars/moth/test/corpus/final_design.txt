@@ -1,0 +1,301 @@
+==================
+Final design: braced callables, methods and empty heads
+==================
+add {
+    must NOT_FAIL,
+    a U8, b U8 -> U8
+:
+    return a + b
+}
+
+refresh {:
+    io.line("Refreshing")
+}
+
+birthday {
+    this ~Person
+:
+    ~this.age += 1
+}
+---
+
+(source_file
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      constraint: (constraint_clause name: (identifier))
+      (parameter name: (identifier) type: (type_name (builtin_type)))
+      (parameter name: (identifier) type: (type_name (builtin_type)))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (return_statement
+      value: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier))))
+  (function_definition
+    name: (identifier)
+    body: (call
+      callee: (member receiver: (identifier) name: (identifier))
+      arguments: (arguments (string))))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      (receiver_parameter type: (type_name (identifier))))
+    body: (assignment
+      target: (exclusive_access operand: (member receiver: (identifier) name: (identifier)))
+      operator: (assignment_operator)
+      value: (number))))
+
+==================
+Final design: Custom Types, variants, inline children and generics
+==================
+Person = (name String, age I32 = 0)
+Marker = ()
+Direction = (: North, East)
+Request = (url String, : Pending, Complete = (response String))
+Window = (size = (width I32, height I32 = 720))
+Item = {}
+Pair of Item, Other = (first Item, second Other)
+---
+
+(source_file
+  (custom_type_declaration
+    name: (identifier)
+    definition: (type_body
+      fields: (field_list
+        (field_declaration name: (identifier) type: (type_name (builtin_type)))
+        (field_declaration name: (identifier) type: (type_name (builtin_type)) default: (number)))))
+  (custom_type_declaration
+    name: (identifier)
+    definition: (type_body))
+  (custom_type_declaration
+    name: (identifier)
+    definition: (type_body
+      variants: (variant_list
+        (choice_variant name: (identifier))
+        (choice_variant name: (identifier)))))
+  (custom_type_declaration
+    name: (identifier)
+    definition: (type_body
+      fields: (field_list
+        (field_declaration name: (identifier) type: (type_name (builtin_type))))
+      variants: (variant_list
+        (choice_variant name: (identifier))
+        (choice_variant
+          name: (identifier)
+          payload: (type_body
+            fields: (field_list
+              (field_declaration name: (identifier) type: (type_name (builtin_type)))))))))
+  (custom_type_declaration
+    name: (identifier)
+    definition: (type_body
+      fields: (field_list
+        (field_declaration
+          name: (identifier)
+          inline: (type_body
+            fields: (field_list
+              (field_declaration name: (identifier) type: (type_name (builtin_type)))
+              (field_declaration name: (identifier) type: (type_name (builtin_type)) default: (number))))))))
+  (generic_declaration name: (identifier))
+  (custom_type_declaration
+    name: (identifier)
+    generics: (generic_parameters
+      (generic_parameter name: (identifier))
+      (generic_parameter name: (identifier)))
+    definition: (type_body
+      fields: (field_list
+        (field_declaration name: (identifier) type: (type_name (identifier)))
+        (field_declaration name: (identifier) type: (type_name (identifier)))))))
+
+==================
+Final design: structural traits, callbacks and closures
+==================
+DISPLAY_TEXT = {
+    must NOT_FAIL,
+    caption String,
+    display {This -> String},
+}
+label {
+    caption String, format {text String -> String} into return -> String
+:
+    return format(caption)
+}
+save = label("Save", {must NOT_FAIL, name: return name})
+---
+
+(source_file
+  (trait_declaration
+    name: (identifier)
+    constraint: (constraint_clause name: (identifier))
+    requirement: (trait_requirement name: (identifier) type: (type_name (builtin_type)))
+    requirement: (trait_requirement
+      name: (identifier)
+      (callable_head
+        (trait_receiver type: (trait_self_type))
+        returns: (return_contract success: (type_name (builtin_type))))))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      (parameter name: (identifier) type: (type_name (builtin_type)))
+      (parameter
+        name: (identifier)
+        callback: (callback_signature
+          (callable_head
+            (parameter name: (identifier) type: (type_name (builtin_type)))
+            returns: (return_contract success: (type_name (builtin_type))))
+          retention: (identifier)))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (return_statement
+      value: (call callee: (identifier) arguments: (arguments (identifier)))))
+  (binding
+    name: (identifier)
+    value: (call
+      callee: (identifier)
+      arguments: (arguments
+        (string)
+        (closure_expression
+          head: (closure_head
+            constraint: (constraint_clause name: (identifier))
+            parameter: (identifier))
+          (return_statement value: (identifier)))))))
+
+==================
+Final design: channels, readiness when arms, through ranges and statement constraints
+==================
+channels_demo {:
+    reader, writer Channel of String = Channel(capacity = 32)
+    >> produce(writer)
+    pending >> output catch |err| {
+        io.line(err.message)
+    }
+    loop 3 through 1 by -1 |i| { visit(i) }
+    loop << reader is |name| { io.line(name) }
+    if {
+        when incoming = << input if listening:
+            io.line(incoming)
+        when pending >> output:
+            io.line("Sent")
+        else:
+            io.line("Nothing ready")
+    }
+    $region scratch
+    loop names |name| {
+        html String into scratch = render_post(name)
+        use(html)
+    }
+    must NOT_USE_FAST_MATH
+    must NOT_FAIL
+    {
+        update()
+    }
+}
+---
+
+(source_file
+  (function_definition
+    name: (identifier)
+    body: (multi_binding
+      target: (binding_target name: (identifier))
+      target: (binding_target
+        name: (identifier)
+        type: (type_annotation
+          (generic_type constructor: (type_name (identifier)) argument: (type_name (builtin_type)))))
+      value: (call
+        callee: (identifier)
+        arguments: (arguments
+          (named_argument name: (identifier) operator: (field_separator) value: (number)))))
+    body: (spawn_statement
+      call: (call callee: (identifier) arguments: (arguments (identifier))))
+    body: (send_statement
+      value: (identifier)
+      channel: (identifier)
+      binding: (identifier)
+      handler: (catch_body
+        (call
+          callee: (member receiver: (identifier) name: (identifier))
+          arguments: (arguments (member receiver: (identifier) name: (identifier))))))
+    body: (loop_statement
+      header: (loop_header
+        start: (number)
+        end: (number)
+        step: (number)
+        bindings: (loop_bindings item: (identifier)))
+      body: (statement_block
+        (call callee: (identifier) arguments: (arguments (identifier)))))
+    body: (loop_statement
+      header: (loop_header
+        condition: (option_condition
+          value: (receive_expression operand: (identifier))
+          name: (identifier)))
+      body: (statement_block
+        (call
+          callee: (member receiver: (identifier) name: (identifier))
+          arguments: (arguments (identifier)))))
+    body: (select_statement
+      arm: (when_arm
+        binding: (identifier)
+        operation: (receive_expression operand: (identifier))
+        guard: (identifier)
+        body: (match_arm_body
+          (call
+            callee: (member receiver: (identifier) name: (identifier))
+            arguments: (arguments (identifier)))))
+      arm: (when_arm
+        operation: (send_expression value: (identifier) channel: (identifier))
+        body: (match_arm_body
+          (call
+            callee: (member receiver: (identifier) name: (identifier))
+            arguments: (arguments (string)))))
+      alternative: (match_else_arm
+        body: (match_arm_body
+          (call
+            callee: (member receiver: (identifier) name: (identifier))
+            arguments: (arguments (string))))))
+    body: (annotated_statement
+      (region_directive name: (identifier))
+      target: (loop_statement
+        header: (loop_header
+          source: (identifier)
+          bindings: (loop_bindings item: (identifier)))
+        body: (statement_block
+          (binding
+            name: (identifier)
+            type: (type_annotation (type_name (builtin_type)))
+            region: (identifier)
+            value: (call callee: (identifier) arguments: (arguments (identifier))))
+          (call callee: (identifier) arguments: (arguments (identifier))))))
+    body: (annotated_statement
+      (constraint_clause name: (identifier))
+      (constraint_clause name: (identifier))
+      target: (statement_block
+        (call callee: (identifier) arguments: (arguments))))))
+
+==================
+Final design: file doc, declaration doc, $test and $runtime
+==================
+--[$md:
+    File documentation.
+]
+
+--[:Adds one.]
+$export
+$test
+checks {:
+    assert(true)
+}
+
+$runtime
+[:Hello]
+---
+
+(source_file
+  (documentation_comment
+    head: (construction_head formatter: (formatter_directive))
+    body: (template_body (template_text)))
+  (annotated_declaration
+    (documentation_comment body: (template_body (template_text)))
+    (export_directive)
+    (test_directive)
+    target: (function_definition
+      name: (identifier)
+      body: (call callee: (identifier) arguments: (arguments (boolean)))))
+  (annotated_declaration
+    (runtime_directive)
+    target: (construction body: (template_body (template_text)))))

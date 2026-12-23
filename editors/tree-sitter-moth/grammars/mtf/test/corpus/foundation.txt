@@ -19,19 +19,14 @@ Implicit body and embedded expressions
       (template_text))))
 
 ==================
-Balanced note is not live code
+Balanced head comment is not live code
 ==================
-[$note: [name]]
+[-- [name]]
 ---
 
 (template_file
   (construction
-    (construction_head (note_directive))
-    (note_body
-      (note_text)
-      (note_brackets
-        (note_body
-          (note_text))))))
+    head: (construction_head (head_comment))))
 
 ==================
 Construction heads do not admit source recovery handlers

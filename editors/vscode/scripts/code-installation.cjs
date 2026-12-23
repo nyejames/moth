@@ -2,8 +2,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const version = "1.148.0";
-const commit = "661626d0e72f97806550790a98fb87116c9db825";
+const version = "1.151.0";
+const commit = "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97";
 const readJson = filename => JSON.parse(fs.readFileSync(filename, "utf8"));
 
 function codeInstallation() {

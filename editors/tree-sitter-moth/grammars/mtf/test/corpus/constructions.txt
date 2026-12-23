@@ -22,9 +22,9 @@ Construction overrides stay local to their body in an implicit template
   (template_text))
 
 ==================
-Construction CSS remains live while adjacent listing and note bodies are opaque
+Construction CSS remains live while adjacent head comments and listings keep their modes
 ==================
-Styles [$css "inline":color: [colour];] [$note: [draft]] [$code "text":[literal]] then [live].
+Styles [$css "inline":color: [colour];] [-- [draft]] [$code "text":[literal]] then [live].
 ---
 
 (template_file
@@ -34,8 +34,7 @@ Styles [$css "inline":color: [colour];] [$note: [draft]] [$code "text":[literal]
       (construction head: (construction_head (identifier)))
       (template_text)))
   (template_text)
-  (construction head: (construction_head (note_directive))
-    body: (note_body (note_text) (note_brackets (note_body (note_text)))))
+  (construction head: (construction_head (head_comment)))
   (template_text)
   (construction head: (construction_head formatter: (code_directive operand: (string)))
     body: (listing_body (listing_brackets (listing_body (listing_text)))))
@@ -58,15 +57,20 @@ Keep [value] then [$code "text":[literal]
     close: (MISSING "]")))
 
 ==================
-Construction incomplete note keeps preceding live data and its opaque body
+Typed value slots, whole-argument inserts and head spreads parse cleanly
 ==================
-[:[live][$note:keep [x]
+[from count I32][from 1 String][from, U32][from width U32 = 800][from title String?][from rows [String]][in name, 42][..left, ..right]
 ---
 
-(ERROR
-  (construction head: (construction_head (identifier)))
-  (construction_head (note_directive))
-  (note_body (note_text) (note_brackets (note_body (note_text)))))
+(template_file
+  (construction head: (construction_head (slot_read target: (identifier) type: (type_name (builtin_type)))))
+  (construction head: (construction_head (slot_read target: (number) type: (type_name (builtin_type)))))
+  (construction head: (construction_head (slot_read type: (type_name (builtin_type)))))
+  (construction head: (construction_head (slot_read target: (identifier) type: (type_name (builtin_type)) default: (number))))
+  (construction head: (construction_head (slot_read target: (identifier) type: (optional_type type: (type_name (builtin_type))))))
+  (construction head: (construction_head (slot_read target: (identifier) type: (collection_type element: (type_name (builtin_type))))))
+  (construction head: (construction_head (slot_insert target: (identifier)) value: (number)))
+  (construction head: (construction_head (spread_expression operand: (identifier)) (spread_expression operand: (identifier)))))
 
 ==================
 Qualified variants reject exact source words but keep Unicode continuations
@@ -302,3 +306,73 @@ Typed reads, predicates and whole inserts share the source tree
           (string)
           formatter: (formatter_directive))
         body: (template_body (template_text))))))
+
+==================
+Comments sit before slot heads, map entries and a formatted colon
+==================
+[-- a
+from title String][-- b
+if from title:x][$md, -- c
+if from title:x][-- d
+loop from rows [String] |v|:x][$md -- e
+:x][$code "ts" -- f
+:x][-- g
+"k" = 1]
+---
+
+(template_file
+  (construction
+    (construction_head
+      (head_comment)
+      (slot_read
+        (identifier)
+        (type_name
+          (builtin_type)))))
+  (construction
+    (construction_head
+      (head_comment)
+      (slot_guard
+        (identifier)))
+    (template_body
+      (template_text)))
+  (construction
+    (construction_head
+      (formatter_directive)
+      (head_comment)
+      (slot_guard
+        (identifier)))
+    (template_body
+      (template_text)))
+  (construction
+    (construction_head
+      (head_comment)
+      (loop_header
+        (slot_source
+          (identifier)
+          (slot_type
+            (type_name
+              (builtin_type))))
+        (loop_bindings
+          (identifier))))
+    (template_body
+      (template_text)))
+  (construction
+    (construction_head
+      (formatter_directive)
+      (head_comment))
+    (template_body
+      (template_text)))
+  (construction
+    (construction_head
+      (code_directive
+        (string))
+      (head_comment))
+    (listing_body
+      (listing_text)))
+  (construction
+    (head_comment)
+    (map_entries
+      (map_entry
+        (string)
+        (map_separator)
+        (number)))))

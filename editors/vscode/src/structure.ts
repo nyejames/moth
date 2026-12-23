@@ -58,28 +58,36 @@ function rangeOf(document: TextDocument, node: Node): Range {
 // The node types and their own delimiter children come from the pinned CST.
 // In particular, listing/note bracket-balancing nodes are not guest folds.
 const foldDelimiters: Partial<Record<string, readonly [string, string]>> = {
+    function_definition: ["{", "}"],
+    closure_expression: ["{", "}"],
+    callback_signature: ["{", "}"],
     statement_block: ["{", "}"],
     catch_body: ["{", "}"],
     match_expression: ["{", "}"],
-    choice_declaration: ["{", "}"],
+    select_statement: ["{", "}"],
     trait_declaration: ["{", "}"],
+    type_body: ["(", ")"],
     construction: ["[", "]"],
+    documentation_comment: ["--[", "]"],
     map: ["[", "]"],
     sequence: ["[", "]"],
     record: ["(", ")"],
     arguments: ["(", ")"],
-    field_list: ["|", "|"],
-    parameters: ["|", "|"],
+    pattern_payload: ["|", "|"],
 };
 
 function delimiterPair(node: Node, [openType, closeType]: readonly [string, string]): [Node, Node] | undefined {
-    let close = node.type === "construction" ? node.childForFieldName("close") : node.lastChild;
+    const hasFields = node.type === "construction" || node.type === "documentation_comment"
+        || node.type === "function_definition" || node.type === "closure_expression";
+    let close = hasFields ? node.childForFieldName("close") : node.lastChild;
     while (close?.isExtra) close = close.previousSibling;
     if (close?.type !== closeType || !authored(close)) return undefined;
 
     // Some rules own a header before the opener, but it must still be a
     // direct child. A recovered child cannot lend its delimiter to a parent.
-    let open = node.type === "construction" ? node.childForFieldName("open") : node.firstChild;
+    let open = hasFields
+        ? (node.childForFieldName("open") ?? node.firstChild)
+        : node.firstChild;
     while (open && open.startIndex < close.startIndex) {
         if (open.type === openType && authored(open) && open.endIndex <= close.startIndex) return [open, close];
         open = open.nextSibling;
@@ -111,12 +119,11 @@ function foldingRanges(document: TextDocument, root: Node, token: CancellationTo
 }
 
 const namedSymbolKinds: Partial<Record<string, SymbolKind>> = {
-    region_statement: SymbolKind.Namespace,
     trait_declaration: SymbolKind.Interface,
     trait_requirement: SymbolKind.Method,
-    struct_declaration: SymbolKind.Struct,
+    custom_type_declaration: SymbolKind.Struct,
+    generic_declaration: SymbolKind.TypeParameter,
     field_declaration: SymbolKind.Field,
-    choice_declaration: SymbolKind.Enum,
     choice_variant: SymbolKind.EnumMember,
     type_alias: SymbolKind.Object,
     binding_target: SymbolKind.Variable,
@@ -134,11 +141,14 @@ function symbolOf(document: TextDocument, node: Node): DocumentSymbol | undefine
     switch (type) {
         case "function_definition": {
             const signature = node.childForFieldName("signature");
-            const body = node.childForFieldName("body");
-            if (!signature || !body) return undefined;
-            delimited = body;
-            name = signature.childForFieldName("name");
-            kind = signature.type === "method_signature" ? SymbolKind.Method : SymbolKind.Function;
+            const isMethod = signature?.namedChildren.some(child => child?.type === "receiver_parameter") ?? false;
+            name = node.childForFieldName("name");
+            kind = isMethod ? SymbolKind.Method : SymbolKind.Function;
+            break;
+        }
+        case "trait_requirement": {
+            name = node.childForFieldName("name");
+            kind = node.childForFieldName("type") ? SymbolKind.Field : SymbolKind.Method;
             break;
         }
         case "binding": {
@@ -177,13 +187,13 @@ function symbolOf(document: TextDocument, node: Node): DocumentSymbol | undefine
             if (namedKind === undefined) return undefined;
             kind = namedKind;
             name = node.childForFieldName("name");
-            if (type === "region_statement" || type === "struct_declaration") {
-                const body = node.childForFieldName(type === "region_statement" ? "body" : "fields");
-                if (!body) return undefined;
-                delimited = body;
+            if (type === "custom_type_declaration") {
+                const definition = node.childForFieldName("definition");
+                if (!definition) return undefined;
+                delimited = definition;
             }
-            if (type === "region_statement") detail = "region";
             if (type === "type_alias") detail = "type alias";
+            if (type === "generic_declaration") detail = "generic limit";
         }
     }
 

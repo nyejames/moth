@@ -28,7 +28,7 @@ node scripts/test-host.cjs --manual
 
 The launcher prints the temporary profile path and keeps it across relaunches. Quit the isolated Code instance and any relaunched copies before deleting that directory. Both install and launch use private user data and extensions, even if you run the command from a Code terminal or keep portable data next to the app.
 
-`npm test` loads the actual grammars from desktop VS Code `1.148.0` (`661626d0e72f97806550790a98fb87116c9db825`). Set `VSCODE_BIN` to the `code` CLI inside that stock installation if the default doesn't suit your setup. `test:static` needs no Code installation. `test:host` installs the VSIX in a fresh local profile and checks the three file types, public providers, editing and the native scope inspector. It needs a graphical desktop. The tested host is macOS arm64. Linux, Windows, remote and web hosts aren't qualified. The isolated launcher doesn't support Windows.
+`npm test` loads the actual grammars from desktop VS Code `1.151.0` (`b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97`). Set `VSCODE_BIN` to the `code` CLI inside that stock installation if the default doesn't suit your setup. `test:static` needs no Code installation. `test:host` installs the VSIX in a fresh local profile and checks the three file types, public providers, editing and the native scope inspector. It needs a graphical desktop. The tested host is macOS arm64. Linux, Windows, remote and web hosts aren't qualified. The isolated launcher doesn't support Windows.
 
 ## What each highlighter owns
 
@@ -36,7 +36,7 @@ Tree-sitter supplies document-local syntax trees, guest ranges, folding, symbols
 
 Guest assets load when a token request reaches a body that uses them. Edits keep the root tree current without running guest queries when nobody asks for syntax tokens.
 
-Moth and MTF leave native line commenting disabled rather than inserting `--` into template text. MON retains its line comment command. Source brackets support matching and indentation. Raw text doesn't use Moth brace matching where TextMate selects the raw scope.
+Moth and MTF leave native line commenting disabled rather than inserting `--` into template text. MON retains its line comment command. Source brackets support matching and indentation. Raw text doesn't use Moth brace matching where TextMate selects the raw scope. Common final-design Moth and MTF constructs are contributed as snippets in `snippets/moth.json`.
 
 If syntax assets fail to load, check the **Moth** Output channel, then rebuild or reinstall the VSIX. A missing root removes Tree-sitter features for that file format but leaves TextMate active. A missing guest leaves the root and other available guests active.
 

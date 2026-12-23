@@ -1,168 +1,231 @@
-# Validation gates and GitHub Pages deployment.
+# Validation gates for main and manual dispatches.
 #
-# Every validation family is its own job so one failure never stops another from reporting. The
-# workflow result is still failed when a blocking gate fails: only the Windows leg is non-blocking.
-name: Validate and deploy
+# Static/audit checks and performance budgets run once on Linux. Cross-OS verification runs
+# sequentially inside one job per OS so target/ stays warm and macOS stays at a single runner.
+# Only Windows is non-blocking.
+name: Validate
 
 on:
-  # Runs on pushes targeting the default branch
   push:
     branches: ["main"]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Validation only needs repository read access. Deployment grants are scoped to its job.
 permissions:
   contents: read
 
-jobs:
-  gate:
-    # Each (gate, os) pair reports on its own. Windows is non-blocking: see
-    # docs/developer-docs/style-guide/validation.mtf for the criteria that make it blocking.
-    name: ${{ matrix.gate }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+# Superseded pushes cancel stale validation runs cleanly without affecting Pages deployment.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
-    # Superseded pushes can drop stale gates without interrupting Pages deployment.
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.gate }}-${{ matrix.os }}
-      cancel-in-progress: true
+jobs:
+  static-checks:
+    name: Static & audit checks (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - id: setup
+        uses: ./.github/actions/setup-moth
+        with:
+          with-just: "true"
+
+      - id: format
+        name: Format check
+        continue-on-error: true
+        timeout-minutes: 10
+        run: just ci-gate-format
+
+      - id: feature_lane
+        name: Feature lane coverage check
+        continue-on-error: true
+        timeout-minutes: 15
+        run: just feature-lane-check
+
+      - id: source_audit
+        name: Source audit
+        continue-on-error: true
+        timeout-minutes: 15
+        run: just ci-gate-source-audit
+
+      - id: first_party_deps
+        name: First-party dependency audit
+        continue-on-error: true
+        timeout-minutes: 15
+        run: just ci-gate-first-party-deps
+
+      - id: honesty_audit
+        name: Test honesty audit
+        continue-on-error: true
+        timeout-minutes: 20
+        run: just ci-gate-honesty-audit
+
+      - name: Upload audit reports
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-static
+          path: target/test-reports/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Summarize static & audit gates
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          {
+            echo "### Static & Audit Gates (ubuntu-24.04)"
+            echo "| Gate | Outcome |"
+            echo "| --- | --- |"
+            for pair in \
+              "format:${{ steps.format.outcome }}" \
+              "feature-lane-check:${{ steps.feature_lane.outcome }}" \
+              "source-audit:${{ steps.source_audit.outcome }}" \
+              "first-party-deps:${{ steps.first_party_deps.outcome }}" \
+              "honesty-audit:${{ steps.honesty_audit.outcome }}"; do
+              name="${pair%%:*}"
+              outcome="${pair##*:}"
+              echo "| \`${name}\` | \`${outcome}\` |"
+              [[ "$outcome" == "success" ]] || failed=1
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    continue-on-error: ${{ matrix.os == 'windows-2025' }}
 
     strategy:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
-        gate:
-          - format
-          - clippy
-          - unit-tests
-          - integration
-          - docs
-          - benchmarks
-          - scaling
-          - timers-erasure
-          - source-audit
-          - first-party-deps
-          - honesty-audit
+          - ubuntu-24.04
+          - macos-15
+          - windows-2025
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      # rust-toolchain.toml owns the exact Rust release and components. Installing the active
-      # toolchain consumes that pin without advancing it. Avoid setup-action environment
-      # defaults that silently turn incremental compilation off in CI.
-      - name: Install repository Rust toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install --no-self-update
-          rustc -vV
-          cargo clippy -V
-          cargo fmt --version
-
-      # Only these gates execute rendered JavaScript through Node. .node-version owns the exact
-      # validation release; the compiler's own host requirement stays native Math.f16round.
-      - name: Install repository Node runtime
-        if: matrix.gate == 'unit-tests' || matrix.gate == 'integration'
-        uses: actions/setup-node@v6
+      - id: setup
+        uses: ./.github/actions/setup-moth
         with:
-          node-version-file: .node-version
+          with-node: "true"
+          with-just: "true"
 
-      - name: Report Node runtime
-        if: matrix.gate == 'unit-tests' || matrix.gate == 'integration'
-        shell: bash
-        run: node -p 'process.execPath + " " + process.version + " " + typeof Math.f16round'
+      - id: clippy
+        name: Clippy (default + features)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: just ci-gate-clippy
 
-      - name: Cache Rust dependencies
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - id: unit_tests
+        name: Unit tests
+        continue-on-error: true
+        timeout-minutes: 30
+        run: just ci-gate-unit-tests
 
-      # A pinned release binary avoids compiling just and its dependencies in every gate job.
-      - name: Install just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          just-version: '1.56.0'
+      - id: integration
+        name: Integration tests
+        continue-on-error: true
+        timeout-minutes: 30
+        run: just ci-gate-integration
 
-      - name: Run gate
-        timeout-minutes: 45
-        run: just ci-gate-${{ matrix.gate }}
+      - id: docs
+        name: Docs check
+        continue-on-error: true
+        timeout-minutes: 15
+        run: just ci-gate-docs
 
-      # Reports are review evidence, so they are uploaded whether the gate passed or failed.
-      - name: Upload machine-readable reports
-        if: always() && (matrix.gate == 'honesty-audit' || matrix.gate == 'integration' || matrix.gate == 'first-party-deps')
+      - id: timers_erasure
+        name: Timers erasure check
+        continue-on-error: true
+        timeout-minutes: 25
+        run: just ci-gate-timers-erasure
+
+      - name: Upload test reports
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-reports-${{ matrix.gate }}-${{ matrix.os }}
+          name: test-reports-${{ matrix.os }}
           path: target/test-reports/
+          retention-days: 14
           if-no-files-found: warn
 
-  deploy:
-    # Manual dispatches from feature branches are validation-only; only `main` publishes Pages.
-    if: github.ref == 'refs/heads/main'
+      - name: Summarize verification gates
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          {
+            echo "### Verification Gates (${{ matrix.os }})"
+            echo "| Gate | Outcome |"
+            echo "| --- | --- |"
+            for pair in \
+              "clippy:${{ steps.clippy.outcome }}" \
+              "unit-tests:${{ steps.unit_tests.outcome }}" \
+              "integration:${{ steps.integration.outcome }}" \
+              "docs:${{ steps.docs.outcome }}" \
+              "timers-erasure:${{ steps.timers_erasure.outcome }}"; do
+              name="${pair%%:*}"
+              outcome="${pair##*:}"
+              echo "| \`${name}\` | \`${outcome}\` |"
+              [[ "$outcome" == "success" ]] || failed=1
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
 
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    runs-on: ubuntu-latest
+  perf:
+    name: Benchmarks & scaling (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install repository Rust toolchain
+      - id: setup
+        uses: ./.github/actions/setup-moth
+        with:
+          with-just: "true"
+
+      - id: benchmarks
+        name: CI benchmarks
+        continue-on-error: true
+        timeout-minutes: 30
+        run: just ci-gate-benchmarks
+
+      - id: scaling
+        name: Scaling benchmarks
+        continue-on-error: true
+        timeout-minutes: 30
+        run: just ci-gate-scaling
+
+      - name: Summarize performance gates
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          rustup toolchain install --no-self-update
-          rustc -vV
-
-      - name: Cache Rust dependencies
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Build documentation release
-        timeout-minutes: 20
-        run: cargo run --quiet -p moth-cli --bin moth -- build docs --release
-
-      - name: Verify release entry artifact
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f docs/_release/index.html
-          test ! -e docs/release/index.html
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: './docs/_release'
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          failed=0
+          {
+            echo "### Performance Gates (ubuntu-24.04)"
+            echo "| Gate | Outcome |"
+            echo "| --- | --- |"
+            for pair in \
+              "benchmarks:${{ steps.benchmarks.outcome }}" \
+              "scaling:${{ steps.scaling.outcome }}"; do
+              name="${pair%%:*}"
+              outcome="${pair##*:}"
+              echo "| \`${name}\` | \`${outcome}\` |"
+              [[ "$outcome" == "success" ]] || failed=1
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

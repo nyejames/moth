@@ -1,2 +1,2 @@
 (construction body: (template_body) @class.inside) @class.around
-(comment) @comment.around
+[(comment) (head_comment)] @comment.around

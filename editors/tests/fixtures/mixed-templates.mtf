@@ -3,6 +3,6 @@ Before 🦋 — plain text.
 [$html:<aside aria-label="Independent">Sibling</aside>]
 [$css: .card { color: [colour]; margin: 0 [scale] 2rem; padding: 1rem; }]
 [$css "inline": color: [colour]; padding: 1rem; border: 1px [style] solid;]
-[$html:<section>[$raw:<b>[live_name]</b>][$note:<i>[not_live]</i>][$code "html":<em data-x="[literal]">listing</em>]</section>]
+[$html:<section>[$raw:<b>[live_name]</b>][-- not_live][$code "html":<em data-x="[literal]">listing</em>]</section>]
 [$html:   ][$html:]
 [$html:<footer>[keep]</footer>]

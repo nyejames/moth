@@ -18,7 +18,8 @@
     "toml-language-configuration.json",
     "LICENSE",
     "TOML-LICENSE",
-    "README.md"
+    "README.md",
+    "snippets/*.json"
   ],
   "publisher": "Nye",
   "license": "Apache-2.0",
@@ -169,6 +170,16 @@
       {
         "language": "mtf",
         "scopes": { "type.documentation": ["markup.heading"] }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "moth",
+        "path": "./snippets/moth.json"
+      },
+      {
+        "language": "mtf",
+        "path": "./snippets/moth.json"
       }
     ]
   },

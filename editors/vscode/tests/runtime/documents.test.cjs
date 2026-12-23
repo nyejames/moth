@@ -290,11 +290,10 @@ test('UTF-16 CRLF batches reuse the root and rebuild guests; single edits reuse 
 test('local invalid annotations and TOML keys keep their precise syntactic roles', async t => {
     const documents = await createDocuments(assets, message => assert.fail(message));
     t.after(() => documents.dispose());
-    const moth = new Document('moth', '$doc "Attached"\nvalue = true\n\n$doc "Detached"\n\nother = false\n');
+    const moth = new Document('moth', '$fast_math\nvalue = true\n\n$fast_math\n\nother = false\n');
     const mothTokens = await documents.tokens(moth, neverCancelled);
-    capture(moth, mothTokens, '$doc "Attached"', '$doc', 'decorator');
-    capture(moth, mothTokens, '$doc "Detached"', '$doc', 'operator');
-    capture(moth, mothTokens, '$doc "Detached"', '"Detached"', 'string');
+    capture(moth, mothTokens, '$fast_math\nvalue', '$fast_math', 'decorator');
+    capture(moth, mothTokens, '$fast_math\n\nother', '$fast_math', 'operator');
     capture(moth, mothTokens, 'other = false', 'other', 'variable');
 
     const mtf = new Document('mtf', '[$code "toml":\ncolour = "blue"\n"gains" = 2\ncluster.\'part\' = true\n]');

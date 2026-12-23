@@ -1,0 +1,134 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "description": "Declare a Moth function with braced head",
+    "body": [
+      "${1:name} {",
+      "\t${2:param} ${3:String} -> ${4:String}",
+      ":",
+      "\t${0:return}",
+      "}"
+    ]
+  },
+  "Empty function": {
+    "prefix": "fn0",
+    "description": "Declare a Moth function with an empty head",
+    "body": [
+      "${1:name} {:",
+      "\t${0}",
+      "}"
+    ]
+  },
+  "Const function": {
+    "prefix": "cfn",
+    "description": "Declare a compile-time Moth function",
+    "body": [
+      "${1:name} #{",
+      "\t${2:param} ${3:String} -> ${4:String}",
+      ":",
+      "\t${0:return}",
+      "}"
+    ]
+  },
+  "Custom Type": {
+    "prefix": "type",
+    "description": "Declare a Moth Custom Type",
+    "body": [
+      "${1:Name} = (",
+      "\t${2:field} ${3:String},",
+      ")"
+    ]
+  },
+  "Variant Custom Type": {
+    "prefix": "variants",
+    "description": "Declare a Moth Custom Type with variants",
+    "body": [
+      "${1:Name} = (",
+      "\t${2:common} ${3:String},",
+      ":",
+      "\t${4:Variant},",
+      "\t${5:Payload} = (${6:value} ${7:String}),",
+      ")"
+    ]
+  },
+  "Trait": {
+    "prefix": "trait",
+    "description": "Declare a structural Moth trait",
+    "body": [
+      "${1:TRAIT_NAME} = {",
+      "\t${2:method} {This -> ${3:String}},",
+      "}"
+    ]
+  },
+  "Structured doc comment": {
+    "prefix": "doc",
+    "description": "Insert a structured Moth documentation comment",
+    "body": [
+      "--[\\$md:",
+      "\t${0}",
+      "]"
+    ]
+  },
+  "If match": {
+    "prefix": "match",
+    "description": "Insert a Moth match block",
+    "body": [
+      "if ${1:subject} {",
+      "\tcase ${2:Pattern}: ${3}",
+      "\telse: ${0}",
+      "}"
+    ]
+  },
+  "Channel readiness select": {
+    "prefix": "when",
+    "description": "Insert a subjectless channel readiness selection",
+    "body": [
+      "if {",
+      "\twhen ${1:incoming} = << ${2:input}:",
+      "\t\t${3}",
+      "\telse:",
+      "\t\t${0}",
+      "}"
+    ]
+  },
+  "Inclusive range loop": {
+    "prefix": "loop",
+    "description": "Insert a Moth inclusive range loop",
+    "body": [
+      "loop ${1:0} through ${2:10} |${3:i}| {",
+      "\t${0}",
+      "}"
+    ]
+  },
+  "Test function": {
+    "prefix": "test",
+    "description": "Declare a Moth test function",
+    "body": [
+      "\\$test",
+      "${1:checks_behaviour} {:",
+      "\tassert(${0:true})",
+      "}"
+    ]
+  },
+  "Slot read": {
+    "prefix": "from",
+    "description": "Insert a template slot read",
+    "body": [
+      "[from ${1:name}${2: = \"${3:default}\"}]"
+    ]
+  },
+  "Typed value slot": {
+    "prefix": "fromt",
+    "description": "Insert a typed template value slot",
+    "body": [
+      "[from ${1:name} ${2:String}]"
+    ]
+  },
+  "Slot loop": {
+    "prefix": "loopfrom",
+    "description": "Insert a template slot loop",
+    "body": [
+      "[loop from [${1:String}] |${2:item}|:${0}]"
+    ]
+  }
+}

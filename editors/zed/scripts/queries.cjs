@@ -78,11 +78,12 @@ function templateInjections(nodes, registry, language) {
     const headItems = types => alternatives(types.filter(type => type !== "grouped_expression"), [grouped("(_)"), "(comment)"]);
     const formats = headItems(headTypes);
     // A presence guard changes composition, not formatting. An insert does not inherit the default.
-    const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") && type !== "slot_insert");
+    const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") && type !== "slot_insert" && type !== "head_comment");
+    // A step for leading head comments exhausts the stock cursor, so those bodies get no default guest.
     const implicitHead = `(construction_head !formatter . ${headItems(defaultTypes)}+ .)`;
-    // Slot forms preserve the body default but never mark expressions.
+    // Slot forms, head comments and control headers never mark dynamic expressions.
     const expressions = defaultTypes.filter(type => !type.startsWith("slot_") &&
-        !["construction", "grouped_expression", "if_header", "loop_header"].includes(type));
+        !["construction", "grouped_expression", "if_header", "loop_header", "head_comment"].includes(type));
     const text = "(template_text) @injection.content";
     const markdown = `[${text}
   (construction open: "[" @injection.content @_marker_open)
@@ -124,8 +125,17 @@ function templateInjections(nodes, registry, language) {
             queries.push(injection(pattern, "moth-markdown", [separator, ...markerPredicates]));
         }
     } else {
-        const operands = defaultBodies.flatMap(pattern => [pattern, grouped(pattern), grouped(grouped(pattern))]);
-        queries.push(injection(`(documentation operand: [${operands.join("\n  ")}])`,
+        queries.push(injection(
+            `(documentation_comment "--[" . (comment)* . ${formattedHead(`(formatter_directive . "$html" . (comment)* .)`)} . (comment)* . separator: ":" @_separator . body: ${body(text)} @injection.host)`,
+            "html", [separator]));
+        queries.push(injection(
+            `(documentation_comment "--[" . (comment)* . ${formattedHead(`(formatter_directive . "$css" . (comment)* . operand: (_)? . (comment)* .)`)} . (comment)* . separator: ":" @_separator . body: ${body(text)} @injection.host)`,
+            "css", [separator]));
+        queries.push(injection(
+            `(documentation_comment "--[" . (comment)* . ${formattedHead(`(formatter_directive . "$md" . (comment)* .)`)} . (comment)* . separator: ":" @_separator . body: ${body(markdown)} @injection.host)`,
+            "moth-markdown", [separator, ...markerPredicates]));
+        queries.push(injection(
+            `(documentation_comment "--[" . (comment)* . separator: ":" @_separator . body: ${body(markdown)} @injection.host)`,
             "moth-markdown", [separator, ...markerPredicates]));
     }
     return `${queries.join("\n\n")}\n`;
